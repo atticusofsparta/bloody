@@ -15,7 +15,8 @@ fn finish_runs(mut s: ui.web.Surface<Msg>, h: ui.web.FrameHeader) -> ui.web.Fram
     let out = Vec.with_capacity<ui.engine.TextRun>(s.runs.len() + s.shell.core.fb.icons.len())
     let spliced = s.shell.core.fb.text.len() > 0
     let text = if spliced { s.shell.core.fb.text.view_of() } else { s.win.slab.v.decl.bytes.view_of() }
-    for run in s.runs { push_lines(run, text, mut out) }
+    // Sizes are made even in sixteenths of a point, because an odd one marks a symbol.
+    for run in s.runs { push_lines(ui.engine.TextRun { size_milli: run.size_milli & 0xFFFEu16, ..run }, text, mut out) }
     for i in 0..s.shell.core.fb.icons.len() {
         let icon = s.shell.core.fb.icons[i]
         if (icon.kind & ui.engine.ICON_KIND_MASK) != ui.engine.ICON_SYMBOL { continue }
@@ -78,8 +79,8 @@ fn push_lines(run: ui.engine.TextRun, text: [u8], mut out: Vec<ui.engine.TextRun
     }
 }
 
-/// The run that stands for the symbol `icon`: its name, centered in its box. The size is made odd
-/// in sixteenths of a point, which no text here is, so that `frame.html` can tell the two apart.
+/// The run that stands for the symbol `icon`: its name, centered in its box. The odd
+/// size, in sixteenths of a point, tells `frame.html` that this is no text.
 fn symbol_run(icon: ui.engine.IconRun, mut clips: Vec<ui.engine.ClipRect>) -> ui.engine.TextRun {
     let band = ((icon.kind & ui.engine.ICON_BAND_LO_MASK) >> 2) | (icon.weight & ui.engine.ICON_BAND_HI_MASK)
     let size = if icon.size_milli > 0 { icon.size_milli } else { (std.simd.f32x4.to_array(icon.rect)[3] * 16.0).to_u16() }

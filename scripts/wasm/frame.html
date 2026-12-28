@@ -91,6 +91,23 @@
     this.restore();
   };
 
+  // On WebGPU the host clears its canvas to nothing, and what is half transparent then blends with
+  // the page in the wrong color space: too bright, so a grey line on white is lost. A window has a
+  // ground of its own to blend with. So does the canvas here: the first pass of a frame clears to
+  // the theme's background, given in linear light. Later passes lie on top of it.
+  var fresh = true;
+  if (window.GPUCommandEncoder) {
+    var beginRenderPass = GPUCommandEncoder.prototype.beginRenderPass;
+    GPUCommandEncoder.prototype.beginRenderPass = function (pass) {
+      if (fresh) {
+        fresh = false;
+        queueMicrotask(function () { fresh = true; });
+        pass.colorAttachments[0].clearValue = light ? [1, 1, 1, 1] : [0.0056, 0.0056, 0.0065, 1];
+      }
+      return beginRenderPass.call(this, pass);
+    };
+  }
+
   // The page around the frame says when the reader changes its theme. A view that is drawn in
   // one theme only keeps the one it was opened with.
   addEventListener('message', function (e) {
