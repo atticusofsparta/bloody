@@ -268,6 +268,8 @@ check_unit() {
 
     if [ -f "$unit/output" ]; then
         at="$(cat "$unit/output.where")"
+        # Blood remembers results and failing inputs. A reader starts without them.
+        [ -d "$unit/project/.blood" ] && find "$unit/project/.blood" -mindepth 1 -maxdepth 1 ! -name pkgs -exec rm -rf {} +
         if [ "$(cat "$unit/output.lang")" = text ]; then
             printf '$ blood run\n' > "$unit/session"; cat "$unit/output" >> "$unit/session"
         else cp "$unit/output" "$unit/session"; fi
