@@ -14,7 +14,7 @@ A link to another site says so with an arrow.
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.cards(bloodydocs.Props {
+let html = bloodydocs.ui.cards(bloodydocs.Props {
     parts: [
         bloodydocs.Part {
             label: "Tabs",

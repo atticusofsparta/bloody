@@ -14,7 +14,7 @@ Use the Windows Subsystem for Linux, and follow the steps for Linux in it.
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.tabs(bloodydocs.Props {
+let html = bloodydocs.ui.tabs(bloodydocs.Props {
     attrs: [bloodydocs.Attr { name: "group", value: "os" }],
     parts: [
         bloodydocs.Part { label: "macOS", body: "<p>Run <code>brew install tidy</code>.</p>" },

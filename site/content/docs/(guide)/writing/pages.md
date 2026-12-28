@@ -139,7 +139,7 @@ State where the content folder is on the web, and every page links to its own so
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     edit_url: "https://github.com/you/tidy/edit/main/docs/content/docs",
 }
 ```
@@ -151,7 +151,7 @@ let site = bloodydocs.Site {
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     github: "https://github.com/you/tidy",
     feedback: .Issue { label: "docs" },
 }

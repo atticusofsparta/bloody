@@ -24,7 +24,7 @@ A feed lists the pages that have a date, newest first, for feed readers and othe
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     origin: "https://tidy.example.com",
     feeds: [bloodydocs.Feed { path: "/blog", title: "News about Tidy", folder: "blog" }],
 }

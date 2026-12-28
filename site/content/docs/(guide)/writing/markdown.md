@@ -123,7 +123,7 @@ For `$...$` in a line and `$$...$$` around a block, turn on `math` for the site:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     math: true,
 }
 ```

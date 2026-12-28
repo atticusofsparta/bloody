@@ -136,7 +136,7 @@ When the parts of your site do not match its folders, state them in `Site.tabs`.
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     tabs: [
         bloodydocs.Tab { title: "Start", url: "/docs" },
         bloodydocs.Tab { title: "Guides", url: "/docs/guides", icon: "book" },
@@ -154,7 +154,7 @@ shows the same tree in each.
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     github: "https://github.com/you/tidy",
     links: [
         bloodydocs.Link { text: "Docs", url: "/docs", icon: "book" },
@@ -177,7 +177,7 @@ A link with `items` opens a menu. `button` draws it as the site's main button, a
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     banner: "Tidy 2 is out. <a href=\"/docs/v2\">See what is new</a>",
 }
 ```

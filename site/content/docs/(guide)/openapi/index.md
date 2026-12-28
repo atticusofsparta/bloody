@@ -56,7 +56,7 @@ namespace docs
 pub fn main() -> u8 needs { bloodydocs.System } {
     let site = bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.theme.standard(),
+        theme: bloodydocs.ui.theme(),
     }
     bloodydocs.openapi.add(mut site, "openapi/tidy.yaml", "api", bloodydocs.openapi.Options {})
     bloodydocs.run(site)

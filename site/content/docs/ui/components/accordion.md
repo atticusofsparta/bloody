@@ -14,7 +14,7 @@ Give it an id. [This link](#needs-javascript) opens the first one.
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.accordion(bloodydocs.Props {
+let html = bloodydocs.ui.accordion(bloodydocs.Props {
     attrs: [bloodydocs.Attr { name: "single" }],
     parts: [
         bloodydocs.Part { label: "Does it need JavaScript?", body: "<p>No.</p>" },

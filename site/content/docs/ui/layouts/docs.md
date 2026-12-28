@@ -6,7 +6,7 @@ full: true
 
 :::frame[Docs layout]{site=window page="/docs/guide/install" height=680}
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.standard()
+let theme = bloodydocs.ui.theme()
 ```
 :::
 
@@ -73,8 +73,8 @@ page.
 
 ```blood deps=bloodydocs
 fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.theme.docs_page(site, src, view)
-    bloodydocs.theme.docs_layout(site, src, view.spot(src), panel)
+    let panel = bloodydocs.ui.docs_page(site, src, view)
+    bloodydocs.ui.docs_layout(site, src, view.spot(src), panel)
 }
 ```
 
