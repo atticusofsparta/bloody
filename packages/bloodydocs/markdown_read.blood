@@ -83,6 +83,8 @@ priv struct Pre {
     place: Place
     /// The list marker or quote mark the line starts with, until something is written after it.
     marker: str
+    /// Whether the line before is a list marker and nothing else, which a blank line would end.
+    bare: bool
     /// How many of the open containers the line being read leaves open.
     low: u64
     /// Whether the line being read is no part of the page: a `:::show` line, or one it hides.
@@ -156,6 +158,7 @@ priv fn read(src: str, opts: Options) -> Pre {
         line: 0,
         place: new_place(),
         marker: "",
+        bare: false,
         low: 0,
         hidden: false,
         fence_char: 0,
@@ -194,6 +197,14 @@ priv fn report(mut st: Pre, text: str) {
 /// Closes what is open where the page ends.
 priv fn end_page(mut st: Pre) {
     cut_math(mut st)
+    st.marker = ""
+    if st.stack.len() > 0 && (st.fence_len > 0 || st.html_end.len() > 0) {
+        // Code or a comment that is never closed would take the ends of the containers in.
+        push_holds(mut st.out, st.place, 0, if st.fence_len > 0 { st.fence_level } else { st.place.holds.len() })
+        for _ in 0..st.fence_len { st.out.push_byte(st.fence_char) }
+        st.out.push_str(st.html_end)
+        st.out.push_byte('\n')
+    }
     st.fence_len = 0
     st.html_end = ""
     st.in_note = 0
@@ -226,6 +237,7 @@ priv fn feed(mut st: Pre, opts: Options, line: str) {
     st.marker = ""
     feed_line(mut st, opts, line)
     while st.report_lines.len() < st.reports.len() { st.report_lines.push(st.line) }
+    st.bare = st.marker.len() > 0 && st.place.at >= line.len()
     if st.hidden { return }
     for i in 0..st.low {
         let id = st.stack[i].id
@@ -808,14 +820,15 @@ priv fn title_of(mut st: Pre, opts: Options, label: str) -> str {
 /// Writes the block mark of `kind` for use `id`, on a line of its own in the first `level` quotes
 /// and list items.
 priv fn mark(mut st: Pre, kind: u8, id: u64, level: u64) {
-    if st.marker.len() > 0 {
+    if st.marker.len() > 0 && level == st.place.holds.len() {
         push_holds(mut st.out, st.place, 0, st.place.depth)
         st.out.push_str(st.marker)
-        st.marker = ""
     } else {
-        push_blank(mut st.out, st.place, 0, level)
+        if !st.bare { push_blank(mut st.out, st.place, 0, level) }
         push_holds(mut st.out, st.place, 0, level)
     }
+    st.marker = ""
+    st.bare = false
     st.out.push_str(BLOCK_MARK)
     st.out.push_byte(kind)
     st.out.push_byte(':')
