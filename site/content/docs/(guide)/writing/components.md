@@ -91,5 +91,5 @@ happens, and says how to fix it. `build` stops, and names the file and the reaso
 
 ```console
 $ blood run -- build
-content/docs/index.md: `:::tab` is not a component. Did you mean `:::tabs`?
+bloodydocs: content/docs/index.md: There is no component named `calout`.
 ```
