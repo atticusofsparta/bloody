@@ -479,15 +479,16 @@ priv fn code_html(code: str, links: Vec<Link>) -> str {
 }
 
 /// The fields, variants or functions of a declaration. `id` is the anchor theirs start with, or
-/// empty for a table on a page that is not the declaration's own.
-priv fn push_members(mut out: std.bytes.Bytes, decl: Decl, id: str, links: Vec<Link>, only: Vec<str>, skip: Vec<str>) {
+/// empty for a table on a page that is not the declaration's own. Those in `taken` get no anchor,
+/// because a function of the same name has it.
+priv fn push_members(mut out: std.bytes.Bytes, decl: Decl, id: str, taken: Vec<str>, links: Vec<Link>, only: Vec<str>, skip: Vec<str>) {
     if decl.members.len() == 0 { return }
     out.push_str("<div class=\"bd-api-rows\">\n")
     for m in decl.members {
         if only.len() > 0 && !only.contains(m.name) { continue }
         if skip.contains(m.name) { continue }
         let name = m.name
-        let anchor = if id.len() > 0 { "$id.$name" } else { "" }
+        let anchor = if id.len() > 0 && !taken.contains(name) { "$id.$name" } else { "" }
         if m.kind == "op" {
             let owner = last_of(decl.name)
             let mark = if m.default.len() > 0 { "has a default" } else { "" }
@@ -606,7 +607,7 @@ pub fn api(p: bloodydocs.Props) -> str {
         let title = members_title(decl.kind)
         out.push_str("<p class=\"bd-api-label\">$title</p>\n")
         let all: Vec<str> = []
-        push_members(mut out, decl, id, given.links, all, all)
+        push_members(mut out, decl, id, name_list(p.attr("taken")), given.links, all, all)
     }
     out.to_str() ?? ""
 }
@@ -663,7 +664,7 @@ pub fn type_table(p: bloodydocs.Props) -> str {
     let out = std.bytes.Bytes.with_capacity(4096)
     out.push_str("<div class=\"bd-api-type\">\n")
     if p.has("doc") { out.push_str(prose(given.doc, given.links)) }
-    push_members(mut out, decl, "", given.links, only, skip)
+    push_members(mut out, decl, "", [], given.links, only, skip)
     out.push_str("</div>\n")
     out.to_str() ?? ""
 }

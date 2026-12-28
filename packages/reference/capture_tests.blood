@@ -188,3 +188,74 @@ test "a type table shows fields from the source, and says so when there are none
     let wrong = bloodydocs.markdown.render("::type[shop.Missing]", options)
     assert wrong.html.contains("knows no")
 }
+
+test "a field that shares its name with a function leaves it the anchor" {
+    let sheet = Sheet {
+        path: "shop/lamp",
+        file: "shop/lamp.md",
+        topic: Topic { path: "lamp", title: "Lamp" },
+        items: [
+            Item { name: "shop.Lamp", kind: "struct", line: 1, code: "struct shop.Lamp {\n    lit: bool\n    watts: u32\n}" },
+            Item { name: "shop.Lamp.lit", kind: "fn", line: 5, code: "fn shop.Lamp.lit(l: shop.Lamp) -> bool" },
+        ],
+    }
+    let r = Reference.make(plan_of([]), [sheet], "/docs/reference")
+    let page = r.page(r.sheets[0])
+    assert page.contains(" taken=\"lit\"")
+    let html = bloodydocs.markdown.render(page, bloodydocs.markdown.Options { components: r.components() }).html
+    assert html.split("id=\"Lamp.lit\"").len() == 2
+    assert html.contains("<h5 id=\"Lamp.lit\">")
+    assert html.contains("id=\"Lamp.watts\"")
+}
+
+priv const PLAN: str = "{\"title\":\"Reference\",
+\"origins\":[{\"name\":\"shop\",\"url\":\"https://example.com/v1/\",\"packages\":[\"shop\"]},{\"name\":\"later\",\"url\":\"\",\"packages\":[\"later\"]}],
+\"sections\":[
+{\"title\":\"Shop\",\"folder\":\"shop\",\"origin\":\"shop\",\"groups\":[{\"title\":\"All\",\"folder\":\"(all)\",\"topics\":[
+{\"path\":\"crate\",\"title\":\"Crate\",\"names\":[\"shop.Crate\"]},
+{\"path\":\"rest\",\"title\":\"The rest\",\"names\":[\"shop\"]},
+{\"path\":\"torn\",\"title\":\"Torn\",\"names\":[\"shop.Torn\"]}]}]},
+{\"title\":\"Later\",\"folder\":\"later\",\"origin\":\"later\",\"off\":true,\"groups\":[{\"title\":\"All\",\"folder\":\"(all)\",\"topics\":[
+{\"path\":\"thing\",\"title\":\"Thing\",\"names\":[\"later\"]}]}]}
+]}"
+
+test "a page whose file is missing or torn is left out, and the rest stays" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/ref/shop")?
+        std.sys.write_text("/ref/plan.json", PLAN)?
+        std.sys.write_text("/ref/shop/crate.json", "{\"doc\":\"\",\"items\":[{\"name\":\"shop.Crate\",\"kind\":\"struct\",\"line\":6,\"code\":\"struct shop.Crate\"}]}")?
+        std.sys.write_text("/ref/shop/torn.json", "{\"doc\":\"\",\"ite")?
+        let r = load_quietly("/ref", "/docs/reference")
+        let paths: Vec<str> = []
+        for sheet in r.sheets { paths.push(sheet.path.clone()) }
+        assert paths.len() == 1
+        assert paths[0].ends_with("crate")
+        let files = r.files("reference")
+        for f in files { assert !f.path.contains("rest") && !f.path.contains("torn") }
+        let said = ""
+        for p in r.problems { said.push(p); said.push("\n") }
+        assert said.contains("rest.json")
+        assert said.contains("torn.json")
+        assert said.contains("scripts/reference.sh")
+    }
+}
+
+test "without a plan there is no reference, and a site still starts" {
+    provide { std.sys.MemFs } {
+        let r = load_quietly("/ref", "/docs/reference")
+        assert r.sheets.len() == 0
+        assert r.files("reference").len() == 0
+        assert r.problems.len() > 0
+    }
+}
+
+test "a section that is off is not read, and neither is where only it comes from" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/ref/shop")?
+        std.sys.write_text("/ref/plan.json", PLAN)?
+        let plan = read_plan("/ref/plan.json")?
+        assert plan.sections.len() == 1
+        assert plan.origins.len() == 1
+        assert plan.sheets().len() == 3
+    }
+}

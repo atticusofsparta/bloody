@@ -106,6 +106,23 @@ priv fn push_given(mut out: std.bytes.Bytes, item: Item) {
     }
 }
 
+/// The fields and variants of `item` that share their name with a function under it, which keeps
+/// the anchor.
+priv fn taken_names(sheet: Sheet, item: Item) -> Vec<str> {
+    let taken: Vec<str> = []
+    if !item.code.contains("\n") { return taken }
+    let found = scan(item.code)
+    if found.decls.len() == 0 { return taken }
+    for child in sheet.items {
+        if child.name.len() <= item.name.len() || owner_of(child.name) != item.name { continue }
+        let name = last_of(child.name)
+        for m in found.decls[0].members {
+            if m.name == name { taken.push(name.clone()) }
+        }
+    }
+    taken
+}
+
 priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: Item, owner: str) {
     out.push_str(":::api{id=")
     out.push_str(anchor_of(item.name))
@@ -131,6 +148,17 @@ priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: It
         out.push_byte('"')
     }
     if item.marks.contains("prelude") { out.push_str(" prelude") }
+    if is_type(item.kind) {
+        let taken = taken_names(sheet, item)
+        if taken.len() > 0 {
+            out.push_str(" taken=\"")
+            for i in 0..taken.len() {
+                if i > 0 { out.push_byte(',') }
+                out.push_str(taken[i])
+            }
+            out.push_byte('"')
+        }
+    }
     let links = links_of(r, item)
     for name in item.traits { add_name(r, name, "std", item.name, mut links) }
     if links.len() > 0 {
