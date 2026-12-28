@@ -5,11 +5,11 @@ description: The site's title, a menu of its parts, search, and the pages of thi
 
 :::frame[Sidebar]{site=window page="/docs/guide/install" part=".bd-sidebar" height=620 ground}
 ```blood nocheck
-bloodydocs.theme.sidebar(site, src, view.spot(src))
+bloodydocs.ui.sidebar(site, src, view.spot(src))
 ```
 :::
 
-The tree is the content folder. [Navigation](../../(guide)/writing/navigation.md) says how to order and name it.
+The tree is the content folder. `badge` in a page's frontmatter puts a word at the end of its row. [Navigation](../../(guide)/writing/navigation.md) says how to order and name it.
 
 ## Its parts
 
@@ -66,13 +66,53 @@ namespace docs
 
 /// Search first, and under it the parts of the site.
 pub fn top(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    let search = bloodydocs.theme.search_button(site, src, at)
-    let parts = bloodydocs.theme.section_switcher(site, src, at)
+    let search = bloodydocs.ui.search_button(site, src, at)
+    let parts = bloodydocs.ui.section_switcher(site, src, at)
     "$search$parts"
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { sidebar_top: .Some(docs.top) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_top: .Some(docs.top) })
+}
+```
+
+### Words over the pages
+
+`Options.sidebar_notice` is a place for a few words, such as which version this is:
+
+```blood deps=bloodydocs title="docs/notice.blood"
+namespace docs
+
+pub fn notice(_site: bloodydocs.Site, _src: bloodydocs.Source, _at: bloodydocs.Spot) -> str {
+    "<p>This is version 1. <a href=\"/docs\">Read version 2</a></p>"
+}
+
+pub fn theme() -> bloodydocs.Theme {
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_notice: .Some(docs.notice) })
+}
+```
+
+It draws nothing where the function answers an empty string. `.bd-notice` is its box.
+
+### What a row says
+
+`Options.sidebar_row` draws what is in a row: a page, a folder or a link. The link around it, the arrow and the mark of the current page stay the
+theme's.
+
+```blood deps=bloodydocs title="docs/row.blood"
+namespace docs
+
+/// The usual row, with a mark for links that leave the site.
+pub fn row(site: bloodydocs.Site, src: bloodydocs.Source, node: bloodydocs.Node) -> str {
+    let usual = bloodydocs.ui.sidebar_row(site, src, node)
+    match node {
+        bloodydocs.Node.Page { external: true, .. } => "$usual${bloodydocs.icon("external")}"
+        _ => usual
+    }
+}
+
+pub fn theme() -> bloodydocs.Theme {
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_row: .Some(docs.row) })
 }
 ```
 

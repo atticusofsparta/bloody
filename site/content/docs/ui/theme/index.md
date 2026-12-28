@@ -5,10 +5,10 @@ icon: sliders
 keywords: [dark mode]
 ---
 
-`bloodydocs.theme.standard()` is the usual look. `with` takes options:
+`bloodydocs.ui.theme()` is the usual look. `with` takes options:
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options {
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
     layout: .Notebook,
     radius: .Small,
     accent: "light-dark(#0a7a4b, #3ddc97)",
@@ -21,11 +21,22 @@ Every option has a default, and [the reference](./options.md) lists them all.
 
 | Value | What it looks like |
 |---|---|
-| `.Window` | The title, the menu of parts and search are on top of the sidebar, and the page is a panel beside it. The usual one |
-| `.Notebook` | A header across the top holds them, with the parts of the site as tabs |
+| `.Window` | [Docs](../layouts/docs.md), the usual one: the title, the menu of parts and search are on top of the sidebar, and the page is a panel beside it |
+| `.Notebook` | [Notebook](../layouts/notebook.md): a header across the top holds them, with the parts of the site as tabs |
+| `.Floating` | [Floating](../layouts/floating.md): the page fills the window, and the sidebar and the bar float over it |
+| `.Dock` | [Dock](../layouts/dock.md): nothing beside the text, and one bar at the foot of the window |
 
-`contents` is how the list of headings shows the reader's place: `.Rail`, `.Line` or `.Block`.
-`open_level: 1` starts with the outermost folders of the sidebar open.
+More of `Options` is about the layout:
+
+| Option | What it does |
+|---|---|
+| `width: .Wide` | Sets the text wider, for pages that are mostly tables and code |
+| `contents` | How the list of headings shows the reader's place: `.Rail`, `.Line` or `.Block` |
+| `open_level: 1` | Starts with the outermost folders of the sidebar open |
+| `folded: true` | Starts with the sidebar hidden, until the reader shows it |
+| `banner: .Dithered` | Draws [`Site.banner`](../components/banner.md#across-the-whole-site) with square cells at both ends |
+
+In a language written from right to left, all of it is mirrored.
 
 ## Presets
 
@@ -40,16 +51,25 @@ Three functions give a set of options at once:
 A preset is a value like any other, so you can go on from one:
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options {
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
     open_level: 1,
-    ..bloodydocs.theme.Options.ink()
+    ..bloodydocs.ui.Options.ink()
 })
 ```
 
 ## Colors
 
-`accent` colors the marks: the current page, links under the pointer, the main button. `light-dark(a, b)` is plain
-CSS, and gives the light and the dark theme each their own. Check that the light one is dark enough to read on white.
+A palette colors the marks: the current page, links under the pointer, the main button, keywords in code. A neutral tints the
+rest. Choose, and this page follows:
+
+::palettes
+
+Every palette goes with every neutral: text has a contrast of at least 4.5 to 1 in both themes.
+
+### A color of your own
+
+`accent` takes any color in the place of the palette's. `light-dark(a, b)` is plain CSS, and gives the light and the dark theme each their
+own. Check that the light one is dark enough to read on white.
 
 White text stands on `accent_fill`, for which a deeper color may be better. Without it, that is `accent`.
 
@@ -59,9 +79,9 @@ The theme uses what the reader's system has, and asks no other server for anythi
 a variable WOFF2 file in `public` and name it:
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options {
-    sans: bloodydocs.theme.Face.geist("/fonts/Geist.woff2"),
-    mono: bloodydocs.theme.Face { name: "Commit Mono", file: "/fonts/CommitMono.woff2" },
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
+    sans: bloodydocs.ui.Face.geist("/fonts/Geist.woff2"),
+    mono: bloodydocs.ui.Face { name: "Commit Mono", file: "/fonts/CommitMono.woff2" },
 })
 ```
 
@@ -76,12 +96,12 @@ everywhere:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     style: ":root { --bd-article: 48rem; --bd-panel: light-dark(#fffdf8, #161412); }",
 }
 ```
 
-These are the ones to know. `bloodydocs.theme.TOKENS` has them all, with their values.
+These are the ones to know. `bloodydocs.ui.TOKENS` has them all, with their values.
 
 | Property | What it colors or measures |
 |---|---|
@@ -118,7 +138,7 @@ theme.
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     favicon: ["/favicon.svg", "/apple-icon.png"],
 }
 ```

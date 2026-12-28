@@ -5,22 +5,43 @@ icon: columns
 ---
 
 A layout is what stands around a page's text: the sidebar, the search, the list of headings, the links to the next page.
-Each frame in this section is a page of a real site, small but whole: click in it.
+Each picture is a page of a real site, small but whole, and on
+the pages of this section you can click in it.
 
-:::frame[Docs]{site=window page="/docs/guide/install" height=520}
+:::showcase
+::piece[Docs](./docs.md)
+:::frame[Docs layout]{site=window page="/docs/guide/install" bare}
+:::
+::piece[Notebook](./notebook.md)
+:::frame[Notebook layout]{site=notebook page="/docs/guide/install" bare}
+:::
+::piece[Floating](./floating.md)
+:::frame[Floating layout]{site=floating page="/docs/guide/install" bare}
+:::
+::piece[Dock](./dock.md)
+:::frame[Dock layout]{site=dock page="/docs/guide/install" bare}
+:::
+::piece[Home](./home.md)
+:::frame[Home layout]{site=window page="" bare}
+:::
+::piece[Not found](./not-found.md)
+:::frame[Not found layout]{site=window page="/404.html" bare}
+:::
 :::
 
 | Layout | For |
 |---|---|
-| [Docs](./docs.md) | Pages of documentation. The usual one |
-| [Notebook](./notebook.md) | The same, with a header and the parts of the site as tabs in it |
+| [Docs](./docs.md) | Most sites. The sidebar holds everything |
+| [Notebook](./notebook.md) | Three to six parts, as tabs in a header |
+| [Floating](./floating.md) | Pages with wide pictures. The sidebar floats over them |
+| [Dock](./dock.md) | Reading from page to page. One bar at the foot of the window |
 | [Home](./home.md) | Pages your program draws, such as the start of the site |
 | [Not found](./not-found.md) | An address that leads nowhere |
 
-`Options.layout` chooses between the first two:
+`Options.layout` chooses among the first four. The other two are there in every site.
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options { layout: .Notebook })
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options { layout: .Notebook })
 ```
 
 ## The parts
@@ -30,7 +51,8 @@ Every part is a function of its own, with a page here.
 | Part | Function |
 |---|---|
 | [Header](./header.md) | `header` |
-| [Sidebar](./sidebar.md) | `sidebar`, `sidebar_top`, `sidebar_end`, `page_tree`, `side_links`, `brand` |
+| [Sidebar](./sidebar.md) | `sidebar`, `sidebar_top`, `sidebar_end`, `page_tree`, `sidebar_row`, `side_links`, `brand` |
+| [Dock](./dock.md) | `dock` |
 | [Section switcher](./section-switcher.md) | `section_switcher` |
 | [Search dialog](./search.md) | `search_button`, `search_dialog` |
 | [Breadcrumb](./breadcrumb.md) | `breadcrumb` |
@@ -41,16 +63,16 @@ Every part is a function of its own, with a page here.
 | [Footer](./footer.md) | `footer` |
 | [Theme switch](./theme-switch.md) | `theme_switch` |
 | [Language menu](./language-menu.md) | `language_menu` |
-| [Banner](../components/banner.md#across-the-whole-site) | `banner` |
+| [Banner](../components/banner.md#across-the-whole-site) | `site_banner` |
 
 ### Call a part
 
-They all take the same three things and answer HTML. A part that has nothing to show answers an empty
+But for `sidebar_row`, they take the same three things and answer HTML. A part that has nothing to show answers an empty
 string. A page of the docs is drawn with a `View`, which knows its `Spot`.
 
 ```blood deps=bloodydocs with=parts
 fn way_here(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.breadcrumb(site, src, view.spot(src))
+    bloodydocs.ui.breadcrumb(site, src, view.spot(src))
 }
 ```
 
@@ -62,24 +84,56 @@ fn way_here(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View
 
 ### Replace a part
 
-Six places take a function of yours: `Options.header`, `footer`, `sidebar_top`, `sidebar_end`, `article_top` and
-`article_end`. It can call the usual one and add to it.
+These fields of `Options` take a function of yours, which can call the usual one and add to it:
+
+| Option | The place |
+|---|---|
+| `header` `footer` | [Over](./header.md) and [under](./footer.md) the pages outside the docs. The header is also the notebook layout's |
+| `sidebar_top` `sidebar_end` | [Over and under the pages](./sidebar.md#replace-it) in the sidebar |
+| `sidebar_notice` | A few words over the pages. There are none without it |
+| `sidebar_row` | What a row of the pages says |
+| `article_top` `article_end` | [Before](./breadcrumb.md#replace-it) and [after](./neighbors.md#replace-it) the text |
 
 ```blood deps=bloodydocs title="docs/theme.blood"
 namespace docs
 
 /// A line over the usual foot of the sidebar.
 pub fn sidebar_end(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    let usual = bloodydocs.theme.sidebar_end(site, src, at)
+    let usual = bloodydocs.ui.sidebar_end(site, src, at)
     "<p class=\"ask\">Questions? <a href=\"/chat\">Ask us</a></p>$usual"
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { sidebar_end: .Some(docs.sidebar_end) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_end: .Some(docs.sidebar_end) })
 }
 ```
 
 To replace a smaller part, build the place it is in from the others. To replace all of it, write a layout.
+
+## More than one layout
+
+A page can be drawn in another layout than the site's, with that layout's function. The floating and the dock layout need their styles as well,
+which `layout_style` answers:
+
+```blood deps=bloodydocs title="docs/book.blood"
+namespace docs
+
+/// The pages of the book have a dock, and the others the usual sidebar.
+pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
+    let usual = bloodydocs.ui.docs_page(site, src, view)
+    let at = view.spot(src)
+    if at.url.starts_with("/docs/book") { return bloodydocs.ui.dock_layout(site, src, at, usual) }
+    bloodydocs.ui.docs_layout(site, src, at, usual)
+}
+
+pub fn site() -> bloodydocs.Site {
+    bloodydocs.Site {
+        title: "Tidy",
+        theme: bloodydocs.Theme { page: docs.page, ..bloodydocs.ui.theme() },
+        style: bloodydocs.ui.layout_style(.Dock),
+    }
+}
+```
 
 ## Your own layout
 
@@ -94,12 +148,12 @@ namespace docs
 
 /// The usual page, with a column of news beside the article.
 pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.theme.docs_page(site, src, view)
-    bloodydocs.theme.docs_layout(site, src, view.spot(src), "$panel<aside class=\"news\">Version 2 is out.</aside>")
+    let panel = bloodydocs.ui.docs_page(site, src, view)
+    bloodydocs.ui.docs_layout(site, src, view.spot(src), "$panel<aside class=\"news\">Version 2 is out.</aside>")
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: docs.page, ..bloodydocs.theme.standard() }
+    bloodydocs.Theme { page: docs.page, ..bloodydocs.ui.theme() }
 }
 ```
 
@@ -127,7 +181,7 @@ pub fn bare_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: docs.bare_page, ..bloodydocs.theme.standard() }
+    bloodydocs.Theme { page: docs.bare_page, ..bloodydocs.ui.theme() }
 }
 ```
 

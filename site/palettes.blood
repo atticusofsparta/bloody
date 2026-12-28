@@ -1,0 +1,124 @@
+/// The colors and corners of the theme, to try on the page that describes them.
+namespace site
+
+/// The custom properties `options` sets, without the usual ones.
+priv fn vars_of(options: bloodydocs.ui.Options) -> str {
+    let style = bloodydocs.ui.with(options).style
+    let rest = style[bloodydocs.ui.TOKENS.len()..]
+    if !rest.starts_with(":root { --bd-") { return "" }
+    rest[8..bloodydocs.html.find_or_end(rest, " }", 0)].clone()
+}
+
+/// What the usual look sets for the properties a sample is drawn with. Without it the sample of the
+/// usual choice would take the color of the one that is chosen.
+priv fn usual(names: Vec<str>) -> str {
+    let tokens = bloodydocs.ui.TOKENS
+    let out = ""
+    for name in names {
+        let at = bloodydocs.html.find_or_end(tokens, "$name:", 0)
+        out.push(tokens[at..bloodydocs.html.find_or_end(tokens, ";", at)])
+        out.push(";")
+    }
+    out
+}
+
+/// One value of an option: how it is written, and what it sets.
+priv struct Choice {
+    name: str
+    vars: str
+}
+
+priv fn palettes_of() -> Vec<Choice> {
+    let all: Vec<(str, bloodydocs.ui.Palette)> = [
+        ("Blood", .Blood), ("Ink", .Ink), ("Blue", .Blue), ("Teal", .Teal), ("Green", .Green), ("Amber", .Amber), ("Violet", .Violet), ("Pink", .Pink),
+    ]
+    let out: Vec<Choice> = []
+    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloodydocs.ui.Options { palette: one.1 }) }) }
+    out
+}
+
+priv fn neutrals_of() -> Vec<Choice> {
+    let all: Vec<(str, bloodydocs.ui.Neutral)> = [("Gray", .Gray), ("Cool", .Cool), ("Warm", .Warm)]
+    let out: Vec<Choice> = []
+    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloodydocs.ui.Options { neutral: one.1 }) }) }
+    out
+}
+
+priv fn corners_of() -> Vec<Choice> {
+    let all: Vec<(str, bloodydocs.ui.Radius)> = [("Round", .Round), ("Small", .Small), ("Square", .Square)]
+    let out: Vec<Choice> = []
+    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloodydocs.ui.Options { radius: one.1 }) }) }
+    out
+}
+
+priv fn push_choices(mut out: std.bytes.Bytes, legend: str, option: str, choices: Vec<Choice>, sample: str, base: str) {
+    out.push_str("<fieldset><legend>$legend</legend>")
+    for i in 0..choices.len() {
+        let name = choices[i].name
+        let vars = bloodydocs.html.escape(choices[i].vars)
+        let code = std.bytes.Bytes.new()
+        bloodydocs.highlight.push_inline(mut code, "$option: .$name", "blood")
+        let written = bloodydocs.html.escape(code.to_str() ?? "")
+        out.push_str("<label><input type=\"radio\" name=\"try-$option\" value=\"$name\" data-vars=\"$vars\" data-code=\"${if i > 0 { written } else { "" }}\"${if i == 0 { " checked" } else { "" }}>")
+        out.push_str("<span class=\"$sample\" style=\"${bloodydocs.html.escape(base)}$vars\"></span>$name</label>")
+    }
+    out.push_str("</fieldset>\n")
+}
+
+/// `::palettes`: the palettes, the neutrals and the corners. A choice changes the whole page, and
+/// the line under them is how it is written.
+pub fn palettes(_p: bloodydocs.Props) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("<div class=\"demo try\">\n<div class=\"try-choices\">\n")
+    push_choices(mut out, "Palette", "palette", palettes_of(), "try-accent", usual(["--bd-accent-fill"]))
+    push_choices(mut out, "Neutral", "neutral", neutrals_of(), "try-neutral", usual(["--bd-panel", "--bd-active", "--bd-line-strong"]))
+    push_choices(mut out, "Radius", "radius", corners_of(), "try-corner", usual(["--bd-radius-card"]))
+    out.push_str("</div>\n<div class=\"bd-code\"><pre tabindex=\"0\"><code class=\"language-blood\"><span class=\"bd-line\">")
+    bloodydocs.highlight.push_inline(mut out, "bloodydocs.ui.Options {}", "blood")
+    out.push_str("</span></code></pre></div>\n</div>\n")
+    out.to_str() ?? ""
+}
+
+/// The same choices in plain Markdown.
+pub fn palettes_text(_p: bloodydocs.Props) -> str {
+    let out = ""
+    for group in [("palette", palettes_of()), ("neutral", neutrals_of()), ("radius", corners_of())] {
+        let names: Vec<str> = []
+        for choice in group.1 { names.push("`.${choice.name}`") }
+        out.push("- `${group.0}`: ${std.text.join(names, ", ")}\n")
+    }
+    out
+}
+
+pub const PALETTES_STYLE: str = r#".try-choices { display: grid; gap: 1rem; padding: 1.25rem 1.5rem; }
+.try fieldset { position: relative; display: flex; flex-wrap: wrap; gap: 0.375rem; min-width: 0; margin: 0; padding: 0; padding-inline-start: 5rem; border: 0; }
+.try legend { position: absolute; inset-block-start: 0; inset-inline-start: 0; padding: 0; line-height: 2rem; color: var(--bd-muted); font-size: 0.875rem; }
+.try label { position: relative; display: inline-flex; align-items: center; gap: 0.5rem; height: 2rem; padding-inline: 0.5rem 0.75rem; border: 1px solid var(--bd-line); border-radius: var(--bd-radius-control); color: var(--bd-muted); font-size: 0.875rem; cursor: pointer; }
+.try label:hover { border-color: var(--bd-line-strong); color: var(--bd-ink); }
+.try label:has(:checked) { border-color: var(--bd-line-strong); background: var(--bd-raised); color: var(--bd-ink); }
+.try label:has(:focus-visible) { outline: 2px solid var(--bd-accent); outline-offset: 2px; }
+.try input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.try label > span { flex: none; width: 1rem; height: 1rem; border-radius: 4px; }
+.try-accent { background: var(--bd-accent-fill); }
+.try-neutral { border: 1px solid var(--bd-line-strong); background: linear-gradient(135deg, var(--bd-panel) 50%, var(--bd-active) 50%); }
+.try label > .try-corner { border: solid var(--bd-muted); border-width: 1.5px 0 0 1.5px; border-radius: var(--bd-radius-card) 0 0; }
+@media (max-width: 640px) { .try-choices { padding: 1rem; } .try fieldset { padding-inline-start: 0; } .try legend { position: static; } .try label { height: 2.5rem; } }
+@media print { .try-choices { display: none; } }
+"#
+
+pub const PALETTES_SCRIPT: str = r#"(function () {
+  'use strict';
+  document.querySelectorAll('.try').forEach(function (box) {
+    var style = document.createElement('style'), line = box.querySelector('.bd-line'), usual = line.innerHTML;
+    document.head.appendChild(style);
+    function apply() {
+      var chosen = Array.prototype.slice.call(box.querySelectorAll('input:checked')).filter(function (i) { return i.dataset.code; });
+      style.textContent = ':root {' + chosen.map(function (i) { return i.dataset.vars; }).join(' ') + '}';
+      line.innerHTML = chosen.length ? usual.replace('{}', '{ ' + chosen.map(function (i) { return i.dataset.code; }).join(', ') + ' }') : usual;
+    }
+    box.addEventListener('change', apply);
+    // A browser may bring back what was chosen before the page was loaded again.
+    apply();
+  });
+})();
+"#

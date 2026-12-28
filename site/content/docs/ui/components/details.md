@@ -9,7 +9,7 @@ It fetches and compiles the packages. They are kept, so the next one takes a sec
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.details(bloodydocs.Props {
+let html = bloodydocs.ui.details(bloodydocs.Props {
     label: "Why is the first build slower?",
     body: "<p>It fetches and compiles the packages.</p>",
 })
@@ -37,6 +37,19 @@ The time is for a site of this size.
 :::
 
 With an id, it has an address, and a link to it or to anything inside opens it.
+
+### As HTML
+
+`<details>` from a README works as it is and looks the same.
+
+:::demo
+<details>
+<summary>What it prints</summary>
+
+Two lines, and then `ok`.
+
+</details>
+:::
 
 ## Settings
 
@@ -76,6 +89,6 @@ It draws with `--bd-raised`, `--bd-active` and `--bd-radius-card`.
 
 ## Replace it
 
-The label is in `p.label` and the content in `p.body`.
+The label is in `p.label`, the same as HTML in `p.title`, and the content in `p.body`.
 
 ::replace[details]

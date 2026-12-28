@@ -5,7 +5,7 @@ description: The way to the page, from the part of the site it is in.
 
 :::frame[Breadcrumb]{site=window page="/docs/guide/folders/downloads" part=".bd-crumbs" height=400}
 ```blood nocheck
-bloodydocs.theme.breadcrumb(site, src, view.spot(src))
+bloodydocs.ui.breadcrumb(site, src, view.spot(src))
 ```
 :::
 
@@ -44,10 +44,10 @@ namespace docs
 pub fn article_top(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
     let way = ""
     for step in src.breadcrumb(at.url) { way.push("${bloodydocs.html.escape(step.title)} / ") }
-    "<p class=\"way\">$way</p>${bloodydocs.theme.article_top(site, src, at)}"
+    "<p class=\"way\">$way</p>${bloodydocs.ui.article_top(site, src, at)}"
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { article_top: .Some(docs.article_top) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { article_top: .Some(docs.article_top) })
 }
 ```

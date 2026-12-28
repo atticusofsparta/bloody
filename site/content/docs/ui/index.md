@@ -1,12 +1,11 @@
 ---
-title: UI
+title: Overview
 description: The layouts and components that draw a Bloodydocs site. Use them as they are, change them, or take only one.
 ---
 
-The UI is a layer of its own over the [headless core](../headless/index.md), in two packages.
-`bloodydocs.theme` draws the page around the text: layouts, sidebar, search, contents.
-`bloodydocs.components` draws what stands in the text. Both answer plain HTML, and one stylesheet of
-[tokens](./theme/tokens.md) colors them.
+The UI is a layer of its own over the [headless core](../headless/index.md), in one package, `bloodydocs.ui`. Its layouts
+draw the page around the text: sidebar, search, contents. Its components draw what stands in the text. Both are
+functions that answer plain HTML, and one set of [tokens](./theme/tokens.md) colors them.
 
 ## Layouts
 

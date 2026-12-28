@@ -34,7 +34,7 @@ After the name a component takes up to three things, in this order:
 
 | Part | Holds |
 |---|---|
-| `[Label]` | The component's text, such as a title. Text between backticks is set as code |
+| `[Label]` | The component's text, such as a title. It can have Markdown in it: `[Mind the **gap**]` |
 | `(address)` | Where it links to. A link to a `.md` file becomes that page's address |
 | `{key=value flag}` | Settings. Quote a value that has spaces: `{title="Two words"}` |
 | `{#id}` | A name that links can point to: `[see this](#id)` |
@@ -78,9 +78,20 @@ Two blocks were opened, so two are closed.
 
 ## Where components work
 
-Write `:::` and `::` lines at the start of a line, outside a code fence. A block is always at the top level of the page:
-it cannot sit inside a list item or a quote. An inline component can go anywhere text can, headings and table cells
-included.
+`:::` and `::` start a line. In a list item, indent them as far as its text, and the component is part of the item. In a
+quote, put `>` before them.
+
+:::demo
+1. Install Tidy.
+
+   :::tip[On a **server**]
+   Leave out the window with `--headless`.
+   :::
+
+2. Run it.
+:::
+
+An inline component can go anywhere text can, headings, titles and table cells included.
 
 Nothing is called inside a code fence or a code span. To write an inline component's syntax as plain text, put a
 backslash before the colon: `\:badge[text]`.
@@ -88,9 +99,9 @@ backslash before the colon: `\:badge[text]`.
 ## Mistakes
 
 A name that no component has, a setting it does not take, a block that is never closed: each is shown on the page where it
-happens, and says how to fix it. `build` stops, and names the file and the reason.
+happens, and says how to fix it. `build` stops, and names the file, the line and the reason.
 
 ```console
-$ blood run -- build
-bloodydocs: content/docs/index.md: There is no component named `calout`.
+$ ./docs build
+bloodydocs: content/docs/index.md:7: This site has no component `calout`; did you mean `callout`?
 ```

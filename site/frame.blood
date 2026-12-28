@@ -13,7 +13,7 @@ priv fn number_in(s: str, low: u64, high: u64) -> bool {
 /// cuts out the first thing that selector finds. `width` and `height` are the window the sample is
 /// drawn in, `open` a menu to open at the start, and `search` a word to search for. `{ground}` lays a part
 /// on the color of the window, for those that lie on it, and `{phone}` draws one in the window of a
-/// phone where there is no more room than that.
+/// phone where there is no more room than that. `{bare}` leaves out all but the page, for an index.
 pub fn frame(p: bloodydocs.Props) -> str {
     let part = p.attr("part")
     let width = if p.has("width") { p.attr("width") } else { "1280" }
@@ -28,7 +28,8 @@ pub fn frame(p: bloodydocs.Props) -> str {
     let title = bloodydocs.html.escape(p.label)
     let url = bloodydocs.html.escape("$SAMPLES/${p.attr("site")}${p.attr("page")}")
     let out = std.bytes.Bytes.new()
-    out.push_str("<div class=\"demo\">\n<div class=\"frame")
+    let bare = p.has("bare")
+    out.push_str(if bare { "<div class=\"frame frame-bare" } else { "<div class=\"demo\">\n<div class=\"frame" })
     if part.len() > 0 { out.push_str(" frame-part") }
     if p.has("ground") { out.push_str(" frame-ground") }
     if p.has("phone") { out.push_str(" frame-phone") }
@@ -37,15 +38,17 @@ pub fn frame(p: bloodydocs.Props) -> str {
         if p.has(name) { out.push_str(" data-$name=\"${bloodydocs.html.escape(p.attr(name))}\"") }
     }
     out.push_str(" data-width=\"$width\" data-height=\"$height\">")
-    if part.len() == 0 {
+    if part.len() == 0 && !bare {
         out.push_str("<div class=\"bd-bar\">${bloodydocs.icon("window")}<span class=\"bd-bar-title\">$title</span><span class=\"bd-tools\">")
         out.push_str("<span class=\"bd-segments\"><button type=\"button\" aria-pressed=\"true\" data-width=\"$width\">Desktop</button><button type=\"button\" aria-pressed=\"false\" data-width=\"390\">Phone</button></span>")
         out.push_str("<a class=\"bd-tool\" href=\"$url\" target=\"_blank\" aria-label=\"Open in a tab\" title=\"Open in a tab\">${bloodydocs.icon("external")}</a></span></div>")
     }
     let size = if part.len() > 0 { " style=\"width:${width}px;height:${height}px\"" } else { "" }
     out.push_str("<div class=\"frame-stage\"><iframe$size src=\"$url\" title=\"$title\" loading=\"lazy\"></iframe></div></div>\n")
-    out.push_str(p.body)
-    out.push_str("</div>\n")
+    if !bare {
+        out.push_str(p.body)
+        out.push_str("</div>\n")
+    }
     out.to_str() ?? ""
 }
 
@@ -55,9 +58,12 @@ pub fn frame_text(p: bloodydocs.Props) -> str { p.body.clone() }
 pub const FRAME_STYLE: str = r#".frame > .bd-bar { padding-inline: 0.875rem 0.375rem; border-bottom: 1px solid var(--bd-line); }
 .bd-prose .frame a.bd-tool { color: var(--bd-muted); text-decoration: none; }
 .bd-prose .frame a.bd-tool:hover { color: var(--bd-ink); }
-.frame-stage { position: relative; overflow: hidden; height: 30rem; border-radius: 0 0 13px 13px; background: var(--bd-ground); }
+.frame-stage { position: relative; overflow: hidden; height: 15rem; border-radius: 0 0 13px 13px; background: var(--bd-ground); }
 .frame:not(:last-child) > .frame-stage { border-radius: 0; }
 .frame-stage iframe { position: absolute; inset-block-start: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; background: var(--bd-ground); }
+.frame-bare > .frame-stage { border-radius: 0; }
+.piece-view:has(.frame-bare) { height: 15rem; padding: 0; }
+.piece-view:has(.frame-bare) > div { zoom: 1; }
 .frame-part { padding: 1.5rem; }
 .frame-part > .frame-stage { max-width: 100%; height: 6rem; margin-inline: auto; border-radius: 0; background: none; }
 .frame-part iframe { background: none; }
@@ -69,7 +75,7 @@ pub const FRAME_STYLE: str = r#".frame > .bd-bar { padding-inline: 0.875rem 0.37
 
 pub const FRAME_SCRIPT: str = r#"(function () {
   'use strict';
-  document.querySelectorAll('.frame').forEach(function (box) {
+  function each(box) {
     var stage = box.querySelector('.frame-stage'), frame = stage.querySelector('iframe'), set = box.dataset;
     var wide = +set.width, high = +set.height, buttons = box.querySelectorAll('.bd-segments button');
     function pick(to) {
@@ -79,7 +85,7 @@ pub const FRAME_SCRIPT: str = r#"(function () {
     function inside() { try { return frame.contentDocument && frame.contentDocument.body ? frame.contentDocument : null; } catch (e) { return null; } }
     function whole() {
       var space = stage.clientWidth, scale = Math.min(1, space / wide);
-      stage.style.height = high + 'px';
+      if (!box.classList.contains('frame-bare')) stage.style.height = high + 'px'; else high = stage.clientHeight;
       frame.style.width = wide + 'px';
       frame.style.height = high / scale + 'px';
       frame.style.transform = 'translateX(' + Math.max(0, (space - wide * scale) / 2) + 'px) scale(' + scale + ')';
@@ -136,6 +142,7 @@ pub const FRAME_SCRIPT: str = r#"(function () {
     buttons.forEach(function (button) { button.addEventListener('click', function () { pick(+button.dataset.width); fit(); }); });
     if (buttons.length && stage.clientWidth < 560) pick(390);
     begin(); fit();
-  });
+  }
+  document.querySelectorAll('.frame').forEach(each);
 })();
 "#

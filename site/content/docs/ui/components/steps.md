@@ -21,7 +21,7 @@ Run `blood run -- dev` and write the first page.
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.steps(bloodydocs.Props {
+let html = bloodydocs.ui.steps(bloodydocs.Props {
     body: "<h3 id=\"install\">Install it</h3>\n<p>Run the installer.</p>\n<h3 id=\"open\">Open it</h3>\n<p>Run it.</p>",
 })
 ```

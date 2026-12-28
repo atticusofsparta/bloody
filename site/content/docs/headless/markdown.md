@@ -23,7 +23,7 @@ test "a page is rendered" {
 
 `site.render(source, index)` does it for a page of a site, with the options filled in.
 
-It reads everything that [the guides](../(guide)/writing/markdown.md) describe. An error in a page is not a failure: it is in
+It reads everything that [the guides](../(guide)/writing/markdown.md) describe. `math: true` in its options turns on `$...$`. An error in a page is not a failure: it is in
 `problems`, and shown in the HTML where it is.
 
 ## Components
@@ -33,7 +33,7 @@ The engine knows how a component is called, and not what any of them does. Hand 
 ```blood deps=bloodydocs
 namespace docs
 
-fn shout(p: bloodydocs.Props) -> str { "<strong>${bloodydocs.html.escape(p.label)}!</strong>" }
+fn shout(p: bloodydocs.Props) -> str { "<strong>${p.title}!</strong>" }
 
 test "a component of your own" {
     let page = bloodydocs.markdown.render("Very :shout[loud].\n", bloodydocs.markdown.Options {
@@ -43,7 +43,7 @@ test "a component of your own" {
 }
 ```
 
-[Your own components](../(guide)/customize/components.md) explains all that they can do. `bloodydocs.components.all()` is the list
+[Your own components](../(guide)/customize/components.md) explains all that they can do. `bloodydocs.ui.components()` is the list
 of [the built-in ones](../(guide)/writing/components.md).
 
 ## Code
@@ -57,7 +57,7 @@ test "code is highlighted" {
 }
 ```
 
-Color these classes in your stylesheet, or add `bloodydocs.components.CODE_STYLE`, which also styles titles, tabs and marked
+Color these classes in your stylesheet, or add `bloodydocs.ui.CODE_STYLE`, which also styles titles, tabs and marked
 lines:
 
 | Class | What it is on |
@@ -66,6 +66,9 @@ lines:
 | `tk-t` `tk-f` `tk-c` | Types, functions, comments |
 | `bd-code` | The `<figure>` around a block |
 | `bd-line` | Each line |
+
+Footnotes, formulas and rows written as `<details>` have classes of their own, and `bloodydocs.ui.PROSE_STYLE` is the stylesheet for
+them.
 
 ## As plain Markdown
 

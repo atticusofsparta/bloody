@@ -20,6 +20,19 @@ test "headings get anchors and fill the table of contents" {
     assert page.sections[2].heading == "Deeper" && page.sections[2].text == "Body two."
 }
 
+priv fn draw_example(p: bloodydocs.Props) -> str { "<div data-example>\n${p.body}</div>\n" }
+
+test "what an example shows is not what the page says" {
+    let sample = bloodydocs.Component { name: "sample", render: draw_example }
+    let src = "## One\n\nBefore.\n\n:::sample\n### Inside [link](./a.md)\n\n### First [step]\n\nHidden words.\n:::\n\nAfter.\n\n## Two\n"
+    let page = render(src, Options { base_url: "/docs", file: "b.md", components: [sample] })
+    assert page.toc.len() == 2 && page.toc[1].id == "two"
+    assert page.sections.len() == 2 && page.sections[0].text == "Before. After."
+    assert page.html.contains("<h3>Inside <a href=\"/docs/a\">link</a></h3>")
+    assert page.html.contains("<h3 class=\"bd-step\" data-step=\"1\">First</h3>")
+    assert !page.anchors.contains("inside-link")
+}
+
 test "the table of contents goes down to the fourth level" {
     let page = page_of("## A\n\n### B\n\n#### C\n\n##### D\n")
     assert page.toc.len() == 3

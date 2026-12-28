@@ -7,7 +7,7 @@ icon: file-code
 A `Site` needs a `theme`. Everything else has a default.
 
 ```blood deps=bloodydocs
-let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.theme.standard() }
+let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.ui.theme() }
 ```
 
 ::type[bloodydocs.Site]{skip="history, facts, versions, shared"}
@@ -60,7 +60,7 @@ What a page can state at its top. [Pages](../writing/pages.md#the-lines-at-the-t
 
 ## A theme [#theme]
 
-`bloodydocs.theme.standard()` and `bloodydocs.theme.with` make one. [Its options](../../ui/theme/options.md) have a page of their own.
+`bloodydocs.ui.theme()` and `bloodydocs.ui.with` make one. [Its options](../../ui/theme/options.md) have a page of their own.
 To write the functions yourself, [bring your own UI](../../headless/own-ui.md).
 
 ::type[bloodydocs.Theme]

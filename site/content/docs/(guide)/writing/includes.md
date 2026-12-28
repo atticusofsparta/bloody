@@ -69,7 +69,7 @@ State a value once, in the site:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     vars: [
         bloodydocs.Attr { name: "version", value: "2.1.0" },
         bloodydocs.Attr { name: "edition", value: "free" },

@@ -17,7 +17,7 @@ greet(user.name)
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.compare(bloodydocs.Props {
+let html = bloodydocs.ui.compare(bloodydocs.Props {
     parts: [
         bloodydocs.Part {
             label: "Avoid",
@@ -107,6 +107,6 @@ It draws with `--bd-raised`, `--bd-panel` and `--bd-radius-card`.
 
 ## Replace it
 
-It is given two parts, with a `label`, settings and a `body` each.
+It is given two parts, with a `label`, the same as HTML in `title`, settings and a `body` each.
 
 ::replace[compare]

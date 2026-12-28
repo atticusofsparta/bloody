@@ -15,7 +15,7 @@ pub fn home(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
 pub fn site() -> bloodydocs.Site {
     bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.theme.standard(),
+        theme: bloodydocs.ui.theme(),
         routes: [bloodydocs.Route { url: "/", title: "Tidy", render: docs.home }],
     }
 }
@@ -53,7 +53,7 @@ What you draw is yours to style, in `Site.style`. Use [the tokens](../theme/toke
 
 ```blood deps=bloodydocs
 fn around(site: bloodydocs.Site, src: bloodydocs.Source, inside: str) -> str {
-    bloodydocs.theme.home_layout(site, src, bloodydocs.Spot { url: "/", docs: false }, inside)
+    bloodydocs.ui.home_layout(site, src, bloodydocs.Spot { url: "/", docs: false }, inside)
 }
 ```
 

@@ -2,7 +2,7 @@
 title: Deploying
 description: Check the site, build it, and put a folder of files on any host.
 icon: globe
-keywords: [seo, hosting]
+keywords: [seo, hosting, og image]
 ---
 
 ## Before you publish
@@ -13,7 +13,7 @@ have to be whole addresses, and are left out without it.
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     description: "Sorts folders.",
     origin: "https://tidy.example.com",
     image: "/card.png",
@@ -24,7 +24,7 @@ let site = bloodydocs.Site {
 `favicon` is the site's icon, for browser tabs and bookmarks. With several files, a browser takes the one that suits it, and a phone's
 home screen takes the `.png` with `apple` in its name.
 
-### Link previews
+### Link previews and social images [#link-previews]
 
 `image` is the picture that chats and social networks show beside a link to the site: 1200 by 630 pixels, from `public`. A page can have
 one of its own, from `public` or from beside the page:
@@ -36,6 +36,11 @@ image: ./sorting.png
 ---
 ```
 
+### Sitemap and robots.txt
+
+With an `origin`, a build writes `sitemap.xml` with the address of every page and the day it changed, and `robots.txt` names it for search engines.
+A page with `index: false` is left out.
+
 ### Analytics and other tags
 
 `Site.head` is HTML for the `<head>` of every page, such as the script of a service that counts visits:
@@ -43,14 +48,15 @@ image: ./sorting.png
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     head: "<script defer src=\"https://example.com/count.js\"></script>",
 }
 ```
 
-It is written as it is, on every page. `check` reports a file of this site that it names and that is not there. Bloodydocs itself loads nothing from other sites and counts nobody.
+It is written as it is, on every page. `check` reports a file of this site that it names and that is not there.
+Bloodydocs itself loads nothing from other sites and counts nobody.
 
-## Check it
+## Check for broken links and mistakes [#check-it]
 
 ```console
 $ ./docs check
@@ -158,7 +164,7 @@ A project's site on GitHub Pages is at `https://you.github.io/tidy/`, in a subfo
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     origin: "https://you.github.io",
     root: "/tidy",
 }
@@ -175,7 +181,7 @@ To serve the docs at `/` and not at `/docs`, empty `base_url`:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     base_url: "",
 }
 ```

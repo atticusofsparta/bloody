@@ -14,7 +14,7 @@ A link to another site says so with an arrow.
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.cards(bloodydocs.Props {
+let html = bloodydocs.ui.cards(bloodydocs.Props {
     parts: [
         bloodydocs.Part {
             label: "Tabs",
@@ -93,6 +93,6 @@ It draws with `--bd-raised`, `--bd-active` and `--bd-radius-card`.
 
 ## Replace it
 
-It is given a `Part` for each card: the title in `label`, the address in `target`, the sentence in `body`.
+It is given a `Part` for each card: the title in `label` and as HTML in `title`, the address in `target`, the sentence in `body`.
 
 ::replace[cards]

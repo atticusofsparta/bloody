@@ -8,12 +8,12 @@ site, no theme, no folder of pages.
 
 ## In a page of your own
 
-Add the packages, and put three constants in your page: the [tokens](./theme/tokens.md), the style of the components
+Add the package `bloodydocs.ui`, and put three constants in your page: the [tokens](./theme/tokens.md), the style of the components
 and their script.
 
 ```blood deps=bloodydocs title="help.blood"
 pub fn help_page() -> str {
-    let questions = bloodydocs.components.accordion(bloodydocs.Props {
+    let questions = bloodydocs.ui.accordion(bloodydocs.Props {
         attrs: [bloodydocs.Attr { name: "single" }],
         parts: [
             bloodydocs.Part { label: "How do I sign in?", body: "<p>With the link in the mail.</p>" },
@@ -25,9 +25,9 @@ pub fn help_page() -> str {
 <meta charset=\"utf-8\">
 <meta name=\"viewport\" content=\"width=device-width\">
 <title>Help</title>
-<style>${bloodydocs.theme.TOKENS}${bloodydocs.components.STYLE}</style>
+<style>${bloodydocs.ui.TOKENS}${bloodydocs.ui.COMPONENT_STYLE}</style>
 $questions
-<script>${bloodydocs.components.SCRIPT}</script>
+<script>${bloodydocs.ui.COMPONENT_SCRIPT}</script>
 </html>"
 }
 ```
@@ -37,11 +37,11 @@ fetches them once.
 
 | Constant | What it holds |
 |---|---|
-| `bloodydocs.theme.TOKENS` | The custom properties, light and dark |
-| `bloodydocs.components.STYLE` | The style of all components |
-| `bloodydocs.components.SCRIPT` | What they do beyond HTML |
-| `bloodydocs.components.CODE_STYLE` | The style of [code blocks](./components/code-block.md) |
-| `bloodydocs.components.CODE_SCRIPT` | Their copy buttons and tabs |
+| `bloodydocs.ui.TOKENS` | The custom properties, light and dark |
+| `bloodydocs.ui.COMPONENT_STYLE` | The style of all components |
+| `bloodydocs.ui.COMPONENT_SCRIPT` | What they do beyond HTML |
+| `bloodydocs.ui.CODE_STYLE` | The style of [code blocks](./components/code-block.md) |
+| `bloodydocs.ui.CODE_SCRIPT` | Their copy buttons and tabs |
 
 Pictures enlarge inside an element with the class `bd-prose`, so that a logo elsewhere on the page does not.
 
@@ -84,8 +84,8 @@ The Markdown renderer takes a list of components. Give it only those you want, a
 ```blood deps=bloodydocs
 let page = bloodydocs.markdown.render(":::tip\nSave often.\n:::\n", bloodydocs.markdown.Options {
     components: [
-        bloodydocs.Component { name: "tip", render: bloodydocs.components.callout },
-        bloodydocs.Component { name: "tabs", render: bloodydocs.components.tabs, part: "tab" },
+        bloodydocs.Component { name: "tip", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "tabs", render: bloodydocs.ui.tabs, part: "tab" },
     ],
 })
 assert page.problems.len() == 0

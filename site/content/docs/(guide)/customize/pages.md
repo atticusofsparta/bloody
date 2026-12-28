@@ -34,7 +34,7 @@ namespace docs
 pub fn main() -> u8 needs { bloodydocs.System } {
     bloodydocs.run(bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.theme.standard(),
+        theme: bloodydocs.ui.theme(),
         routes: [bloodydocs.Route {
             url: "/",
             title: "Tidy",

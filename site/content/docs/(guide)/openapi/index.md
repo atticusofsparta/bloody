@@ -56,7 +56,7 @@ namespace docs
 pub fn main() -> u8 needs { bloodydocs.System } {
     let site = bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.theme.standard(),
+        theme: bloodydocs.ui.theme(),
     }
     bloodydocs.openapi.add(mut site, "openapi/tidy.yaml", "api", bloodydocs.openapi.Options {})
     bloodydocs.run(site)
@@ -120,7 +120,7 @@ index later](../writing/search.md#large-sites):
 let options = bloodydocs.openapi.Options { tags: ["reference"] }
 ```
 
-## Let readers send requests
+## Let readers try it [#let-readers-send-requests]
 
 `playground: true` adds a "Try it" button to each operation. It opens a form that has the examples of the file in it, and it sends
 nothing until the reader presses Send. [Try one](this-site/index.md).

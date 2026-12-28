@@ -2,6 +2,7 @@
 title: Navigation
 description: Folders become the sidebar. A meta.json names a folder, orders it, and can make it a part of the site of its own.
 icon: list
+keywords: [reorder, separator]
 ---
 
 ## Without any settings
@@ -35,7 +36,9 @@ Put a `meta.json` in the folder. Its `pages` set the order of the sidebar, and t
 | `collapsible` | `false` keeps it open |
 | `root` | `true` makes it a [part of the site](#parts-of-a-site) |
 
-## What `pages` can hold
+## Change the order of the sidebar [#what-pages-can-hold]
+
+`pages` lists what a folder shows, from top to bottom. An entry can be:
 
 | Entry | Shows |
 |---|---|
@@ -50,7 +53,19 @@ Put a `meta.json` in the folder. Its `pages` set the order of the sidebar, and t
 | `"[Releases](https://example.com)"` | A link. `"[tag][Releases](https://example.com)"` adds an icon |
 | `"external:[Demo](/demo/)"` | A link that is marked, and opens, as one to another site |
 
-A name that leads to nothing stops the build:
+### Group pages under a label
+
+A separator starts a group in the sidebar, and the next one ends it:
+
+```json title="content/docs/meta.json"
+{
+  "pages": ["index", "---Start---", "install", "first-steps", "---Reference---", "..."]
+}
+```
+
+### A name that is not there
+
+It stops the build:
 
 ```console
 $ ./docs check
@@ -121,7 +136,7 @@ When the parts of your site do not match its folders, state them in `Site.tabs`.
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     tabs: [
         bloodydocs.Tab { title: "Start", url: "/docs" },
         bloodydocs.Tab { title: "Guides", url: "/docs/guides", icon: "book" },
@@ -139,7 +154,7 @@ shows the same tree in each.
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     github: "https://github.com/you/tidy",
     links: [
         bloodydocs.Link { text: "Docs", url: "/docs", icon: "book" },
@@ -162,7 +177,7 @@ A link with `items` opens a menu. `button` draws it as the site's main button, a
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     banner: "Tidy 2 is out. <a href=\"/docs/v2\">See what is new</a>",
 }
 ```

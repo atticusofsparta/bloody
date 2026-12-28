@@ -7,7 +7,7 @@ description: The pages of the site and the links between them, to look around in
 ::graph[This site]{height=440}
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.graph(bloodydocs.Props {
+let html = bloodydocs.ui.graph(bloodydocs.Props {
     label: "This site",
     attrs: [bloodydocs.Attr { name: "height", value: "440" }],
 })

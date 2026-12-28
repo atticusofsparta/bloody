@@ -54,7 +54,7 @@ This page has a document of its own around four of ours:
 namespace docs
 
 pub fn ui() -> bloodydocs.Theme {
-    let theme = bloodydocs.theme.standard()
+    let theme = bloodydocs.ui.theme()
     theme.page = docs.page
     theme.style.push("body { display: grid; grid-template-columns: 15rem minmax(0, 44rem); gap: 3rem; padding: 2rem; }")
     theme
@@ -68,13 +68,13 @@ priv fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.Vie
     let css = site.asset_url("bloodydocs.css")
     let js = site.asset_url("bloodydocs.js")
     let reload = if view.dev { "<script>${bloodydocs.RELOAD_SCRIPT}</script>" } else { "" }
-    let search = bloodydocs.theme.search_button(site, src, at)
-    let dialog = bloodydocs.theme.search_dialog(site, src, at)
-    let tree = bloodydocs.theme.page_tree(site, src, at)
-    let after = bloodydocs.theme.neighbors(site, src, at)
+    let search = bloodydocs.ui.search_button(site, src, at)
+    let dialog = bloodydocs.ui.search_dialog(site, src, at)
+    let tree = bloodydocs.ui.page_tree(site, src, at)
+    let after = bloodydocs.ui.neighbors(site, src, at)
     let out = std.bytes.Bytes.new()
     out.push_str("<!doctype html>\n<html lang=\"${site.lang}\">\n<head><meta charset=\"utf-8\"><title>$title</title>\n")
-    out.push_str("$head<link rel=\"stylesheet\" href=\"$css\"><script>${bloodydocs.theme.THEME_SCRIPT}</script></head>\n")
+    out.push_str("$head<link rel=\"stylesheet\" href=\"$css\"><script>${bloodydocs.ui.THEME_SCRIPT}</script></head>\n")
     out.push_str("<body>\n<aside>$search$tree</aside>\n")
     out.push_str("<main class=\"bd-prose\"><h1>$title</h1>\n${view.body.html}$after</main>\n")
     out.push_str("$dialog<script src=\"$js\" defer></script>$reload\n</body></html>\n")
@@ -83,7 +83,7 @@ priv fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.Vie
 ```
 
 It takes the stylesheet, the script and the components from the standard theme, since the pieces need them. `THEME_SCRIPT` has to be in the
-`<head>`: it sets light or dark before anything is drawn, and shows the pieces that need JavaScript, such as the search button. [The API](/docs/api/theme)
+`<head>`: it sets light or dark before anything is drawn, and shows the pieces that need JavaScript, such as the search button. [The API](/docs/api/ui-layouts)
 lists every piece. To change one piece and keep the rest of our layout, name it in [the theme's options](../ui/theme/options.md).
 
 ### Only the components
@@ -92,12 +92,13 @@ To give the UI at the top of this page the components that pages call, add them 
 
 ```blood deps=bloodydocs
 let ui = bloodydocs.Theme.plain()
-ui.components = bloodydocs.components.all()
-ui.style.push(bloodydocs.theme.TOKENS)
-ui.style.push(bloodydocs.components.CODE_STYLE)
-ui.style.push(bloodydocs.components.STYLE)
-ui.script.push(bloodydocs.components.CODE_SCRIPT)
-ui.script.push(bloodydocs.components.SCRIPT)
+ui.components = bloodydocs.ui.components()
+ui.style.push(bloodydocs.ui.TOKENS)
+ui.style.push(bloodydocs.ui.CODE_STYLE)
+ui.style.push(bloodydocs.ui.COMPONENT_STYLE)
+ui.style.push(bloodydocs.ui.PROSE_STYLE)
+ui.script.push(bloodydocs.ui.CODE_SCRIPT)
+ui.script.push(bloodydocs.ui.COMPONENT_SCRIPT)
 ```
 
 Start from `docs.theme()` there, in place of `Theme.plain()`. The components draw with [custom

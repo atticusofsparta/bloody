@@ -5,7 +5,7 @@ description: The headings of the page beside its text, with a mark that follows 
 
 :::frame[Contents]{site=window page="/docs/guide/install" part=".bd-toc" height=700}
 ```blood nocheck
-bloodydocs.theme.contents(site, src, view.spot(src))
+bloodydocs.ui.contents(site, src, view.spot(src))
 ```
 :::
 
@@ -30,7 +30,7 @@ down the page.
 
 :::frame[Contents in the bar]{site=window page="/docs/guide/install" part=".bd-strip" open=".bd-toc-menu" width=390 height=700}
 ```blood nocheck
-bloodydocs.theme.contents_menu(site, src, view.spot(src))
+bloodydocs.ui.contents_menu(site, src, view.spot(src))
 ```
 :::
 

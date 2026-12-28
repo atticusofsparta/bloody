@@ -1,6 +1,6 @@
 ---
 title: Markdown
-description: The Markdown a page is written in, and the small additions for headings, pictures and code in a sentence.
+description: The Markdown a page is written in, with footnotes, math and small additions for headings and pictures.
 icon: pencil
 ---
 
@@ -20,12 +20,7 @@ Some *slanted* and **strong** text, `code`, and ~~a mistake~~.
 > A quote, from someone.
 :::
 
-Four things of GitHub's differ:
-
-- An address in running text is a link when it is written as `<https://example.com>`. A bare one is plain text.
-- There are no footnotes. A [term](../../ui/components/term.md) explains a word where it stands.
-- There is no typesetting of math.
-- HTML is passed through as you wrote it. Markdown inside an HTML block needs a blank line before and after it.
+HTML is passed through as you wrote it. Markdown inside an HTML block needs a blank line before and after it.
 
 For what Markdown has no way to write, there are [components](./components.md). Code has [a page of its
 own](./code.md).
@@ -64,6 +59,9 @@ Any folder will do.
 [Links](./pages.md#links) between pages are written as files: `[Pages](./pages.md)`. A link to another site opens
 in a new tab.
 
+An address in the text becomes a link by itself: `https://example.com`, `www.example.com` and `ada@example.com`. To show one as text, put it
+between backticks, as here.
+
 ## Pictures
 
 ```md
@@ -88,6 +86,62 @@ picture with a title, alone on its line, becomes a figure with a caption.
 | `.name` `#id` | A class and an id, for your own style and for links |
 
 [Galleries](../../ui/components/gallery.md) and [comparisons](../../ui/components/compare.md) are components.
+
+## Footnotes
+
+A footnote keeps a remark out of the way.[^example] Put a mark in the text, and the note on a line of its own, anywhere in the page:
+
+```md
+A footnote keeps a remark out of the way.[^example]
+
+[^example]: It stands at the end of the page, and leads back to where you were.
+
+    A second paragraph is indented by four spaces.
+```
+
+[^example]: It stands at the end of the page, and leads back to where you were.
+
+    A second paragraph is indented by four spaces.
+
+The notes are numbered in the order the text comes to them, whatever they are called. A mark without a note stops the build, and so does a
+note that nothing refers to. To explain a single word, a [term](../../ui/components/term.md) does it where the word stands.
+
+## Math
+
+Write a formula in LaTeX, in a `math` block or in the line, as `` `x^2{:math}` ``:
+
+:::demo
+The first `n{:math}` numbers add up to:
+
+```math
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+```
+:::
+
+For `$...$` in a line and `$$...$$` around a block, turn on `math` for the site:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.ui.theme(),
+    math: true,
+}
+```
+
+```md
+The area is $\pi r^2$, and the sum is:
+
+$$
+\sum_{i=1}^{n} i = \frac{n(n+1)}{2}
+$$
+```
+
+A formula becomes MathML when the site is built. The browser draws it by itself, without a script or a font of ours. It can be the common part of
+LaTeX's mathematics, such as fractions, roots, sums, matrices, `cases` and `aligned`. A command that is not known stops the build.
+
+- **Dollars in prose.** With `math` on, "$10, or 5$" is a formula. Write `\$10` for an amount of money.
+- **Search** does not find what is in a formula.
+- **In a heading**, a formula is shown on the page, and left out of the list beside it.
 
 ## Code in a sentence
 

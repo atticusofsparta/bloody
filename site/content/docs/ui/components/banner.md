@@ -9,7 +9,7 @@ Version 2 is out. [Read what changed](../index.md).
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.banner(bloodydocs.Props {
+let html = bloodydocs.ui.banner(bloodydocs.Props {
     attrs: [
         bloodydocs.Attr { name: "id", value: "version-2" },
         bloodydocs.Attr { name: "icon", value: "rocket" },
@@ -49,13 +49,13 @@ This page describes version 2.
 ## Across the whole site
 
 `Site.banner` is the line over every page. It is HTML, and it can be dismissed too: other text brings it back.
-The theme draws it, plain or dithered.
+`site_banner` draws it, plain or dithered.
 
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
     banner: "Version 2 is out. <a href=\"/docs/changes\">See what is new</a>",
-    theme: bloodydocs.theme.with(bloodydocs.theme.Options { banner: .Dithered }),
+    theme: bloodydocs.ui.with(bloodydocs.ui.Options { banner: .Dithered }),
 }
 ```
 
@@ -97,7 +97,7 @@ On a tint of the accent.
 | `.bd-banner-close` | The button |
 
 It draws with `--bd-raised`, `--bd-accent` and `--bd-radius-card`. The banner across the site is
-`.bd-site-banner`.
+`.bd-news`.
 
 ## Replace it
 
