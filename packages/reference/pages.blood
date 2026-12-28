@@ -433,7 +433,7 @@ priv fn Reference.front(r: Reference, place: str) -> str {
             out.push_str("## $name\n\n")
         }
         for group in section.groups {
-            if mine && group.title.len() > 0 {
+            if mine && group.title.len() > 0 && (place.len() > 0 || has_heading(section, group)) {
                 let name = group.title
                 out.push_str(if place.len() == 0 { "### $name\n\n" } else { "## $name\n\n" })
             }
@@ -444,14 +444,21 @@ priv fn Reference.front(r: Reference, place: str) -> str {
     out.to_str() ?? ""
 }
 
+/// Whether `group` needs a heading of its own under that of `section`. The only group of a section
+/// does not, and neither does one that would say the same again.
+priv fn has_heading(section: Section, group: Group) -> bool {
+    section.groups.len() > 1 && group.title.len() > 0 && group.title != section.title
+}
+
 /// The names `section`'s folder lists, after a `meta.json` for each of its groups in `inside`.
-priv fn push_groups(mut files: Vec<bloodydocs.File>, section: Section, inside: str) -> Vec<str> {
+/// `headed` states whether the title of the section stands above them.
+priv fn push_groups(mut files: Vec<bloodydocs.File>, section: Section, inside: str, headed: bool) -> Vec<str> {
     let names: Vec<str> = []
     for group in section.groups {
         let pages: Vec<str> = []
         for topic in group.topics { pages.push(topic.path.clone()) }
         if group.folder.len() == 0 {
-            if group.title.len() > 0 {
+            if group.title.len() > 0 && (!headed || has_heading(section, group)) {
                 let title = group.title
                 names.push("---$title---")
             }
@@ -476,14 +483,14 @@ pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
         if section.place.len() > 0 {
             let inside = join_file(up, section.place)
             // The folder's own name leads to its first page, so the list does not repeat it.
-            let names = push_groups(mut files, section, inside)
+            let names = push_groups(mut files, section, inside, false)
             push_meta(mut files, inside, title, section.icon, "", names)
             files.push(bloodydocs.File { path: join_file(inside, "index.md"), text: r.front(section.place) })
             continue
         }
         top.push("---$title---")
         let inside = join_file(folder, section.folder)
-        let names = push_groups(mut files, section, inside)
+        let names = push_groups(mut files, section, inside, true)
         if section.folder.len() > 0 {
             push_meta(mut files, inside, title, "", "", names)
             let from = section.folder

@@ -264,6 +264,28 @@ test "a section that is off is not read, and neither is where only it comes from
     }
 }
 
+test "one heading names a section and its only group" {
+    let crate = Topic { path: "crate", title: "Crate", names: ["shop.Crate"] }
+    let rest = Topic { path: "rest", title: "The rest", names: ["shop.Full"] }
+    let plan = plan_of([crate.clone()])
+    plan.sections[0].folder = ""
+    let shapes: [(Vec<Group>, str); 4] = [
+        ([Group { title: "Shop", topics: [crate.clone(), rest.clone()] }], "\"---Shop---\", \"crate\", \"rest\""),
+        ([Group { title: "Boxes", topics: [crate.clone(), rest.clone()] }], "\"---Shop---\", \"crate\", \"rest\""),
+        ([Group { title: "Shop", topics: [crate.clone()] }, Group { title: "More", topics: [rest.clone()] }], "\"---Shop---\", \"crate\", \"---More---\", \"rest\""),
+        ([Group { topics: [crate.clone()] }, Group { title: "More", topics: [rest.clone()] }], "\"---Shop---\", \"crate\", \"---More---\", \"rest\""),
+    ]
+    for (groups, wanted) in shapes {
+        plan.sections[0].groups = groups.clone()
+        let (sheets, _) = captured(plan)
+        let files = Reference.make(plan.clone(), sheets, "/docs/reference").files("reference")
+        assert file_of(files, "reference/meta.json").contains("\"pages\": [\"index\", $wanted]")
+        let first = file_of(files, "reference/index.md")
+        assert first.split("## Shop\n").len() == 2
+        assert !first.contains("### Shop") && !first.contains("### Boxes")
+    }
+}
+
 test "a section with a place has its pages and its first page there, and names lead to them" {
     let plan = plan_of([Topic { path: "rest", title: "The rest", names: ["shop.Full"] }])
     plan.sections.push(Section {

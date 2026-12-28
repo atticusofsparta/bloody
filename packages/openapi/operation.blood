@@ -1,0 +1,250 @@
+/// What an operation needs and answers: its parameters, its body, its servers and who may call it.
+namespace bloodydocs.openapi
+
+/// A method on a path, or a call the API makes to its users.
+priv struct Operation {
+    /// In small letters.
+    method: str
+    path: str
+    node: u64
+    /// The path's own entry, whose parameters and servers count for each of its methods.
+    around: u64
+    /// Whether it is a webhook: the API calls it, and `path` is its name.
+    hook: bool = false
+    /// Its place in addresses: `add-pet`.
+    id: str = ""
+    title: str = ""
+    tags: Vec<str> = []
+}
+
+priv fn is_method(name: str) -> bool {
+    match name {
+        "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace" | "query" => true
+        _ => false
+    }
+}
+
+/// `text` for an address: small letters, digits and single hyphens. `addPetByID` is `add-pet-by-id`.
+priv fn slug(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let before: u8 = '-'
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let capital = b >= 'A' && b <= 'Z'
+        let small = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9')
+        if !capital && !small && b < 128 {
+            if before != '-' { out.push_byte('-') }
+            before = '-'
+            continue
+        }
+        let was_capital = before >= 'A' && before <= 'Z'
+        let next_small = i + 1 < text.len() && text.byte(i + 1) >= 'a' && text.byte(i + 1) <= 'z'
+        if capital && before != '-' && (!was_capital || next_small) { out.push_byte('-') }
+        out.push_byte(if capital { b + 32 } else { b })
+        before = b
+    }
+    let done = out.to_str() ?? ""
+    if done.ends_with("-") { done = done[0..done.len() - 1].clone() }
+    done
+}
+
+/// `list-pets` as a title: `List pets`.
+priv fn words_of(id: str) -> str {
+    let text = id.replace("-", " ")
+    if text.len() == 0 || text.byte(0) < 'a' || text.byte(0) > 'z' { return text }
+    let first = std.bytes.Bytes.new()
+    first.push_byte(text.byte(0) - 32)
+    first.push_str(text[1..])
+    first.to_str() ?? ""
+}
+
+/// Every operation, in the order of the file: the paths, then the webhooks.
+priv fn operations_of(t: Tree) -> Vec<Operation> {
+    let found: Vec<Operation> = []
+    let taken: Map<str, u64> = Map.new()
+    for part in ["paths", "webhooks"] {
+        for entry in t.items(t.get(1, part)) {
+            let path = t.nodes[entry].key.clone()
+            let around = t.follow(entry)
+            for node in t.items(around) {
+                let method = t.nodes[node].key.clone()
+                if !is_method(method) { continue }
+                let summary = t.text(node, "summary")
+                let given = t.text(node, "operationId")
+                let id = slug(if given.len() > 0 { given } else { "$method $path" })
+                if id.len() == 0 || id == "index" { id = "operation" }
+                let times = (taken.get_cloned(id) ?? 0) + 1
+                taken.insert(id.clone(), times)
+                let title = summary.trim().clone()
+                if title.len() == 0 {
+                    title = if given.len() > 0 { words_of(id) } else { "${std.text.upper(method)} $path" }
+                }
+                if times > 1 { id = "$id-$times" }
+                let tags: Vec<str> = []
+                for tag in t.list(node, "tags") { tags.push(t.nodes[tag].text.clone()) }
+                found.push(Operation { method, path: path.clone(), node, around, hook: part == "webhooks", id, title, tags })
+            }
+        }
+    }
+    found
+}
+
+/// A parameter: something the caller fills in outside the body.
+priv struct Parameter {
+    name: str
+    /// `path`, `query`, `header` or `cookie`.
+    place: str
+    node: u64
+    schema: u64
+    /// Its media type when its value is written as one, such as `application/json`.
+    media: str = ""
+    required: bool = false
+}
+
+/// The parameters of `op`, with those of its path. One of the operation's own replaces the path's.
+priv fn parameters_of(t: Tree, op: Operation) -> Vec<Parameter> {
+    let found: Vec<Parameter> = []
+    for from in [op.around, op.node] {
+        for item in t.list(from, "parameters") {
+            let node = t.follow(item)
+            let name = t.text(node, "name")
+            let place = t.text(node, "in")
+            if name.len() == 0 { continue }
+            // These three are said by the body, the responses and the security of the operation.
+            if place == "header" {
+                let small = std.text.lower(name)
+                if small == "accept" || small == "content-type" || small == "authorization" { continue }
+            }
+            let schema = t.get(node, "schema")
+            let media = ""
+            let content = t.items(t.get(node, "content"))
+            if schema == 0 && content.len() > 0 {
+                schema = t.get(content[0], "schema")
+                media = t.nodes[content[0]].key.clone()
+            }
+            let required = t.flag(node, "required") || place == "path"
+            let at = found.len()
+            for i in 0..found.len() {
+                if found[i].name == name && found[i].place == place { at = i }
+            }
+            let one = Parameter { name, place, node, schema, media, required }
+            if at < found.len() { found[at] = one } else { found.push(one) }
+        }
+    }
+    found
+}
+
+/// A way in: one scheme of a security requirement.
+priv struct Need {
+    /// The name the file gives it.
+    name: str
+    /// The scheme's own entry.
+    node: u64
+    scopes: Vec<str> = []
+}
+
+/// Who may call `op`: several ways, each of which can ask for several things at once. No ways means
+/// that anyone may, and an empty one that it is also open to anyone.
+priv fn security_of(t: Tree, op: Operation) -> Vec<Vec<Need>> {
+    let from: u64 = if t.get(op.node, "security") > 0 { op.node } else { 1 }
+    let ways: Vec<Vec<Need>> = []
+    let schemes = t.get(t.get(1, "components"), "securitySchemes")
+    for way in t.list(from, "security") {
+        let needs: Vec<Need> = []
+        for entry in t.items(way) {
+            let name = t.nodes[entry].key.clone()
+            let scopes: Vec<str> = []
+            for scope in t.items(entry) { scopes.push(t.nodes[scope].text.clone()) }
+            let node = t.follow(t.get(schemes, name))
+            needs.push(Need { name, node, scopes })
+        }
+        ways.push(needs)
+    }
+    ways
+}
+
+/// Where the API is, and what the file says about it.
+@derive(std.Json)
+priv struct Server {
+    url: str
+    @std.Json(omit_empty: true)
+    doc: str = ""
+}
+
+/// The address of a server with its variables filled in by their defaults, without a final slash.
+priv fn server_of(t: Tree, node: u64) -> Server {
+    let url = t.text(node, "url")
+    for entry in t.items(t.get(node, "variables")) {
+        let name = t.nodes[entry].key
+        url = url.replace("{$name}", t.text(entry, "default"))
+    }
+    while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+    Server { url, doc: t.text(node, "description") }
+}
+
+/// The servers `op` is on: its own, or those of its path, or those of the file.
+priv fn servers_of(t: Tree, op: Operation) -> Vec<Server> {
+    for from in [op.node, op.around, 1] {
+        let found: Vec<Server> = []
+        for item in t.list(from, "servers") { found.push(server_of(t, item)) }
+        if found.len() > 0 { return found }
+    }
+    [Server { url: "" }]
+}
+
+/// One form of a body: its media type, its schema, and the entry that holds both.
+priv struct Media {
+    name: str
+    node: u64
+    schema: u64
+}
+
+priv fn media_of(t: Tree, holder: u64) -> Vec<Media> {
+    let found: Vec<Media> = []
+    for entry in t.items(t.get(holder, "content")) {
+        found.push(Media { name: t.nodes[entry].key.clone(), node: entry, schema: t.get(entry, "schema") })
+    }
+    found
+}
+
+/// `application/problem+json; charset=utf-8` without what follows the type, in small letters.
+priv fn bare_media(name: str) -> str {
+    let end = bloodydocs.html.find_or_end(name, ";", 0)
+    std.text.lower(name[0..end].trim())
+}
+
+priv fn is_json(name: str) -> bool {
+    let bare = bare_media(name)
+    bare == "application/json" || bare.ends_with("+json") || bare == "text/json" || bare == "*/*"
+}
+
+/// An example of a body: what it is called, and its value.
+priv struct Sample {
+    name: str = ""
+    /// What the example shows, in a few words.
+    summary: str = ""
+    value: Tree
+}
+
+priv fn copied(t: Tree, at: u64) -> Tree {
+    let out = Tree.new()
+    let _ = copy_value(mut out, 0, 0, "", t, at)
+    out
+}
+
+/// The examples the file gives for the body or the parameter `node`, or one made from its schema.
+/// None when there is no schema either.
+priv fn examples_of(t: Tree, node: u64, schema: u64, way: Way) -> Vec<Sample> {
+    let found: Vec<Sample> = []
+    for entry in t.items(t.get(node, "examples")) {
+        let from = t.follow(entry)
+        let value = t.get(from, "value")
+        if value == 0 { continue }
+        found.push(Sample { name: t.nodes[entry].key.clone(), summary: t.text(from, "summary"), value: copied(t, value) })
+    }
+    if found.len() > 0 { return found }
+    let one = t.get(node, "example")
+    if one > 0 { return [Sample { value: copied(t, one) }] }
+    if schema == 0 { return [] }
+    [Sample { value: example_of(t, schema, way) }]
+}
