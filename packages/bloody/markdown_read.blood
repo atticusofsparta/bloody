@@ -1114,6 +1114,36 @@ priv fn fill_vars(mut reports: Vec<str>, line: str, vars: Vec<bloody.Attr>, pros
     out.to_str() ?? ""
 }
 
+/// `text`, which is shown as it is and not as Markdown, with each `:var[name]` outside its code spans
+/// replaced by the variable's value, and `\:` before a name read as a colon. Other inline components
+/// cannot be drawn in it: they are added to `reports`, as is a variable that does not exist.
+pub fn fill_text(text: str, opts: Options, mut reports: Vec<str>) -> str {
+    let filled = fill_vars(mut reports, text, opts.vars, false)
+    let names: Vec<str> = ["var"]
+    for c in opts.components {
+        if c.inline { names.push(c.name.clone()) }
+    }
+    let out = std.bytes.Bytes.with_capacity(filled.len())
+    let i: u64 = 0
+    while i < filled.len() {
+        let end = i + 1
+        if filled.byte(i) == '`' {
+            end = code_span_end(filled, i, leading(filled[i..], '`'))
+        } else if filled.byte(i) == '\\' && end < filled.len() && inline_name(filled[end..], 0) > 0 {
+            i = end
+            end += 1
+        } else {
+            let name = filled[i..inline_name(filled, i)]
+            if name.len() > 0 && near(name[1..], names).len() > 0 {
+                reports.push("`$name[...]` is not drawn in a title or a description, which are plain text: only `:var[...]` is read there. Say it in words, or write `\\$name[` if it is meant as text.")
+            }
+        }
+        out.push_str(filled[i..end])
+        i = end
+    }
+    out.to_str() ?? ""
+}
+
 /// Whether `:::show` with these attributes shows its content: `when=name is=value`,
 /// `when=name not=value`, or `when=name` alone for a variable that is set to something.
 priv fn is_shown(mut reports: Vec<str>, attrs: Vec<bloody.Attr>, vars: Vec<bloody.Attr>) -> bool {
