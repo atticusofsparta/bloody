@@ -7,7 +7,7 @@ namespace site
 priv const INSTALL: str = "curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh"
 
 /// The page shown in the first window.
-priv const START_PAGE: str = r#"Blood is one command. It builds, checks, tests and formats code, and manages packages.
+priv const START_PAGE: str = r#"Blood is one command. It builds, checks, tests and lints code, and manages packages.
 
 ```console
 $ blood new hello && cd hello
@@ -135,17 +135,28 @@ priv fn push_link(mut out: std.bytes.Bytes, class: str, url: str, text: str) {
     out.push_str("</a>")
 }
 
+/// A finished step: what was done, how it went, and the output as HTML.
+priv struct Step {
+    title: str
+    failed: bool = false
+    note: str = ""
+    output: str
+    open: bool = false
+}
+
 /// One raised row that opens in place, as the product shows a finished step.
-priv fn push_row(mut out: std.bytes.Bytes, tone: str, icon: str, title: str, detail: str, body: str, open: bool) {
-    let state = if open { " open" } else { "" }
-    let mark = bloodydocs.icon(icon)
+priv fn push_step(mut out: std.bytes.Bytes, step: Step) {
+    let state = if step.open { " open" } else { "" }
+    let tone = if step.failed { "bad" } else { "good" }
+    let mark = bloodydocs.icon(if step.failed { "x" } else { "check" })
     let turn = bloodydocs.icon("chevron-right")
+    let body = step.output
     out.push_str("<details class=\"bd-h-row\"$state><summary><span class=\"bd-h-$tone\">$mark</span><b>")
-    esc(mut out, title)
+    esc(mut out, step.title)
     out.push_str("</b>")
-    if detail.len() > 0 {
+    if step.note.len() > 0 {
         out.push_str("<span class=\"bd-h-row-note\">")
-        esc(mut out, detail)
+        esc(mut out, step.note)
         out.push_str("</span>")
     }
     out.push_str("<span class=\"bd-h-turn\">$turn</span></summary><div class=\"bd-h-row-body\">$body</div></details>\n")
@@ -239,11 +250,25 @@ priv fn push_test_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site) {
     out.push_str("<section class=\"bd-h-tile bd-h-night bd-h-tests\" aria-labelledby=\"bd-h-tests\">\n")
     push_art(mut out, site, "field-tests", "", 5, 220, 130)
     out.push_str("<div class=\"bd-h-win\"><div class=\"bd-h-panes\">\n<div class=\"bd-h-steps\"><h2 id=\"bd-h-tests\">Tests that look for the bug</h2><p>Blood runs this test with generated rows. When one breaks it, Blood shrinks the input to a small example.</p>\n")
-    push_row(mut out, "bad", "x", "blood test", "1 failed", "<pre>pages.all rows fit on the pages\n  fail cases=1 seed=0: assertion_failed: 525 &lt; 535\n  shrink: 14/192 probes\n  reduced: bt1_31_pages.all rows fit on the pages_0_1</pre>", true)
+    push_step(mut out, Step {
+        title: "blood test",
+        failed: true,
+        note: "1 failed",
+        open: true,
+        output: "<pre>pages.all rows fit on the pages\n  fail cases=1 seed=0: assertion_failed: 525 &lt; 535\n  shrink: 14/192 probes\n  reduced: bt1_31_pages.all rows fit on the pages_0_1</pre>",
+    })
     let old = bloodydocs.html.escape(PAGES_OLD.trim())
     let new = bloodydocs.html.escape(PAGES_NEW.trim())
-    push_row(mut out, "good", "check", "Edit pages.blood", "", "<pre><span class=\"bd-h-del\">$old</span><span class=\"bd-h-add\">$new</span></pre>", false)
-    push_row(mut out, "good", "check", "blood test", "2 passed", "<pre>pages.all rows fit on the pages\n  pass cases=8\nok listed=0 picked=2 executed=1 passed=2 failed=0 skipped=0 refused=0 cached=1</pre>", true)
+    push_step(mut out, Step {
+        title: "Edit pages.blood",
+        output: "<pre><span class=\"bd-h-del\">$old</span><span class=\"bd-h-add\">$new</span></pre>",
+    })
+    push_step(mut out, Step {
+        title: "blood test",
+        note: "2 passed",
+        open: true,
+        output: "<pre>pages.all rows fit on the pages\n  pass cases=8\nok listed=0 picked=2 executed=1 passed=2 failed=0 skipped=0 refused=0 cached=1</pre>",
+    })
     out.push_str("<p class=\"bd-h-sum\">1 test run, 1 reused from the last run</p></div>\n<div class=\"bd-h-code\"><div class=\"bd-h-tabs\"><span class=\"bd-h-pill bd-h-on\">")
     out.push_str(bloodydocs.icon("file-code"))
     out.push_str("pages.blood</span></div><pre><code>")
@@ -305,7 +330,7 @@ priv fn push_status_tile(mut out: std.bytes.Bytes) {
         let (name, value) = facts[i]
         out.push_str("<div><dt>$name</dt><dd>$value</dd></div>")
     }
-    out.push_str("</dl>\n<div class=\"bd-h-cap\"><h2 id=\"bd-h-status\">Blood is pre-alpha</h2><p>It will change without backward compatibility before 1.0. Its ownership checker has known gaps, and its cryptography is unaudited.</p><p>This is not the language's official site. That is <a class=\"bd-h-link\" href=\"https://blood-lang.org\">blood-lang.org</a>, and the source is on <a class=\"bd-h-link\" href=\"https://github.com/anomalyco/blood\">GitHub</a>.</p></div>\n</section>\n")
+    out.push_str("</dl>\n<div class=\"bd-h-cap\"><h2 id=\"bd-h-status\">Blood is pre-alpha</h2><p>It will change without backward compatibility before 1.0. Its ownership checker has known gaps, and its cryptography is unaudited.</p><p>This is a community site, based on Blood's MIT-licensed guides. The official site is <a class=\"bd-h-link\" href=\"https://blood-lang.org\">blood-lang.org</a>, and the source is on <a class=\"bd-h-link\" href=\"https://github.com/anomalyco/blood\">GitHub</a>.</p></div>\n</section>\n")
 }
 
 /// The picture with its controls: moving one redraws the field.
@@ -324,9 +349,10 @@ priv fn push_art_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site) {
     out.push_str("<button type=\"button\" class=\"bd-h-pause\" hidden></button></div></div>\n</section>\n")
 }
 
-priv fn push_file(mut out: std.bytes.Bytes, icon: str, name: str, code: str, lang: str) {
+/// A file in a tile of its own. `lang` is `blood` or `md`.
+priv fn push_file(mut out: std.bytes.Bytes, name: str, lang: str, code: str) {
     out.push_str("<div class=\"bd-h-tile bd-h-code\"><div class=\"bd-h-tabs\"><span class=\"bd-h-pill bd-h-on\">")
-    out.push_str(bloodydocs.icon(icon))
+    out.push_str(bloodydocs.icon(if lang == "md" { "markdown" } else { "file-code" }))
     esc(mut out, name)
     out.push_str("</span></div><pre><code>")
     out.push_str(bloodydocs.highlight.lines(code, lang))
@@ -338,10 +364,10 @@ priv fn push_framework(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blo
     out.push_str("<section class=\"bd-h-own\" aria-labelledby=\"bd-h-own\">\n<div class=\"bd-h-intro\"><h2 id=\"bd-h-own\">Document your own project</h2><div><p>Bloodydocs is a Blood library. Describe the site in a few lines, write its pages in Markdown, and build plain files that any static host can serve. Search runs in the browser, so there is no service to keep up.</p>")
     push_link(mut out, "bd-h-button", page_or_docs(site, src, "/framework/quick-start"), "Start your own docs")
     out.push_str("</div></div>\n<div class=\"bd-h-pair\">\n<div class=\"bd-h-write\">\n")
-    push_file(mut out, "file-code", "main.blood", SAMPLE_PROGRAM, "blood")
+    push_file(mut out, "main.blood", "blood", SAMPLE_PROGRAM)
     let page = SAMPLE_HEAD.clone()
     page.push(SAMPLE_PAGE)
-    push_file(mut out, "markdown", "index.md", page, "md")
+    push_file(mut out, "index.md", "md", page)
     out.push_str("</div>\n<div class=\"bd-h-get\">\n<div class=\"bd-h-tile bd-h-code bd-h-run\"><pre><code><span class=\"bd-line\"><i>$</i> blood build docs.main -o docs/site</span>\n<span class=\"bd-line\"><i>$</i> cd docs &amp;&amp; ./site build</span>\n<span class=\"bd-line bd-h-out\">bloodydocs: wrote 2 pages and 6 search records to out/ in 138 ms</span></code></pre></div>\n<div class=\"bd-h-tile bd-h-result\"><div class=\"bd-h-article\"><h3 class=\"bd-h-h1\">Get started</h3><p class=\"bd-h-sub\">Sort a folder in one command.</p><div class=\"bd-prose\">")
     out.push_str(render(site, src, SAMPLE_PAGE))
     out.push_str("</div></div></div>\n</div>\n</div>\n</section>\n")
