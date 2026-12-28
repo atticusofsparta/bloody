@@ -34,7 +34,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | `<Files>`, `<Folder>`, `<File>` | [`:::files`](../ui/components/files.md), as an indented list |
 | `<TypeTable>` | [`:::fields`](../ui/components/fields.md) |
 | `<AutoTypeTable>` | [`::type`](./blood-code.md#a-type-on-any-page), for Blood types |
-| `<InlineTOC>` | [`::contents`](../ui/components/inline-contents.md) |
+| `<InlineTOC>` | [`::toc`](../ui/components/inline-contents.md) |
 | `<ImageZoom>` | [Any picture](../ui/components/image.md) |
 | `<GraphView>` | [`::graph`](../ui/components/graph.md) |
 | `<GithubInfo>` | [`::github`](../ui/components/github.md) |
