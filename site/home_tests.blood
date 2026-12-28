@@ -1,0 +1,40 @@
+namespace site
+
+priv fn empty_source() -> bloodydocs.Source {
+    bloodydocs.Source { base_url: "/docs", pages: [], tree: [] }
+}
+
+test "the pages in the homepage's windows render without problems" {
+    let all = site.site().all_components()
+    for text in [START_PAGE, SAMPLE_PAGE] {
+        let page = bloodydocs.markdown.render(text, bloodydocs.markdown.Options { components: all.clone() })
+        assert page.problems.len() == 0
+    }
+}
+
+test "the homepage says what it is, and links to the docs and the language" {
+    let html = home(site.site(), empty_source())
+    assert html.contains("<h1 id=\"bd-h-title\">Docs for Blood, written in Blood.</h1>")
+    assert html.contains("href=\"/docs\">Read the docs</a>")
+    assert html.contains("https://blood-lang.org")
+    assert html.contains("not the language's official site")
+}
+
+test "a link to a page that is not there goes to the first page of the docs" {
+    assert page_or_docs(site.site(), empty_source(), "/framework/quick-start") == "/docs"
+}
+
+test "every address follows the site's root" {
+    let own = site.site()
+    own.root = "/preview"
+    let html = home(own, empty_source())
+    assert html.contains("src=\"/preview/art/horizon.png\"")
+    assert html.contains("href=\"/preview/docs\"")
+    assert !html.contains("src=\"/art/")
+}
+
+test "tiles stay dark on a light page" {
+    // Either the theme has a block of dark colors to copy, or its colors follow `color-scheme`.
+    assert night().contains("--bd-ink:") || bloodydocs.theme.TOKENS.contains("light-dark(")
+    assert HOME_STYLE.contains("color-scheme: dark")
+}
