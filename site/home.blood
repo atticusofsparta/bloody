@@ -172,11 +172,10 @@ priv fn render(site: bloodydocs.Site, src: bloodydocs.Source, text: str, file: s
     })
 }
 
-/// As much of a page as a window has room for: what comes before its second heading.
+/// As much of a page as a window has room for: what comes before its first heading. More would be
+/// cut off, and its links would still be in the way of the Tab key.
 priv fn opening(text: str) -> str {
-    let first = bloodydocs.html.find_or_end(text, "\n## ", 0)
-    let second = if first < text.len() { bloodydocs.html.find_or_end(text, "\n## ", first + 4) } else { first }
-    text[..second]
+    text[..bloodydocs.html.find_or_end(text, "\n## ", 0)]
 }
 
 /// The window over the horizon: the first page of the docs, drawn as the docs' theme draws it.
@@ -230,7 +229,12 @@ priv fn push_hero(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydo
     out.push_str("<div class=\"bd-h-lead\">\n<h1 id=\"bd-h-title\">The docs framework built on Blood.</h1>\n<p>Write about your project in Markdown and publish a static site, with navigation, search and components. Use our UI, or bring your own.</p>\n<div class=\"bd-h-actions\">")
     push_link(mut out, "bd-h-button", site.docs_url(), "Read the docs")
     out.push_str("<div class=\"bd-h-install\"><code tabindex=\"0\" aria-label=\"Command that starts a site\">")
-    esc(mut out, NEW_SITE)
+    // Word by word, so that a narrow screen never breaks a line inside `--`.
+    for word in NEW_SITE.split(" ") {
+        out.push_str("<span>")
+        esc(mut out, word)
+        out.push_str("</span> ")
+    }
     out.push_str("</code><button type=\"button\" class=\"bd-h-copy\" hidden aria-live=\"polite\" data-copy=\"")
     esc(mut out, NEW_SITE)
     out.push_str("\">Copy</button></div></div>\n<p class=\"bd-h-hint\">Starts a site, from a copy of the Bloodydocs source. <a class=\"bd-h-link\" href=\"#start\">See every step</a></p>\n</div>\n</div>\n")
