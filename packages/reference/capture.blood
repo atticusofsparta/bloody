@@ -1,0 +1,329 @@
+/// Captures the public API of Blood packages: joins what the compiler lists (`blood map --json`)
+/// with what the source says, and sorts it onto the pages of a plan. `scripts/reference.sh` runs
+/// it; the site only reads what it wrote.
+namespace bloodydocs.reference
+
+/// One definition the compiler lists.
+@derive(std.Json)
+pub struct Known {
+    pub name: str
+    pub file: str = ""
+    pub kind: str
+    pub visibility: str = "pub"
+    pub sig: str = ""
+    pub doc: str = ""
+}
+
+/// What `blood map --sig --docs --json` prints, as far as it is read here.
+@derive(std.Json)
+priv struct Listing {
+    sigs: Vec<Known>
+}
+
+/// The code of one `Origin`: what the compiler lists, and every file it names, read.
+pub struct Code {
+    pub origin: str
+    pub known: Vec<Known>
+    pub files: Vec<str>
+    pub scanned: Vec<Scanned>
+}
+
+/// Where a declaration goes: its page and its place there.
+@derive(Copy)
+priv struct Seat {
+    sheet: u64
+    rank: u64
+}
+
+/// Reads what `blood map --sig --docs --json` printed.
+pub fn read_listing(text: str) -> Vec<Known> fails { std.json.Bad } {
+    let listing: Listing = std.json.decode<Listing>(text)?
+    let known: Vec<Known> = []
+    for k in listing.sigs {
+        if k.visibility != "pub" || k.kind == "impl" || k.kind == "test" { continue }
+        let one = k.clone()
+        one.name = one.name.replace("r#", "")
+        known.push(one)
+    }
+    known
+}
+
+priv fn is_type(kind: str) -> bool {
+    kind != "fn" && kind != "const"
+}
+
+/// Whether `name` is what `pattern` asks for: that name and everything under it, or for one that
+/// ends in `*` everything that starts so.
+pub fn fits(pattern: str, name: str) -> bool {
+    if pattern.ends_with("*") { return name.starts_with(pattern[0..pattern.len() - 1]) }
+    if !name.starts_with(pattern) { return false }
+    name.len() == pattern.len() || name.byte(pattern.len()) == '.'
+}
+
+priv fn fits_any(patterns: Vec<str>, name: str) -> bool {
+    for p in patterns {
+        if fits(p, name) { return true }
+    }
+    false
+}
+
+/// The place of the first of `topic`'s names that asks for `name`, or nothing when it does not
+/// belong on the page.
+priv fn rank_in(topic: Topic, name: str, file: str) -> Option<u64> {
+    if topic.files.len() > 0 {
+        let inside = false
+        for f in topic.files {
+            if file.starts_with(f) { inside = true }
+        }
+        if !inside { return .None }
+    }
+    if fits_any(topic.skip, name) { return .None }
+    if topic.names.len() == 0 { return if topic.files.len() > 0 { .Some(0) } else { .None } }
+    for i in 0..topic.names.len() {
+        if fits(topic.names[i], name) { return .Some(i) }
+    }
+    .None
+}
+
+/// The declaration as Blood code, without its body, its visibility and its attributes, and with
+/// its whole name.
+pub fn code_text(decl: Decl, name: str) -> str {
+    let head = if decl.head.starts_with("pub ") { decl.head[4..].clone() } else { decl.head.clone() }
+    let at = bloodydocs.html.find_or_end(head, decl.name, 0)
+    let out = head[0..at].clone()
+    out.push(name)
+    if at < head.len() { out.push(head[at + decl.name.len()..]) }
+    if decl.kind == "const" {
+        if decl.value.len() == 0 { return out }
+        out.push(" = ")
+        out.push(if decl.value.len() > 80 || decl.value.contains("\n") { ".." } else { decl.value })
+        return out
+    }
+    if decl.kind == "bundle" {
+        out.push(" = ")
+        out.push(decl.value)
+        return out
+    }
+    if decl.kind == "fn" || decl.kind == "type" || decl.kind == "layer" { return out }
+    let members: Vec<Member> = []
+    let sealed = decl.sealed
+    for m in decl.members {
+        // The raw storage of a collection is not for its users, whatever its visibility says.
+        if m.kind == "field" && m.text.starts_with("buf<") { sealed = true } else { members.push(m.clone()) }
+    }
+    if members.len() == 0 {
+        out.push(if sealed { " { priv .. }" } else { " {}" })
+        return out
+    }
+    out.push(" {\n")
+    for m in members {
+        push_comment(mut out, m.doc)
+        out.push("    ")
+        if m.kind == "op" {
+            out.push(m.text)
+            if m.default.len() > 0 { out.push(" { .. }") }
+        } else if m.kind == "variant" {
+            out.push(m.name)
+            if m.text.starts_with("{") { out.push(" ") }
+            out.push(m.text)
+        } else {
+            out.push(m.name)
+            out.push(": ")
+            out.push(m.text)
+            if m.default.len() > 0 {
+                out.push(" = ")
+                out.push(m.default)
+            }
+        }
+        out.push("\n")
+    }
+    if sealed { out.push("    priv ..\n") }
+    out.push("}")
+    out
+}
+
+priv fn push_comment(mut out: str, doc: str) {
+    if doc.len() == 0 { return }
+    let lines = doc.split("\n")
+    for line in lines {
+        out.push(if line.len() > 0 { "    /// " } else { "    ///" })
+        out.push(line)
+        out.push("\n")
+    }
+}
+
+/// The whole name of `name` when it is written in the namespace `scope`: the first of the
+/// namespaces around it that `names` has it in.
+priv fn whole_name(names: Map<str, u64>, name: str, scope: str) -> str {
+    let at = scope.clone()
+    while at.len() > 0 {
+        let full = "$at.$name"
+        if names.contains(full) { return full }
+        at = owner_of(at)
+    }
+    if names.contains(name) { return name.clone() }
+    let bare = "std.$name"
+    if names.contains(bare) { return bare }
+    ""
+}
+
+/// How a trait is shown in a list: without `std.` and without its arguments.
+priv fn trait_label(text: str) -> str {
+    let name = base_type(text)
+    if name.starts_with("std.") { return name[4..].clone() }
+    name
+}
+
+/// The trait and the type an `impl` head joins: `("std.Eq", "Option")`.
+priv fn read_impl(head: str) -> (str, str) {
+    let i = bloodydocs.html.find_or_end(head, "impl", 0) + 4
+    if i > head.len() { return ("", "") }
+    if i < head.len() && head.byte(i) == '<' { i = skip_types(head, i) }
+    let rest = head[i..].trim().clone()
+    let cut = bloodydocs.html.find_or_end(rest, " for ", 0)
+    if cut >= rest.len() { return ("", "") }
+    (rest[0..cut].trim().clone(), base_type(rest[cut + 5..]))
+}
+
+priv fn add_trait(mut traits: Vec<Vec<str>>, at: u64, label: str) {
+    if label.len() == 0 || at >= traits.len() || traits[at].contains(label) { return }
+    traits[at].push(label.clone())
+}
+
+/// Sorts what `code` declares onto the pages of `sheets` that come from the same origin, and
+/// answers the names that are on none.
+pub fn capture(mut sheets: Vec<Sheet>, mine: Vec<bool>, code: Code) -> Vec<str> {
+    let left: Vec<str> = []
+    let names: Map<str, u64> = Map.new()
+    for i in 0..code.known.len() { names.insert(code.known[i].name.clone(), i) }
+
+    // Each known name's declaration, and what every type derives or implements.
+    let count = code.known.len()
+    let file_of: Vec<u64> = Vec.filled(count, code.files.len())
+    let decl_of: Vec<u64> = Vec.filled(count, 0)
+    let traits: Vec<Vec<str>> = []
+    for _ in 0..count { traits.push([]) }
+    for f in 0..code.scanned.len() {
+        for d in 0..code.scanned[f].decls.len() {
+            let decl = code.scanned[f].decls[d].clone()
+            if decl.kind == "impl" {
+                let (what, whom) = read_impl(decl.head)
+                if whom.len() == 0 { continue }
+                let full = whole_name(names, whom, decl.namespace_name)
+                if names.get_cloned(full) is .Some(at) { add_trait(mut traits, at, trait_label(what)) }
+                continue
+            }
+            let space = decl.namespace_name
+            let name = decl.name
+            let inside = "$space.$name"
+            let full = if names.contains(name) { name.clone() } else { inside }
+            if names.get_cloned(full) is .Some(at) {
+                if code.known[at].file != code.files[f] { continue }
+                file_of[at] = f
+                decl_of[at] = d
+                for attr in decl.attrs {
+                    if !attr.starts_with("@derive(") { continue }
+                    for part in split_list(attr[8..attr.len() - 1]) { add_trait(mut traits, at, trait_label(part)) }
+                }
+            }
+        }
+    }
+
+    // Types find their page first; what is declared on a type goes where the type is.
+    let seats: Vec<Option<Seat>> = []
+    for k in code.known {
+        let seat: Option<Seat> = .None
+        if is_type(k.kind) { seat = find_seat(sheets, mine, k.name, k.file) }
+        seats.push(seat)
+    }
+    let placed: Vec<Vec<Placed>> = []
+    for _ in 0..sheets.len() { placed.push([]) }
+    for i in 0..count {
+        let k = code.known[i].clone()
+        let owner = owner_of(k.name)
+        let seat = seats[i]
+        let on_type = false
+        if !is_type(k.kind) {
+            if names.get_cloned(owner) is .Some(at) {
+                if is_type(code.known[at].kind) {
+                    on_type = true
+                    seat = seats[at]
+                    if seat is .Some(s) {
+                        if fits_any(sheets[s.sheet].topic.skip, k.name) { seat = .None }
+                    }
+                }
+            }
+            if !on_type { seat = find_seat(sheets, mine, k.name, k.file) }
+        }
+        let f = file_of[i]
+        let item = Item { name: k.name.clone(), kind: k.kind.clone(), file: k.file.clone(), traits: traits[i].clone(), doc: k.doc.clone(), code: "" }
+        item.traits.sort()
+        if f < code.files.len() {
+            let decl = code.scanned[f].decls[decl_of[i]].clone()
+            item.kind = decl.kind.clone()
+            item.line = decl.line
+            item.doc = decl.doc.clone()
+            item.code = code_text(decl, k.name)
+            // The names around `std.Vec.push` are looked in for what it mentions, so `std` is said already.
+            let space = decl.namespace_name
+            if owner != space && !owner.starts_with("$space.") { item.scope = space.clone() }
+            if decl.attrs.contains("@prelude") { item.marks.push("prelude") }
+        } else {
+            // Written by a derive or a macro: the compiler knows it and no file spells it.
+            let sig = tidy(k.sig)
+            item.code = if sig.starts_with("pub ") { sig[4..].clone() } else { sig }
+        }
+        if item.doc.starts_with("Internal") { continue }
+        if seat is .Some(s) {
+            let rank = 100000 + s.rank
+            let name = k.name
+            let key = if on_type { "$rank $owner 1$name" } else { "$rank $name 0" }
+            placed[s.sheet].push(Placed { key, item })
+        } else {
+            left.push(k.name.clone())
+        }
+    }
+    for p in 0..sheets.len() {
+        if !mine[p] { continue }
+        placed[p].sort_by { a, b => a.key.cmp(b.key) }
+        sheets[p].items = []
+        for one in placed[p] { sheets[p].items.push(one.item.clone()) }
+        for f in 0..code.files.len() {
+            if code.files[f] == sheets[p].topic.doc { sheets[p].doc = code.scanned[f].doc.clone() }
+        }
+    }
+    left.sort()
+    left
+}
+
+/// An item and what its place on the page is decided by.
+priv struct Placed {
+    key: str
+    item: Item
+}
+
+priv fn find_seat(sheets: Vec<Sheet>, mine: Vec<bool>, name: str, file: str) -> Option<Seat> {
+    for p in 0..sheets.len() {
+        if !mine[p] { continue }
+        if rank_in(sheets[p].topic, name, file) is .Some(rank) { return .Some(Seat { sheet: p, rank }) }
+    }
+    .None
+}
+
+/// The file a page's declarations are kept in: one on each line, so that a change reads well.
+pub fn Sheet.to_json(sheet: Sheet) -> str {
+    let out = std.bytes.Bytes.with_capacity(65536)
+    out.push_byte('{')
+    if sheet.doc.len() > 0 {
+        out.push_str("\"doc\":")
+        out.push_str(std.json.encode(sheet.doc))
+        out.push_byte(',')
+    }
+    out.push_str("\"items\":[")
+    for i in 0..sheet.items.len() {
+        out.push_str(if i > 0 { ",\n" } else { "\n" })
+        out.push_str(std.json.encode(sheet.items[i]))
+    }
+    out.push_str("\n]}\n")
+    out.to_str() ?? ""
+}

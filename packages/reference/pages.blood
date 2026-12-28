@@ -1,0 +1,434 @@
+/// Makes the pages of a reference: Markdown files that exist only in the program, with the
+/// `meta.json` of every folder.
+namespace bloodydocs.reference
+
+/// The names in `text` that lead somewhere, added to `found` as they are written there.
+priv fn collect_names(r: Reference, text: str, scope: str, own: str, mut found: Vec<Link>) {
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if !is_ident(b) {
+            i += 1
+            continue
+        }
+        let end = i
+        while end < text.len() && (is_ident(text.byte(end)) || (text.byte(end) == '.' && end + 1 < text.len() && is_ident(text.byte(end + 1)))) { end += 1 }
+        let name = text[i..end].clone()
+        add_name(r, name, scope, own, mut found)
+        i = end
+    }
+}
+
+/// Adds `name` to `found` when the reference has it. A single word that starts with a small letter
+/// is taken for a parameter or a word, and `own` is the declaration the name would lead back to.
+priv fn add_name(r: Reference, name: str, scope: str, own: str, mut found: Vec<Link>) {
+    let b = name.byte(0)
+    if !(b >= 'A' && b <= 'Z') && !name.contains(".") { return }
+    if find_link(found, name) < found.len() { return }
+    let full = r.resolve(name, scope)
+    if full.len() == 0 || full == own { return }
+    if r.places.get_cloned(full) is .Some(url) { found.push(Link { name: name.clone(), url }) }
+}
+
+/// The names a comment mentions in code or in `[[ ]]`.
+priv fn collect_mentions(r: Reference, doc: str, scope: str, own: str, mut found: Vec<Link>) {
+    let plain = doc.replace("[[", "`")
+    let text = plain.replace("]]", "`")
+    let pieces = text.split("`")
+    for i in 0..pieces.len() {
+        if i % 2 == 0 { continue }
+        let piece = pieces[i]
+        let name = if piece.ends_with("()") { piece[0..piece.len() - 2].clone() } else { piece.clone() }
+        if name.len() == 0 { continue }
+        let one = true
+        for n in 0..name.len() {
+            if !(is_ident(name.byte(n)) || name.byte(n) == '.') { one = false }
+        }
+        if one { add_name(r, name, scope, own, mut found) }
+    }
+}
+
+/// Every name in an item that leads to a declaration of the reference.
+priv fn links_of(r: Reference, item: Item) -> Vec<Link> {
+    let found: Vec<Link> = []
+    let scope = if item.scope.len() > 0 { item.scope.clone() } else { item.name.clone() }
+    let lines = item.code.split("\n")
+    for line in lines {
+        let text = line.trim()
+        if text.starts_with("///") {
+            collect_mentions(r, text, scope, item.name, mut found)
+        } else {
+            collect_names(r, text, scope, item.name, mut found)
+        }
+    }
+    collect_mentions(r, item.doc, scope, item.name, mut found)
+    found
+}
+
+priv fn push_links(mut out: std.bytes.Bytes, links: Vec<Link>) {
+    for i in 0..links.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_str(links[i].name)
+        out.push_byte('=')
+        out.push_str(links[i].url)
+    }
+}
+
+/// The backticks that fence `code`: more than any run inside it.
+priv fn fence_for(code: str) -> str {
+    let longest: u64 = 2
+    let run: u64 = 0
+    for i in 0..code.len() {
+        if code.byte(i) == '`' {
+            run += 1
+            if run > longest { longest = run }
+        } else {
+            run = 0
+        }
+    }
+    "`".repeat(longest + 1)
+}
+
+/// The code of a declaration and its comment: what the components read, and what the page's own
+/// Markdown shows a reader.
+priv fn push_given(mut out: std.bytes.Bytes, item: Item) {
+    let fence = fence_for(item.code)
+    out.push_str(fence)
+    out.push_str("blood\n")
+    out.push_str(item.code)
+    out.push_byte('\n')
+    out.push_str(fence)
+    out.push_byte('\n')
+    if item.doc.len() > 0 {
+        out.push_byte('\n')
+        out.push_str(doc_markdown(item.doc))
+        out.push_byte('\n')
+    }
+}
+
+priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: Item, owner: str) {
+    out.push_str(":::api{id=")
+    out.push_str(anchor_of(item.name))
+    if owner.len() > 0 {
+        out.push_str(" owner=")
+        out.push_str(owner)
+    }
+    if item.line > 0 {
+        let file = item.file
+        let line = item.line
+        out.push_str(" at=\"$file:$line\"")
+        if sheet.source_url.len() > 0 {
+            let url = sheet.source_url
+            out.push_str(" src=\"$url$file#L$line\"")
+        }
+    }
+    if item.traits.len() > 0 {
+        out.push_str(" traits=\"")
+        for i in 0..item.traits.len() {
+            if i > 0 { out.push_byte(' ') }
+            out.push_str(item.traits[i])
+        }
+        out.push_byte('"')
+    }
+    if item.marks.contains("prelude") { out.push_str(" prelude") }
+    let links = links_of(r, item)
+    if links.len() > 0 {
+        let base = r.base
+        out.push_str(" base=\"$base\" links=\"")
+        push_links(mut out, links)
+        out.push_byte('"')
+    }
+    out.push_str("}\n")
+    push_given(mut out, item)
+    out.push_str(":::\n\n")
+}
+
+/// Whether the function `item` is called on a value of the type `owner`.
+priv fn is_method(item: Item, owner: str) -> bool {
+    let sign = Sign.read(item.code)
+    last_of(sign.receiver()) == last_of(owner)
+}
+
+/// Opens a labelled run of rows. A long one gets a field that filters it.
+priv fn open_group(mut out: std.bytes.Bytes, label: str, count: u64, code: bool) {
+    out.push_str("::::api-group[")
+    out.push_str(label)
+    out.push_str("]{")
+    if code { out.push_str("code ") }
+    if count >= 24 {
+        out.push_str("count=")
+        out.push_u64(count)
+    }
+    out.push_str("}\n\n")
+}
+
+/// What is declared on `owner`: the functions called on the type first, then those called on a
+/// value of it, then its constants.
+priv fn push_children(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, owner: Item) {
+    let makers: Vec<Item> = []
+    let methods: Vec<Item> = []
+    let values: Vec<Item> = []
+    for item in sheet.items {
+        if (item.kind != "fn" && item.kind != "const") || owner_of(item.name) != owner.name { continue }
+        if item.kind == "const" {
+            values.push(item.clone())
+        } else if is_method(item, owner.name) {
+            methods.push(item.clone())
+        } else {
+            makers.push(item.clone())
+        }
+    }
+    let short = last_of(owner.name)
+    push_run(mut out, r, sheet, "On the type", makers, short, false)
+    push_run(mut out, r, sheet, "Methods", methods, short, false)
+    push_run(mut out, r, sheet, "Constants", values, short, false)
+}
+
+priv fn push_run(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, label: str, items: Vec<Item>, owner: str, code: bool) {
+    if items.len() == 0 { return }
+    open_group(mut out, label, items.len(), code)
+    for item in items { push_item(mut out, r, sheet, item, owner) }
+    out.push_str("::::\n\n")
+}
+
+/// The parts of a page, in order. A page about a service opens with it.
+priv fn parts_of(sheet: Sheet) -> Vec<str> {
+    for item in sheet.items {
+        if item.kind == "service" { return ["Services", "Layers", "Types", "Traits", "Functions", "Constants"] }
+    }
+    ["Types", "Traits", "Functions", "Layers", "Constants"]
+}
+
+priv fn part_of(kind: str) -> str {
+    if kind == "service" { return "Services" }
+    if kind == "layer" || kind == "bundle" { return "Layers" }
+    if kind == "trait" { return "Traits" }
+    if kind == "fn" { return "Functions" }
+    if kind == "const" { return "Constants" }
+    "Types"
+}
+
+/// A comment in running text, with the names it mentions leading to their pages.
+priv fn linked_markdown(r: Reference, doc: str, scope: str) -> str {
+    let found: Vec<Link> = []
+    collect_mentions(r, doc, scope, "", mut found)
+    let text = doc_markdown(doc)
+    let out = std.bytes.Bytes.with_capacity(text.len() + 256)
+    let fenced = false
+    let lines = text.split("\n")
+    for n in 0..lines.len() {
+        if n > 0 { out.push_byte('\n') }
+        let line = lines[n]
+        if line.trim().starts_with("```") { fenced = !fenced }
+        if fenced {
+            out.push_str(line)
+            continue
+        }
+        let pieces = line.split("`")
+        for i in 0..pieces.len() {
+            let piece = pieces[i]
+            if i % 2 == 0 || i + 1 >= pieces.len() {
+                if i % 2 == 1 { out.push_byte('`') }
+                out.push_str(piece)
+                continue
+            }
+            let at = find_link(found, if piece.ends_with("()") { piece[0..piece.len() - 2] } else { piece[0..] })
+            if at < found.len() {
+                let base = r.base
+                let url = found[at].url
+                out.push_str("[`$piece`]($base/$url)")
+            } else {
+                out.push_str("`$piece`")
+            }
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Quotes a value of a page's frontmatter.
+priv fn push_front(mut out: std.bytes.Bytes, key: str, value: str) {
+    if value.len() == 0 { return }
+    out.push_str(key)
+    out.push_str(": \"")
+    out.push_str(value.replace("\"", "'"))
+    out.push_str("\"\n")
+}
+
+/// The Markdown of one page.
+pub fn Reference.page(r: Reference, sheet: Sheet) -> str {
+    let out = std.bytes.Bytes.with_capacity(65536)
+    out.push_str("---\n")
+    push_front(mut out, "title", sheet.topic.title)
+    push_front(mut out, "description", sheet.topic.description)
+    out.push_str("tags: reference\n---\n\n")
+    let types: Map<str, bool> = Map.new()
+    for item in sheet.items {
+        if is_type(item.kind) { types.insert(item.name.clone(), true) }
+    }
+    let scope = if sheet.items.len() > 0 { owner_of(sheet.items[0].name) } else { "" }
+    if sheet.topic.about.len() > 0 {
+        out.push_str(linked_markdown(r, sheet.topic.about, scope))
+        out.push_str("\n\n")
+    }
+    if sheet.doc.len() > 0 {
+        out.push_str(linked_markdown(r, sheet.doc, scope))
+        out.push_str("\n\n")
+    }
+    for part in parts_of(sheet) {
+        let opened = false
+        if part == "Functions" || part == "Constants" {
+            // One run for each namespace, since that is what a caller has to write.
+            let spaces: Vec<str> = []
+            for item in sheet.items {
+                let owner = owner_of(item.name)
+                if part_of(item.kind) == part && !types.contains(owner) && !spaces.contains(owner) { spaces.push(owner) }
+            }
+            for space in spaces {
+                let items: Vec<Item> = []
+                for item in sheet.items {
+                    if part_of(item.kind) == part && owner_of(item.name) == space { items.push(item.clone()) }
+                }
+                if !opened { out.push_str("## $part\n\n") }
+                opened = true
+                push_run(mut out, r, sheet, space, items, last_of(space), true)
+            }
+            continue
+        }
+        for item in sheet.items {
+            if part_of(item.kind) != part { continue }
+            if !opened { out.push_str("## $part\n\n") }
+            opened = true
+            // `Env.Fixed` says more than `Fixed`.
+            let owner = owner_of(item.name)
+            push_item(mut out, r, sheet, item, if r.is_type_name(owner) { last_of(owner) } else { "" })
+            push_children(mut out, r, sheet, item)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Whether `name` ends in a word that starts with a capital, the way types are named.
+priv fn Reference.is_type_name(_r: Reference, name: str) -> bool {
+    let last = last_of(name)
+    last.len() > 0 && last.byte(0) >= 'A' && last.byte(0) <= 'Z'
+}
+
+priv fn push_meta(mut files: Vec<bloodydocs.File>, folder: str, title: str, icon: str, extra: str, pages: Vec<str>) {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\n  \"title\": ")
+    bloodydocs.html.push_json(mut out, title)
+    if icon.len() > 0 {
+        out.push_str(",\n  \"icon\": ")
+        bloodydocs.html.push_json(mut out, icon)
+    }
+    out.push_str(extra)
+    out.push_str(",\n  \"pages\": [")
+    for i in 0..pages.len() {
+        if i > 0 { out.push_str(", ") }
+        bloodydocs.html.push_json(mut out, pages[i])
+    }
+    out.push_str("]\n}\n")
+    files.push(bloodydocs.File { path: join_file(folder, "meta.json"), text: out.to_str() ?? "" })
+}
+
+/// The first page: what the reference covers, group by group.
+priv fn Reference.front(r: Reference) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    out.push_str("---\n")
+    push_front(mut out, "title", r.plan.title)
+    push_front(mut out, "description", r.plan.description)
+    out.push_str("---\n\n")
+    if r.plan.about.len() > 0 {
+        out.push_str(linked_markdown(r, r.plan.about, ""))
+        out.push_str("\n\n")
+    }
+    let at: u64 = 0
+    for section in r.plan.sections {
+        let title = section.title
+        out.push_str("## $title\n\n")
+        for group in section.groups {
+            if group.title.len() > 0 {
+                let name = group.title
+                out.push_str("### $name\n\n")
+            }
+            out.push_str("::::api-index\n")
+            for topic in group.topics {
+                let name = topic.title
+                let base = r.base
+                let path = r.sheets[at].path
+                out.push_str("- [$name]($base/$path)")
+                if topic.description.len() > 0 {
+                    out.push_str(": ")
+                    out.push_str(topic.description)
+                }
+                out.push_byte('\n')
+                at += 1
+            }
+            out.push_str("::::\n\n")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Every file of the reference, for `Site.files`, under `folder` in the content: `reference`.
+pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
+    let files: Vec<bloodydocs.File> = []
+    let top: Vec<str> = ["index"]
+    for section in r.plan.sections {
+        let title = section.title
+        top.push("---$title---")
+        let names: Vec<str> = []
+        let place = join_file(folder, section.folder)
+        let inside = if section.folder.len() > 0 { place } else { folder.clone() }
+        for group in section.groups {
+            let pages: Vec<str> = []
+            for topic in group.topics { pages.push(topic.path.clone()) }
+            if group.folder.len() == 0 {
+                for page in pages { names.push(page.clone()) }
+            } else {
+                names.push(group.folder.clone())
+                push_meta(mut files, join_file(inside, group.folder), group.title, group.icon, "", pages)
+            }
+        }
+        if section.folder.len() > 0 {
+            push_meta(mut files, inside, title, "", "", names)
+            let from = section.folder
+            top.push("...$from")
+        } else {
+            for name in names { top.push(name.clone()) }
+        }
+    }
+    let about = std.bytes.Bytes.new()
+    about.push_str(",\n  \"root\": true,\n  \"description\": ")
+    bloodydocs.html.push_json(mut about, r.plan.description)
+    push_meta(mut files, folder, r.plan.title, r.plan.icon, about.to_str() ?? "", top)
+    files.push(bloodydocs.File { path: join_file(folder, "index.md"), text: r.front() })
+    for sheet in r.sheets {
+        files.push(bloodydocs.File { path: join_file(folder, sheet.file), text: r.page(sheet) })
+    }
+    files
+}
+
+/// The components the pages are made of, and `::type`, which any page can call. It knows every
+/// type of the reference that has something to list.
+pub fn Reference.components(r: Reference) -> Vec<bloodydocs.Component> {
+    let data: Vec<bloodydocs.Attr> = []
+    for sheet in r.sheets {
+        for item in sheet.items {
+            if !item.code.contains("\n") { continue }
+            let out = std.bytes.Bytes.new()
+            let base = r.base
+            out.push_str("links: $base ")
+            push_links(mut out, links_of(r, item))
+            out.push_byte('\n')
+            push_given(mut out, item)
+            data.push(bloodydocs.Attr { name: item.name.clone(), value: out.to_str() ?? "" })
+        }
+    }
+    [
+        bloodydocs.Component { name: "api", render: bloodydocs.reference.api, raw: true },
+        bloodydocs.Component { name: "api-group", render: bloodydocs.reference.api_group },
+        bloodydocs.Component { name: "api-index", render: bloodydocs.reference.api_index },
+        bloodydocs.Component { name: "type", render: bloodydocs.reference.type_table, data },
+    ]
+}

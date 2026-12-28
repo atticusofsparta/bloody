@@ -1,0 +1,252 @@
+/// The captured API: what `scripts/reference.sh` writes and the pages are made from.
+namespace bloodydocs.reference
+
+/// One declaration, as it was captured.
+@derive(std.Json)
+pub struct Item {
+    /// The whole name, such as `std.Vec.push`.
+    pub name: str
+    /// `fn`, `const`, `struct`, `enum`, `type`, `trait`, `service`, `layer` or `bundle`.
+    pub kind: str
+    /// The namespace names in it are read in, when that is not what `name` starts with.
+    @std.Json(omit_empty: true)
+    pub scope: str = ""
+    /// Where it stands, relative to the root of its source.
+    @std.Json(omit_empty: true)
+    pub file: str = ""
+    pub line: u64 = 0
+    /// The traits it derives or implements.
+    @std.Json(omit_empty: true)
+    pub traits: Vec<str> = []
+    /// `prelude` for a name that works without its namespace.
+    @std.Json(omit_empty: true)
+    pub marks: Vec<str> = []
+    /// The comment above it.
+    @std.Json(omit_empty: true)
+    pub doc: str = ""
+    /// The declaration without its body: a type with its fields or variants, a service with its
+    /// functions, each with its comment.
+    pub code: str
+}
+
+/// Where code comes from.
+@derive(std.Json)
+pub struct Origin {
+    pub name: str
+    /// The address a file's path is added to, such as
+    /// `https://github.com/anomalyco/blood/blob/v0.0.19/`. Empty leaves the links out.
+    pub url: str = ""
+    /// The packages the script asks the compiler about.
+    pub packages: Vec<str> = []
+}
+
+/// One page to be: which declarations go on it, and what a person wrote about them.
+@derive(std.Json)
+pub struct Topic {
+    /// Its file name and the end of its address.
+    pub path: str
+    pub title: str
+    pub description: str = ""
+    /// Markdown that opens the page.
+    pub about: str = ""
+    /// A source file whose own comment is added to `about`.
+    pub doc: str = ""
+    /// The names on the page, in the order they appear. A name brings everything under it, and
+    /// one that ends in `*` everything that starts so. Empty takes any name from `files`.
+    pub names: Vec<str> = []
+    /// Only declarations in files whose path starts with one of these.
+    pub files: Vec<str> = []
+    /// Names that are left out, written as in `names`.
+    pub skip: Vec<str> = []
+}
+
+/// Pages that share a folder in the sidebar.
+@derive(std.Json)
+pub struct Group {
+    /// Empty lists the pages beside the groups and not in a folder.
+    pub title: str = ""
+    /// The folder's name. One in parentheses adds nothing to an address.
+    pub folder: str = ""
+    pub icon: str = ""
+    pub topics: Vec<Topic>
+}
+
+/// Groups under one heading in the sidebar.
+@derive(std.Json)
+pub struct Section {
+    pub title: str
+    /// The folder they are all in, such as `std`.
+    pub folder: str = ""
+    /// The name of the `Origin` they come from. Empty for the first.
+    pub origin: str = ""
+    pub groups: Vec<Group>
+}
+
+/// `plan.json`: what the reference covers and how it is arranged. A person writes it.
+@derive(std.Json)
+pub struct Plan {
+    pub title: str = "API reference"
+    pub description: str = ""
+    pub icon: str = "code"
+    /// Markdown at the top of the reference's first page.
+    pub about: str = ""
+    pub origins: Vec<Origin>
+    pub sections: Vec<Section>
+}
+
+/// The captured declarations of one page: the file `<address>.json`.
+@derive(std.Json)
+pub struct Captured {
+    /// The comment at the top of the topic's `doc` file.
+    @std.Json(omit_empty: true)
+    pub doc: str = ""
+    pub items: Vec<Item>
+}
+
+/// One page of the reference, loaded.
+pub struct Sheet {
+    /// The end of its address, such as `std/vec`.
+    pub path: str
+    /// Its file under the reference's folder, such as `std/(core)/vec.md`.
+    pub file: str
+    pub topic: Topic
+    /// The address source files are linked under.
+    pub source_url: str = ""
+    pub doc: str = ""
+    pub items: Vec<Item> = []
+}
+
+/// A whole reference: what `load` reads.
+pub struct Reference {
+    pub plan: Plan
+    pub sheets: Vec<Sheet>
+    /// Where the reference is served: the site's `base_url` and its folder.
+    pub base: str
+    /// The address of every declaration under `base`, by its whole name.
+    pub places: Map<str, str>
+    /// The whole name of every short name the prelude gives.
+    pub prelude: Map<str, str>
+}
+
+/// `folder/name`, without folders that are only there to group: `(core)`.
+priv fn join_address(folder: str, name: str) -> str {
+    let out = ""
+    let parts = folder.split("/")
+    for part in parts {
+        if part.len() == 0 || (part.starts_with("(") && part.ends_with(")")) { continue }
+        out.push(part)
+        out.push("/")
+    }
+    out.push(name)
+    out
+}
+
+priv fn join_file(folder: str, name: str) -> str {
+    if folder.len() == 0 { return name.clone() }
+    "$folder/$name"
+}
+
+/// Every page `plan` describes, in reading order, with nothing on it yet.
+pub fn Plan.sheets(plan: Plan) -> Vec<Sheet> {
+    let sheets: Vec<Sheet> = []
+    for section in plan.sections {
+        let url = ""
+        for i in 0..plan.origins.len() {
+            if plan.origins[i].name == section.origin || (i == 0 && section.origin.len() == 0) { url = plan.origins[i].url.clone() }
+        }
+        for group in section.groups {
+            let folder = if group.folder.len() == 0 { section.folder.clone() } else { join_file(section.folder, group.folder) }
+            for topic in group.topics {
+                let path = join_address(folder, topic.path)
+                let file = join_file(folder, topic.path)
+                sheets.push(Sheet { path, file: "$file.md", topic: topic.clone(), source_url: url.clone() })
+            }
+        }
+    }
+    sheets
+}
+
+/// The name of a declaration inside its package, which is its anchor on a page: `Vec.push` for
+/// `std.Vec.push`.
+pub fn anchor_of(name: str) -> str {
+    let dot = bloodydocs.html.find_or_end(name, ".", 0)
+    if dot >= name.len() { return name.clone() }
+    name[dot + 1..].clone()
+}
+
+/// What `name` is declared in: `std.Vec` for `std.Vec.push`, or empty.
+pub fn owner_of(name: str) -> str {
+    let dot = name.rfind(".") ?? 0
+    name[0..dot].clone()
+}
+
+/// The last part of `name`: `push` for `std.Vec.push`.
+pub fn last_of(name: str) -> str {
+    let dot = name.rfind(".") ?? name.len()
+    if dot >= name.len() { return name.clone() }
+    name[dot + 1..].clone()
+}
+
+priv fn bad_json(path: str, at: u64) -> bloodydocs.Error {
+    bloodydocs.Error { path: path.clone(), message: "is not a reference file this version can read (byte $at)" }
+}
+
+/// Reads `plan.json` at `path`.
+pub fn read_plan(path: str) -> Plan needs { std.sys.Fs } fails { bloodydocs.Error } {
+    let text = bloodydocs.read_text(path)?
+    try { std.json.decode<Plan>(text)? } catch { std.json.Bad { at, .. } => fail bad_json(path, at) }
+}
+
+/// Loads the reference in the folder `dir`: its `plan.json` and the file of each page the plan
+/// describes. `base` is the address it is served under, such as `/docs/reference`.
+pub fn load(dir: str, base: str) -> Reference needs { std.sys.Fs } fails { bloodydocs.Error } {
+    let plan = read_plan("$dir/plan.json")?
+    let sheets = plan.sheets()
+    for i in 0..sheets.len() {
+        let name = sheets[i].path
+        let path = "$dir/$name.json"
+        let text = bloodydocs.read_text(path)?
+        let captured = try { std.json.decode<Captured>(text)? } catch { std.json.Bad { at, .. } => fail bad_json(path, at) }
+        sheets[i].doc = captured.doc.clone()
+        sheets[i].items = captured.items.clone()
+    }
+    Reference.make(plan, sheets, base)
+}
+
+/// A reference of `sheets`, with every name in them findable.
+pub fn Reference.make(move plan: Plan, move sheets: Vec<Sheet>, base: str) -> Reference {
+    let places: Map<str, str> = Map.new()
+    let prelude: Map<str, str> = Map.new()
+    for sheet in sheets {
+        for item in sheet.items {
+            let anchor = anchor_of(item.name)
+            let page = sheet.path
+            places.insert(item.name.clone(), "$page#$anchor")
+            if item.marks.contains("prelude") { prelude.insert(last_of(item.name), item.name.clone()) }
+        }
+    }
+    let trimmed = if base.ends_with("/") { base[0..base.len() - 1].clone() } else { base.clone() }
+    Reference { plan, sheets, base: trimmed, places, prelude }
+}
+
+/// The whole name `name` stands for when it is written in the namespace `scope`, or empty when the
+/// reference does not have it.
+pub fn Reference.resolve(r: Reference, name: str, scope: str) -> str {
+    let at = scope.clone()
+    while at.len() > 0 {
+        let full = "$at.$name"
+        if r.places.contains(full) { return full }
+        at = owner_of(at)
+    }
+    if r.places.contains(name) { return name.clone() }
+    if r.prelude.get_cloned(name) is .Some(full) { return full }
+    let dot = bloodydocs.html.find_or_end(name, ".", 0)
+    if dot < name.len() {
+        if r.prelude.get_cloned(name[0..dot]) is .Some(owner) {
+            let rest = name[dot..]
+            let full = "$owner$rest"
+            if r.places.contains(full) { return full }
+        }
+    }
+    ""
+}
