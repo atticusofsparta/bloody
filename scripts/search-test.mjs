@@ -95,6 +95,8 @@ async function sample() {
   test('and both are found', order('install').split(' ').sort().join(' '), 'api/install install')
   test('a whole name finds its reference page first', [order('std.install').split(' ')[0], order('std.sort.by').split(' ')[0]], ['api/install', 'api/sort'])
   test('and so do its last parts', wide.query('sort.by')[1].url, '/docs/api/sort#std.sort.by')
+  test('and more than its heading', wide.query('std.sort.by')[1].url, '/docs/api/sort#std.sort.by')
+  test('a heading that ends with the name comes first', search.query('pop')[1].url, '/docs/std/vec#std-vec-pop')
   test('what only one index has in full comes alone', order('sort order'), 'api/sort')
   test('an excerpt from the second index', wide.query('order less gives').some((h) => h.html.includes('<mark>less</mark> <mark>gives</mark>')), true)
   test('the second index goes by parts of the site too', [wide.query('sort', { tag: 'std' }).length > 0, wide.query('sort', { tag: 'none' })], [true, []])
@@ -127,12 +129,18 @@ async function measure(folder, text) {
   const began = performance.now()
   await search.load()
   console.log(`load ${(performance.now() - began).toFixed(1)} ms`)
+  search.query('a')
+  const more = performance.now()
+  let tick = more, pause = 0
+  const clock = setInterval(() => { const now = performance.now(); pause = Math.max(pause, now - tick); tick = now })
   await search.full
+  if (files['/assets/search-more.json']) console.log(`load of the second index ${(performance.now() - more).toFixed(1)} ms, longest pause ${pause.toFixed(1)} ms`)
+  clearInterval(clock)
   if (text) {
     for (const hit of search.query(text)) console.log(`${hit.kind === 'page' ? '' : '   '}${hit.kind.padEnd(8)}${hit.url}  ${hit.html}`)
     return
   }
-  const heads = JSON.parse(files['/assets/search.json']).heads.filter((_, i) => i % 2)
+  const heads = JSON.parse(files['/assets/search-more.json'] ?? files['/assets/search.json']).heads.filter((_, i) => i % 2)
   const queries = heads.filter((_, i) => i % Math.ceil(heads.length / 60) === 0).map((h) => h.slice(0, 40))
   queries.push('s', 'st', 'function', 'fucntion', 'std.vec.push', 'how to handle errors in a function')
   const times = queries.map((q) => {
