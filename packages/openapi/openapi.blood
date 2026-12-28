@@ -39,6 +39,8 @@ pub struct Options {
     /// Words added to the `tags` of every page. With `reference` they are held in the search index
     /// that loads later, below the site's other pages.
     pub tags: Vec<str> = []
+    /// The words the pages write themselves.
+    pub labels: Labels = Labels {}
 }
 
 /// Some of an API's operations under one name.
@@ -126,7 +128,7 @@ pub fn add(mut site: bloodydocs.Site, file: str, folder: str, options: Options) 
 
 /// The operations by their first tag: the tags in the order of the file's own list, then the others,
 /// and those without a tag at the end.
-priv fn groups_of(t: Tree) -> Vec<Group> {
+priv fn groups_of(t: Tree, l: Labels) -> Vec<Group> {
     let groups: Vec<Group> = []
     for tag in t.list(1, "tags") {
         let name = t.text(tag, "name")
@@ -137,8 +139,8 @@ priv fn groups_of(t: Tree) -> Vec<Group> {
     for i in 0..groups.len() {
         if groups[i].slug.len() == 0 || groups[i].slug == "index" { groups[i].slug = "tag-${i + 1}" }
     }
-    let plain = Group { title: "Operations", slug: "operations" }
-    let hooks = Group { title: "Webhooks", slug: "webhooks" }
+    let plain = Group { title: l.operations.clone(), slug: "operations" }
+    let hooks = Group { title: l.webhooks.clone(), slug: "webhooks" }
     for op in operations_of(t) {
         if op.tags.len() == 0 {
             if op.hook { hooks.operations.push(op.clone()) } else { plain.operations.push(op.clone()) }

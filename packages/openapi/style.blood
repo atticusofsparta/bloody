@@ -37,6 +37,7 @@ pub const STYLE: str = r#"
 .bd-oa-copy[data-done] .bd-icon + .bd-icon { display: block; color: var(--bd-tip); }
 .bd-oa-mark { padding: 0 0.375rem; border-radius: var(--bd-radius-chip); background: var(--bd-active); color: var(--bd-muted); font-size: 0.75rem; line-height: 1.25rem; white-space: nowrap; }
 .bd-prose .bd-oa-hint { margin: 0 0 0.75rem; color: var(--bd-muted); font-size: 0.875rem; }
+.bd-prose .bd-oa-try .bd-oa-hint { margin: 0.25rem 0; }
 .bd-prose .bd-oa-label { margin: 0 0 0.5rem; color: var(--bd-muted); font-size: 0.8125rem; font-weight: 500; }
 .bd-prose .bd-oa-rows + .bd-oa-label { margin-top: 1rem; }
 
@@ -83,8 +84,11 @@ pub const STYLE: str = r#"
 .bd-oa-form > .bd-oa-line, .bd-oa-form > summary { margin-bottom: 0.625rem; }
 .bd-oa-media { font-family: var(--bd-font-mono); font-size: 0.8125rem; }
 .bd-prose .bd-oa-form > p { margin-bottom: 0.75rem; }
-.bd-oa-form > summary { cursor: pointer; }
-.bd-oa-form > summary > .bd-oa-line { display: inline-flex; vertical-align: top; }
+.bd-oa-form > summary { display: flex; align-items: center; gap: 0.75rem; width: fit-content; list-style: none; cursor: pointer; }
+.bd-oa-form > summary::-webkit-details-marker { display: none; }
+.bd-oa-form > summary::after { content: ""; flex: none; width: 0.375rem; height: 0.375rem; border: solid var(--bd-faint); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); transition: transform 120ms; }
+.bd-oa-form[open] > summary::after { transform: translateY(-0.125rem) rotate(135deg); }
+.bd-oa-form > summary:hover::after { border-color: var(--bd-ink); }
 .bd-oa-open > .bd-oa-form + .bd-oa-form { margin-top: 0.875rem; }
 .bd-oa-open > .bd-oa-form > summary:last-child, .bd-oa-open > .bd-oa-form > .bd-oa-line:last-child { margin-bottom: 0; }
 
@@ -139,7 +143,8 @@ pub const STYLE: str = r#"
 .bd-oa-status strong { color: var(--bd-ink); font-weight: 500; }
 .bd-oa-status .bd-oa-good { color: var(--bd-tip); }
 .bd-prose .bd-oa-result pre { max-height: 26rem; margin-top: 0.5rem; padding: 0.625rem 0.75rem; overflow: auto; border: 1px solid var(--bd-line); border-radius: var(--bd-radius-control); background: var(--bd-inset); font: 400 0.8125rem/1.6 var(--bd-font-mono); white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; }
-.bd-oa-result details > summary { width: fit-content; color: var(--bd-muted); font-size: 0.8125rem; cursor: pointer; }
+.bd-oa-result details > summary { display: list-item; width: fit-content; list-style: disclosure-closed inside; color: var(--bd-muted); font-size: 0.8125rem; cursor: pointer; }
+.bd-oa-result details[open] > summary { list-style-type: disclosure-open; }
 
 @media (max-width: 640px) {
   .bd-oa-request { flex-wrap: wrap; padding: 0.625rem 0.375rem 0.625rem 0.875rem; }
@@ -156,10 +161,12 @@ pub const STYLE: str = r#"
   .bd-oa-field { grid-template-columns: minmax(0, 1fr); }
   .bd-oa-field :is(input, select, textarea) { min-height: 2.5rem; font-size: 1rem; }
   .bd-oa-try > summary, .bd-oa-send button { min-height: 2.5rem; }
+  .bd-oa-result details > summary { padding-block: 0.625rem; }
+  .bd-oa-form > summary { min-height: 2.5rem; margin-bottom: 0; padding-block: 0.625rem; }
 }
-@media (prefers-reduced-motion: reduce) { .bd-oa-row > summary::after { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .bd-oa-row > summary::after, .bd-oa-form > summary::after { transition: none; } }
 @media print {
-  .bd-oa-try { display: none !important; }
+  .bd-oa-try, .bd-oa-copy { display: none !important; }
   .bd-oa-rows { overflow: visible; }
   .bd-oa-side pre { max-height: none; }
 }
@@ -217,7 +224,18 @@ pub const SCRIPT: str = r#"
     if (name) el.className = name;
     return el;
   }
-  function Wrong(field, message) { this.field = field; this.message = message; }
+  // The words of the page's language, with what they are about
+  function say(form, name, one, two) {
+    if (!form.words) form.words = JSON.parse(form.dataset.words);
+    return form.words[name].split('{1}').join(one).split('{2}').join(two);
+  }
+  // A line, with code between backticks
+  function line(text, name) {
+    var el = make('p', '', name);
+    text.split('`').forEach(function (part, i) { el.append(i % 2 ? make('code', part) : part); });
+    return el;
+  }
+  function Wrong(field, name, one, two) { this.field = field; this.message = say(field.form, name, one, two); }
 
   // What a field holds, as the pairs that say it
   function pairs(field) {
@@ -228,7 +246,7 @@ pub const SCRIPT: str = r#"
     }
     if (kind === 'json') {
       var value;
-      try { value = JSON.parse(text); } catch (e) { throw new Wrong(field, name + ' is not JSON: ' + e.message); }
+      try { value = JSON.parse(text); } catch (e) { throw new Wrong(field, 'not_json', name, e.message); }
       if (field.dataset.place === 'body' || value === null || typeof value !== 'object') return [[name, text]];
       var keys = Object.keys(value), said = function (v) { return typeof v === 'object' ? JSON.stringify(v) : String(v); };
       if (list === 'deep') return keys.map(function (k) { return [name + '[' + k + ']', said(value[k])]; });
@@ -250,16 +268,16 @@ pub const SCRIPT: str = r#"
     all('[data-place]', form).forEach(function (field) {
       var name = field.dataset.name, place = field.dataset.place;
       if (field.type === 'file') {
-        if (field.required && !field.files.length) throw new Wrong(field, 'Choose a file for ' + name + '.');
+        if (field.required && !field.files.length) throw new Wrong(field, 'choose_file', name);
         if (place === 'file') file = field.files[0] || null;
         else Array.prototype.forEach.call(field.files, function (f) { fields.push([name, f]); });
         return;
       }
       if (!field.value.trim()) {
-        if (field.required) throw new Wrong(field, 'Fill in ' + name + ' first.');
+        if (field.required) throw new Wrong(field, 'fill_in', name);
         return;
       }
-      if (field.dataset.kind === 'number' && isNaN(Number(field.value))) throw new Wrong(field, name + ' has to be a number.');
+      if (field.dataset.kind === 'number' && isNaN(Number(field.value))) throw new Wrong(field, 'not_a_number', name);
       var got = pairs(field);
       if (place === 'query') query = query.concat(got);
       else if (place === 'body') fields = fields.concat(got);
@@ -271,7 +289,7 @@ pub const SCRIPT: str = r#"
           if (field.dataset.list === 'matrix') one = ';' + name + '=' + one;
           path = path.split('{' + name + '}').join(one);
         } else {
-          try { headers.set(name, one); } catch (e) { throw new Wrong(field, 'A header cannot hold what is in ' + name + '.'); }
+          try { headers.set(name, one); } catch (e) { throw new Wrong(field, 'not_a_header', name); }
         }
       }
     });
@@ -286,7 +304,7 @@ pub const SCRIPT: str = r#"
           var user = form.querySelector('[data-keys]:not([hidden]) [data-part="user"]');
           if (user.value || field.value) headers.set('Authorization', 'Basic ' + base64(user.value + ':' + field.value));
         }
-      } catch (e) { throw new Wrong(field, 'A header cannot hold what is in this field.'); }
+      } catch (e) { throw new Wrong(field, 'not_a_header', field.labels[0].textContent); }
     });
 
     var body;
@@ -294,7 +312,7 @@ pub const SCRIPT: str = r#"
       var text = form.querySelector('[data-body]'), bare = media.split(';')[0].trim().toLowerCase();
       if (text) {
         if (text.value.trim()) {
-          if (/[\/+]json$/.test(bare)) try { JSON.parse(text.value); } catch (e) { throw new Wrong(text, 'The body is not JSON: ' + e.message); }
+          if (/[\/+]json$/.test(bare)) try { JSON.parse(text.value); } catch (e) { throw new Wrong(text, 'not_json', say(form, 'body'), e.message); }
           body = text.value;
         }
       } else if (bare === 'multipart/form-data') {
@@ -308,28 +326,24 @@ pub const SCRIPT: str = r#"
     }
 
     var server = form.querySelector('[data-server]'), url;
-    try { url = new URL(server.value.trim().replace(/\/+$/, '') + path, location.origin); } catch (e) { throw new Wrong(server, 'This is not an address: ' + server.value); }
-    if (!/^https?:$/.test(url.protocol)) throw new Wrong(server, 'The address has to start with https:// or http://.');
+    try { url = new URL(server.value.trim().replace(/\/+$/, '') + path, location.origin); } catch (e) { throw new Wrong(server, 'not_an_address', server.value); }
+    if (!/^https?:$/.test(url.protocol)) throw new Wrong(server, 'not_an_address', server.value);
     query.forEach(function (p) { url.searchParams.append(p[0], p[1]); });
     return { url: url, init: { method: form.dataset.method, headers: headers, body: body, credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' } };
   }
 
   // Why there is no answer. The browser does not tell a page, so this says what it can be
-  function reasons(url, late) {
+  function reasons(form, url, late) {
     var here = location.origin, local = /^(localhost|127\.|\[::1\])/.test(url.hostname);
-    if (late) return ['There was no answer within 30 seconds.'];
-    if (location.protocol === 'https:' && url.protocol === 'http:' && !local) return ['The browser did not send this. This page is on https, and it may not call an address that is only on http.'];
-    if (url.origin === here) return ['There was no answer. Check that the site is still running and that you are online.'];
-    return [
-      'There was no answer that this page may read.',
-      'Most often that is CORS: a browser shows a page the answers of another site only when that site allows it. ' + url.host + ' would have to answer with the header Access-Control-Allow-Origin: ' + here + ', and allow the method and the headers of this request.',
-      'It can also be that the address is wrong, that the server is down, or that you are offline. The request may have arrived all the same. The example for curl works without this rule.'
-    ];
+    if (late) return [say(form, 'too_late')];
+    if (location.protocol === 'https:' && url.protocol === 'http:' && !local) return [say(form, 'not_secure')];
+    if (url.origin === here) return [say(form, 'site_down')];
+    return [say(form, 'no_answer'), say(form, 'cors', url.host, here), say(form, 'other_reasons')];
   }
 
   function size(n) { return n < 1000 ? n + ' bytes' : n < 1e6 ? (n / 1000).toFixed(1) + ' kB' : (n / 1e6).toFixed(1) + ' MB'; }
 
-  function show(result, response, blob, took) {
+  function show(form, result, response, blob, took) {
     var status = make('p', '', 'bd-oa-status');
     var code = make('strong', response.status + (response.statusText ? ' ' + response.statusText : ''));
     if (response.ok) code.className = 'bd-oa-good';
@@ -340,26 +354,26 @@ pub const SCRIPT: str = r#"
     var headers = Array.from(response.headers).map(function (h) { return h[0] + ': ' + h[1]; });
     if (headers.length) {
       var box = make('details');
-      box.append(make('summary', 'Headers'), make('pre', headers.join('\n')));
+      box.append(make('summary', say(form, 'headers')), make('pre', headers.join('\n')));
       result.append(box);
     }
-    if (!blob.size) { result.append(make('p', 'The answer has no body.', 'bd-oa-hint')); return; }
+    if (!blob.size) { result.append(line(say(form, 'no_body'), 'bd-oa-hint')); return; }
     if (/json|text|xml|javascript|yaml|csv|urlencoded/.test(type) || !type) {
       return blob.text().then(function (text) {
         if (/json/.test(type)) try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (e) { /* shown as it came */ }
         var pre = make('pre', text.length > 100000 ? text.slice(0, 100000) : text);
         pre.tabIndex = 0;
-        pre.setAttribute('aria-label', 'Body of the answer');
+        pre.setAttribute('aria-label', say(form, 'answer_body'));
         result.append(pre);
-        if (text.length > 100000) result.append(make('p', 'This is the start of it: the rest is too long to show.', 'bd-oa-hint'));
+        if (text.length > 100000) result.append(line(say(form, 'cut_short'), 'bd-oa-hint'));
       });
     }
-    var link = make('a', 'Save the file');
+    var link = make('a', say(form, 'save_file'));
     link.href = URL.createObjectURL(blob);
     link.download = 'answer';
-    var line = make('p', 'The answer is a file of the type ' + type + '. ', 'bd-oa-hint');
-    line.append(link);
-    result.append(line);
+    var note = line(say(form, 'is_file', type) + ' ', 'bd-oa-hint');
+    note.append(link);
+    result.append(note);
   }
 
   function press(button) {
@@ -372,24 +386,24 @@ pub const SCRIPT: str = r#"
       if (!(e instanceof Wrong)) throw e;
       e.field.setAttribute('aria-invalid', 'true');
       e.field.focus();
-      result.append(make('p', e.message));
+      result.append(line(e.message));
       return;
     }
     var stop = new AbortController(), late = false, began = performance.now(), took = 0;
     var timer = setTimeout(function () { late = true; stop.abort(); }, 30000);
     asked.init.signal = stop.signal;
     button.stop = stop;
-    button.textContent = 'Stop';
+    button.textContent = say(form, 'stop');
     fetch(asked.url.href, asked.init).then(function (response) {
       took = performance.now() - began;
-      return response.blob().then(function (blob) { return show(result, response, blob, took); });
+      return response.blob().then(function (blob) { return show(form, result, response, blob, took); });
     }).catch(function () {
-      if (stop.signal.aborted && !late) { result.append(make('p', 'Stopped. The request may have arrived all the same.')); return; }
-      reasons(asked.url, late).forEach(function (line) { result.append(make('p', line)); });
+      if (stop.signal.aborted && !late) { result.append(line(say(form, 'stopped'))); return; }
+      reasons(form, asked.url, late).forEach(function (text) { result.append(line(text)); });
     }).then(function () {
       clearTimeout(timer);
       button.stop = null;
-      button.textContent = 'Send';
+      button.textContent = say(form, 'send');
     });
   }
 })();

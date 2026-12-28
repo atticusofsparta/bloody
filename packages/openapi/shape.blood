@@ -55,6 +55,8 @@ priv struct Walk {
     trail: Vec<u64> = []
     /// How many more rows may be made. A large API can nest without end.
     left: u64 = 400
+    /// The words the rows are told in.
+    labels: Labels = Labels {}
 }
 
 /// Deeper than this a page says only what a field is called.
@@ -216,32 +218,32 @@ priv fn others_of(t: Tree, s: Shape) -> u64 {
 }
 
 /// The type in words, without `or null`.
-priv fn plain_kind(t: Tree, s: Shape, depth: u64) -> str {
+priv fn plain_kind(t: Tree, s: Shape, depth: u64, l: Labels) -> str {
     let forms = forms_of(t, s)
     if forms.len() > 0 {
         if s.name.len() > 0 { return s.name.clone() }
         let words: Vec<str> = []
         for form in forms {
-            let word = if depth > 6 { "any" } else { plain_kind(t, shape_of(t, form), depth + 1) }
+            let word = if depth > 6 { l.any.clone() } else { plain_kind(t, shape_of(t, form), depth + 1, l) }
             if !words.contains(word) { words.push(word) }
         }
-        if words.len() > 4 { return "one of ${words.len()} forms" }
-        return std.text.join(words, " or ")
+        if words.len() > 4 { return fill(l.many_forms, "${words.len()}") }
+        return std.text.join(words, " ${l.either} ")
     }
     let types = types_of(t, s)
-    if types.len() == 0 { return if s.name.len() > 0 { s.name.clone() } else { "any" } }
+    if types.len() == 0 { return if s.name.len() > 0 { s.name.clone() } else { l.any.clone() } }
     let words: Vec<str> = []
     for kind in types {
         if kind == "array" {
             let items = said(t, s, "items")
-            let word = if items == 0 || depth > 6 { "any" } else { plain_kind(t, shape_of(t, items), depth + 1) }
-            words.push(if word.contains(" or ") { "array of ($word)" } else { "array of $word" })
+            let word = if items == 0 || depth > 6 { l.any.clone() } else { plain_kind(t, shape_of(t, items), depth + 1, l) }
+            words.push(fill(l.array_of, if word.contains(" ${l.either} ") { "($word)" } else { word }))
         } else if kind == "object" {
             let others = others_of(t, s)
             if s.name.len() > 0 {
                 words.push(s.name.clone())
             } else if others > 0 && first_part(t, s, "properties") == 0 && depth < 6 {
-                words.push("map of ${plain_kind(t, shape_of(t, others), depth + 1)}")
+                words.push(fill(l.map_of, plain_kind(t, shape_of(t, others), depth + 1, l)))
             } else {
                 words.push("object")
             }
@@ -249,25 +251,30 @@ priv fn plain_kind(t: Tree, s: Shape, depth: u64) -> str {
             words.push(kind.clone())
         }
     }
-    std.text.join(words, " or ")
+    std.text.join(words, " ${l.either} ")
 }
 
-priv fn kind_of(t: Tree, s: Shape) -> str {
-    let kind = plain_kind(t, s, 0)
-    if can_be_null(t, s) { "$kind or null" } else { kind }
+priv fn kind_of(t: Tree, s: Shape, l: Labels) -> str {
+    let kind = plain_kind(t, s, 0, l)
+    if can_be_null(t, s) { "$kind ${l.either} null" } else { kind }
 }
 
-/// `low` to `high` of `what`: `1 to 64 characters`.
-priv fn range(low: str, high: str, what: str) -> str {
-    let unit = if what.len() > 0 { " $what" } else { "" }
-    if low.len() > 0 && high.len() > 0 { return if low == high { "$low$unit" } else { "$low to $high$unit" } }
-    if low.len() > 0 { return if low == "0" && what.len() > 0 { "" } else { "at least $low$unit" } }
-    if high.len() > 0 { return "at most $high$unit" }
-    ""
+/// `low` to `high` of what `unit` counts, such as `{1} characters`: `1 to 64 characters`.
+priv fn range(low: str, high: str, unit: str, l: Labels) -> str {
+    let text = if low.len() > 0 && high.len() > 0 {
+        if low == high { low.clone() } else { bloodydocs.fill_in(l.from_to, low, high) }
+    } else if low.len() > 0 && !(low == "0" && unit.len() > 0) {
+        fill(l.at_least, low)
+    } else if high.len() > 0 {
+        fill(l.at_most, high)
+    } else {
+        ""
+    }
+    if text.len() > 0 && unit.len() > 0 { fill(unit, text) } else { text }
 }
 
 /// The format and the limits in words.
-priv fn limits_of(t: Tree, s: Shape) -> Vec<str> {
+priv fn limits_of(t: Tree, s: Shape, l: Labels) -> Vec<str> {
     let found: Vec<str> = []
     found.push(said_text(t, s, "format"))
     let low = said_text(t, s, "minimum")
@@ -276,26 +283,26 @@ priv fn limits_of(t: Tree, s: Shape) -> Vec<str> {
     let above = said(t, s, "exclusiveMinimum")
     let below = said(t, s, "exclusiveMaximum")
     if t.nodes[above].kind == .Number {
-        found.push("above ${t.nodes[above].text}")
+        found.push(fill(l.above, t.nodes[above].text))
     } else if t.nodes[above].text == "true" && low.len() > 0 {
-        found.push("above $low")
+        found.push(fill(l.above, low))
         low = ""
     }
     if t.nodes[below].kind == .Number {
-        found.push("below ${t.nodes[below].text}")
+        found.push(fill(l.below, t.nodes[below].text))
     } else if t.nodes[below].text == "true" && high.len() > 0 {
-        found.push("below $high")
+        found.push(fill(l.below, high))
         high = ""
     }
-    found.push(range(low, high, ""))
+    found.push(range(low, high, "", l))
     let step = said_text(t, s, "multipleOf")
-    if step.len() > 0 { found.push("a multiple of $step") }
-    found.push(range(said_text(t, s, "minLength"), said_text(t, s, "maxLength"), "characters"))
+    if step.len() > 0 { found.push(fill(l.multiple_of, step)) }
+    found.push(range(said_text(t, s, "minLength"), said_text(t, s, "maxLength"), l.characters, l))
     let pattern = said_text(t, s, "pattern")
-    if pattern.len() > 0 { found.push("matches `$pattern`") }
-    found.push(range(said_text(t, s, "minItems"), said_text(t, s, "maxItems"), "items"))
-    if said_flag(t, s, "uniqueItems") { found.push("no repeats") }
-    found.push(range(said_text(t, s, "minProperties"), said_text(t, s, "maxProperties"), "entries"))
+    if pattern.len() > 0 { found.push(fill(l.matches, "`$pattern`")) }
+    found.push(range(said_text(t, s, "minItems"), said_text(t, s, "maxItems"), l.items, l))
+    if said_flag(t, s, "uniqueItems") { found.push(l.no_repeats.clone()) }
+    found.push(range(said_text(t, s, "minProperties"), said_text(t, s, "maxProperties"), l.entries, l))
     let media = said_text(t, s, "contentMediaType")
     if media.len() > 0 { found.push(media) }
     let real: Vec<str> = []
@@ -370,7 +377,7 @@ priv fn rows_in(t: Tree, s: Shape, mut w: Walk) -> Vec<Row> {
         if w.way == .Sent && said_flag(t, inner, "readOnly") { continue }
         if w.way == .Answered && said_flag(t, inner, "writeOnly") { continue }
         if w.left == 0 {
-            rows.push(Row { name: "And more", role: "place", doc: "The rest is in the API's own file." })
+            rows.push(Row { name: w.labels.and_more.clone(), role: "place", doc: w.labels.and_more_text.clone() })
             return rows
         }
         w.left -= 1
@@ -385,12 +392,12 @@ priv fn rows_in(t: Tree, s: Shape, mut w: Walk) -> Vec<Row> {
         if w.left == 0 { break }
         w.left -= 1
         let inner = shape_of(t, forms[i])
-        let name = if inner.name.len() > 0 { inner.name.clone() } else { kind_of(t, inner) }
+        let name = if inner.name.len() > 0 { inner.name.clone() } else { kind_of(t, inner, w.labels) }
         let row = describe(t, inner, name, mut w)
         row.role = "form"
         if row.kind == row.name { row.kind = "" }
         let (property, value) = marked_with(t, s, forms[i])
-        if property.len() > 0 && value.len() > 0 { row.limits.push("when `$property` is `$value`") }
+        if property.len() > 0 && value.len() > 0 { row.limits.push(bloodydocs.fill_in(w.labels.marked, "`$property`", "`$value`")) }
         if row.rows.len() > 0 || row.choices.len() > 0 || row.limits.len() > 0 || row.doc.len() > 0 || inner.name.len() > 0 { worth = true }
         ways.push(row)
     }
@@ -399,7 +406,7 @@ priv fn rows_in(t: Tree, s: Shape, mut w: Walk) -> Vec<Row> {
     }
     let places = t.items(said(t, s, "prefixItems"))
     for i in 0..places.len() {
-        let row = describe(t, shape_of(t, places[i]), "Item ${i + 1}", mut w)
+        let row = describe(t, shape_of(t, places[i]), fill(w.labels.item, "${i + 1}"), mut w)
         row.role = "place"
         rows.push(row)
     }
@@ -439,7 +446,7 @@ priv fn enter(t: Tree, s: Shape, mut w: Walk) -> Vec<Row> {
 
 /// The schema `s` as the row called `name`.
 priv fn describe(t: Tree, s: Shape, name: str, mut w: Walk) -> Row {
-    let row = Row { name: name.clone(), kind: kind_of(t, s), doc: said_text(t, s, "description").trim().clone() }
+    let row = Row { name: name.clone(), kind: kind_of(t, s, w.labels), doc: said_text(t, s, "description").trim().clone() }
     row.choices = choices_of(t, s)
     let item = s.clone()
     // The limits and the values of what a list holds are told with it.
@@ -447,13 +454,13 @@ priv fn describe(t: Tree, s: Shape, name: str, mut w: Walk) -> Row {
         let items = said(t, item, "items")
         if items == 0 { break }
         item = shape_of(t, items)
-        if loops(item, w) { row.limits.push("as above") }
+        if loops(item, w) { row.limits.push(w.labels.as_above.clone()) }
         if row.choices.len() == 0 { row.choices = choices_of(t, item) }
         if properties_of(t, item).len() == 0 {
-            for limit in limits_of(t, item) { row.limits.push(limit.clone()) }
+            for limit in limits_of(t, item, w.labels) { row.limits.push(limit.clone()) }
         }
     }
-    for limit in limits_of(t, s) { row.limits.push(limit.clone()) }
+    for limit in limits_of(t, s, w.labels) { row.limits.push(limit.clone()) }
     if said_flag(t, s, "deprecated") { row.marks.push("deprecated") }
     if said_flag(t, s, "readOnly") { row.marks.push("read only") }
     if said_flag(t, s, "writeOnly") { row.marks.push("write only") }
@@ -465,7 +472,7 @@ priv fn describe(t: Tree, s: Shape, name: str, mut w: Walk) -> Row {
     }
     if t.nodes[example].kind != .Object && t.nodes[example].kind != .List { row.example = value_text(t, example) }
     if loops(s, w) {
-        row.limits.push("as above")
+        row.limits.push(w.labels.as_above.clone())
     } else {
         row.rows = enter(t, s, mut w)
     }
