@@ -5,7 +5,7 @@ description: Finds pages, headings and lines of text as you type, without a serv
 
 :::frame[Search dialog]{site=window page="/docs/guide" part=".bd-search" search="undo" width=900 height=760 phone}
 ```blood nocheck
-bloodydocs.theme.search_dialog(site, src, view.spot(src))
+bloodydocs.ui.search_dialog(site, src, view.spot(src))
 ```
 :::
 
@@ -17,7 +17,7 @@ The layouts hold the dialog already. A document of your own needs it once, howev
 
 :::frame[Search button]{site=window page="/docs/guide" part=".bd-sidebar .bd-search-open" height=700}
 ```blood nocheck
-bloodydocs.theme.search_button(site, src, view.spot(src))
+bloodydocs.ui.search_button(site, src, view.spot(src))
 ```
 :::
 

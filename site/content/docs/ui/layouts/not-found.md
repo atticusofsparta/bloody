@@ -17,7 +17,7 @@ They are in `Site.labels`, for each language:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     labels: bloodydocs.Labels {
         missing_title: "There is no such page",
         missing_text: "It may have moved in version 2. Search finds the new place.",
@@ -41,11 +41,11 @@ namespace docs
 
 pub fn missing(site: bloodydocs.Site, src: bloodydocs.Source, dev: bool) -> str {
     let at = bloodydocs.Spot { url: "", dev }
-    let search = bloodydocs.theme.search_button(site, src, at)
-    bloodydocs.theme.docs_layout(site, src, at, "<main class=\"bd-panel\" id=\"content\"><h1>Nothing here</h1>$search</main>")
+    let search = bloodydocs.ui.search_button(site, src, at)
+    bloodydocs.ui.docs_layout(site, src, at, "<main class=\"bd-panel\" id=\"content\"><h1>Nothing here</h1>$search</main>")
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { not_found: docs.missing, ..bloodydocs.theme.standard() }
+    bloodydocs.Theme { not_found: docs.missing, ..bloodydocs.ui.theme() }
 }
 ```

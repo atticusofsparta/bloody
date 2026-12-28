@@ -8,7 +8,7 @@ description: Pictures in a page open at full size, with nothing to add.
 ::blood
 ```blood deps=bloodydocs
 let page = bloodydocs.markdown.render("![A red disc](/img/disc.png \"A caption\")\n", bloodydocs.markdown.Options {
-    components: bloodydocs.components.all(),
+    components: bloodydocs.ui.components(),
 })
 let html = page.html
 ```

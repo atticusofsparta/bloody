@@ -5,10 +5,10 @@ icon: sliders
 keywords: [dark mode]
 ---
 
-`bloodydocs.theme.standard()` is the usual look. `with` takes options:
+`bloodydocs.ui.theme()` is the usual look. `with` takes options:
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options {
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
     layout: .Notebook,
     radius: .Small,
     accent: "light-dark(#0a7a4b, #3ddc97)",
@@ -40,9 +40,9 @@ Three functions give a set of options at once:
 A preset is a value like any other, so you can go on from one:
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options {
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
     open_level: 1,
-    ..bloodydocs.theme.Options.ink()
+    ..bloodydocs.ui.Options.ink()
 })
 ```
 
@@ -59,9 +59,9 @@ The theme uses what the reader's system has, and asks no other server for anythi
 a variable WOFF2 file in `public` and name it:
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options {
-    sans: bloodydocs.theme.Face.geist("/fonts/Geist.woff2"),
-    mono: bloodydocs.theme.Face { name: "Commit Mono", file: "/fonts/CommitMono.woff2" },
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
+    sans: bloodydocs.ui.Face.geist("/fonts/Geist.woff2"),
+    mono: bloodydocs.ui.Face { name: "Commit Mono", file: "/fonts/CommitMono.woff2" },
 })
 ```
 
@@ -76,12 +76,12 @@ everywhere:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     style: ":root { --bd-article: 48rem; --bd-panel: light-dark(#fffdf8, #161412); }",
 }
 ```
 
-These are the ones to know. `bloodydocs.theme.TOKENS` has them all, with their values.
+These are the ones to know. `bloodydocs.ui.TOKENS` has them all, with their values.
 
 | Property | What it colors or measures |
 |---|---|
@@ -118,7 +118,7 @@ theme.
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     favicon: ["/favicon.svg", "/apple-icon.png"],
 }
 ```

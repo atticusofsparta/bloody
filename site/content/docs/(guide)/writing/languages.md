@@ -12,7 +12,7 @@ Set the language, and the words the interface uses:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     lang: "de",
     labels: bloodydocs.Labels.of("de"),
 }
@@ -39,7 +39,7 @@ Name the languages in `locales`, the default one first:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     locales: [
         bloodydocs.Locale.of("en"),
         bloodydocs.Locale.of("de"),

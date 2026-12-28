@@ -1,0 +1,161 @@
+/// Boxes joined by lines: where the `mermaid` package's flowchart layout puts them. The state,
+/// class and entity diagrams are drawn on top of it.
+namespace bloodydocs.ui
+
+/// A box to find a place for.
+@derive(Copy)
+priv struct GraphBox {
+    w: f32
+    h: f32
+    group: Option<u64> = .None
+    /// Whether it is a diamond, which lines meet at its corners.
+    choice: bool = false
+}
+
+/// One end of a line: a box, or a whole group of boxes.
+@derive(Copy, Eq)
+priv enum GraphPoint {
+    Box(u64)
+    Group(u64)
+}
+
+priv struct GraphLine {
+    from: GraphPoint
+    to: GraphPoint
+    label: str = ""
+}
+
+priv struct GraphGroup {
+    title: str = ""
+    parent: Option<u64> = .None
+    dir: Option<mermaid.Dir> = .None
+}
+
+/// A graph to lay out, and the space between its boxes.
+priv struct Graph {
+    boxes: Vec<GraphBox> = []
+    lines: Vec<GraphLine> = []
+    groups: Vec<GraphGroup> = []
+    dir: mermaid.Dir = .Down
+    /// Between boxes that lines join.
+    along: f32 = 44.0
+    /// Between boxes next to each other.
+    across: f32 = 28.0
+}
+
+/// Tells the layout how large the boxes are. The label of a box is its number and as many empty
+/// lines as it is high in steps; anything else is the text beside a line.
+priv struct GraphMeasure {
+    widths: Vec<f32>
+    /// The height of a step, and the size of the type that stands for it.
+    step: f32
+    size: f32
+}
+
+impl mermaid.TextMeasure for GraphMeasure {
+    fn measure_line(m: Self, text: str, font: mermaid.FontSpec) -> mermaid.TextBox {
+        if std.f32.abs(font.size_pt - m.size) > 0.001 { return PageText {}.measure_line(text, font) }
+        let w: f32 = if text.starts_with("#") { m.widths[std.num.parse_u64(text[1..]) ?? 0] } else { 0.0 }
+        mermaid.TextBox { w, h: m.step }
+    }
+
+    fn measure_wrap(m: Self, text: str, font: mermaid.FontSpec, max_w: f32) -> mermaid.TextBox {
+        if std.f32.abs(font.size_pt - m.size) > 0.001 { return PageText {}.measure_wrap(text, font, max_w) }
+        m.measure_line(text, font)
+    }
+}
+
+/// Finds a place for everything in `graph`.
+priv fn place(graph: Graph) -> mermaid.Scene fails { mermaid.Error } {
+    let tallest: f32 = 1.0
+    let widths: Vec<f32> = []
+    for b in graph.boxes {
+        tallest = std.f32.max(tallest, b.h)
+        widths.push(b.w)
+    }
+    // A label holds at most 64 lines.
+    let step = std.f32.max(4.0, std.f32.ceil(tallest / 60.0))
+    let size = step * 0.7 + 0.013
+    let nodes: std.arena.Arena<mermaid.NodeId, mermaid.FlowNode> = std.arena.Arena.new()
+    for i in 0..graph.boxes.len() {
+        let b = graph.boxes[i]
+        let label = "#$i"
+        let steps = std.f32.ceil(b.h / step).to_i32().to_u64()
+        for _ in 1..steps { label.push("\n") }
+        let _ = nodes.alloc(mermaid.FlowNode {
+            id: mermaid.NodeId.of(i), key: "#$i", label, shape: if b.choice { .Diamond } else { .Rect },
+            subgraph: if b.group is .Some(g) { .Some(mermaid.SubgraphId.of(g)) } else { .None },
+        })
+    }
+    let edges: std.arena.Arena<mermaid.EdgeId, mermaid.FlowEdge> = std.arena.Arena.new()
+    for i in 0..graph.lines.len() {
+        let l = graph.lines[i]
+        let edge = mermaid.FlowEdge {
+            id: mermaid.EdgeId.of(i), from: mermaid.NodeId.of(0), to: mermaid.NodeId.of(0),
+            label: if l.label.len() > 0 { .Some(l.label.clone()) } else { .None },
+        }
+        match l.from {
+            .Box(at) => edge.from = mermaid.NodeId.of(at),
+            .Group(at) => edge.from_subgraph = .Some(mermaid.SubgraphId.of(at)),
+        }
+        match l.to {
+            .Box(at) => edge.to = mermaid.NodeId.of(at),
+            .Group(at) => edge.to_subgraph = .Some(mermaid.SubgraphId.of(at)),
+        }
+        let _ = edges.alloc(move edge)
+    }
+    let subgraphs: std.arena.Arena<mermaid.SubgraphId, mermaid.Subgraph> = std.arena.Arena.new()
+    for i in 0..graph.groups.len() {
+        let g = graph.groups[i]
+        let _ = subgraphs.alloc(mermaid.Subgraph {
+            id: mermaid.SubgraphId.of(i), key: "group$i", title: g.title.clone(),
+            parent: if g.parent is .Some(at) { .Some(mermaid.SubgraphId.of(at)) } else { .None },
+            dir: g.dir,
+        })
+    }
+    let style = diagram_style()
+    style.font_pt = size
+    style.padding = 8.0
+    style.node_pad_x = 0.0
+    style.node_pad_y = 0.0
+    style.min_node_w = 8.0
+    style.min_node_h = 8.0
+    style.node_spacing = graph.across
+    style.rank_spacing = graph.along
+    // The labels of lines are in lines already.
+    style.wrap_width = 4000.0
+    mermaid.layout_flowchart(mermaid.Flowchart {
+        dir: graph.dir, nodes, edges, subgraphs, classes: std.arena.Arena.new(),
+    }, style, GraphMeasure { widths, step, size })?
+}
+
+/// Draws the line `edge` with `first` and `last` at its ends.
+priv fn draw_edge(mut out: std.bytes.Bytes, edge: mermaid.LayoutEdge, first: LineEnd, last: LineEnd, dashed: bool) {
+    let points = edge.waypoints.clone()
+    let count = points.len()
+    if count < 2 { return }
+    let start = points[0]
+    let stop = points[count - 1]
+    points[0] = toward(start, points[1], end_gap(first))
+    points[count - 1] = toward(stop, points[count - 2], end_gap(last))
+    draw_route(mut out, points, Paint { stroke: DRAW_SOFT, dashed })
+    draw_end(mut out, first, start, edge.waypoints[1])
+    draw_end(mut out, last, stop, edge.waypoints[count - 2])
+}
+
+/// Draws the text beside the line `edge`, over anything that runs under it.
+priv fn draw_edge_label(mut out: std.bytes.Bytes, edge: mermaid.LayoutEdge) {
+    if edge.label_rect is .Some(r) {
+        draw_box(mut out, r, 3.0, Paint { fill: DRAW_SURFACE })
+        let count = edge.label_lines.len().to_f32()
+        draw_lines(mut out, r.x + r.w / 2.0, r.y + (r.h - count * NOTE_LINE) / 2.0, NOTE_LINE, edge.label_lines, Type { size: NOTE_SIZE })
+    }
+}
+
+/// Draws the frame and the title of a group.
+priv fn draw_group(mut out: std.bytes.Bytes, group: mermaid.LayoutSubgraph, dashed: bool) {
+    draw_box(mut out, group.rect, 10.0, Paint { stroke: DRAW_BORDER, dashed })
+    let count = group.title_lines.len().to_f32()
+    let r = group.title_rect
+    draw_lines(mut out, r.x + r.w / 2.0, r.y + (r.h - count * NOTE_LINE) / 2.0, NOTE_LINE, group.title_lines, Type { size: NOTE_SIZE, weight: "600", color: DRAW_SOFT })
+}

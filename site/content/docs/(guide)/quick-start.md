@@ -103,8 +103,8 @@ again after a change to a `.blood` file.
 
 ## In a project you have
 
-A site needs three of the framework's packages: `bloodydocs`, `bloodydocs.components` and
-`bloodydocs.theme`. Blood has no package registry, so they come from a copy or from Git.
+A site needs three of the framework's packages: `bloodydocs`, `bloodydocs.ui` and
+`bloodydocs.ui`. Blood has no package registry, so they come from a copy or from Git.
 
 ### A copy
 
@@ -139,10 +139,10 @@ public yet, and `TAG` for one of its tags:
 ```sh
 blood pkg add github:OWNER/REPO@TAG --path packages/bloodydocs \
   --name bloodydocs --caps Clock,Env,Fs,Net,Process,Stdio
-blood pkg add github:OWNER/REPO@TAG --path packages/components \
-  --name bloodydocs.components --caps Clock,Env,Fs,Net,Process,Stdio
-blood pkg add github:OWNER/REPO@TAG --path packages/theme \
-  --name bloodydocs.theme --caps Clock,Env,Fs,Net,Process,Stdio
+blood pkg add github:OWNER/REPO@TAG --path packages/ui \
+  --name bloodydocs.ui --caps Clock,Env,Fs,Net,Process,Stdio
+blood pkg add github:OWNER/REPO@TAG --path packages/ui \
+  --name bloodydocs.ui --caps Clock,Env,Fs,Net,Process,Stdio
 ```
 
 `--caps` approves what they may touch: files, the network for

@@ -14,7 +14,7 @@ flowchart LR
 ```
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.diagram(bloodydocs.Props {
+let html = bloodydocs.ui.diagram(bloodydocs.Props {
     label: "From a file to a page",
     source: "flowchart LR\n  md[Markdown] --> html[HTML]\n",
 })

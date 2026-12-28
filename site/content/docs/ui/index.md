@@ -4,8 +4,8 @@ description: The layouts and components that draw a Bloodydocs site. Use them as
 ---
 
 The UI is a layer of its own over the [headless core](../headless/index.md), in two packages.
-`bloodydocs.theme` draws the page around the text: layouts, sidebar, search, contents.
-`bloodydocs.components` draws what stands in the text. Both answer plain HTML, and one stylesheet of
+`bloodydocs.ui` draws the page around the text: layouts, sidebar, search, contents.
+`bloodydocs.ui` draws what stands in the text. Both answer plain HTML, and one stylesheet of
 [tokens](./theme/tokens.md) colors them.
 
 ## Layouts

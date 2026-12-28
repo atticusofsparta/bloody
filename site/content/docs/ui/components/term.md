@@ -10,7 +10,7 @@ is not published, and its
 is free to change.
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.term(bloodydocs.Props {
+let html = bloodydocs.ui.term(bloodydocs.Props {
     label: "draft",
     attrs: [bloodydocs.Attr { name: "def", value: "A page that dev shows and build leaves out." }],
 })

@@ -1,0 +1,93 @@
+/// Components that stand inside a line of text.
+namespace bloodydocs.ui
+
+/// `:badge[New]`: a small label. `{tone=tip}` colors it and `{icon=star}` puts an icon in it.
+pub fn badge(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "tone icon", ":badge")
+    if wrong.len() > 0 { return wrong }
+    let tone = tone_of(p.attr("tone"))
+    if p.has("tone") && tone.len() == 0 { return no_tone(":badge", p.attr("tone")) }
+    if !icon_fits(p.attr("icon")) { return no_icon(p.attr("icon")) }
+    let label = if p.title.len() > 0 { p.title.clone() } else { bloodydocs.html.escape(p.label) }
+    let icon = bloodydocs.icon(p.attr("icon"))
+    if tone.len() == 0 { return "<span class=\"bd-badge\">$icon$label</span>" }
+    "<span class=\"bd-badge bd-badge-$tone\">$icon$label</span>"
+}
+
+/// `:kbd[Ctrl+K]`: keys to press, each in a cap of its own. `Mod` is the Command key on a Mac and
+/// Ctrl elsewhere. A plus sign itself is written last: `Ctrl++`.
+pub fn kbd(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "", ":kbd")
+    if wrong.len() > 0 { return wrong }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<span class=\"bd-keys\">")
+    let text = p.label.trim()
+    let plus = text == "+" || text.ends_with("++") || text.ends_with("+ +")
+    let first = true
+    let keys = text.split("+")
+    for key in keys {
+        let name = key.trim()
+        if name.len() == 0 { continue }
+        if !first { out.push_str("<span>+</span>") }
+        first = false
+        if name == "Mod" {
+            out.push_str("<kbd data-mod>Ctrl</kbd>")
+        } else {
+            out.push_str("<kbd>")
+            esc(mut out, name)
+            out.push_str("</kbd>")
+        }
+    }
+    if plus { out.push_str(if first { "<kbd>+</kbd>" } else { "<span>+</span><kbd>+</kbd>" }) }
+    if first && !plus { return bloodydocs.problem("`:kbd` names no key. Write one in brackets: `:kbd[Ctrl+K]`.") }
+    out.push_str("</span>")
+    out.to_str() ?? ""
+}
+
+/// `:icon[search]`: one of the framework's icons, as tall as the text around it. `{size=20}` sets
+/// its size in pixels, and `{label="..."}` what a screen reader says for one that stands alone.
+pub fn icon(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "size label", ":icon")
+    if wrong.len() > 0 { return wrong }
+    let name = p.label.trim()
+    let svg = bloodydocs.icon(name)
+    if svg.len() == 0 { return no_icon(name) }
+    let size = p.attr("size")
+    if p.has("size") && whole(size, 8, 256) is .None { return bloodydocs.problem("`size` is a number of pixels from 8 to 256, such as `{size=20}`.") }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<span class=\"bd-glyph\"")
+    if size.len() > 0 { out.push_str(" style=\"font-size:${size}px\"") }
+    if p.has("label") {
+        out.push_str(" role=\"img\"")
+        put(mut out, "aria-label", p.attr("label"))
+    }
+    out.push_byte('>')
+    out.push_str(svg)
+    out.push_str("</span>")
+    out.to_str() ?? ""
+}
+
+/// `:term[ownership]{def="..."}`: a word whose definition shows when the reader points at it,
+/// tabs to it or taps it. With an address, `:term[ownership](./ownership.md){def="..."}`, the word
+/// is also a link.
+pub fn term(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "def", ":term")
+    if wrong.len() > 0 { return wrong }
+    let word = p.label
+    let def = p.attr("def")
+    if def.trim().len() == 0 { return bloodydocs.problem("`:term[$word]` has no definition. Write one: `:term[$word]{def=\"...\"}`.") }
+    let out = std.bytes.Bytes.new()
+    if p.target.len() > 0 {
+        out.push_str("<a href=\"")
+        esc(mut out, p.target)
+        out.push_str("\" class=\"bd-term\"")
+    } else {
+        out.push_str("<span class=\"bd-term\" tabindex=\"0\" role=\"button\"")
+    }
+    put(mut out, "data-def", def)
+    put(mut out, "aria-description", def)
+    out.push_byte('>')
+    show(mut out, if p.target.len() > 0 { unlinked(p.title) } else { p.title.clone() }, word)
+    out.push_str(if p.target.len() > 0 { "</a>" } else { "</span>" })
+    out.to_str() ?? ""
+}
