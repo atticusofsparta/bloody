@@ -1,0 +1,559 @@
+/// Makes the pages of an API: Markdown files that exist only in the program, with the `meta.json` of
+/// every folder.
+namespace bloodydocs.openapi
+
+priv fn json_text(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 8)
+    bloodydocs.html.push_json(mut out, text)
+    out.to_str() ?? ""
+}
+
+priv fn json_list(texts: Vec<str>) -> str {
+    let words: Vec<str> = []
+    for text in texts { words.push(json_text(text)) }
+    "[${std.text.join(words, ", ")}]"
+}
+
+/// The first paragraph of `doc` when it is plain text, for the line under a page's title, and what
+/// follows it. A paragraph with Markdown in it stays where it is.
+priv fn split_lead(doc: str) -> (str, str) {
+    let text = doc.replace("\r\n", "\n").trim().clone()
+    let end = bloodydocs.html.find_or_end(text, "\n\n", 0)
+    if end > 280 { return ("", text) }
+    for i in 0..end {
+        match text.byte(i) {
+            '`' | '*' | '_' | '[' | '<' | '#' | '|' | '>' | '\\' | '!' | '&' => return ("", text)
+            _ => ()
+        }
+    }
+    let first = text[0..end].clone()
+    if first.starts_with("- ") || first.starts_with("1.") || first.starts_with("::") { return ("", text) }
+    (first.replace("\n", " "), text[end..].trim().clone())
+}
+
+/// A component with one line of JSON in it.
+priv fn push_block<T: std.Json>(mut out: std.bytes.Bytes, name: str, value: T) {
+    out.push_str(":::$name\n")
+    out.push_str(std.json.encode<T>(value))
+    out.push_str("\n:::\n\n")
+}
+
+/// A comment of the file. It is written as data and not as part of the page, so nothing in it can
+/// end up as a component or among the page's headings.
+priv fn push_text(mut out: std.bytes.Bytes, doc: str) {
+    if doc.trim().len() > 0 { push_block<str>(mut out, "api-text", doc.trim().clone()) }
+}
+
+/// The backticks that fence `code`: more than any run inside it.
+priv fn fence_for(code: str) -> str {
+    let longest: u64 = 2
+    let run: u64 = 0
+    for i in 0..code.len() {
+        if code.byte(i) == '`' {
+            run += 1
+            if run > longest { longest = run }
+        } else {
+            run = 0
+        }
+    }
+    "`".repeat(longest + 1)
+}
+
+/// Codes beside one another in tabs, or a single one under its name. Tabs of the same `group`
+/// change together, on this page and on the next.
+priv fn push_codes(mut out: std.bytes.Bytes, codes: Vec<Code>, group: str) {
+    for code in codes {
+        let fence = fence_for(code.text)
+        let label = json_text(code.label)
+        out.push_str(fence)
+        out.push_str(code.lang)
+        out.push_str(if codes.len() > 1 { " tab=$label" } else { " title=$label" })
+        if codes.len() > 1 && group.len() > 0 { out.push_str(" tab-group=\"$group\"") }
+        out.push_byte('\n')
+        out.push_str(code.text)
+        out.push_byte('\n')
+        out.push_str(fence)
+        out.push_str("\n\n")
+    }
+}
+
+/// How the parts of an operation are written: the headings, one level under `level`, and what the
+/// anchors start with.
+priv struct Frame {
+    level: str
+    /// Empty on a page with a single operation.
+    prefix: str
+}
+
+priv fn push_title(mut out: std.bytes.Bytes, f: Frame, title: str, id: str) {
+    // A page with many operations lists those, and not the same few words again under each.
+    let quiet = if f.prefix.len() > 0 { " [!toc]" } else { "" }
+    out.push_str("${f.level} $title$quiet [#${f.prefix}$id]\n\n")
+}
+
+priv fn rows_of(t: Tree, op: Operation, place: str) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    for p in parameters_of(t, op) {
+        if p.place != place { continue }
+        let w = Walk { way: .Sent }
+        let row = describe(t, shape_of(t, p.schema), p.name, mut w)
+        let doc = t.text(p.node, "description")
+        if doc.len() > 0 { row.doc = doc.trim().clone() }
+        if p.required { row.marks.push("required") }
+        if t.flag(p.node, "deprecated") && !row.marks.contains("deprecated") { row.marks.push("deprecated") }
+        if p.media.len() > 0 { row.limits.push("as `${p.media}`") }
+        let example = t.get(p.node, "example")
+        if example > 0 { row.example = value_text(t, example) }
+        let style = t.text(p.node, "style")
+        if row.kind.starts_with("array") && place == "query" {
+            let how = ""
+            if style == "spaceDelimited" { how = "with spaces between them" }
+            if style == "pipeDelimited" { how = "with `|` between them" }
+            if how.len() == 0 && !explodes(t, p.node, place) { how = "with commas between them" }
+            if how.len() > 0 { row.limits.push(how) }
+        }
+        rows.push(row)
+    }
+    rows
+}
+
+/// The forms of a body. Forms that hold the same are one, named by all of their media types.
+priv fn body_forms(t: Tree, holder: u64, way: Way) -> Vec<Form> {
+    let forms: Vec<Form> = []
+    let seen: Vec<str> = []
+    for media in media_of(t, holder) {
+        let w = Walk { way }
+        let row = if media.schema > 0 { describe(t, shape_of(t, media.schema), "", mut w) } else { Row { name: "" } }
+        let text = std.json.encode<Row>(row)
+        let at = seen.len()
+        for i in 0..seen.len() {
+            if seen[i] == text { at = i }
+        }
+        if at < seen.len() {
+            let both = forms[at].media.clone()
+            both.push(", ")
+            both.push(media.name)
+            forms[at].media = both
+        } else {
+            seen.push(text)
+            forms.push(Form { media: media.name.clone(), row })
+        }
+    }
+    forms
+}
+
+priv fn key_of(t: Tree, need: Need) -> Key {
+    let key = Key { name: need.name.clone(), title: need.name.clone(), place: "", doc: t.text(need.node, "description").trim().clone() }
+    match t.text(need.node, "type") {
+        "apiKey" => {
+            key.title = "API key"
+            key.place = t.text(need.node, "in")
+            key.field = t.text(need.node, "name")
+        }
+        "http" => {
+            let scheme = std.text.lower(t.text(need.node, "scheme"))
+            if scheme == "basic" {
+                key.title = "User name and password"
+                key.place = "basic"
+            } else {
+                let format = t.text(need.node, "bearerFormat")
+                key.title = if format.len() > 0 { "Bearer token ($format)" } else { "Bearer token" }
+                if scheme != "bearer" { key.title = "Token of the scheme `$scheme`" }
+                key.place = "bearer"
+            }
+        }
+        "oauth2" => {
+            key.title = "OAuth 2.0 token"
+            key.place = "bearer"
+            for flow in t.items(t.get(need.node, "flows")) {
+                for (field, label) in [("authorizationUrl", "Authorization"), ("tokenUrl", "Token"), ("refreshUrl", "Refresh")] {
+                    let url = t.text(flow, field)
+                    if url.len() > 0 { key.links.push(Choice { value: "$label (${flow_name(t.nodes[flow].key)})", doc: url }) }
+                }
+            }
+        }
+        "openIdConnect" => {
+            key.title = "OpenID Connect token"
+            key.place = "bearer"
+            key.links.push(Choice { value: "Configuration", doc: t.text(need.node, "openIdConnectUrl") })
+        }
+        "mutualTLS" => key.title = "Client certificate"
+        _ => ()
+    }
+    for scope in need.scopes {
+        let doc = ""
+        for flow in t.items(t.get(need.node, "flows")) {
+            if doc.len() == 0 { doc = t.text(t.get(flow, "scopes"), scope) }
+        }
+        key.scopes.push(Choice { value: scope.clone(), doc })
+    }
+    key
+}
+
+priv fn flow_name(key: str) -> str {
+    match key {
+        "authorizationCode" => "authorization code"
+        "clientCredentials" => "client credentials"
+        "deviceAuthorization" => "device"
+        _ => key.clone()
+    }
+}
+
+priv fn doors_of(t: Tree, op: Operation) -> Vec<Door> {
+    let doors: Vec<Door> = []
+    for way in security_of(t, op) {
+        let keys: Vec<Key> = []
+        for need in way { keys.push(key_of(t, need)) }
+        doors.push(Door { keys })
+    }
+    doors
+}
+
+priv fn answers_of(t: Tree, op: Operation, prefix: str) -> Vec<Answer> {
+    let answers: Vec<Answer> = []
+    for entry in t.items(t.get(op.node, "responses")) {
+        let code = t.nodes[entry].key.clone()
+        if code.starts_with("x-") { continue }
+        let from = t.follow(entry)
+        let headers: Vec<Row> = []
+        for header in t.items(t.get(from, "headers")) {
+            let node = t.follow(header)
+            let w = Walk { way: .Answered }
+            let row = describe(t, shape_of(t, t.get(node, "schema")), t.nodes[header].key, mut w)
+            let doc = t.text(node, "description")
+            if doc.len() > 0 { row.doc = doc.trim().clone() }
+            headers.push(row)
+        }
+        answers.push(Answer { id: "$prefix${std.text.lower(code)}", code, doc: t.text(from, "description").trim().clone(), headers, forms: body_forms(t, from, .Answered) })
+    }
+    answers
+}
+
+/// The example of an answer as text: JSON, or what the file states for another type.
+priv fn sample_text(t: Tree, media: Media, sample: Sample) -> str {
+    if is_json(media.name) || !is_leaf(sample.value, 1) { return sample.value.json(1) }
+    let stated = t.get(media.node, "example") > 0 || t.get(media.node, "examples") > 0
+    let bare = bare_media(media.name)
+    if stated || bare == "text/plain" { sample.value.nodes[1].text.clone() } else { "" }
+}
+
+priv fn lang_of(media: str) -> str {
+    let bare = bare_media(media)
+    if is_json(media) { return "json" }
+    if bare.ends_with("xml") { return "xml" }
+    if bare.ends_with("yaml") { return "yaml" }
+    if bare == "text/html" { return "html" }
+    "text"
+}
+
+priv fn answer_codes(t: Tree, op: Operation) -> Vec<Code> {
+    let codes: Vec<Code> = []
+    for entry in t.items(t.get(op.node, "responses")) {
+        let found = media_of(t, t.follow(entry))
+        if found.len() == 0 { continue }
+        let media = found[likely_media(found)]
+        for sample in examples_of(t, media.node, media.schema, .Answered) {
+            let text = sample_text(t, media, sample)
+            if text.len() == 0 { continue }
+            let label = t.nodes[entry].key.clone()
+            let called = if sample.summary.len() > 0 { sample.summary } else { sample.name }
+            if called.len() > 0 { label = "$label, $called" }
+            codes.push(Code { label, lang: lang_of(media.name), text })
+        }
+    }
+    codes
+}
+
+/// The samples the file has itself, under `x-codeSamples`, and those made here for the languages it
+/// has none for.
+priv fn request_codes(api: Api, op: Operation, server: str) -> Vec<Code> {
+    let t = api.tree
+    let codes: Vec<Code> = []
+    for key in ["x-codeSamples", "x-code-samples"] {
+        for item in t.list(op.node, key) {
+            let lang = t.text(item, "lang")
+            let label = t.text(item, "label")
+            let small = std.text.lower(lang)
+            codes.push(Code { label: if label.len() > 0 { label } else { lang }, lang: if small == "shell" || small == "curl" { "sh" } else { small }, text: t.text(item, "source").trim().clone() })
+        }
+    }
+    let body = t.follow(t.get(op.node, "requestBody"))
+    let found = media_of(t, body)
+    let media: Option<Media> = .None
+    let sample: Option<Tree> = .None
+    if found.len() > 0 {
+        let one = found[likely_media(found)].clone()
+        let samples = examples_of(t, one.node, one.schema, .Sent)
+        if samples.len() > 0 { sample = .Some(copied(samples[0].value, 1)) }
+        media = .Some(one)
+    }
+    let request = request_of(t, op, server, media, sample)
+    for name in api.options.samples {
+        if code_in(name, request, op.id) is .Some(code) {
+            let has = false
+            for own in codes {
+                if own.lang == code.lang || std.text.lower(own.label) == std.text.lower(code.label) { has = true }
+            }
+            if !has { codes.push(code) }
+        }
+    }
+    codes
+}
+
+/// The bodies the file shows when there are several: the code of the request has only the first.
+priv fn body_codes(t: Tree, op: Operation) -> Vec<Code> {
+    let codes: Vec<Code> = []
+    let found = media_of(t, t.follow(t.get(op.node, "requestBody")))
+    if found.len() == 0 { return codes }
+    let media = found[likely_media(found)]
+    let samples = examples_of(t, media.node, media.schema, .Sent)
+    if samples.len() < 2 && !op.hook { return codes }
+    for sample in samples {
+        let text = sample_text(t, media, sample)
+        let called = if sample.summary.len() > 0 { sample.summary.clone() } else { sample.name.clone() }
+        if text.len() > 0 { codes.push(Code { label: if called.len() > 0 { called } else { "Body" }, lang: lang_of(media.name), text }) }
+    }
+    codes
+}
+
+/// The addresses `op` can be called at, and the first of them with a host in it.
+priv fn Api.servers(api: Api, op: Operation) -> (Vec<Server>, str) {
+    let servers = servers_of(api.tree, op)
+    if api.options.server.len() > 0 { servers = [Server { url: api.options.server.clone() }] }
+    while servers[0].url.ends_with("/") { servers[0].url = servers[0].url[0..servers[0].url.len() - 1].clone() }
+    let first = servers[0].url.clone()
+    if first.contains("://") { return (servers, first.clone()) }
+    let origin = if api.options.origin.len() > 0 { api.options.origin.clone() } else { "https://api.example.com" }
+    (servers, "$origin$first")
+}
+
+/// What is asked of a caller and what they get, under one another.
+priv fn push_exchange(mut out: std.bytes.Bytes, t: Tree, op: Operation, f: Frame) {
+    for (place, title) in [("path", "Path parameters"), ("query", "Query parameters"), ("header", "Headers"), ("cookie", "Cookies")] {
+        let rows = rows_of(t, op, place)
+        if rows.len() == 0 { continue }
+        push_title(mut out, f, title, slug(title))
+        push_block<Table>(mut out, "api-fields", Table { id: "${f.prefix}$place", rows })
+    }
+    let holder = t.follow(t.get(op.node, "requestBody"))
+    let forms = body_forms(t, holder, .Sent)
+    if forms.len() > 0 {
+        push_title(mut out, f, "Request body", "request-body")
+        push_block<Body>(mut out, "api-body", Body { id: "${f.prefix}body", required: t.flag(holder, "required"), doc: t.text(holder, "description").trim().clone(), forms })
+    }
+    let answers = answers_of(t, op, f.prefix)
+    if answers.len() > 0 {
+        push_title(mut out, f, "Responses", "responses")
+        push_block<Answers>(mut out, "api-responses", Answers { answers })
+    }
+}
+
+/// One operation: its line, what it does, the examples beside it, and its parts.
+priv fn push_operation(mut out: std.bytes.Bytes, api: Api, op: Operation, doc: str, f: Frame) {
+    let t = api.tree
+    let (servers, server) = api.servers(op)
+    out.push_str("::::api-operation\n\n")
+    let line = RequestLine { method: op.method.clone(), path: op.path.clone(), hook: op.hook, deprecated: t.flag(op.node, "deprecated") }
+    if !op.hook { line.servers = servers.clone() }
+    push_block<RequestLine>(mut out, "api-request", line)
+    if api.options.playground && !op.hook { push_block<Trial>(mut out, "api-try", trial_of(t, op, servers, f.prefix)) }
+    push_text(mut out, doc)
+    let more = t.get(op.node, "externalDocs")
+    if t.text(more, "url").len() > 0 {
+        let about = t.text(more, "description")
+        push_text(mut out, "[${if about.len() > 0 { about } else { "Read more" }}](${t.text(more, "url")})")
+    }
+
+    out.push_str("::side\n\n")
+    if op.hook {
+        push_codes(mut out, body_codes(t, op), "")
+    } else {
+        let codes = request_codes(api, op, server)
+        if codes.len() > 0 {
+            out.push_str("Example request\n\n")
+            push_codes(mut out, codes, "api-code")
+        }
+        let bodies = body_codes(t, op)
+        if bodies.len() > 0 {
+            out.push_str("Example bodies\n\n")
+            push_codes(mut out, bodies, "")
+        }
+        let answers = answer_codes(t, op)
+        if answers.len() > 0 {
+            out.push_str("Example response\n\n")
+            push_codes(mut out, answers, "")
+        }
+    }
+
+    out.push_str("::rest\n\n")
+    let ways = doors_of(t, op)
+    if ways.len() > 0 {
+        push_title(mut out, f, "Authorization", "authorization")
+        push_block<Access>(mut out, "api-auth", Access { ways })
+    }
+    push_exchange(mut out, t, op, f)
+    let calls = t.items(t.get(op.node, "callbacks"))
+    if calls.len() > 0 {
+        push_title(mut out, f, "Callbacks", "callbacks")
+        for call in calls {
+            let name = t.nodes[call].key
+            for entry in t.items(t.follow(call)) {
+                let around = t.follow(entry)
+                for node in t.items(around) {
+                    if !is_method(t.nodes[node].key) { continue }
+                    let inner = Operation { method: t.nodes[node].key.clone(), path: t.nodes[entry].key.clone(), node, around, hook: true }
+                    push_block<RequestLine>(mut out, "api-request", RequestLine { method: inner.method.clone(), path: inner.path.clone(), hook: true })
+                    push_text(mut out, t.text(node, "description"))
+                    push_exchange(mut out, t, inner, Frame { level: "${f.level}#", prefix: "${f.prefix}${slug(name)}." })
+                }
+            }
+        }
+    }
+    out.push_str("::::\n")
+}
+
+/// The lines at the top of a page. An empty one is left out.
+priv fn push_front(mut out: std.bytes.Bytes, api: Api, title: str, description: str, more: Vec<str>) {
+    out.push_str("---\ntitle: ${json_text(title)}\n")
+    if description.len() > 0 { out.push_str("description: ${json_text(description)}\n") }
+    if api.options.tags.len() > 0 { out.push_str("tags: ${json_list(api.options.tags)}\n") }
+    for line in more { out.push_str("$line\n") }
+    out.push_str("---\n\n")
+}
+
+/// The page of one operation.
+priv fn Api.operation_page(api: Api, op: Operation) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    let (lead, rest) = split_lead(api.tree.text(op.node, "description"))
+    push_front(mut out, api, op.title, lead, ["full: true", "badge: ${std.text.upper(op.method)}"])
+    push_operation(mut out, api, op, rest, Frame { level: "##", prefix: "" })
+    out.to_str() ?? ""
+}
+
+/// The page of a tag, with its operations under one another.
+priv fn Api.group_page(api: Api, group: Group) -> str {
+    let out = std.bytes.Bytes.with_capacity(32768)
+    let (lead, rest) = split_lead(group.doc)
+    push_front(mut out, api, group.title, lead, ["full: true"])
+    push_text(mut out, rest)
+    for op in group.operations {
+        out.push_str("## ${heading_text(op.title)} [#${op.id}]\n\n")
+        push_operation(mut out, api, op, api.tree.text(op.node, "description"), Frame { level: "###", prefix: "${op.id}." })
+        out.push_byte('\n')
+    }
+    out.to_str() ?? ""
+}
+
+/// `title` for a Markdown heading, with the marks that would format it left as they are.
+priv fn heading_text(title: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(title.len() + 4)
+    for i in 0..title.len() {
+        let b = title.byte(i)
+        match b {
+            '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '#' | '{' | '&' | ':' => out.push_byte('\\')
+            _ => ()
+        }
+        out.push_byte(if b == '\n' { ' ' } else { b })
+    }
+    out.to_str() ?? ""
+}
+
+/// The file of `op`, seen from the API's first page.
+priv fn Api.address(api: Api, group: Group, op: Operation, flat: bool) -> str {
+    if api.options.per == .Tag { return "${group.slug}.md#${op.id}" }
+    if flat { "${op.id}.md" } else { "${group.slug}/${op.id}.md" }
+}
+
+/// The API's first page: what it is, where it is, and what it can do.
+priv fn Api.front(api: Api, groups: Vec<Group>, flat: bool) -> str {
+    let t = api.tree
+    let info = t.get(1, "info")
+    let out = std.bytes.Bytes.with_capacity(8192)
+    let (lead, rest) = split_lead(t.text(info, "description"))
+    if lead.len() == 0 { lead = t.text(info, "summary") }
+    push_front(mut out, api, api.title(), lead, [])
+    if api.problems.len() > 0 { push_block<Vec<str>>(mut out, "api-problems", api.problems) }
+    let facts: Vec<Choice> = []
+    let version = t.text(info, "version")
+    if version.len() > 0 { facts.push(Choice { value: "Version", doc: version }) }
+    if api.options.server.len() > 0 {
+        facts.push(Choice { value: "Base URL", doc: "`${api.options.server}`" })
+    } else {
+        for item in t.list(1, "servers") {
+            let server = server_of(t, item)
+            facts.push(Choice { value: if server.doc.len() > 0 { server.doc } else { "Base URL" }, doc: "`${if server.url.len() > 0 { server.url } else { "/" }}`" })
+        }
+    }
+    let contact = t.get(info, "contact")
+    let write_to = if t.text(contact, "url").len() > 0 { t.text(contact, "url") } else { t.text(contact, "email") }
+    if write_to.len() > 0 {
+        let name = if t.text(contact, "name").len() > 0 { t.text(contact, "name") } else { write_to.clone() }
+        facts.push(Choice { value: "Contact", doc: "[$name](${if write_to.contains("@") && !write_to.contains("/") { "mailto:$write_to" } else { write_to }})" })
+    }
+    let license = t.get(info, "license")
+    if t.text(license, "name").len() > 0 {
+        let url = t.text(license, "url")
+        facts.push(Choice { value: "License", doc: if url.len() > 0 { "[${t.text(license, "name")}]($url)" } else { t.text(license, "name") } })
+    }
+    let terms = t.text(info, "termsOfService")
+    if terms.len() > 0 { facts.push(Choice { value: "Terms", doc: "[$terms]($terms)" }) }
+    if facts.len() > 0 { push_block<Vec<Choice>>(mut out, "api-facts", facts) }
+    push_text(mut out, rest)
+    for group in groups {
+        out.push_str("## ${heading_text(group.title)}\n\n")
+        push_text(mut out, group.doc)
+        out.push_str(":::api-list\n")
+        for op in group.operations {
+            let after = if t.flag(op.node, "deprecated") { " (deprecated)" } else { "" }
+            out.push_str("- `${std.text.upper(op.method)}` [${heading_text(op.title)}](${api.address(group, op, flat)}) `${op.path}`$after\n")
+        }
+        out.push_str(":::\n\n")
+    }
+    out.to_str() ?? ""
+}
+
+priv fn Api.title(api: Api) -> str {
+    if api.options.title.len() > 0 { return api.options.title.clone() }
+    let title = api.tree.text(api.tree.get(1, "info"), "title")
+    if title.len() > 0 { title } else { "API" }
+}
+
+priv fn push_meta(mut files: Vec<bloodydocs.File>, folder: str, lines: Vec<str>, pages: Vec<str>) {
+    let all = std.text.join(lines, ",\n  ")
+    files.push(bloodydocs.File { path: "$folder/meta.json", text: "{\n  $all,\n  \"pages\": ${json_list(pages)}\n}\n" })
+}
+
+/// The pages of the API and the `meta.json` of each of its folders, for `Site.files`.
+pub fn Api.files(api: Api) -> Vec<bloodydocs.File> {
+    let files: Vec<bloodydocs.File> = []
+    let folder = api.folder
+    let groups = groups_of(api.tree)
+    // A folder in a folder says nothing when there is only one.
+    let flat = groups.len() < 2
+    let names: Vec<str> = ["index"]
+    files.push(bloodydocs.File { path: "$folder/index.md", text: api.front(groups, flat) })
+    for group in groups {
+        if api.options.per == .Tag {
+            names.push(group.slug.clone())
+            files.push(bloodydocs.File { path: "$folder/${group.slug}.md", text: api.group_page(group) })
+            continue
+        }
+        let inside = if flat { folder.clone() } else { "$folder/${group.slug}" }
+        let pages: Vec<str> = []
+        for op in group.operations {
+            pages.push(op.id.clone())
+            files.push(bloodydocs.File { path: "$inside/${op.id}.md", text: api.operation_page(op) })
+        }
+        if flat {
+            for page in pages { names.push(page.clone()) }
+        } else {
+            names.push(group.slug.clone())
+            push_meta(mut files, inside, ["\"title\": ${json_text(group.title)}"], pages)
+        }
+    }
+    let lines: Vec<str> = ["\"title\": ${json_text(api.title())}"]
+    if api.options.icon.len() > 0 { lines.push("\"icon\": ${json_text(api.options.icon)}") }
+    if api.options.root { lines.push("\"root\": true") }
+    push_meta(mut files, folder, lines, names)
+    files
+}
