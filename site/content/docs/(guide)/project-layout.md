@@ -14,9 +14,9 @@ my-docs/
   README.md
   packages/               A copy of the framework {closed}
     bloodydocs/
-    components/
+    openapi/
     reference/
-    theme/
+    ui/
   docs/
     package.blood         What your site's program depends on
     main.blood            Your site {highlight}
@@ -32,8 +32,8 @@ my-docs/
     out/                  What `build` wrote
 :::
 
-`packages/reference` is there for the day you want [API pages](./blood-code.md). Delete it if you
-never do.
+`packages/reference` and `packages/openapi` are there for the day you want API pages, for [Blood code](./blood-code.md)
+or for [an HTTP API](./openapi/index.md). Delete them if you never do.
 
 ## Where the program runs
 

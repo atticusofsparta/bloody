@@ -55,7 +55,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | The Glass and Flux layouts | The nearest are `layout: .Floating` and `layout: .Dock` |
 | `tabs` of a layout | [`Site.tabs`](./writing/navigation.md#sections-that-are-not-folders), or root folders |
 | Slots of a layout | [`header`, `sidebar_top`, `article_end` and five more](../ui/theme/options.md), functions in the theme's options |
-| Components of a layout, such as the sidebar | [Functions](/docs/api/ui), such as `bloodydocs.ui.page_tree` |
+| Components of a layout, such as the sidebar | [Functions](/docs/api/ui-layouts), such as `bloodydocs.ui.page_tree` |
 | `HomeLayout` | [A route](./customize/pages.md) |
 | MDX components | [Components written in Blood](./customize/components.md) |
 | `--color-fd-*` properties | [`--bd-*` properties](../ui/theme/index.md#your-own-css) |
