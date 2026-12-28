@@ -191,7 +191,7 @@ test "meta.json entries: rest, reverse, exceptions, separators, links and paths"
         }
         assert icon == "rocket"
         // A page left out of the tree has an address.
-        let .Some(c) = src.find("/docs/c") else { panic("no /docs/c") }
+        let .Some(c) = src.find("/docs/c") else { fail std.NotFound {} }
         assert !src.pages[c].listed
     }
 }
@@ -296,7 +296,7 @@ test "previous and next stay in the root folder" {
             if before is .Some(b) { assert src.pages[b].root == src.pages[i].root }
             if after is .Some(a) { assert src.pages[a].root == src.pages[i].root }
         }
-        let .Some(one) = src.find("/docs/guide/one") else { panic("no /docs/guide/one") }
+        let .Some(one) = src.find("/docs/guide/one") else { fail std.NotFound {} }
         let (before, after) = src.neighbors(one)
         assert before is .Some(b) && src.pages[b].url == "/docs/guide"
         assert after is .None
@@ -315,7 +315,7 @@ test "files of the program join those in the folder" {
             File { path: "_parts/x.md", text: "Not a page.\n" },
         ] }
         let src = site.load()?
-        let .Some(at) = src.find("/docs/guide/made") else { panic("no /docs/guide/made") }
+        let .Some(at) = src.find("/docs/guide/made") else { fail std.NotFound {} }
         assert src.pages[at].generated && src.pages[at].title == "Made"
         assert std.text.join(src.trail("/docs/std/vec"), "") == "Standard library"
         assert src.find("/docs/_parts/x") is .None
@@ -357,16 +357,16 @@ test "each language has its pages, and the default one fills the gaps" {
         assert outline(all[0].tree) == "Welcome Guide(One Two)"
         assert outline(all[1].tree) == "Willkommen Nur hier Anleitung(Eins Two)"
         assert all[0].find("/docs/guide/one") is .Some(_)
-        let .Some(two) = all[1].find("/de/docs/guide/two") else { panic("no German two") }
+        let .Some(two) = all[1].find("/de/docs/guide/two") else { fail std.NotFound {} }
         assert all[1].pages[two].fallback && all[1].pages[two].lang == "de"
-        let .Some(one) = all[1].find("/de/docs/guide/one") else { panic("no German one") }
+        let .Some(one) = all[1].find("/de/docs/guide/one") else { fail std.NotFound {} }
         assert !all[1].pages[one].fallback
         let others = all[1].alternates(one)
         assert others.len() == 2
         assert others[0].url == "/docs/guide/one" && !others[0].current && others[0].translated
         assert others[1].url == "/de/docs/guide/one" && others[1].current
         // A page the default language lacks leads to that language's docs.
-        let .Some(own) = all[1].find("/de/docs/nur") else { panic("no German page") }
+        let .Some(own) = all[1].find("/de/docs/nur") else { fail std.NotFound {} }
         assert all[1].alternates(own)[0].url == "/docs"
     }
 }
