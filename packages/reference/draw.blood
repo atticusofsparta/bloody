@@ -125,7 +125,7 @@ priv fn push_code(mut out: std.bytes.Bytes, code: str, links: Vec<Link>) {
 
 /// A comment as Markdown: `[[Name]]` as code, a `<` in running text as itself, and headings as
 /// bold lines, since the page's own headings are its declarations. A fence left open is closed.
-pub fn doc_markdown(doc: str) -> str {
+priv fn doc_markdown(doc: str) -> str {
     let out = std.bytes.Bytes.with_capacity(doc.len() + 32)
     let fence: u8 = 0
     let run: u64 = 0
@@ -234,7 +234,7 @@ priv fn sentence_end(text: str) -> u64 {
 
 /// A comment in two: its first sentence, which stands in a list, and the rest. The first is empty
 /// when the comment opens with a list, a table or code.
-pub fn split_doc(doc: str) -> (str, str) {
+priv fn split_doc(doc: str) -> (str, str) {
     let blank = bloodydocs.html.find_or_end(doc, "\n\n", 0)
     let first = doc[0..blank].trim().clone()
     if first.len() == 0 { return ("", "") }
@@ -372,11 +372,11 @@ priv fn push_facts(mut out: std.bytes.Bytes, sign: Sign, links: Vec<Link>, l: La
     }
     if facts == 0 { return }
     out.push_str("<dl class=\"bd-api-facts\" data-search=\"off\">")
-    for name in sign.list("needs") { push_fact(mut out, l.layer_needs, name, links) }
-    for name in sign.list("fails") { push_fact(mut out, l.layer_fails, name, links) }
-    let must = sign.clause("requires")
+    for name in words_after(sign, "needs") { push_fact(mut out, l.layer_needs, name, links) }
+    for name in words_after(sign, "fails") { push_fact(mut out, l.layer_fails, name, links) }
+    let must = clause_of(sign, "requires")
     if must.len() > 0 { push_fact(mut out, l.layer_requires, must, links) }
-    let gives = sign.clause("ensures")
+    let gives = clause_of(sign, "ensures")
     if gives.len() > 0 { push_fact(mut out, l.layer_ensures, gives, links) }
     out.push_str("</dl>")
 }
@@ -439,8 +439,8 @@ priv fn push_row(mut out: std.bytes.Bytes, sign: Sign, id: str, owner: str, name
     }
     out.push_str("</span><span class=\"bd-api-chips\" data-search=\"off\">")
     if mark.len() > 0 { out.push_str("<span class=\"bd-api-chip\">${bloodydocs.html.escape(mark)}</span>") }
-    push_chip(mut out, "needs", l.needs, sign.list("needs"))
-    push_chip(mut out, "fails", l.fails, sign.list("fails"))
+    push_chip(mut out, "needs", l.needs, words_after(sign, "needs"))
+    push_chip(mut out, "fails", l.fails, words_after(sign, "fails"))
     out.push_str("</span>")
     if brief.len() > 0 {
         let none: Vec<Link> = []
@@ -449,7 +449,7 @@ priv fn push_row(mut out: std.bytes.Bytes, sign: Sign, id: str, owner: str, name
         out.push_str("</span>")
     }
     out.push_str("</summary><div class=\"bd-api-open\">")
-    push_strip(mut out, sign.broken(WIDTH), links)
+    push_strip(mut out, broken_sign(sign, WIDTH), links)
     out.push_str(prose(rest, links))
     push_source(mut out, src, at)
     out.push_str("</div></details>\n")
@@ -499,7 +499,7 @@ priv fn push_members(mut out: std.bytes.Bytes, decl: Decl, id: str, taken: Vec<s
         if m.kind == "op" {
             let owner = last_of(decl.name)
             let mark = if m.default.len() > 0 { l.has_default[0..] } else { "" }
-            push_row(mut out, Sign.read(m.text), anchor, owner, name, mark, m.doc, links, "", "", "h4", l)
+            push_row(mut out, read_sign(m.text), anchor, owner, name, mark, m.doc, links, "", "", "h4", l)
             continue
         }
         let shown = bloodydocs.html.escape(name)
@@ -563,7 +563,7 @@ pub fn api(p: bloodydocs.Props) -> str {
     let level = row_level(p.attr("level"))
     let out = std.bytes.Bytes.with_capacity(2048)
     if decl.kind == "fn" {
-        push_row(mut out, Sign.read(decl.head), id, p.attr("owner"), name, "", given.doc, given.links, p.attr("src"), p.attr("at"), level, l)
+        push_row(mut out, read_sign(decl.head), id, p.attr("owner"), name, "", given.doc, given.links, p.attr("src"), p.attr("at"), level, l)
         return out.to_str() ?? ""
     }
     if decl.kind == "const" {
@@ -590,8 +590,8 @@ pub fn api(p: bloodydocs.Props) -> str {
     if p.has("prelude") { out.push_str("<span class=\"bd-api-kind\" data-search=\"off\">${bloodydocs.html.escape(l.prelude)}</span>") }
     push_source(mut out, p.attr("src"), p.attr("at"))
     out.push_str("</div>\n")
-    let sign = Sign.read(decl.head)
-    let shown = sign.broken(WIDTH)
+    let sign = read_sign(decl.head)
+    let shown = broken_sign(sign, WIDTH)
     if decl.kind == "bundle" {
         shown.push(" = ")
         shown.push(decl.value)
@@ -627,7 +627,7 @@ pub fn api(p: bloodydocs.Props) -> str {
 }
 
 /// `:::api-group[Methods]`: a labelled run of declarations.
-pub fn api_group(p: bloodydocs.Props) -> str {
+priv fn api_group(p: bloodydocs.Props) -> str {
     let label = bloodydocs.html.escape(p.label)
     let count = p.attr("count")
     let level = if p.attr("level") == "3" { "h3" } else { "h4" }
@@ -663,7 +663,7 @@ priv fn name_list(text: str) -> Vec<str> {
 
 /// `::type[bloodydocs.Site]`: the fields of a type, or its variants or functions, read from its source. `{only="title, theme"}` shows
 /// some of them and `{skip="..."}` all but some. `{doc}` adds the type's own comment.
-pub fn type_table(p: bloodydocs.Props) -> str {
+priv fn type_table(p: bloodydocs.Props) -> str {
     let given = read_given(p.source)
     let decl = first_decl(given.code)
     let name = p.label
@@ -686,7 +686,7 @@ pub fn type_table(p: bloodydocs.Props) -> str {
 }
 
 /// `:::api-index`: a list of links, each with what it leads to.
-pub fn api_index(p: bloodydocs.Props) -> str {
+priv fn api_index(p: bloodydocs.Props) -> str {
     // `Vec: a growable array` in the page's Markdown is a name and a line of text here.
     let named = p.body.replace("</a>: ", "</a><span>")
     let body = named.replace("</li>", "</span></li>").replace("</a></span></li>", "</a></li>")

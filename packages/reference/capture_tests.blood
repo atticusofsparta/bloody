@@ -53,7 +53,7 @@ priv fn plan_of(move topics: Vec<Topic>) -> Plan {
 }
 
 priv fn captured(plan: Plan) -> (Vec<Sheet>, Vec<str>) {
-    let sheets = plan.sheets()
+    let sheets = sheets_in(plan)
     let known = read_listing(LISTING) ?? []
     let mine: Vec<bool> = Vec.filled(sheets.len(), true)
     let code = Code { origin: "shop", known, files: ["shop.blood"], scanned: [scan(SOURCE)] }
@@ -67,7 +67,7 @@ priv fn shop() -> Reference {
         Topic { path: "rest", title: "The rest", names: ["shop"], skip: ["shop.loose"] },
     ])
     let (sheets, _) = captured(plan)
-    Reference.make(plan, sheets, "/docs/reference/")
+    reference_of(plan, sheets, "/docs/reference/")
 }
 
 test "a pattern takes a name and what is under it" {
@@ -115,7 +115,7 @@ test "a function keeps its head only, and one no file spells keeps what the comp
 
 test "a page's file has one declaration on each line and reads back the same" {
     let r = shop()
-    let text = r.sheets[0].to_json()
+    let text = sheet_json(r.sheets[0])
     assert text.split("\n").len() == 7
     let back = try { std.json.decode<Captured>(text)? } catch { std.json.Bad { .. } => Captured { items: [] } }
     assert back.doc == "Shapes."
@@ -159,9 +159,9 @@ priv fn drawn(r: Reference, path: str) -> bloodydocs.markdown.Rendered {
 
 test "a name leads to its page, and a field to its place there" {
     let r = shop()
-    assert r.resolve("Crate", "shop") == "shop.Crate"
-    assert r.resolve("Crate.push", "shop.Crate") == "shop.Crate.push"
-    assert r.resolve("Nothing", "shop") == ""
+    assert resolve_name(r, "Crate", "shop") == "shop.Crate"
+    assert resolve_name(r, "Crate.push", "shop.Crate") == "shop.Crate.push"
+    assert resolve_name(r, "Nothing", "shop") == ""
     assert (r.places.get_cloned("shop.Crate.price") ?? "") == "shop/crate#Crate.price"
 }
 
@@ -244,8 +244,8 @@ test "a field that shares its name with a function leaves it the anchor" {
             Item { name: "shop.Lamp.lit", kind: "fn", line: 5, code: "fn shop.Lamp.lit(l: shop.Lamp) -> bool" },
         ],
     }
-    let r = Reference.make(plan_of([]), [sheet], "/docs/reference")
-    let page = r.page(r.sheets[0])
+    let r = reference_of(plan_of([]), [sheet], "/docs/reference")
+    let page = page_text(r, r.sheets[0])
     assert page.contains(" taken=\"lit\"")
     let html = bloodydocs.markdown.render(page, bloodydocs.markdown.Options { components: r.components() }).html
     assert html.split("id=\"Lamp.lit\"").len() == 2
@@ -304,7 +304,7 @@ test "a section that is off is not read, and neither is where only it comes from
         let plan = read_plan("/ref/plan.json")?
         assert plan.sections.len() == 1
         assert plan.origins.len() == 1
-        assert plan.sheets().len() == 3
+        assert sheets_in(plan).len() == 3
     }
 }
 
@@ -322,7 +322,7 @@ test "one heading names a section and its only group" {
     for (groups, wanted) in shapes {
         plan.sections[0].groups = groups.clone()
         let (sheets, _) = captured(plan)
-        let files = Reference.make(plan.clone(), sheets, "/docs/reference").files("reference")
+        let files = reference_of(plan.clone(), sheets, "/docs/reference").files("reference")
         assert file_of(files, "reference/meta.json").contains("\"pages\": [\"index\", $wanted]")
         let first = file_of(files, "reference/index.md")
         assert first.split("## Shop\n").len() == 2
@@ -341,7 +341,7 @@ test "a section with a place has its pages and its first page there, and names l
     })
     let (sheets, _) = captured(plan)
     assert sheets[1].path == "crates/crate"
-    let r = Reference.make(plan, sheets, "/docs/reference")
+    let r = reference_of(plan, sheets, "/docs/reference")
     assert (r.places.get_cloned("shop.Crate") ?? "") == "/docs/guide/api/crate#Crate"
     let files = r.files("reference")
     let meta = file_of(files, "guide/api/meta.json")
