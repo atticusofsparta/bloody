@@ -1,0 +1,31 @@
+namespace bloodydocs.markdown
+
+/// Where the line of `text` that holds `needle` once its includes are read was written.
+priv fn traced(text: str, cut: u64, needle: str) -> str needs { std.sys.Fs } {
+    let path = "/w/docs/guide/page.md"
+    let body = expand_includes(text, path)[cut..].clone()
+    let lines = body.split("\n")
+    for i in 0..lines.len() {
+        if !lines[i].contains(needle) { continue }
+        let at = trace_line(text, path, body, i + 1)
+        return "${at.file}:${at.line}"
+    }
+    ""
+}
+
+test "a line is found in the file it was written in" {
+    provide { std.sys.MemFs } {
+        seed("/w/docs/_shared/a.md", "---\ntitle: x\n---\nsame\n\nsame\nfirst\n\n::include(./b.md)\n\nlast of a\n")?
+        seed("/w/docs/_shared/b.md", "in b\n")?
+        let page = "---\ntitle: Page\n---\none\n\n1. two\n\n   ::include(../_shared/a.md)\n\nthree\n\n```\n::include(../_shared/a.md)\n```\n\nfour\n"
+        assert traced(page, 0, "title") == "/w/docs/guide/page.md:2"
+        assert traced(page, 20, "one") == "/w/docs/guide/page.md:4"
+        assert traced(page, 20, "two") == "/w/docs/guide/page.md:6"
+        assert traced(page, 20, "first") == "/w/docs/_shared/a.md:7"
+        assert traced(page, 20, "last of a") == "/w/docs/_shared/a.md:11"
+        assert traced(page, 20, "in b") == "/w/docs/guide/page.md:8"
+        assert traced(page, 20, "three") == "/w/docs/guide/page.md:10"
+        assert traced(page, 20, "four") == "/w/docs/guide/page.md:16"
+        assert trace_line("a\nb\n", "p.md", "other", 1).line == 0
+    }
+}

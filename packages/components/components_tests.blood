@@ -127,16 +127,15 @@ test "a site's component replaces a built-in of the same name" {
 test "a leaf line calls a component with no content" {
     let page = with_components("::echo[Solo]{tone=x}\n\n::nothing[here]\n\n::std::move(x)\n")
     assert page.html.contains("<x-echo label=\"Solo\" target=\"\" tone=\"x\" class=\"\" id=\"\" big=\"no\"></x-echo>")
-    assert page.html.contains("::nothing[here]")
     assert page.html.contains("::std::move(x)")
-    assert page.problems.len() == 0
+    assert page.problems.len() == 1 && page.problems[0] == "There is no component named `nothing`."
 }
 
 test "problems are shown in the page and listed" {
     let unknown = with_components(":::nope\nText.\n:::\n")
     assert unknown.problems.len() == 1
-    assert unknown.problems[0] == "There is no component named `nope`."
-    assert unknown.html.contains("<div class=\"bd-problem\" role=\"alert\">There is no component named <code>nope</code>.</div>")
+    assert unknown.problems[0] == "There is no component named `nope`; did you mean `note`?"
+    assert unknown.html.contains("<div class=\"bd-problem\" role=\"alert\">There is no component named <code>nope</code>; did you mean <code>note</code>?</div>")
     assert unknown.html.contains("<p>Text.</p>")
 
     let unclosed = with_components(":::tip\nText.\n")
