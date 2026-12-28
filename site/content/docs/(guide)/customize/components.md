@@ -2,6 +2,7 @@
 title: Your own components
 description: A component is a Blood function from what the page wrote to HTML. Write one, name it, and every page can call it.
 icon: package
+keywords: [custom component]
 ---
 
 The [built-in components](../writing/components.md) are ordinary ones, and a custom component works the same way.
@@ -51,17 +52,18 @@ Pages are parsed by :pkg[md], and code is colored by :pkg[syntax].
 
 | Field | Holds |
 |---|---|
-| `p.label` | The text in brackets: `[Label]` |
+| `p.title` | The text in brackets, `[Label]`, as HTML, with the Markdown in it rendered. For showing it |
+| `p.label` | The same as it was written. For an attribute, or to compare it |
 | `p.target` | The address in parentheses: `(address)` |
 | `p.attr("tone")` | The value of `tone` in the braces, or empty |
 | `p.has("open")` | Whether `open` is in the braces, with a value or without |
 | `p.body` | The content as HTML |
 | `p.source` | The content as the page wrote it |
-| `p.parts` | The content divided into [parts](#parts), each with a `label`, a `target`, a `body`, and `attr` and `has` |
+| `p.parts` | The content divided into [parts](#parts), each with a `title`, a `label`, a `target`, a `body`, and `attr` and `has` |
 | `p.name` | The name it was called by, for one function with several names |
 
 `label`, `target` and the settings are text. Pass them through `bloodydocs.html.escape` on their way into HTML.
-`body` is HTML already.
+`title` and `body` are HTML already.
 
 What a component answers is finished like the rest of the page: a `<pre><code class="language-blood">` block gets
 its colors, headings get addresses, and a link to a `.md` file becomes the page's address.
@@ -92,8 +94,7 @@ namespace docs
 
 /// `:::frame[Title]`: its content in a box.
 pub fn frame(p: bloodydocs.Props) -> str {
-    let title = bloodydocs.html.escape(p.label)
-    "<section class=\"frame\"><p class=\"frame-title\">$title</p>\n${p.body}</section>\n"
+    "<section class=\"frame\"><p class=\"frame-title\">${p.title}</p>\n${p.body}</section>\n"
 }
 ```
 
@@ -110,7 +111,7 @@ pub fn timeline(p: bloodydocs.Props) -> str {
     out.push_str("<dl class=\"timeline\">\n")
     for part in p.parts {
         out.push_str("<dt>")
-        bloodydocs.html.push_escaped(mut out, part.label)
+        out.push_str(part.title)
         out.push_str("</dt><dd>")
         out.push_str(part.body)
         out.push_str("</dd>\n")
@@ -194,7 +195,7 @@ test "a video without an address is a problem" {
 }
 ```
 
-`dev` shows the message in the page, where the component is. `build` stops and names the file, so the mistake
+`dev` shows the message in the page, where the component is. `build` stops and names the file and the line, so the mistake
 does not reach your readers.
 
 ## In plain Markdown

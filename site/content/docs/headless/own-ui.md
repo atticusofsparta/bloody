@@ -96,6 +96,7 @@ ui.components = bloodydocs.components.all()
 ui.style.push(bloodydocs.theme.TOKENS)
 ui.style.push(bloodydocs.components.CODE_STYLE)
 ui.style.push(bloodydocs.components.STYLE)
+ui.style.push(bloodydocs.components.PAGE_STYLE)
 ui.script.push(bloodydocs.components.CODE_SCRIPT)
 ui.script.push(bloodydocs.components.SCRIPT)
 ```

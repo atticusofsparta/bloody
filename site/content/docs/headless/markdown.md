@@ -23,7 +23,7 @@ test "a page is rendered" {
 
 `site.render(source, index)` does it for a page of a site, with the options filled in.
 
-It reads everything that [the guides](../(guide)/writing/markdown.md) describe. An error in a page is not a failure: it is in
+It reads everything that [the guides](../(guide)/writing/markdown.md) describe. `math: true` in its options turns on `$...$`. An error in a page is not a failure: it is in
 `problems`, and shown in the HTML where it is.
 
 ## Components
@@ -33,7 +33,7 @@ The engine knows how a component is called, and not what any of them does. Hand 
 ```blood deps=bloodydocs
 namespace docs
 
-fn shout(p: bloodydocs.Props) -> str { "<strong>${bloodydocs.html.escape(p.label)}!</strong>" }
+fn shout(p: bloodydocs.Props) -> str { "<strong>${p.title}!</strong>" }
 
 test "a component of your own" {
     let page = bloodydocs.markdown.render("Very :shout[loud].\n", bloodydocs.markdown.Options {
@@ -66,6 +66,9 @@ lines:
 | `tk-t` `tk-f` `tk-c` | Types, functions, comments |
 | `bd-code` | The `<figure>` around a block |
 | `bd-line` | Each line |
+
+Footnotes, formulas and rows written as `<details>` have classes of their own, and `bloodydocs.components.PAGE_STYLE` is the stylesheet for
+them.
 
 ## As plain Markdown
 
