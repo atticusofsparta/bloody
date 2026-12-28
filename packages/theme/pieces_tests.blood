@@ -1,0 +1,146 @@
+/// The pieces of the interface alone, wrapped and replaced.
+namespace bloodydocs.theme
+
+priv fn whole_site() -> bloodydocs.Site {
+    bloodydocs.Site {
+        origin: "https://example.com", edit_url: "https://github.com/me/it/edit/main/docs", footer: "The end.",
+        github: "https://github.com/me/it", banner: "News",
+        links: [bloodydocs.Link { text: "Blog", url: "/blog" }],
+        feedback: bloodydocs.Feedback.Post { url: "/say" },
+        ..test_site()
+    }
+}
+
+/// The first page of the test site, with one heading.
+priv fn first_spot() -> bloodydocs.Spot {
+    bloodydocs.Spot { url: "/docs", page: .Some(0), toc: [bloodydocs.markdown.Heading { depth: 2, id: "first-steps", text: "First steps" }] }
+}
+
+test "every piece draws itself alone, the same as on a whole page" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = whole_site()
+        let src = site.load()?
+        assert src.pages[0].url == "/docs"
+        let at = first_spot()
+        let html = shown(site, "/docs")
+        for piece in [
+            brand(site, src, at), banner(site, src, at), sidebar_top(site, src, at), sidebar_end(site, src, at),
+            page_tree(site, src, at), side_links(site, src, at), search_button(site, src, at), theme_switch(site, src, at),
+            breadcrumb(site, src, at), contents(site, src, at), contents_menu(site, src, at), page_actions(site, src, at),
+            article_top(site, src, at), article_end(site, src, at), feedback(site, src, at), edit_link(site, src, at),
+            neighbors(site, src, at),
+        ] {
+            assert piece.len() > 0
+            // On a page the shapes of icons are shared, so a piece is compared up to its first icon.
+            let start = piece[0..bloodydocs.html.find_or_end(piece, "<svg", 0)]
+            assert html.contains(start)
+        }
+        assert search_dialog(site, src, at).starts_with("<dialog class=\"bd-search\"")
+        assert sidebar(site, src, at).contains("<aside class=\"bd-sidebar\"")
+        assert header(site, src, at).contains(">Blog</a>")
+        assert footer(site, src, at).contains("<p>The end.</p>")
+    }
+}
+
+test "a piece with nothing to show is empty" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = test_site()
+        let src = site.load()?
+        let at = first_spot()
+        for piece in [banner(site, src, at), section_switcher(site, src, at), language_menu(site, src, at), feedback(site, src, at), edit_link(site, src, at), last_updated(site, src, at), side_links(site, src, at)] {
+            assert piece == ""
+        }
+        // Outside the docs there is no page to say anything about.
+        let home = bloodydocs.Spot { url: "/", docs: false }
+        for piece in [contents(site, src, home), page_actions(site, src, home), article_top(site, src, home), article_end(site, src, home), neighbors(site, src, home)] {
+            assert piece == ""
+        }
+    }
+}
+
+priv fn own_end(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
+    let usual = article_end(site, src, at)
+    let title = if at.page is .Some(i) { src.pages[i].title.clone() } else { "" }
+    "<p class=\"own\">$title</p>$usual"
+}
+
+priv fn own_footer(_site: bloodydocs.Site, _src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
+    "<footer class=\"own\">${at.url}</footer>"
+}
+
+test "a site wraps a piece or draws its own" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = bloodydocs.Site {
+            theme: with(Options { article_end: .Some(own_end), footer: .Some(own_footer) }),
+            routes: [bloodydocs.Route { url: "/", title: "Home", render: hello }],
+            ..test_site()
+        }
+        let html = shown(site, "/docs")
+        assert in_order(html, ["</div>\n<p class=\"own\">Welcome</p><footer class=\"bd-end\">", "</article>"])
+        let home = shown(site, "/")
+        assert in_order(home, ["class=\"bd-header\"", "class=\"hello\"", "</main>\n<footer class=\"own\">/</footer>"])
+        assert !home.contains("bd-footer")
+    }
+}
+
+priv fn own_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
+    let at = view.spot(src)
+    let panel = "<main class=\"bd-panel bd-no-toc\" id=\"content\">${breadcrumb(site, src, at)}${view.body.html}</main>\n"
+    notebook_layout(site, src, at, panel)
+}
+
+test "a page of one's own goes in the layouts" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = test_site()
+        site.theme.page = own_page
+        let html = shown(site, "/docs")
+        assert in_order(html, [
+            "data-kind=\"docs\" data-layout=\"notebook\"", "<title>Welcome - Test docs</title>", "class=\"bd-header\"",
+            "class=\"bd-sidebar\"", "<main class=\"bd-panel bd-no-toc\" id=\"content\"><nav class=\"bd-crumbs\"", "id=\"first-steps\"",
+            "<dialog class=\"bd-search\"",
+        ])
+        let src = site.load()?
+        let home = home_layout(site, src, bloodydocs.Spot { url: "/", docs: false }, "<p>Inside</p>")
+        assert in_order(home, ["data-kind=\"home\"", "<title>Test docs</title>", "class=\"bd-header\"", "<main class=\"bd-route\" id=\"content\">\n<p>Inside</p></main>", "class=\"bd-footer\""])
+        let docs = docs_layout(site, src, first_spot(), docs_page(site, src, bloodydocs.View { index: 0, body: site.render(src, 0) }))
+        assert in_order(docs, ["data-layout=\"window\"", "class=\"bd-sidebar\"", "class=\"bd-panel\"", "<h1>Welcome</h1>"])
+    }
+}
+
+test "the page's menu opens it in an assistant, by its whole address" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let html = shown(whole_site(), "/docs")
+        assert html.contains("href=\"https://claude.ai/new?q=I%20have%20questions")
+        assert html.contains("href=\"https://chatgpt.com/?hints=search&amp;q=I%20have")
+        assert times(html, "https%3A%2F%2Fexample.com%2Fdocs.md\"") == 2
+        // Without an address of its own the site has nothing to hand over.
+        assert !shown(test_site(), "/docs").contains("claude.ai")
+        let site = whole_site()
+        site.theme = with(Options { assistants: false })
+        assert !shown(site, "/docs").contains("claude.ai")
+    }
+}
+
+test "the question about a page says where its answer goes" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = whole_site()
+        let src = site.load()?
+        let form = feedback(site, src, first_spot())
+        assert in_order(form, [
+            "<form class=\"bd-feedback bd-js\" data-mode=\"post\" data-url=\"/say\" data-page=\"/docs\" data-title=\"Welcome\" data-lang=\"en\" data-thanks=\"Thank you.",
+            "<fieldset><legend>Was this page helpful?</legend>", "value=\"yes\" aria-pressed=\"false\">Yes</button>", "value=\"no\" aria-pressed=\"false\">No</button>",
+            // Out of sight until an answer is pressed.
+            "<div class=\"bd-feedback-more\" hidden><label><span>What was good", "<textarea name=\"message\"", "<span>Send</span></button></div><p role=\"status\"",
+        ])
+        site.feedback = bloodydocs.Feedback.Issue { label: "docs" }
+        let open = feedback(site, src, first_spot())
+        assert open.contains("data-mode=\"open\" data-url=\"https://github.com/me/it/issues/new?labels=docs&amp;title=Welcome&amp;body=\"")
+        assert open.contains("<span>Continue on GitHub</span>")
+    }
+}

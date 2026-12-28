@@ -3,11 +3,11 @@
 namespace bloodydocs.theme
 
 /// The site's links that are words, with menus for those that hold others.
-priv fn push_header_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+priv fn push_header_links(mut out: std.bytes.Bytes, f: Frame) {
     out.push_str("<nav class=\"bd-links\" aria-label=\"")
     esc(mut out, f.words.links)
     out.push_str("\">")
-    for link in site.links {
+    for link in f.links {
         if link.items.len() > 0 {
             out.push_str("<details class=\"bd-menu\"><summary>")
             esc(mut out, link.text)
@@ -43,18 +43,18 @@ priv fn push_header_tabs(mut out: std.bytes.Bytes, f: Frame) {
     out.push_str("</nav>")
 }
 
-/// The header across the top of a page. With `docs` it carries the root folders as tabs.
-priv fn push_header(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, docs: bool) {
+/// The header across the top of a page. In the docs it carries the root folders as tabs.
+priv fn push_header(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
     out.push_str("<header class=\"bd-header\"><div class=\"bd-header-in\">")
     push_brand(mut out, site)
-    if docs { push_header_tabs(mut out, f) }
-    push_header_links(mut out, site, f)
+    if f.docs { push_header_tabs(mut out, f) }
+    push_header_links(mut out, f)
     out.push_str("<div class=\"bd-header-end\">")
     push_search_field(mut out, site, f)
     push_icon_links(mut out, site, f)
     push_languages(mut out, site, src, f)
-    push_theme_switch(mut out, f, "head")
-    for link in site.links {
+    push_theme_switch(mut out, f)
+    for link in f.links {
         if !link.button || link.items.len() > 0 { continue }
         out.push_str("<a class=\"bd-button\"")
         push_href(mut out, link.url, "")
@@ -63,6 +63,13 @@ priv fn push_header(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloody
         out.push_str("</a>")
     }
     out.push_str("</div></div></header>\n")
+}
+
+priv fn leads_to_part(parts: Vec<bloodydocs.Tab>, url: str) -> bool {
+    for part in parts {
+        if part.url == url { return true }
+    }
+    false
 }
 
 /// The foot of a route: the title, the root folders, the links and the site's own words.
@@ -75,7 +82,7 @@ priv fn push_footer(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
         out.push_str("</p>")
     }
     out.push_str("</div><nav aria-label=\"")
-    esc(mut out, f.words.links)
+    esc(mut out, f.words.pages)
     out.push_str("\">")
     let tabs = main_tabs(f)
     if tabs.len() > 0 {
@@ -89,42 +96,55 @@ priv fn push_footer(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
         }
         out.push_str("</ul>")
     }
-    if site.links.len() > 0 || site.github.len() > 0 {
+    let more: Vec<bloodydocs.Link> = []
+    for link in f.links {
+        // A link to one of the parts above says nothing new here.
+        if link.items.len() > 0 || link.button || leads_to_part(tabs, link.url) { continue }
+        more.push(link.clone())
+    }
+    if site.github.len() > 0 { more.push(bloodydocs.Link { text: "GitHub", url: site.github.clone() }) }
+    if more.len() > 0 {
         out.push_str("<ul>")
-        for link in site.links {
-            if link.items.len() > 0 || link.button { continue }
+        for link in more {
             out.push_str("<li><a")
             push_href(mut out, link.url, f.url)
             out.push_byte('>')
             esc(mut out, link.text)
             out.push_str("</a></li>")
         }
-        if site.github.len() > 0 {
-            out.push_str("<li><a")
-            push_href(mut out, site.github, f.url)
-            out.push_str(">GitHub</a></li>")
-        }
         out.push_str("</ul>")
     }
     out.push_str("</nav></div></footer>\n")
 }
 
-/// The document around a route: the site's header and footer, and `body` as wide as the window.
-/// A bare route gets neither.
-pub fn route(site: bloodydocs.Site, src: bloodydocs.Source, route: bloodydocs.Route, body: str, dev: bool) -> str {
-    let url = site.route_url(route.url)
-    let f = frame_for(site, src, if url.len() == 0 { "/" } else { url }, dev)
-    let out = std.bytes.Bytes.with_capacity(body.len() + 16384)
-    push_open(mut out, site, f, if route.bare { "bare" } else { "home" }, route.title, route.description)
-    if !route.bare {
-        push_header(mut out, site, src, f, false)
+/// A whole page outside the docs, with `inside` between the header and the footer, or alone when
+/// it is `bare`.
+priv fn home_document(site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, titles: Titles, bare: bool, inside: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(inside.len() + 16384)
+    push_open(mut out, site, f, if bare { "bare" } else { "home" }, titles.title, titles.description)
+    if !bare {
+        push_own(mut out, site, src, f, .Header)
         push_topbar(mut out, site, f)
-        push_sidebar(mut out, site, src, f, false)
+        push_sidebar(mut out, site, src, f)
     }
     out.push_str("<main class=\"bd-route\" id=\"content\">\n")
-    out.push_str(body)
+    out.push_str(inside)
     out.push_str("</main>\n")
-    if !route.bare { push_footer(mut out, site, f) }
+    if !bare { push_own(mut out, site, src, f, .Footer) }
     push_close(mut out, site, f)
-    out.to_str() ?? ""
+    share_icons(out.to_str() ?? "")
+}
+
+/// The home layout: a whole document with `inside`, as wide as the window, between the site's
+/// header and its footer.
+pub fn home_layout(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot, inside: str) -> str {
+    home_document(site, src, frame_for(site, src, at), titles_of(site, src, at), false, inside)
+}
+
+/// `bloodydocs.Theme.route` of the standard theme: the home layout around what a `Route` drew, or
+/// nothing around it when the route is bare.
+pub fn route(site: bloodydocs.Site, src: bloodydocs.Source, route: bloodydocs.Route, body: str, dev: bool) -> str {
+    let url = site.route_url(route.url)
+    let f = frame_for(site, src, bloodydocs.Spot { url: if url.len() == 0 { "/" } else { url }, docs: false, dev })
+    home_document(site, src, f, Titles { title: route.title.clone(), description: route.description.clone() }, route.bare, body)
 }

@@ -8,46 +8,33 @@ priv struct Frame {
     url: str
     words: bloodydocs.Labels
     lang: str
-    /// The root folders the reader can switch between.
-    tabs: Vec<bloodydocs.Tab>
+    /// The root folders the reader can switch between, by the choice they belong to.
+    tabs: Vec<Vec<bloodydocs.Tab>>
+    /// The site's links that belong on this page.
+    links: Vec<bloodydocs.Link> = []
+    /// The page's place in the source, and its headings.
+    page: Option<u64> = .None
+    toc: Vec<bloodydocs.markdown.Heading> = []
+    /// Off for pages the program draws, such as the home page.
+    docs: bool = true
     dev: bool
 }
 
-priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, url: str, dev: bool) -> Frame {
-    Frame { url: url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tabs(url), dev }
-}
-
-/// The root folders by the choice they belong to, outermost first: the parts of the site, then
-/// the versions of one of them, say.
-priv fn tab_groups(f: Frame) -> Vec<Vec<bloodydocs.Tab>> {
-    let groups: Vec<Vec<bloodydocs.Tab>> = []
-    for tab in f.tabs {
-        let at = groups.len()
-        for i in 0..groups.len() {
-            if groups[i][0].level == tab.level && groups[i][0].kind == tab.kind { at = i }
-        }
-        if at == groups.len() { groups.push([]) }
-        groups[at].push(tab.clone())
+priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> Frame {
+    Frame {
+        url: at.url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tab_groups(at.url), links: site.links_on(at.docs),
+        page: at.page, toc: at.toc.clone(), docs: at.docs, dev: at.dev,
     }
-    groups
 }
 
 /// The outermost root folders.
 priv fn main_tabs(f: Frame) -> Vec<bloodydocs.Tab> {
-    let groups = tab_groups(f)
-    if groups.len() == 0 { return [] }
-    groups[0].clone()
+    if f.tabs.len() == 0 { return [] }
+    f.tabs[0].clone()
 }
 
 priv fn esc(mut out: std.bytes.Bytes, s: str) {
     bloodydocs.html.push_escaped(mut out, s)
-}
-
-/// Where the site's title leads: its home page, or the docs when it has none.
-priv fn home_url(site: bloodydocs.Site) -> str {
-    let home = site.route_url("/")
-    if site.find_route(home) is .Some(_) { return if home.len() == 0 { "/" } else { home } }
-    site.docs_url()
 }
 
 /// A short name for `text` that changes when it does.
@@ -62,27 +49,25 @@ priv fn fingerprint(text: str) -> str {
 }
 
 /// Everything up to and including the opening of `<body>`, the skip link and the banner.
-/// `kind` is `docs` or `home`.
-priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, kind: str, title: str, description: str) {
+/// `layout` is `window`, `notebook` or, for a page outside the docs, `home` or `bare`.
+priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, layout: str, title: str, description: str) {
     let words = f.words
     let lang = bloodydocs.html.escape(f.lang)
     out.push_str("<!doctype html>\n<html lang=\"$lang\"")
-    if right_to_left(f.lang) { out.push_str(" dir=\"rtl\"") }
+    if bloodydocs.right_to_left(f.lang) { out.push_str(" dir=\"rtl\"") }
+    let kind = if f.docs { "docs" } else { layout }
     out.push_str(" data-kind=\"$kind\" data-layout=\"")
-    esc(mut out, setting(site, "layout"))
+    esc(mut out, if f.docs { layout } else { setting(site, "layout") })
     out.push_str("\" data-contents=\"")
     esc(mut out, setting(site, "contents"))
     out.push_byte('"')
+    if setting(site, "folded") == "yes" { out.push_str(" data-folded") }
     if site.banner.len() > 0 {
         let mark = fingerprint(site.banner)
         out.push_str(" data-banner=\"$mark\"")
     }
     out.push_str(">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<title>")
-    esc(mut out, title)
-    if title != site.title {
-        out.push_str(" - ")
-        esc(mut out, site.title)
-    }
+    esc(mut out, site.window_title(title))
     out.push_str("</title>\n")
     out.push_str(site.head_tags(title, description, f.url))
     let font = setting(site, "font")
@@ -103,22 +88,26 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, kin
     out.push_str("</head>\n<body>\n<a class=\"bd-skip\" href=\"#content\">")
     esc(mut out, words.skip)
     out.push_str("</a>\n")
-    if site.banner.len() > 0 {
-        out.push_str("<div class=\"bd-news\" role=\"region\" aria-label=\"")
-        esc(mut out, bloodydocs.html.squash(bloodydocs.html.strip_tags(site.banner)))
-        out.push_str("\"><div class=\"bd-news-text\">")
-        out.push_str(site.banner)
-        out.push_str("</div><button type=\"button\" class=\"bd-tap bd-news-close bd-js\" aria-label=\"")
-        esc(mut out, words.close)
-        out.push_str("\">")
-        out.push_str(glyph("x"))
-        out.push_str("</button></div>\n")
-    }
+    push_banner(mut out, site, f)
+}
+
+/// The line across the top of every page, which a reader can close.
+priv fn push_banner(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    if site.banner.len() == 0 { return }
+    out.push_str("<div class=\"bd-news\" role=\"region\" aria-label=\"")
+    esc(mut out, bloodydocs.html.squash(bloodydocs.html.strip_tags(site.banner)))
+    out.push_str("\"><div class=\"bd-news-text\">")
+    out.push_str(site.banner)
+    out.push_str("</div><button type=\"button\" class=\"bd-tap bd-news-close bd-js\" aria-label=\"")
+    esc(mut out, f.words.close)
+    out.push_str("\">")
+    out.push_str(glyph("x"))
+    out.push_str("</button></div>\n")
 }
 
 /// Everything after the page's own parts: the search dialog and the scripts.
 priv fn push_close(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
-    if wants(site, "search") { push_search(mut out, site, f) }
+    push_search(mut out, site, f)
     out.push_str("<script src=\"")
     esc(mut out, site.asset_url("bloodydocs.js"))
     out.push_str("\" defer></script>\n")
@@ -133,7 +122,7 @@ priv fn push_close(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
 /// The site's mark and title, as a link to its home page.
 priv fn push_brand(mut out: std.bytes.Bytes, site: bloodydocs.Site) {
     out.push_str("<a class=\"bd-brand\" href=\"")
-    esc(mut out, home_url(site))
+    esc(mut out, site.home_url())
     out.push_str("\">")
     out.push_str(if site.logo.len() > 0 { site.logo } else { MARK })
     out.push_str("<span>")
@@ -173,8 +162,8 @@ priv fn push_tap(mut out: std.bytes.Bytes, tap: Tap) {
     out.push_str("</button>")
 }
 
-/// Light, dark, or the same as the system. `name` keeps the copies on one page apart.
-priv fn push_theme_switch(mut out: std.bytes.Bytes, f: Frame, name: str) {
+/// Light, dark, or the same as the system. The script names the choices of each switch on a page.
+priv fn push_theme_switch(mut out: std.bytes.Bytes, f: Frame) {
     let words = f.words
     out.push_str("<fieldset class=\"bd-seg bd-theme bd-js\"><legend class=\"bd-sr\">")
     esc(mut out, words.theme)
@@ -183,14 +172,14 @@ priv fn push_theme_switch(mut out: std.bytes.Bytes, f: Frame, name: str) {
     for choice in choices {
         let value = choice.0
         let label = bloodydocs.html.escape(choice.2)
-        out.push_str("<label title=\"$label\"><input type=\"radio\" name=\"bd-theme-$name\" value=\"$value\"><span class=\"bd-sr\">$label</span>")
+        out.push_str("<label title=\"$label\"><input type=\"radio\" name=\"bd-theme\" value=\"$value\"><span class=\"bd-sr\">$label</span>")
         out.push_str(glyph(choice.1))
         out.push_str("</label>")
     }
     out.push_str("</fieldset>")
 }
 
-/// Whether `url` leads away from the site.
+/// Whether `url` is a page of another site, which opens beside this one.
 priv fn leaves(url: str) -> bool {
     url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//")
 }
@@ -209,7 +198,7 @@ priv fn push_href(mut out: std.bytes.Bytes, url: str, current: str) {
 
 /// The project's repository and the links that are icons alone.
 priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
-    for link in site.links {
+    for link in f.links {
         if !link.icon_only || link.items.len() > 0 { continue }
         let name = bloodydocs.html.escape(link.text)
         out.push_str("<a class=\"bd-tap\" aria-label=\"$name\" title=\"$name\"")
@@ -253,7 +242,7 @@ priv fn push_two_lines(mut out: std.bytes.Bytes, title: str, description: str) {
 
 /// The menu of the site's languages, for a site with more than one: this page in each of them.
 priv fn push_languages(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
-    let places = if src.find(f.url) is .Some(i) { src.alternates(i) } else { site.languages(f.url) }
+    let places = site.language_choices(src, f.url)
     if places.len() < 2 { return }
     let label = bloodydocs.html.escape(f.words.language)
     out.push_str("<details class=\"bd-menu bd-languages\"><summary class=\"bd-tap\" aria-label=\"$label\" title=\"$label\">")

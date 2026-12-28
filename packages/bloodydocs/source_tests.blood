@@ -78,12 +78,12 @@ test "a folder named with ... is shown in place" {
         std.sys.Fs.make_dir_all("/flat/api")?
         std.sys.write_text("/flat/intro.md", "---\ntitle: Intro\n---\nHi.\n")?
         std.sys.write_text("/flat/api/a.md", "---\ntitle: A\n---\na\n")?
-        std.sys.write_text("/flat/api/b.md", "---\ntitle: B\n---\nb\n")?
+        std.sys.write_text("/flat/api/b.md", "---\ntitle: B\nbadge: New\n---\nb\n")?
         std.sys.write_text("/flat/meta.json", "{\"pages\": [\"intro\", \"---API---\", \"...api\", \"...\"]}")?
         let src = Source.load("/flat", "/docs")?
         assert src.tree.len() == 4
         let flat = match src.tree[3] {
-            Node.Page { name, url, icon: _, external: _ } => name == "B" && url == "/docs/api/b",
+            Node.Page { name, url, badge, .. } => name == "B" && url == "/docs/api/b" && badge == "New",
             _ => false
         }
         assert flat
@@ -130,6 +130,19 @@ test "a malformed setting names its line" {
     assert wrong_with("title: A\ntitle: B").starts_with("3: ")
     assert wrong_with("just words").starts_with("2: ")
     assert wrong_with("title: A") == ""
+    assert wrong_with("date: soon").contains("`date` should be a day")
+}
+
+test "settings that never end are an error, and a line across the page is not" {
+    let line: u64 = 0
+    let _ = try { split_frontmatter("---\ntitle: A\ntags:\n  - b\n\nText\n")? } catch {
+        BadFrontmatter { line: at, .. } => {
+            line = at
+            Document { frontmatter: Frontmatter {}, body: "", line: 0 }
+        }
+    }
+    assert line == 5
+    for text in ["---\n\nText: more\n", "---\nSome words: here\n", "---\n"] { assert split_frontmatter(text)?.body == text }
 }
 
 // ---- The tree

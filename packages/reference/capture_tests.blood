@@ -144,15 +144,15 @@ test "a reference makes a page for each topic and a meta.json for each folder" {
 test "a page groups what is declared on a type and links what it mentions" {
     let page = file_of(shop().files("reference"), "reference/shop/(all)/crate.md")
     assert page.starts_with("---\ntitle: \"Crate\"\ndescription: \"A box.\"\n")
-    assert page.contains("## Types\n")
-    assert page.contains("::::api-group[Called on the type]{static id=Crate-functions")
-    assert page.contains("::::api-group[Methods]{ id=Crate-methods")
-    assert page.contains(":::api{id=Crate.push owner=Crate at=\"shop.blood:20\" src=\"https://example.com/v1/shop.blood#L20\" base=\"/docs/reference\" links=\"Crate=shop/crate#Crate,shop.Full=shop/rest#Full\"}")
+    assert page.contains("## Types [#types]\n")
+    assert page.contains("::::api-group[Called on the type]{static id=Crate-functions level=4")
+    assert page.contains("::::api-group[Methods]{ id=Crate-methods level=4")
+    assert page.contains(":::api{id=Crate.push level=5 owner=Crate at=\"shop.blood:20\" src=\"https://example.com/v1/shop.blood#L20\" base=\"/docs/reference\" links=\"Crate=#Crate,shop.Full=shop/rest#Full\"}")
 }
 
 /// The HTML of the page `path`, drawn with the reference's own components.
 priv fn drawn(r: Reference, path: str) -> bloodydocs.markdown.Rendered {
-    let body = try { bloodydocs.split_frontmatter(file_of(r.files("reference"), path))?.body } catch { bloodydocs.BadFrontmatter { .. } => "" }
+    let body = try { bloodydocs.split_frontmatter(file_of(r.files("reference"), path))?.body } catch { bloodydocs.BadFrontmatter { .. } => "no page" }
     let options = bloodydocs.markdown.Options { components: r.components() }
     bloodydocs.markdown.render(body, options)
 }
@@ -176,6 +176,50 @@ test "a drawn page has rows with effects, linked signatures and one anchor for e
     assert html.contains("shop.blood#L20")
     assert !html.contains(":::")
     assert html.split("id=\"Crate.push\"").len() == 2
+}
+
+/// Where a heading is more than one level below the one before it, or empty.
+priv fn jump_in(html: str) -> str {
+    let before: u64 = 1
+    let at: u64 = 0
+    while at < html.len() {
+        at = bloodydocs.html.find_or_end(html, "<h", at)
+        if at + 3 >= html.len() { break }
+        let digit = html.byte(at + 2)
+        if digit >= '1' && digit <= '6' {
+            let level = (digit - '0').to_u64()
+            if level > before + 1 { return html[at..bloodydocs.html.find_or_end(html, ">", at)].clone() }
+            before = level
+        }
+        at += 3
+    }
+    ""
+}
+
+test "headings go down one level at a time, and rows stay out of the contents" {
+    for path in ["reference/shop/(all)/crate.md", "reference/shop/(all)/rest.md"] {
+        let done = drawn(shop(), path)
+        assert jump_in(done.html) == ""
+        for heading in done.toc { assert heading.id != "Crate.push" && heading.id != "Full" || heading.depth == 3 }
+    }
+    assert drawn(shop(), "reference/shop/(all)/crate.md").toc.len() > 1
+}
+
+test "a reference speaks the site's words" {
+    let r = shop()
+    r.labels = Labels { types: "Typen", methods: "Methoden", needs: "braucht {a}", fields: "Felder", fails: "geht's nicht" }
+    let html = drawn(r, "reference/shop/(all)/crate.md").html
+    assert html.contains("<h2 id=\"types\">Typen")
+    assert html.contains("<h4 id=\"Crate-methods\">Methoden")
+    assert html.contains("<span>braucht {a}</span> Clock")
+    assert html.contains(">Felder</p>")
+    assert html.contains("geht&#39;s nicht</span> Full") || html.contains("geht's nicht</span> Full")
+    // What `::type` reads has them too, for a page someone wrote.
+    let struct_code = "```blood\nstruct A {\n    b: bool\n}\n```\n"
+    let words = std.json.encode<Labels>(Labels { required: "muss" })
+    assert type_table(bloodydocs.Props { label: "A", source: "words: $words\nlinks: /docs \n$struct_code" }).contains(">muss<")
+    assert type_table(bloodydocs.Props { label: "A", source: "links: /docs \n$struct_code" }).contains(">required<")
+    assert !drawn(shop(), "reference/shop/(all)/crate.md").html.contains("words")
 }
 
 test "a type table shows fields from the source, and says so when there are none" {
@@ -264,6 +308,28 @@ test "a section that is off is not read, and neither is where only it comes from
     }
 }
 
+test "one heading names a section and its only group" {
+    let crate = Topic { path: "crate", title: "Crate", names: ["shop.Crate"] }
+    let rest = Topic { path: "rest", title: "The rest", names: ["shop.Full"] }
+    let plan = plan_of([crate.clone()])
+    plan.sections[0].folder = ""
+    let shapes: [(Vec<Group>, str); 4] = [
+        ([Group { title: "Shop", topics: [crate.clone(), rest.clone()] }], "\"---Shop---\", \"crate\", \"rest\""),
+        ([Group { title: "Boxes", topics: [crate.clone(), rest.clone()] }], "\"---Shop---\", \"crate\", \"rest\""),
+        ([Group { title: "Shop", topics: [crate.clone()] }, Group { title: "More", topics: [rest.clone()] }], "\"---Shop---\", \"crate\", \"---More---\", \"rest\""),
+        ([Group { topics: [crate.clone()] }, Group { title: "More", topics: [rest.clone()] }], "\"---Shop---\", \"crate\", \"---More---\", \"rest\""),
+    ]
+    for (groups, wanted) in shapes {
+        plan.sections[0].groups = groups.clone()
+        let (sheets, _) = captured(plan)
+        let files = Reference.make(plan.clone(), sheets, "/docs/reference").files("reference")
+        assert file_of(files, "reference/meta.json").contains("\"pages\": [\"index\", $wanted]")
+        let first = file_of(files, "reference/index.md")
+        assert first.split("## Shop\n").len() == 2
+        assert !first.contains("### Shop") && !first.contains("### Boxes")
+    }
+}
+
 test "a section with a place has its pages and its first page there, and names lead to them" {
     let plan = plan_of([Topic { path: "rest", title: "The rest", names: ["shop.Full"] }])
     plan.sections.push(Section {
@@ -280,7 +346,7 @@ test "a section with a place has its pages and its first page there, and names l
     let files = r.files("reference")
     let meta = file_of(files, "guide/api/meta.json")
     assert meta.contains("\"title\": \"Crates\"")
-    assert meta.contains("\"pages\": [\"index\", \"---Boxes---\", \"crate\"]")
+    assert meta.contains("\"pages\": [\"---Boxes---\", \"crate\"]")
     let first = file_of(files, "guide/api/index.md")
     assert first.contains("description: \"For keeping things in.\"")
     assert first.contains("## Boxes\n")

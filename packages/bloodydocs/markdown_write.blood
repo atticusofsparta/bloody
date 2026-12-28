@@ -333,9 +333,12 @@ priv fn call_component(st: Pre, opts: Options, id: u64) -> str {
         props.source = opts.views[at].source.clone()
         return ask(found, props, opts)
     }
-    if opts.components[found].data.len() > 0 {
+    // A component that takes its own content as it is written draws from the data only when asked
+    // to with `from`.
+    let from = st.uses[id].props.attr("from")
+    if opts.components[found].data.len() > 0 && (from.len() > 0 || !opts.components[found].raw) {
         let called = st.uses[id].props.name
-        let name = st.uses[id].props.label
+        let name = if from.len() > 0 { from } else { st.uses[id].props.label.clone() }
         for one in opts.components[found].data {
             if one.name != name { continue }
             let props = st.uses[id].props.clone()
@@ -344,13 +347,16 @@ priv fn call_component(st: Pre, opts: Options, id: u64) -> str {
         }
         return bloodydocs.problem("`::$called` knows no `$name`.")
     }
-    ask(found, st.uses[id].props.clone(), opts)
+    ask(found, st.uses[id].props, opts)
 }
 
-/// What the component at `found` makes of `props`. Every call for a page goes through here.
+/// What the component at `found` makes of `props` and the words of the page's language. Every call
+/// for a page goes through here.
 priv fn ask(found: u64, props: bloodydocs.Props, opts: Options) -> str {
     let render = opts.components[found].render
-    let html = render(props)
+    let given = props.clone()
+    given.labels = opts.labels.clone()
+    let html = render(given)
     html.clone()
 }
 

@@ -136,30 +136,30 @@ pub fn run(site: Site) -> u8 needs { bloodydocs.System } {
         let server = Server.new(own)
         let _ = server.refresh()
         while server.check_next() {}
-        warn(server.warnings())
         let wrong = server.wrong()
         if wrong.len() > 0 { return report(wrong) }
         let pages: u64 = 0
         for src in server.sources { pages += src.pages.len() }
+        say_notes(server.notes())
         let ms = (std.sys.Clock.now() - started) / 1_000_000
         std.sys.Stdio.eprintln("bloodydocs: $pages pages, and nothing wrong with them, in $ms ms")
         return 0
     }
     let built = try { build(own)? } catch { e => return report([e]) }
+    say_notes(built.notes)
     let ms = (std.sys.Clock.now() - started) / 1_000_000
     let pages = built.pages
     let records = built.records
     let out = built.out
-    warn(built.warnings)
     let removed = built.removed
     std.sys.Stdio.eprintln("bloodydocs: wrote $pages pages and $records search records to $out/ in $ms ms")
     if removed > 0 { std.sys.Stdio.eprintln("bloodydocs: removed $removed files of an earlier build") }
     0
 }
 
-/// Prints what is likely a mistake, one line for each.
-priv fn warn(warnings: Vec<Error>) needs { std.sys.Stdio } {
-    for e in warnings { std.sys.Stdio.eprintln("bloodydocs: warning: ${e.path}: ${e.message}") }
+/// Prints what is worth knowing and is not wrong, a line for each.
+priv fn say_notes(notes: Vec<Error>) needs { std.sys.Stdio } {
+    for e in notes { std.sys.Stdio.eprintln("bloodydocs: note: ${e.path}: ${e.message}") }
 }
 
 /// Prints what is wrong, one problem a line, and answers the exit status for it.

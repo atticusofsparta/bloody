@@ -1,0 +1,480 @@
+/// Reads schemas. One schema is often written in several places: beside a `$ref`, behind it, and in
+/// the parts of an `allOf`. A `Shape` is all of them together, and `describe` turns it into rows a
+/// page can show.
+namespace bloodydocs.openapi
+
+/// Whether a schema is read for what a caller sends or for what the API answers.
+@derive(Copy, Eq)
+priv enum Way {
+    Sent
+    Answered
+}
+
+/// One value a field can have, and what it means.
+@derive(std.Json, std.Eq)
+priv struct Choice {
+    value: str
+    @std.Json(omit_empty: true)
+    doc: str = ""
+}
+
+/// One line of a table: a parameter, a property, or one of several forms.
+@derive(std.Json)
+priv struct Row {
+    name: str
+    /// What `name` is when it is not the name of a field: `form` for one of several forms, `others`
+    /// for any other name in a map, and `place` for a place in a list.
+    @std.Json(omit_empty: true)
+    role: str = ""
+    /// The type in words: `array of Pet`.
+    @std.Json(omit_empty: true)
+    kind: str = ""
+    /// The format and the limits, in words: `date-time`, `1 to 100`.
+    @std.Json(omit_empty: true)
+    limits: Vec<str> = []
+    /// `required`, `deprecated`, `read only`, `write only`.
+    @std.Json(omit_empty: true)
+    marks: Vec<str> = []
+    /// Markdown.
+    @std.Json(omit_empty: true)
+    doc: str = ""
+    @std.Json(omit_empty: true)
+    default: str = ""
+    @std.Json(omit_empty: true)
+    example: str = ""
+    @std.Json(omit_empty: true)
+    choices: Vec<Choice> = []
+    @std.Json(omit_empty: true)
+    rows: Vec<Row> = []
+}
+
+/// Where a walk through schemas is.
+priv struct Walk {
+    way: Way
+    /// The schemas around this one that a `$ref` led to. One of them again is a loop.
+    trail: Vec<u64> = []
+    /// How many more rows may be made. A large API can nest without end.
+    left: u64 = 400
+    /// The words the rows are told in.
+    labels: Labels = Labels {}
+}
+
+/// Deeper than this a page says only what a field is called.
+priv const DEEPEST: u64 = 9
+
+/// The places one schema is written in, the nearest first.
+priv struct Shape {
+    parts: Vec<u64> = []
+    /// The name of the schema a `$ref` led to, or its title.
+    name: str = ""
+    /// The parts a `$ref` led to.
+    named: Vec<u64> = []
+    /// Whether one of its forms was `null`.
+    nullable: bool = false
+}
+
+priv fn gather(t: Tree, at: u64, mut s: Shape) {
+    if s.parts.contains(at) || s.parts.len() > 40 { return }
+    s.parts.push(at)
+    let ref = t.ref_at(at)
+    let to = at
+    if ref.len() > 0 {
+        to = t.follow(at)
+        if to == 0 || s.parts.contains(to) { return }
+        s.parts.push(to)
+        s.named.push(to)
+        if s.name.len() == 0 { s.name = ref_name(ref) }
+    }
+    for part in t.list(to, "allOf") { gather(t, part, mut s) }
+}
+
+/// Whether the schema at `at` allows `null` and nothing else.
+priv fn is_null_form(t: Tree, at: u64) -> bool {
+    t.text(at, "type") == "null" || (t.get(at, "const") > 0 && t.nodes[t.get(at, "const")].kind == .Nothing)
+}
+
+/// Everything that is said about the schema at `at`.
+priv fn shape_of(t: Tree, at: u64) -> Shape {
+    let s = Shape {}
+    if at == 0 { return s }
+    // `allOf: [$ref]` with a comment beside it is how OpenAPI 3.0 says something about a `$ref`.
+    gather(t, at, mut s)
+    let only = t.list(at, "allOf").len() < 2 && t.get(at, "properties") == 0
+    if t.ref_at(at).len() == 0 && !only { s.name = "" }
+    if s.name.len() == 0 { s.name = t.text(at, "title") }
+    // A form or nothing: `anyOf: [Pet, null]` is a Pet that can be missing.
+    for key in ["anyOf", "oneOf"] {
+        let forms = t.list(first_part(t, s, key), key)
+        let real: Vec<u64> = []
+        for form in forms {
+            if is_null_form(t, form) { s.nullable = true } else { real.push(form) }
+        }
+        if real.len() == 1 { gather(t, real[0], mut s) }
+    }
+    s
+}
+
+/// The nearest part that says something about `key`, or `0`.
+priv fn first_part(t: Tree, s: Shape, key: str) -> u64 {
+    for part in s.parts {
+        if t.get(part, key) > 0 { return part }
+    }
+    0
+}
+
+/// What the nearest part says about `key`.
+priv fn said(t: Tree, s: Shape, key: str) -> u64 {
+    t.get(first_part(t, s, key), key)
+}
+
+priv fn said_text(t: Tree, s: Shape, key: str) -> str {
+    t.nodes[said(t, s, key)].text.clone()
+}
+
+priv fn said_flag(t: Tree, s: Shape, key: str) -> bool {
+    t.flag(first_part(t, s, key), key)
+}
+
+/// The forms of the schema, without `null`, when there are several.
+priv fn forms_of(t: Tree, s: Shape) -> Vec<u64> {
+    for key in ["oneOf", "anyOf"] {
+        let real: Vec<u64> = []
+        for form in t.list(first_part(t, s, key), key) {
+            if !is_null_form(t, form) { real.push(form) }
+        }
+        if real.len() > 1 { return real }
+    }
+    []
+}
+
+/// The properties, once each, as the last word on each of them, and in the order of the file.
+priv fn properties_of(t: Tree, s: Shape) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let names: Vec<str> = []
+    for part in s.parts {
+        for property in t.items(t.get(part, "properties")) {
+            let name = t.nodes[property].key
+            if names.contains(name) { continue }
+            names.push(name.clone())
+            found.push(property)
+        }
+    }
+    found
+}
+
+priv fn is_required(t: Tree, s: Shape, name: str) -> bool {
+    for part in s.parts {
+        for item in t.list(part, "required") {
+            if t.nodes[item].text == name { return true }
+        }
+    }
+    false
+}
+
+/// The types the schema allows, without `null`: as they are written, or as the rest of it implies.
+priv fn types_of(t: Tree, s: Shape) -> Vec<str> {
+    let types: Vec<str> = []
+    let at = said(t, s, "type")
+    if t.nodes[at].kind == .Text { types.push(t.nodes[at].text.clone()) }
+    for item in t.items(at) { types.push(t.nodes[item].text.clone()) }
+    if types.len() == 0 {
+        if first_part(t, s, "properties") > 0 || first_part(t, s, "additionalProperties") > 0 || first_part(t, s, "patternProperties") > 0 {
+            types.push("object")
+        } else if first_part(t, s, "items") > 0 || first_part(t, s, "prefixItems") > 0 {
+            types.push("array")
+        } else {
+            let values = t.items(said(t, s, "enum"))
+            let one = if values.len() > 0 { values[0] } else { said(t, s, "const") }
+            match t.nodes[one].kind {
+                .Text => types.push("string")
+                .Number => types.push("number")
+                .Flag => types.push("boolean")
+                _ => ()
+            }
+        }
+    }
+    let real: Vec<str> = []
+    for kind in types {
+        if kind != "null" && !real.contains(kind) { real.push(kind.clone()) }
+    }
+    real
+}
+
+priv fn can_be_null(t: Tree, s: Shape) -> bool {
+    if s.nullable || said_flag(t, s, "nullable") { return true }
+    for item in t.items(said(t, s, "type")) {
+        if t.nodes[item].text == "null" { return true }
+    }
+    for item in t.items(said(t, s, "enum")) {
+        if t.nodes[item].kind == .Nothing { return true }
+    }
+    false
+}
+
+/// The schema of the values in a map, or `0`.
+priv fn others_of(t: Tree, s: Shape) -> u64 {
+    let at = said(t, s, "additionalProperties")
+    if t.nodes[at].kind == .Object { at } else { 0 }
+}
+
+/// The type in words, without `or null`.
+priv fn plain_kind(t: Tree, s: Shape, depth: u64, l: Labels) -> str {
+    let forms = forms_of(t, s)
+    if forms.len() > 0 {
+        if s.name.len() > 0 { return s.name.clone() }
+        let words: Vec<str> = []
+        for form in forms {
+            let word = if depth > 6 { l.any.clone() } else { plain_kind(t, shape_of(t, form), depth + 1, l) }
+            if !words.contains(word) { words.push(word) }
+        }
+        if words.len() > 4 { return fill(l.many_forms, "${words.len()}") }
+        return std.text.join(words, " ${l.either} ")
+    }
+    let types = types_of(t, s)
+    if types.len() == 0 { return if s.name.len() > 0 { s.name.clone() } else { l.any.clone() } }
+    let words: Vec<str> = []
+    for kind in types {
+        if kind == "array" {
+            let items = said(t, s, "items")
+            let word = if items == 0 || depth > 6 { "${l.any}" } else { plain_kind(t, shape_of(t, items), depth + 1, l) }
+            words.push(fill(l.array_of, if word.contains(" ${l.either} ") { "($word)" } else { word }))
+        } else if kind == "object" {
+            let others = others_of(t, s)
+            if s.name.len() > 0 {
+                words.push(s.name.clone())
+            } else if others > 0 && first_part(t, s, "properties") == 0 && depth < 6 {
+                words.push(fill(l.map_of, plain_kind(t, shape_of(t, others), depth + 1, l)))
+            } else {
+                words.push("object")
+            }
+        } else {
+            words.push(kind.clone())
+        }
+    }
+    std.text.join(words, " ${l.either} ")
+}
+
+priv fn kind_of(t: Tree, s: Shape, l: Labels) -> str {
+    let kind = plain_kind(t, s, 0, l)
+    if can_be_null(t, s) { "$kind ${l.either} null" } else { kind }
+}
+
+/// `low` to `high` of what `unit` counts, such as `{1} characters`: `1 to 64 characters`.
+priv fn range(low: str, high: str, unit: str, l: Labels) -> str {
+    let text = if low.len() > 0 && high.len() > 0 {
+        if low == high { low.clone() } else { bloodydocs.fill_in(l.from_to, low, high) }
+    } else if low.len() > 0 && !(low == "0" && unit.len() > 0) {
+        fill(l.at_least, low)
+    } else if high.len() > 0 {
+        fill(l.at_most, high)
+    } else {
+        ""
+    }
+    if text.len() > 0 && unit.len() > 0 { fill(unit, text) } else { text }
+}
+
+/// The format and the limits in words.
+priv fn limits_of(t: Tree, s: Shape, l: Labels) -> Vec<str> {
+    let found: Vec<str> = []
+    found.push(said_text(t, s, "format"))
+    let low = said_text(t, s, "minimum")
+    let high = said_text(t, s, "maximum")
+    // OpenAPI 3.0 has a flag beside the limit, 3.1 a limit of its own.
+    let above = said(t, s, "exclusiveMinimum")
+    let below = said(t, s, "exclusiveMaximum")
+    if t.nodes[above].kind == .Number {
+        found.push(fill(l.above, t.nodes[above].text))
+    } else if t.nodes[above].text == "true" && low.len() > 0 {
+        found.push(fill(l.above, low))
+        low = ""
+    }
+    if t.nodes[below].kind == .Number {
+        found.push(fill(l.below, t.nodes[below].text))
+    } else if t.nodes[below].text == "true" && high.len() > 0 {
+        found.push(fill(l.below, high))
+        high = ""
+    }
+    found.push(range(low, high, "", l))
+    let step = said_text(t, s, "multipleOf")
+    if step.len() > 0 { found.push(fill(l.multiple_of, step)) }
+    found.push(range(said_text(t, s, "minLength"), said_text(t, s, "maxLength"), l.characters, l))
+    let pattern = said_text(t, s, "pattern")
+    if pattern.len() > 0 { found.push(fill(l.matches, "`$pattern`")) }
+    found.push(range(said_text(t, s, "minItems"), said_text(t, s, "maxItems"), l.items, l))
+    if said_flag(t, s, "uniqueItems") { found.push(l.no_repeats.clone()) }
+    found.push(range(said_text(t, s, "minProperties"), said_text(t, s, "maxProperties"), l.entries, l))
+    let media = said_text(t, s, "contentMediaType")
+    if media.len() > 0 { found.push(media) }
+    let real: Vec<str> = []
+    for limit in found {
+        if limit.len() > 0 { real.push(limit.clone()) }
+    }
+    real
+}
+
+/// A leaf as a reader would write it, and anything else as JSON on one line.
+priv fn value_text(t: Tree, at: u64) -> str {
+    if at == 0 { return "" }
+    match t.nodes[at].kind {
+        .Text => {
+            let out = std.bytes.Bytes.new()
+            bloodydocs.html.push_json(mut out, t.nodes[at].text)
+            out.to_str() ?? ""
+        }
+        .List | .Object => bloodydocs.html.squash(t.json(at))
+        .Nothing => "null"
+        _ => t.nodes[at].text.clone()
+    }
+}
+
+/// The values the schema lists, each with what the file says about it.
+priv fn choices_of(t: Tree, s: Shape) -> Vec<Choice> {
+    let fixed = said(t, s, "const")
+    if fixed > 0 && t.nodes[fixed].kind != .Nothing { return [Choice { value: value_text(t, fixed) }] }
+    let docs: u64 = 0
+    for key in ["x-enumDescriptions", "x-enum-descriptions"] {
+        if docs == 0 { docs = said(t, s, key) }
+    }
+    let told = t.items(docs)
+    let found: Vec<Choice> = []
+    let values = t.items(said(t, s, "enum"))
+    for i in 0..values.len() {
+        let at = values[i]
+        if t.nodes[at].kind == .Nothing { continue }
+        let doc = if t.nodes[docs].kind == .Object { t.text(docs, t.nodes[at].text) } else if i < told.len() { t.nodes[told[i]].text.clone() } else { "" }
+        found.push(Choice { value: value_text(t, at), doc })
+    }
+    found
+}
+
+/// What `discriminator` says the form at `form` is marked with: "`kind` is `cat`".
+priv fn marked_with(t: Tree, s: Shape, form: u64) -> (str, str) {
+    let mark = said(t, s, "discriminator")
+    let property = t.text(mark, "propertyName")
+    if property.len() == 0 { return ("", "") }
+    let ref = t.ref_at(form)
+    for entry in t.items(t.get(mark, "mapping")) {
+        let to = t.nodes[entry].text
+        if ref.len() > 0 && (to == ref || ref_name(to) == ref_name(ref) || to == ref_name(ref)) { return (property, t.nodes[entry].key.clone()) }
+    }
+    (property, ref_name(ref))
+}
+
+priv fn loops(s: Shape, w: Walk) -> bool {
+    for part in s.named {
+        if w.trail.contains(part) { return true }
+    }
+    false
+}
+
+/// What is inside the schema: its forms, its properties, or those of its items.
+priv fn rows_in(t: Tree, s: Shape, mut w: Walk) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    if w.trail.len() > DEEPEST { return rows }
+    for property in properties_of(t, s) {
+        let name = t.nodes[property].key.clone()
+        let inner = shape_of(t, property)
+        if w.way == .Sent && said_flag(t, inner, "readOnly") { continue }
+        if w.way == .Answered && said_flag(t, inner, "writeOnly") { continue }
+        if w.left == 0 {
+            rows.push(Row { name: w.labels.and_more.clone(), role: "place", doc: w.labels.and_more_text.clone() })
+            return rows
+        }
+        w.left -= 1
+        let row = describe(t, inner, name, mut w)
+        if is_required(t, s, name) { row.marks.push("required") }
+        rows.push(row)
+    }
+    let forms = forms_of(t, s)
+    let ways: Vec<Row> = []
+    let worth = false
+    for i in 0..forms.len() {
+        if w.left == 0 { break }
+        w.left -= 1
+        let inner = shape_of(t, forms[i])
+        let name = if inner.name.len() > 0 { inner.name.clone() } else { kind_of(t, inner, w.labels) }
+        let row = describe(t, inner, name, mut w)
+        row.role = "form"
+        if row.kind == row.name { row.kind = "" }
+        let (property, value) = marked_with(t, s, forms[i])
+        if property.len() > 0 && value.len() > 0 { row.limits.push(bloodydocs.fill_in(w.labels.marked, "`$property`", "`$value`")) }
+        if row.rows.len() > 0 || row.choices.len() > 0 || row.limits.len() > 0 || row.doc.len() > 0 || inner.name.len() > 0 { worth = true }
+        ways.push(row)
+    }
+    if worth {
+        for row in ways { rows.push(row.clone()) }
+    }
+    let places = t.items(said(t, s, "prefixItems"))
+    for i in 0..places.len() {
+        let row = describe(t, shape_of(t, places[i]), fill(w.labels.item, "${i + 1}"), mut w)
+        row.role = "place"
+        rows.push(row)
+    }
+    let items = said(t, s, "items")
+    if items > 0 {
+        for row in enter(t, shape_of(t, items), mut w) { rows.push(row.clone()) }
+    }
+    for entry in t.items(said(t, s, "patternProperties")) {
+        let row = describe(t, shape_of(t, entry), t.nodes[entry].key, mut w)
+        row.role = "others"
+        rows.push(row)
+    }
+    let others = others_of(t, s)
+    if others > 0 {
+        let inner = shape_of(t, others)
+        if first_part(t, s, "properties") > 0 {
+            let row = describe(t, inner, "", mut w)
+            row.role = "others"
+            rows.push(row)
+        } else {
+            for row in enter(t, inner, mut w) { rows.push(row.clone()) }
+        }
+    }
+    rows
+}
+
+/// What is inside `s`, one step deeper. Nothing when it is inside itself.
+priv fn enter(t: Tree, s: Shape, mut w: Walk) -> Vec<Row> {
+    if loops(s, w) || w.trail.len() > DEEPEST { return [] }
+    let depth = w.trail.len()
+    if s.named.len() == 0 { w.trail.push(0) }
+    for part in s.named { w.trail.push(part) }
+    let rows = rows_in(t, s, mut w)
+    w.trail.truncate(depth)
+    rows
+}
+
+/// The schema `s` as the row called `name`.
+priv fn describe(t: Tree, s: Shape, name: str, mut w: Walk) -> Row {
+    let row = Row { name: name.clone(), kind: kind_of(t, s, w.labels), doc: said_text(t, s, "description").trim().clone() }
+    row.choices = choices_of(t, s)
+    let item = s.clone()
+    // The limits and the values of what a list holds are told with it.
+    for _ in 0..4 {
+        let items = said(t, item, "items")
+        if items == 0 { break }
+        item = shape_of(t, items)
+        if loops(item, w) { row.limits.push(w.labels.as_above.clone()) }
+        if row.choices.len() == 0 { row.choices = choices_of(t, item) }
+        if properties_of(t, item).len() == 0 {
+            for limit in limits_of(t, item, w.labels) { row.limits.push(limit.clone()) }
+        }
+    }
+    for limit in limits_of(t, s, w.labels) { row.limits.push(limit.clone()) }
+    if said_flag(t, s, "deprecated") { row.marks.push("deprecated") }
+    if said_flag(t, s, "readOnly") { row.marks.push("read only") }
+    if said_flag(t, s, "writeOnly") { row.marks.push("write only") }
+    row.default = value_text(t, said(t, s, "default"))
+    let example = said(t, s, "example")
+    if example == 0 {
+        let several = t.items(said(t, s, "examples"))
+        if several.len() > 0 { example = several[0] }
+    }
+    if t.nodes[example].kind != .Object && t.nodes[example].kind != .List { row.example = value_text(t, example) }
+    if loops(s, w) {
+        row.limits.push(w.labels.as_above.clone())
+    } else {
+        row.rows = enter(t, s, mut w)
+    }
+    row
+}

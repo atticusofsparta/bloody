@@ -91,11 +91,18 @@ test "a list marker alone on its line holds what comes next" {
     assert flat("-\n  :::note\n  x\n  :::\n").contains("<li><x-note>|<p>x</p></x-note></li></ul>")
 }
 
+/// The page without the problems at its end.
+priv fn above(src: str) -> str {
+    let html = render(src, own_options()).html
+    let flat = html[0..bloodydocs.html.find_or_end(html, PROBLEM, 0)].clone()
+    flat.replace("\n", "").clone()
+}
+
 test "a container that nobody closes ends where the page does" {
-    assert flat(":::note\n- a\n").starts_with("<x-note>|<ul><li>a</li></ul></x-note>")
-    assert flat("- :::note\n  ```sh\n  a\n").contains("</pre></figure></x-note></li></ul>")
-    assert flat(":::note\n<!-- a\n").contains("-->\n</x-note>") || flat(":::note\n<!-- a\n").contains("--></x-note>")
-    assert flat(":::note\na\n- :::\nb\n").ends_with("</x-note><p>b</p>")
+    assert above(":::note\n- a\n") == "<x-note>|<ul><li>a</li></ul></x-note>"
+    assert above("- :::note\n  ```sh\n  a\n").ends_with("</pre></figure></x-note></li></ul>")
+    assert above(":::note\n<!-- a\n") == "<x-note>|<!-- a--></x-note>"
+    assert above(":::note\na\n- :::\nb\n") == "<x-note>|<p>a</p></x-note><p>b</p>"
 }
 
 test "code by its indent, and lines that only look like items, are left alone" {

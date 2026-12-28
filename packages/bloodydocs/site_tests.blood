@@ -185,7 +185,7 @@ test "pages that are looked up have an index of their own" {
         let first = std.sys.Fs.read_text("/work/out/assets/search.json")?
         assert first.contains("Welcome") && !first.contains("std.vec") && first.contains("\"more\":\"search-more.json?v=")
         let more = std.sys.Fs.read_text("/work/out/assets/search-more.json")?
-        assert more.contains("std.vec") && more.contains("\"weight\":0.4")
+        assert more.contains("std.vec") && more.contains("\"weight\":0.1")
         assert more.contains("A list.") && !more.contains("It grows.")
         assert std.text.from_utf8_lossy(site.respond("/assets/search-more.json").body).contains("std.vec")
 
@@ -247,7 +247,7 @@ test "the graph has every page and each link once" {
         ])?
         let _ = build(site)?
         let graph = std.sys.Fs.read_text("/work/out/assets/graph.json")?
-        assert graph == "{\"nodes\":[{\"url\":\"/docs\",\"title\":\"Welcome\",\"group\":\"\"},\n{\"url\":\"/docs/guide/one\",\"title\":\"One\",\"group\":\"Guide\"},\n{\"url\":\"/docs/guide/two\",\"title\":\"Two\",\"group\":\"Guide\"}],\n\"links\":[[0,1],[1,2]]}\n"
+        assert graph == "{\"nodes\":[{\"url\":\"/docs\",\"title\":\"Welcome\",\"trail\":[]},\n{\"url\":\"/docs/guide/one\",\"title\":\"One\",\"trail\":[\"Guide\"]},\n{\"url\":\"/docs/guide/two\",\"title\":\"Two\",\"trail\":[\"Guide\"]}],\n\"links\":[[0,1],[1,2]]}\n"
         assert std.text.from_utf8_lossy(site.respond("/assets/graph.json").body) == graph
     }
 }
@@ -267,5 +267,197 @@ test "a Markdown twin has its variables filled in and its links whole" {
         assert std.sys.Fs.read_text("/work/out/docs/one.md")?.contains("Said in two places.")
         let full = std.sys.Fs.read_text("/work/out/llms-full.txt")?
         assert full.contains("Version 1.2.") && full.contains("Said in two places.")
+    }
+}
+
+test "the head has the site's own tags, its icons, and the picture and days of the page" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Home\nimage: ./shot.png\ndate: 2026-01-02\nupdated: 2026-02-03\n---\n" },
+            File { path: "far.md", text: "---\nimage: https://cdn.example.com/far.png\n---\n" },
+            File { path: "plain.md", text: "Text.\n" },
+            File { path: "quiet.md", text: "---\nnoindex: true\n---\n" },
+        ])?
+        std.sys.write_text("/work/content/docs/shot.png", "png")?
+        std.sys.Fs.make_dir_all("/work/public")?
+        for name in ["count.js", "card.png", "favicon.ico", "icon.svg", "apple-icon.png"] { std.sys.write_text("/work/public/$name", "x")? }
+        site.origin = "https://example.com"
+        site.image = "/card.png"
+        site.head = "<script src=\"/count.js\"></script>\n"
+        site.favicon = ["/favicon.ico", "/icon.svg", "/apple-icon.png"]
+        let _ = build(site)?
+        let home = std.sys.Fs.read_text("/work/out/docs/index.html")?
+        for tag in [
+            "<link rel=\"icon\" sizes=\"32x32\" href=\"/favicon.ico\">", "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/icon.svg\">",
+            "<link rel=\"apple-touch-icon\" href=\"/apple-icon.png\">", "<script src=\"/count.js\"></script>",
+            "<meta property=\"og:image\" content=\"https://example.com/docs/shot.png\">",
+            "<meta property=\"article:published_time\" content=\"2026-01-02\">", "<meta property=\"article:modified_time\" content=\"2026-02-03\">",
+        ] { assert home.contains(tag) }
+        // The page's own picture is published with it.
+        assert std.sys.Fs.exists("/work/out/docs/shot.png")?
+        assert std.sys.Fs.read_text("/work/out/docs/far/index.html")?.contains("og:image\" content=\"https://cdn.example.com/far.png\"")
+        assert std.sys.Fs.read_text("/work/out/docs/plain/index.html")?.contains("og:image\" content=\"https://example.com/card.png\"")
+        assert std.sys.Fs.read_text("/work/out/docs/quiet/index.html")?.contains("<meta name=\"robots\" content=\"noindex\">")
+        assert !std.sys.Fs.read_text("/work/out/sitemap.xml")?.contains("quiet")
+
+        site.favicon = ["/gone.svg"]
+        site.image = "/lost.png"
+        let why = build_error(site)
+        assert why.contains("Site.favicon: shows `/gone.svg`") && why.contains("Site.image: shows `/lost.png`")
+    }
+}
+
+test "feeds are built, served and may be linked to" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "---\ntitle: Hi\ndate: 2026-01-02\n---\n\n[feed](/feed.xml)\n" }])?
+        site.origin = "https://example.com"
+        site.feeds = [Feed {}]
+        let built = build(site)?
+        assert built.notes.len() == 0
+        let feed = std.sys.Fs.read_text("/work/out/feed.xml")?
+        assert feed.contains("<title>Hi</title>") && std.sys.Fs.exists("/work/out/feed.json")?
+        let reply = site.respond("/feed.xml")
+        assert reply.status == 200 && reply.kind.starts_with("application/atom+xml")
+        assert (std.text.from_utf8(reply.body) ?? "") == feed
+        site.feeds[0].folder = "blog"
+        let empty = build(site)?
+        assert empty.notes.len() == 1 && empty.notes[0].message.contains("no page in `blog` has a `date`")
+        site.origin = ""
+        assert build_error(site).contains("needs `Site.origin`")
+    }
+}
+
+test "a site with no home page and no first page starts at the page there is" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "meta.json", text: "{\"pages\": [\"start\", \"...\"]}" }, File { path: "about.md", text: "A\n" }, File { path: "start.md", text: "[docs](/docs)\n" }])?
+        let _ = build(site)?
+        for file in ["index.html", "docs/index.html"] { assert std.sys.Fs.read_text("/work/out/$file")?.contains("url=/docs/start") }
+        for url in ["/", "/docs"] {
+            let reply = site.respond(url)
+            assert reply.status == 302 && reply.location == "/docs/start"
+        }
+    }
+}
+
+test "a site with nothing in it says how to start" {
+    provide { std.sys.MemFs } {
+        let site = Site { theme: Theme.plain(), content: "/work/content/docs", out: "/work/out" }
+        assert build_error(site).contains("/work/content/docs: is not there") && build_error(site).contains("`/work/content/docs/index.md`")
+        std.sys.Fs.make_dir_all("/work/content/docs")?
+        assert build_error(site).contains("holds no pages yet")
+    }
+}
+
+test "files that nobody would miss are named, and do not stop the build" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "meta.json", text: "{\"pages\": [\"index\", \"!quiet\", \"guide\"], \"$$schema\": \"x\", \"colour\": \"red\"}" },
+            File { path: "index.md", text: "Hi.\n" }, File { path: "quiet.md", text: "Left out on purpose.\n" }, File { path: "lost.md", text: "Left out.\n" },
+            File { path: "draft.md", text: "---\ndraft: true\n---\n" }, File { path: "old.mdx", text: "x" }, File { path: "older.markdown", text: "x" },
+            File { path: "attic/a.md", text: "A\n" }, File { path: "guide/a.md", text: "A\n" }, File { path: "_parts/b.mdx", text: "x" },
+        ])?
+        let said = ""
+        for note in build(site)?.notes { said.push("${note.path}: ${note.message}\n") }
+        assert said.contains("/work/content/docs/old.mdx: is not read") && said.contains("docs/older.markdown: is not read")
+        assert said.contains("docs/lost.md: is not in `pages`") && said.contains("`!lost`") && said.contains("docs/attic/: is not in `pages`")
+        assert said.contains("docs/meta.json: sets `colour`")
+        assert said.trim().split("\n").len() == 5
+        std.sys.write_text("/work/content/docs/meta.json", "{\"pages\": [\"...\", \"!qiet\"]}")?
+        assert build_error(site).contains("did you mean `quiet`?")
+    }
+}
+
+test "an icon that does not exist is reported, wherever it is named" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "meta.json", text: "{\"pages\": [\"---[bok]Books---\", \"...\", \"[rokcet][Out](https://example.com)\"]}" },
+            File { path: "index.md", text: "---\nicon: bok\n---\n" }, File { path: "own.md", text: "---\nicon: mine\n---\n" },
+        ])?
+        site.theme.icons = ["mine"]
+        site.links = [Link { text: "Go", url: "https://example.com", icon: "nothing-like-it" }]
+        let why = build_error(site)
+        assert why.contains("docs/meta.json: there is no icon `bok`; did you mean `book`?")
+        assert why.contains("docs/meta.json: there is no icon `rokcet`; did you mean `rocket`?")
+        assert why.contains("docs/index.md: there is no icon `bok`")
+        assert why.contains("Site.links: `Go`: there is no icon `nothing-like-it`; `bloodydocs.ICONS` names them all")
+        assert !why.contains("mine")
+    }
+}
+
+test "links are read from tags, and not from scripts, styles or comments" {
+    let has = links_of("<!-- <a href=\"/no\">x</a> --><a href=\"/yes\" id=one>y</a><script>var a = '<a href=\"/no\" id=\"two\">';</SCRIPT><style>/* <img src=\"/no.png\"> */</style><link rel=icon href=\"/i.png\"><script src=\"/s.js\"></script><img src='/p.png'><!-- <a href=\"/no\">")
+    assert has.links == ["/yes"]
+    assert has.media == ["/i.png", "/s.js", "/p.png"]
+    assert has.ids.contains("one") && !has.ids.contains("two")
+}
+
+priv fn poor_route(_site: Site, _src: Source) -> str { "<img src=\"/none.png\"><script>'<a href=\"/none\">'</script>" }
+
+test "what the head and the routes name has to be there" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }])?
+        std.sys.Fs.make_dir_all("/work/public")?
+        std.sys.write_text("/work/public/count.js", "x")?
+        site.head = "<script src=\"/count.js\"></script><script src=\"https://example.com/x.js\"></script><link rel=\"stylesheet\" href=\"/assets/bloodydocs.css\">"
+        assert build_error(site) == ""
+        site.root = "/x"
+        let why = build_error(site)
+        assert why.contains("Site.head: shows `/count.js`, which is above the site's `root`: write `/x/count.js`")
+        site.head = "<script src=\"/x/count.js\"></script><link href=\"/x/lost.css\"><!-- <img src=\"/x/a.png\"> -->"
+        assert build_error(site) == "Site.head: shows `/x/lost.css`, but there is no such file: not beside the pages, and not at `/work/public/lost.css`"
+        site.root = ""
+        site.head = ""
+        site.routes = [Route { url: "/", render: poor_route }]
+        assert build_error(site) == "the route `/`: shows `/none.png`, but there is no such file: not beside the pages, and not at `/work/public/none.png`"
+    }
+}
+
+test "links around the docs and the site's pictures are written without its root" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }, File { path: "a.md", text: "A\n" }])?
+        site.root = "/x"
+        site.links = [Link { text: "More", items: [Link { text: "A", url: "/docs/a" }, Link { text: "Out", url: "https://example.com" }] }, Link { text: "Docs", url: "/docs" }]
+        assert build_error(site) == ""
+        let links = site.links_on(true)
+        assert links[0].url == "" && links[0].items[0].url == "/x/docs/a" && links[0].items[1].url == "https://example.com" && links[1].url == "/x/docs"
+        assert site.in_root("card.png") == "/x/card.png" && site.in_root("") == ""
+        site.links = [Link { text: "Twice", url: "/x/docs" }]
+        assert build_error(site) == "Site.links: `Twice`: `root` is put before `/x/docs`: write `/docs`"
+        // `/xylophone` is not in `/x`.
+        assert site.local_path("/xylophone") == "/xylophone" && site.local_path("/x#a") == "#a"
+    }
+}
+
+test "a language can have a title, links, a banner and a footer of its own" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }, File { path: "index.de.md", text: "Hallo.\n" }])?
+        site.title = "Tidy"
+        site.description = "Tidies."
+        site.footer = "By us"
+        site.links = [Link { text: "Docs", url: "/docs" }]
+        site.origin = "https://example.com"
+        site.feeds = [Feed {}]
+        site.routes = [Route { url: "/", render: empty_route }]
+        site.locales = [Locale.of("en"), Locale { title: "Ordentlich", description: "Räumt auf.", banner: "Neu", links: [Link { text: "Doku", url: "/de/docs" }], ..Locale.of("de") }]
+        let german = site.in_language("de")
+        assert german.title == "Ordentlich" && german.banner == "Neu" && german.footer == "By us" && german.links[0].text == "Doku"
+        // One language does not leave its words to the next.
+        let english = german.in_language("en")
+        assert english.title == "Tidy" && english.description == "Tidies." && english.banner == "" && english.links[0].text == "Docs"
+
+        let _ = build(site)?
+        let home = std.sys.Fs.read_text("/work/out/de/index.html")?
+        assert home.contains("<title>Ordentlich</title>") && home.contains("content=\"Räumt auf.\"")
+        assert std.sys.Fs.read_text("/work/out/index.html")?.contains("<title>Tidy</title>")
+        assert std.sys.Fs.read_text("/work/out/de/docs/index.html")?.contains("og:site_name\" content=\"Ordentlich\"")
+        assert std.sys.Fs.read_text("/work/out/de/llms.txt")?.contains("# Ordentlich")
+        assert std.sys.Fs.read_text("/work/out/de/feed.xml")?.contains("Ordentlich")
+        assert text_of(site.respond("/de/docs")).contains("Ordentlich")
+
+        site.locales[1].links[0].url = "/de/dox"
+        site.links[0].url = "/dox"
+        let why = build_error(site)
+        assert why.contains("Site.links: `Docs`: links to `/dox`") && why.contains("Site.locales, `de`: links: `Doku`: links to `/de/dox`")
+        assert why.split("`Docs`").len() == 2
     }
 }

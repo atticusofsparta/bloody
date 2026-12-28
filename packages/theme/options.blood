@@ -1,32 +1,58 @@
 /// What a site can change about the standard theme without writing one of its own.
 namespace bloodydocs.theme
 
-/// Where the parts of a documentation page go.
+/// Where the site's name, the search field and the root folders are on a page of the docs:
+/// see `bloodydocs.theme.Options.layout`.
 @derive(Copy, Eq)
 pub enum Layout {
-    /// The title, the switch between root folders and the search field sit on top of the sidebar.
+    /// On top of the sidebar, which reaches from the top of the window to the bottom. The root
+    /// folders are a menu. The usual layout.
     Window
-    /// A header across the top holds them, with the root folders as tabs.
+    /// In a header across the whole window, with the root folders as a row of tabs in it. The
+    /// sidebar below holds the pages alone. It suits a site with three or more root folders.
     Notebook
 }
 
-/// How round the corners are.
+/// How round the corners of every part are: see `bloodydocs.theme.Options.radius`.
 @derive(Copy, Eq)
 pub enum Radius {
+    /// 12 pixels on the panel the article lies on, 10 on cards and code, 7 on buttons and fields.
+    /// The usual corners.
     Round
+    /// 7, 6 and 5 pixels.
     Small
+    /// No rounding anywhere.
     Square
 }
 
-/// How the contents beside an article show the headings in view.
+/// How "On this page" marks the headings that are in view: see `bloodydocs.theme.Options.contents`.
 @derive(Copy, Eq)
 pub enum Contents {
-    /// A line that steps in with each level, lit along the headings in view.
+    /// A line beside the headings steps in with each level, and its lit part covers the headings
+    /// in view. The usual marker.
     Rail
-    /// A straight line.
+    /// The same lit part on one straight line, whatever the level.
     Line
-    /// No line: the headings in view sit on a block.
+    /// No line: the headings in view lie on a tinted block.
     Block
+}
+
+/// How wide the text of the docs is: see `bloodydocs.theme.Options.width`.
+@derive(Copy, Eq)
+pub enum Width {
+    /// 44rem, about 90 letters in a line. The usual width.
+    Text
+    /// 60rem, for pages that are mostly tables, code and pictures. A page can take the whole panel
+    /// with `full: true` in its frontmatter.
+    Wide
+}
+
+/// How the banner over the site looks.
+@derive(Copy, Eq)
+pub enum Banner {
+    Plain
+    /// Cells of the accent color thin out from both of its ends.
+    Dithered
 }
 
 /// A typeface the site serves itself: one variable font file in its public folder.
@@ -60,15 +86,30 @@ priv const GEIST_STAND_IN: str = r#"@font-face { font-family: "Geist stand-in"; 
 priv const GEIST_MONO_STAND_IN: str = r#"@font-face { font-family: "Geist Mono stand-in"; font-weight: 100 900; src: local("Consolas"); size-adjust: 109.1%; ascent-override: 92.1%; descent-override: 27%; line-gap-override: 0%; }
 "#
 
-/// The theme's settings. `Options {}` is the usual look.
+/// The theme's settings, for `bloodydocs.theme.with`. `Options {}` is the usual look.
 pub struct Options {
+    /// Where the site's name, the search field and the root folders are: on top of the sidebar
+    /// (`.Window`, the default) or in a header across the top (`.Notebook`).
     pub layout: Layout = .Window
+    /// The corners of panels, cards, buttons and fields: `.Round` (the default), `.Small` or
+    /// `.Square`.
     pub radius: Radius = .Round
+    /// The marker beside "On this page" that follows the reader: a line that steps in with each
+    /// level (`.Rail`, the default), a straight one (`.Line`), or a tinted block (`.Block`).
     pub contents: Contents = .Rail
-    /// The color of marks and links under the pointer, as CSS. `light-dark(#0a6, #3d9)` gives
-    /// each theme its own. Empty for red.
+    /// The width of an article: `.Text` (the default) or `.Wide`.
+    pub width: Width = .Text
+    /// The look of `Site.banner`.
+    pub banner: Banner = .Plain
+    /// The color of the marks, the main button and keywords in code: `.Blood` (the default), `.Ink`,
+    /// `.Blue`, `.Teal`, `.Green`, `.Amber`, `.Violet` or `.Pink`.
+    pub palette: Palette = .Blood
+    /// The tint of everything else: `.Gray` (the default, no tint), `.Cool` or `.Warm`.
+    pub neutral: Neutral = .Gray
+    /// A color of your own for the marks, as CSS, in the place of the palette's.
+    /// `light-dark(#0a6, #3d9)` gives each theme its own. Empty for the palette's.
     pub accent: str = ""
-    /// The color under white text, on the main button. Empty for `accent`, or for a deeper red.
+    /// The color under the text of the main button. Empty for `accent`, or for the palette's.
     pub accent_fill: str = ""
     /// The typeface of text. Its file is fetched ahead of the stylesheet's other requests.
     pub sans: Face = Face {}
@@ -78,17 +119,38 @@ pub struct Options {
     pub open_level: u64 = 0
     /// Whether the sidebar can be hidden on wide screens.
     pub collapsible: bool = true
+    /// Whether it starts hidden there, until the reader shows it. Their choice is remembered.
+    pub folded: bool = false
     /// Whether there is a search dialog.
     pub search: bool = true
     /// Whether a page has the button that copies it and the menu beside that.
     pub actions: bool = true
+    /// Whether the menu beside that button offers to open the page in Claude and in ChatGPT, with a
+    /// question that names the address of its Markdown. Nothing is sent before the reader follows
+    /// the link. It needs `Site.origin`.
+    pub assistants: bool = true
     /// Whether the browser fetches a page when the pointer rests on a link to it.
     pub prefetch: bool = true
+    /// Your own header, on pages outside the docs and across the top of the notebook layout. This
+    /// and the five below are functions that answer HTML. Each has a usual one that yours can call
+    /// and add to: `bloodydocs.theme.header` here. On small screens the bar with the menu button
+    /// stays above it.
+    pub header: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
+    /// Your own footer of the pages outside the docs, in the place of `bloodydocs.theme.footer`.
+    pub footer: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
+    /// What is under the site's name in the sidebar, in the place of `bloodydocs.theme.sidebar_top`.
+    pub sidebar_top: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
+    /// The foot of the sidebar, in the place of `bloodydocs.theme.sidebar_end`.
+    pub sidebar_end: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
+    /// What comes before the text of a page, in the place of `bloodydocs.theme.article_top`.
+    pub article_top: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
+    /// What follows the text of a page, in the place of `bloodydocs.theme.article_end`.
+    pub article_end: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
 }
 
 /// Black and white: marks take the color of the text.
 pub fn Options.ink() -> Options {
-    Options { accent: "var(--bd-ink)", accent_fill: "light-dark(#141414, #ededed)", contents: .Line }
+    Options { palette: .Ink, contents: .Line }
 }
 
 /// Square corners, for a page that looks as if it was set in cells.
@@ -113,11 +175,25 @@ priv fn settings_of(o: Options) -> Vec<bloodydocs.Attr> {
         bloodydocs.Attr { name: "contents", value: match o.contents { .Rail => "rail", .Line => "line", .Block => "block" } },
         bloodydocs.Attr { name: "open", value: "$level" },
         bloodydocs.Attr { name: "collapsible", value: yes(o.collapsible) },
+        bloodydocs.Attr { name: "folded", value: yes(o.collapsible && o.folded) },
         bloodydocs.Attr { name: "search", value: yes(o.search) },
         bloodydocs.Attr { name: "actions", value: yes(o.actions) },
+        bloodydocs.Attr { name: "assistants", value: yes(o.assistants) },
         bloodydocs.Attr { name: "prefetch", value: yes(o.prefetch) },
         bloodydocs.Attr { name: "font", value: o.sans.file.clone() },
     ]
+}
+
+/// The pieces the site draws itself.
+priv fn pieces_of(o: Options) -> Vec<bloodydocs.OwnPiece> {
+    let own: Vec<bloodydocs.OwnPiece> = []
+    if o.header is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.Header), draw }) }
+    if o.footer is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.Footer), draw }) }
+    if o.sidebar_top is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.SidebarTop), draw }) }
+    if o.sidebar_end is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.SidebarEnd), draw }) }
+    if o.article_top is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.ArticleTop), draw }) }
+    if o.article_end is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.ArticleEnd), draw }) }
+    own
 }
 
 /// The setting `name` of the theme `site` uses, or empty.
@@ -146,11 +222,13 @@ priv fn face_style(face: Face, token: str, rest: str) -> str {
 /// The custom properties `o` changes.
 priv fn style_of(o: Options) -> str {
     let css = ":root {"
+    css.push(neutral_style(o.neutral))
+    css.push(palette_style(o.palette))
+    if o.palette != .Blood || o.accent.len() > 0 { css.push(" --bd-accent-soft: color-mix(in srgb, var(--bd-accent) 14%, var(--bd-panel));") }
     if o.accent.len() > 0 {
         let accent = o.accent
         let fill = if o.accent_fill.len() > 0 { o.accent_fill.clone() } else { o.accent.clone() }
-        css.push(" --bd-accent: $accent; --bd-accent-fill: $fill; --bd-accent-soft: color-mix(in srgb, $accent 14%, var(--bd-panel));")
-        if accent == "var(--bd-ink)" { css.push(" --bd-accent-ink: var(--bd-panel);") }
+        css.push(" --bd-accent: $accent; --bd-accent-fill: $fill;")
     } else if o.accent_fill.len() > 0 {
         let fill = o.accent_fill
         css.push(" --bd-accent-fill: $fill;")
@@ -160,10 +238,24 @@ priv fn style_of(o: Options) -> str {
     } else if o.radius is .Square {
         css.push(" --bd-radius-window: 0; --bd-radius-panel: 0; --bd-radius-card: 0; --bd-radius-control: 0; --bd-radius-chip: 0;")
     }
+    if o.width is .Wide { css.push(" --bd-article: 60rem;") }
     if css.len() == 7 { return "" }
     css.push(" }\n")
     css
 }
+
+/// The dithered look of the banner. The mask is the one of `:::banner{dithered}`.
+priv const DITHERED_BANNER: str = r#"
+.bd-news::before, .bd-news::after { content: ""; position: absolute; inset-block: 0; width: 15rem; background: var(--bd-accent); mask: var(--bd-dither); opacity: 0.45; pointer-events: none; }
+.bd-news::before { inset-inline-start: 0; }
+.bd-news::after { inset-inline-end: 0; transform: scaleX(-1); }
+.bd-news > * { z-index: 1; }
+.bd-news-close { background: var(--bd-ground); }
+@media (max-width: 879.98px) {
+  .bd-news::before { display: none; }
+  .bd-news::after { width: 7.5rem; mask-size: 7.5rem 1rem; }
+}
+"#
 
 priv fn join(parts: Vec<str>) -> str {
     let all = ""
@@ -187,6 +279,7 @@ pub fn with(options: Options) -> bloodydocs.Theme {
             TOKENS.clone(), face_style(options.sans, "--bd-font-sans", SANS), face_style(options.mono, "--bd-font-mono", MONO),
             style_of(options), BASE_STYLE.clone(), SHELL_STYLE.clone(), SIDEBAR_STYLE.clone(),
             ARTICLE_STYLE.clone(), SEARCH_STYLE.clone(), HOME_STYLE.clone(),
+            if options.banner is .Dithered { DITHERED_BANNER.clone() } else { "" },
             bloodydocs.components.CODE_STYLE.clone(), bloodydocs.components.STYLE.clone(), bloodydocs.components.PAGE_STYLE.clone(), LAST_STYLE.clone(),
         ]),
         script: join([
@@ -194,6 +287,8 @@ pub fn with(options: Options) -> bloodydocs.Theme {
             bloodydocs.components.CODE_SCRIPT.clone(), bloodydocs.components.SCRIPT.clone(),
         ]),
         components: bloodydocs.components.all(),
+        icons: OWN_ICONS.split(" "),
         settings: settings_of(options),
+        pieces: pieces_of(options),
     }
 }

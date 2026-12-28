@@ -1,0 +1,424 @@
+/// A request as code to copy: for the shell, JavaScript, Python, Go and Blood.
+namespace bloodydocs.openapi
+
+/// A piece of code in a tab of its own.
+priv struct Code {
+    label: str
+    /// The language it is highlighted as.
+    lang: str
+    text: str
+}
+
+/// `text` between two of the marks `mark`, escaped as JavaScript and Python want it.
+priv fn quoted(text: str, mark: u8) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 2)
+    out.push_byte(mark)
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == mark || b == '\\' {
+            out.push_byte('\\')
+            out.push_byte(b)
+        } else if b == '\n' {
+            out.push_str("\\n")
+        } else if b == '\r' {
+            out.push_str("\\r")
+        } else if b == '\t' {
+            out.push_str("\\t")
+        } else if b < 32 {
+            out.push_str("\\x")
+            out.push_byte(hex(b >> 4))
+            out.push_byte(hex(b & 15))
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.push_byte(mark)
+    out.to_str() ?? ""
+}
+
+priv fn json_quoted(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    bloodydocs.html.push_json(mut out, text)
+    out.to_str() ?? ""
+}
+
+/// `text` as one word of a shell.
+priv fn shell_quoted(text: str) -> str {
+    let inner = text.replace("'", "'\\''")
+    "'$inner'"
+}
+
+/// `text` as a Blood string, raw when it has lines or quotes in it.
+priv fn blood_quoted(text: str) -> str {
+    if !text.contains("\"") && !text.contains("\n") && !text.contains("\\") {
+        let inner = text.replace("$$", "$$$$")
+        return "\"$inner\""
+    }
+    let hashes = "#"
+    while text.contains("\"$hashes") { hashes.push("#") }
+    "r$hashes\"$text\"$hashes"
+}
+
+/// `text` as a Go string, raw when it can be.
+priv fn go_quoted(text: str) -> str {
+    if text.contains("`") || !(text.contains("\"") || text.contains("\n")) { return json_quoted(text) }
+    "`$text`"
+}
+
+/// Whether `text` can be a key in JavaScript without quotes.
+priv fn is_word(text: str) -> bool {
+    if text.len() == 0 { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '$'
+        if !letter && !(i > 0 && b >= '0' && b <= '9') { return false }
+    }
+    true
+}
+
+@derive(Copy, Eq)
+priv enum Style {
+    JavaScript
+    Python
+}
+
+priv fn push_spaces(mut out: std.bytes.Bytes, n: u64) {
+    for _ in 0..n { out.push_byte(' ') }
+}
+
+/// The value at `at` as an expression, whose lines after the first are indented by `indent`.
+priv fn push_value(mut out: std.bytes.Bytes, t: Tree, at: u64, style: Style, indent: u64) {
+    let step: u64 = if style == .JavaScript { 2 } else { 4 }
+    match t.nodes[at].kind {
+        .Nothing => out.push_str(if style == .JavaScript { "null" } else { "None" })
+        .Flag => {
+            let on = t.nodes[at].text == "true"
+            out.push_str(if style == .JavaScript { if on { "true" } else { "false" } } else if on { "True" } else { "False" })
+        }
+        .Number => out.push_str(t.nodes[at].text)
+        .Text => out.push_str(quoted(t.nodes[at].text, if style == .JavaScript { '\'' } else { '"' }))
+        .List | .Object => {
+            let object = t.nodes[at].kind == .Object
+            let items = t.items(at)
+            if items.len() == 0 {
+                out.push_str(if object { "{}" } else { "[]" })
+                return
+            }
+            let flat = !object && items.len() <= 6
+            for n in items { if !is_leaf(t, n) { flat = false } }
+            out.push_byte(if object { '{' } else { '[' })
+            for i in 0..items.len() {
+                if flat {
+                    if i > 0 { out.push_str(", ") }
+                } else {
+                    out.push_byte('\n')
+                    push_spaces(mut out, indent + step)
+                }
+                if object {
+                    let key = t.nodes[items[i]].key
+                    out.push_str(if style == .JavaScript { if is_word(key) { key.clone() } else { quoted(key, '\'') } } else { quoted(key, '"') })
+                    out.push_str(": ")
+                }
+                push_value(mut out, t, items[i], style, indent + step)
+                if !flat { out.push_byte(',') }
+            }
+            if !flat {
+                out.push_byte('\n')
+                push_spaces(mut out, indent)
+            }
+            out.push_byte(if object { '}' } else { ']' })
+        }
+    }
+}
+
+/// The body as one text, for the languages that send it so. Empty when it has none.
+priv fn payload_text(r: Request) -> str {
+    match r.payload {
+        .Json(tree) => tree.json(1)
+        .Text(text) => text.clone()
+        .Form(parts) => form_text(parts)
+        _ => ""
+    }
+}
+
+priv fn form_text(parts: Vec<Part>) -> str {
+    let pairs: Vec<str> = []
+    for part in parts { pairs.push("${url_encoded(part.name, false)}=${url_encoded(part.value, false)}") }
+    std.text.join(pairs, "&")
+}
+
+/// The headers without a `Content-Type` that the language sets by itself: that of a form when
+/// `form` is set, and plain JSON when `json` is.
+priv fn stated_headers(r: Request, form: bool, json: bool) -> Vec<bloodydocs.Attr> {
+    let found: Vec<bloodydocs.Attr> = []
+    for header in r.headers {
+        if header.name == "Content-Type" {
+            if form && r.payload is .Form(_) { continue }
+            if json && header.value == "application/json" { continue }
+        }
+        found.push(header.clone())
+    }
+    found
+}
+
+priv fn curl_code(r: Request) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("curl ")
+    if r.method == "HEAD" { out.push_str("--head ") } else if r.method != "GET" { out.push_str("-X ${r.method} ") }
+    out.push_str(shell_quoted(r.url))
+    for header in stated_headers(r, true, false) {
+        out.push_str(" \\\n  -H ")
+        out.push_str(shell_quoted("${header.name}: ${header.value}"))
+    }
+    match r.payload {
+        .None => ()
+        .Json(_) | .Text(_) => {
+            out.push_str(" \\\n  -d ")
+            out.push_str(shell_quoted(payload_text(r)))
+        }
+        .Form(parts) => {
+            for part in parts {
+                out.push_str(" \\\n  --data-urlencode ")
+                out.push_str(shell_quoted("${part.name}=${part.value}"))
+            }
+        }
+        .Multipart(parts) => {
+            for part in parts {
+                let odd = part.value.starts_with("@") || part.value.starts_with("<")
+                out.push_str(if odd && !part.file { " \\\n  --form-string " } else { " \\\n  -F " })
+                out.push_str(shell_quoted(if part.file { "${part.name}=@${part.value}" } else { "${part.name}=${part.value}" }))
+            }
+        }
+        .File => out.push_str(" \\\n  --data-binary @file.bin")
+    }
+    out.to_str() ?? ""
+}
+
+priv fn javascript_code(r: Request) -> str {
+    let out = std.bytes.Bytes.new()
+    match r.payload {
+        .Multipart(parts) => {
+            let file = false
+            for part in parts { if part.file { file = true } }
+            if file { out.push_str("// `file` is a File, such as the one a reader picks in an input\n") }
+            out.push_str("const form = new FormData();\n")
+            for part in parts {
+                out.push_str("form.append(${quoted(part.name, '\'')}, ")
+                out.push_str(if part.file { "file" } else { quoted(part.value, '\'') })
+                out.push_str(");\n")
+            }
+            out.push_byte('\n')
+        }
+        .File => out.push_str("// `file` is a File, such as the one a reader picks in an input\n")
+        _ => ()
+    }
+    out.push_str("const response = await fetch(${quoted(r.url, '\'')}")
+    let headers = stated_headers(r, true, false)
+    let bare = r.payload is .None
+    if r.method != "GET" || headers.len() > 0 || !bare {
+        out.push_str(", {\n")
+        if r.method != "GET" { out.push_str("  method: '${r.method}',\n") }
+        if headers.len() > 0 {
+            out.push_str("  headers: {\n")
+            for header in headers {
+                out.push_str("    ${if is_word(header.name) { header.name.clone() } else { quoted(header.name, '\'') }}: ${quoted(header.value, '\'')},\n")
+            }
+            out.push_str("  },\n")
+        }
+        match r.payload {
+            .None => ()
+            .Json(tree) => {
+                out.push_str("  body: JSON.stringify(")
+                push_value(mut out, tree, 1, .JavaScript, 2)
+                out.push_str("),\n")
+            }
+            .Text(text) => out.push_str("  body: ${quoted(text, '\'')},\n")
+            .Form(parts) => {
+                out.push_str("  body: new URLSearchParams([\n")
+                for part in parts { out.push_str("    [${quoted(part.name, '\'')}, ${quoted(part.value, '\'')}],\n") }
+                out.push_str("  ]),\n")
+            }
+            .Multipart(_) => out.push_str("  body: form,\n")
+            .File => out.push_str("  body: file,\n")
+        }
+        out.push_byte('}')
+    }
+    out.push_str(");\nif (!response.ok) throw new Error(`Status $${response.status}`);")
+    match r.answer {
+        "json" => out.push_str("\nconst result = await response.json();")
+        "text" => out.push_str("\nconst result = await response.text();")
+        "file" => out.push_str("\nconst result = await response.blob();")
+        _ => ()
+    }
+    out.to_str() ?? ""
+}
+
+priv fn python_code(r: Request) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("import requests\n\nresponse = requests.")
+    match r.method {
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS" => out.push_str("${std.text.lower(r.method)}(\n")
+        _ => out.push_str("request(\n    \"${r.method}\",\n")
+    }
+    out.push_str("    ${quoted(r.url, '"')},\n")
+    let headers = stated_headers(r, true, true)
+    if headers.len() > 0 {
+        out.push_str("    headers={\n")
+        for header in headers { out.push_str("        ${quoted(header.name, '"')}: ${quoted(header.value, '"')},\n") }
+        out.push_str("    },\n")
+    }
+    match r.payload {
+        .None => ()
+        .Json(tree) => {
+            out.push_str("    json=")
+            push_value(mut out, tree, 1, .Python, 4)
+            out.push_str(",\n")
+        }
+        .Text(text) => out.push_str("    data=${quoted(text, '"')}.encode(),\n")
+        .Form(parts) => push_python_parts(mut out, "data", parts, false)
+        .Multipart(parts) => {
+            push_python_parts(mut out, "data", parts, false)
+            push_python_parts(mut out, "files", parts, true)
+        }
+        .File => out.push_str("    data=open(\"file.bin\", \"rb\"),\n")
+    }
+    out.push_str("    timeout=10,\n)\nresponse.raise_for_status()")
+    match r.answer {
+        "json" => out.push_str("\nresult = response.json()")
+        "text" => out.push_str("\nresult = response.text")
+        "file" => out.push_str("\nresult = response.content")
+        _ => ()
+    }
+    out.to_str() ?? ""
+}
+
+/// The fields or the files among `parts` as the argument `name`. One name may come several times,
+/// which a dictionary could not hold.
+priv fn push_python_parts(mut out: std.bytes.Bytes, name: str, parts: Vec<Part>, files: bool) {
+    let any = false
+    for part in parts {
+        if part.file != files { continue }
+        if !any { out.push_str("    $name=[\n") }
+        any = true
+        out.push_str("        (${quoted(part.name, '"')}, ")
+        out.push_str(if part.file { "open(${quoted(part.value, '"')}, \"rb\")" } else { quoted(part.value, '"') })
+        out.push_str("),\n")
+    }
+    if any { out.push_str("    ],\n") }
+}
+
+priv const GO_CHECK: str = "\tif err != nil {\n\t\tlog.Fatal(err)\n\t}\n"
+
+priv fn go_code(r: Request) -> str {
+    let uses: Vec<str> = ["fmt", "io", "log", "net/http"]
+    let made = std.bytes.Bytes.new()
+    let body = "nil"
+    match r.payload {
+        .None => ()
+        .Json(_) | .Text(_) | .Form(_) => {
+            uses.push("strings")
+            made.push_str("\tbody := strings.NewReader(${go_quoted(payload_text(r))})\n")
+            body = "body"
+        }
+        .File => {
+            uses.push("os")
+            made.push_str("\tbody, err := os.Open(\"file.bin\")\n")
+            made.push_str(GO_CHECK)
+            made.push_str("\tdefer body.Close()\n")
+            body = "body"
+        }
+        .Multipart(parts) => {
+            uses.push("bytes")
+            uses.push("mime/multipart")
+            made.push_str("\tvar body bytes.Buffer\n\tform := multipart.NewWriter(&body)\n")
+            for part in parts {
+                if !part.file {
+                    made.push_str("\tform.WriteField(${json_quoted(part.name)}, ${go_quoted(part.value)})\n")
+                    continue
+                }
+                if !uses.contains("os") { uses.push("os") }
+                made.push_str("\tif file, err := os.ReadFile(${json_quoted(part.value)}); err != nil {\n\t\tlog.Fatal(err)\n\t} else if part, err := form.CreateFormFile(${json_quoted(part.name)}, ${json_quoted(part.value)}); err != nil {\n\t\tlog.Fatal(err)\n\t} else {\n\t\tpart.Write(file)\n\t}\n")
+            }
+            made.push_str("\tform.Close()\n")
+            body = "&body"
+        }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("package main\n\nimport (\n")
+    for name in ["bytes", "fmt", "io", "log", "mime/multipart", "net/http", "os", "strings"] {
+        if uses.contains(name) { out.push_str("\t\"$name\"\n") }
+    }
+    out.push_str(")\n\nfunc main() {\n")
+    out.push_str(made.to_str() ?? "")
+    out.push_str("\trequest, err := http.NewRequest(${json_quoted(r.method)}, ${json_quoted(r.url)}, $body)\n")
+    out.push_str(GO_CHECK)
+    for header in r.headers { out.push_str("\trequest.Header.Set(${json_quoted(header.name)}, ${json_quoted(header.value)})\n") }
+    if r.payload is .Multipart(_) { out.push_str("\trequest.Header.Set(\"Content-Type\", form.FormDataContentType())\n") }
+    out.push_str("\tresponse, err := http.DefaultClient.Do(request)\n")
+    out.push_str(GO_CHECK)
+    out.push_str("\tdefer response.Body.Close()\n\tanswer, err := io.ReadAll(response.Body)\n")
+    out.push_str(GO_CHECK)
+    out.push_str("\tfmt.Println(response.Status, string(answer))\n}")
+    out.to_str() ?? ""
+}
+
+/// Empty for a form with files, which Blood's `http` package has no writer for.
+priv fn blood_code(r: Request, id: str) -> str {
+    if r.payload is .Multipart(_) { return "" }
+    let headers = stated_headers(r, false, true)
+    let out = std.bytes.Bytes.new()
+    let gives = if r.answer == "none" { "" } else if r.answer == "file" { " -> Vec<u8>" } else { " -> str" }
+    let fails = if headers.len() > 0 { "http.ClientError, http.InvalidHeader" } else { "http.ClientError" }
+    let needs = if r.payload is .File { "http.Client, std.sys.Fs" } else { "http.Client" }
+    if r.payload is .File { fails.push(", std.sys.IoError") }
+    out.push_str("pub fn ${id.replace("-", "_")}()$gives\n    needs { $needs } fails { $fails }\n{\n")
+    if r.payload is .File { out.push_str("    let file = std.sys.Fs.read(\"file.bin\")?\n") }
+    let url = blood_quoted(r.url)
+    out.push_str("    let request = http.ClientRequest.")
+    match r.method {
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" => out.push_str("${std.text.lower(r.method)}($url)")
+        _ => {
+            let name = words_of(std.text.lower(r.method))
+            out.push_str("new(http.Method.$name, $url)")
+        }
+    }
+    for header in headers {
+        if header.name == "Authorization" && header.value.starts_with("Bearer ") {
+            out.push_str("\n        .with_bearer(${blood_quoted(header.value[7..].clone())})?")
+        } else {
+            out.push_str("\n        .with_header(${blood_quoted(header.name)}, ${blood_quoted(header.value)})?")
+        }
+    }
+    match r.payload {
+        .Json(_) => out.push_str("\n        .with_json_body(${blood_quoted(payload_text(r))})")
+        .Text(_) | .Form(_) => out.push_str("\n        .with_text_body(${blood_quoted(payload_text(r))})")
+        .File => out.push_str("\n        .with_bytes_body(move file)")
+        _ => ()
+    }
+    out.push_str(if r.answer == "none" { "\n    let _ = " } else { "\n    let answer = " })
+    out.push_str("http.Client.execute(request)?.filter_status_ok()?\n")
+    match r.answer {
+        "none" => ()
+        "file" => out.push_str("    answer.bytes().to_vec()\n")
+        _ => out.push_str("    answer.text()?\n")
+    }
+    out.push_byte('}')
+    out.to_str() ?? ""
+}
+
+/// The languages a page can have, as `Options.samples` names them.
+priv const LANGUAGES: str = "curl javascript python go blood"
+
+/// The request `r` in the language `name`, or nothing when there is no good way to say it.
+priv fn code_in(name: str, r: Request, id: str) -> Option<Code> {
+    let (label, lang, text) = match name {
+        "curl" => ("curl", "sh", curl_code(r))
+        "javascript" => ("JavaScript", "js", javascript_code(r))
+        "python" => ("Python", "python", python_code(r))
+        "go" => ("Go", "go", go_code(r))
+        "blood" => ("Blood", "blood", blood_code(r, id))
+        _ => ("", "", "")
+    }
+    if text.len() == 0 { return .None }
+    .Some(Code { label, lang, text })
+}

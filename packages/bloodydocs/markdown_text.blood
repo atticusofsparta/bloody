@@ -500,7 +500,9 @@ priv fn close_frame(mut st: Plain, opts: Options) {
 /// a page's Markdown goes through here.
 priv fn ask_text(found: u64, props: bloodydocs.Props, opts: Options) -> Option<str> {
     if opts.components[found].markdown is .Some(render) {
-        let text = render(props)
+        let given = props.clone()
+        given.labels = opts.labels.clone()
+        let text = render(given)
         return .Some(text.clone())
     }
     .None
@@ -519,6 +521,13 @@ priv fn form_of(frame: Frame, opts: Options) -> str {
     match p.name {
         "tabs" => return headed_parts(p, frame.level)
         "cards" => return list_of_links(p, opts)
+        "files" if p.has("from") => {
+            if frame.component >= opts.components.len() { return "" }
+            for one in opts.components[frame.component].data {
+                if one.name == p.attr("from") { return "```txt\n${one.value.trim_end()}\n```" }
+            }
+            return ""
+        }
         "files" => return "```txt\n${without_settings(p.source).trim_end()}\n```"
         "fields" => return "```blood\n${p.source.trim_end()}\n```"
         "toc" | "graph" => return ""

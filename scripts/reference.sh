@@ -9,12 +9,12 @@
 # files are checked in, so building the site needs neither the compiler nor the source.
 #
 # Where the plan gets code from is called an origin. The packages of this project are captured every
-# time. Another origin is captured or checked when it is followed by where its code is: a checkout,
-# inside a Blood project. bloodydocs.com's plan has one, Blood itself at the tag this project uses:
+# time. A plan can have others, such as a library in a repository of its own. Those are captured or
+# checked when they are followed by where their code is: a checkout, inside a Blood project. For an
+# origin the plan calls `shapes`:
 #
-#   git clone --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood ../blood
-#   scripts/reference.sh site blood=../blood
-#   scripts/reference.sh --check site blood=../blood
+#   scripts/reference.sh site shapes=../shapes
+#   scripts/reference.sh --check site shapes=../shapes
 #
 # --left also prints every public name that is on no page.
 # REFERENCE_OUT is the folder to write or check in place of <site>/reference. BLOOD is the compiler.

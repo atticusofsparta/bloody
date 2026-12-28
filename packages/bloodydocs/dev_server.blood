@@ -151,7 +151,6 @@ priv fn say_wrong(server: Server, said: str) -> str needs { std.sys.Stdio } {
         let message = e.message
         now.push("bloodydocs: $path: $message\n")
     }
-    for e in server.warnings() { now.push("bloodydocs: warning: ${e.path}: ${e.message}\n") }
     if now == said { return now }
     if now.len() == 0 {
         std.sys.Stdio.eprintln("bloodydocs: everything is right again")
@@ -159,6 +158,17 @@ priv fn say_wrong(server: Server, said: str) -> str needs { std.sys.Stdio } {
         std.sys.Stdio.eprintln(now.trim_end())
     }
     now
+}
+
+/// Prints the notes about the content that are not among those `told`, and adds them: each is said
+/// once, however often the content changes.
+priv fn say_new_notes(server: Server, mut told: Vec<Error>) needs { std.sys.Stdio } {
+    if !server.checked || server.errors.len() > 0 { return }
+    for e in server.notes() {
+        if told.contains(e) { continue }
+        std.sys.Stdio.eprintln("bloodydocs: note: ${e.path}: ${e.message}")
+        told.push(e.clone())
+    }
 }
 
 /// Serves the site until the program is stopped.
@@ -195,6 +205,7 @@ pub fn preview(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.
 priv fn answer_all(listener: std.os.Fd, mut server: Server, built: str, told: str) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } {
     let clients: Vec<Client> = []
     let said = told.clone()
+    let noted: Vec<Error> = []
     let looked = std.sys.Clock.now()
     let last_request = looked
     while true {
@@ -256,7 +267,10 @@ priv fn answer_all(listener: std.os.Fd, mut server: Server, built: str, told: st
         if busy { continue }
         if built.len() == 0 && clients.len() == 0 && now > last_request + QUIET_NS {
             if server.check_next() {
-                if server.checked { said = say_wrong(server, said) }
+                if server.checked {
+                    said = say_wrong(server, said)
+                    say_new_notes(server, mut noted)
+                }
                 continue
             }
         }

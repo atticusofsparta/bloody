@@ -5,6 +5,9 @@ namespace site
 /// cells are in `art/mark.wgsl`, which draws the icons.
 priv const MARK: str = r#"<svg width="16" height="16" viewBox="0 0 8 8" fill="var(--bd-accent)" fill-rule="evenodd" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h3v2h4v1h1v4H7v1H0zM3 3v4h2V3zM7 0h1v1H7z"/></svg>"#
 
+/// What the site is about, for search engines and link previews.
+priv const ABOUT: str = "Write about your project in Markdown and publish a static site, with navigation, search and components. Use our UI, or bring your own."
+
 /// This site.
 pub fn site() -> bloodydocs.Site {
     bloodydocs.Site {
@@ -13,24 +16,25 @@ pub fn site() -> bloodydocs.Site {
             sans: bloodydocs.theme.Face.geist("/fonts/Geist.woff2"),
             mono: bloodydocs.theme.Face.geist_mono("/fonts/GeistMono.woff2"),
         }),
-        description: "The documentation of Blood, and the docs framework written in Blood that builds it.",
+        description: ABOUT.clone(),
         origin: "https://bloodydocs.com",
         // The card other sites show for a link, 1200 by 630.
         image: "/card.png",
         logo: MARK.clone(),
-        github: "https://github.com/anomalyco/blood",
+        favicon: ["/favicon.ico", "/apple-touch-icon.png"],
         links: [
-            bloodydocs.Link { text: "Docs", url: "/docs", icon: "book" },
-            bloodydocs.Link { text: "Framework", url: "/docs/framework", icon: "layers" },
-            bloodydocs.Link { text: "Blood", url: "https://blood-lang.org", icon: "external" },
+            // The docs have a switch between their sections, so these are for the home page.
+            bloodydocs.Link { text: "Docs", url: "/docs", icon: "book", on: .Home },
+            bloodydocs.Link { text: "Components", url: "/docs/writing/components", icon: "grid", on: .Home },
+            bloodydocs.Link { text: "API", url: "/docs/api", icon: "code", on: .Home },
         ],
         footer: "Built with Bloodydocs.",
         components: site.components(),
         style: site.STYLE,
         routes: [bloodydocs.Route {
             url: "/",
-            title: "Bloodydocs",
-            description: "The documentation of Blood, a systems language for native code and WebAssembly, and the docs framework that builds it.",
+            title: "The docs framework built on Blood",
+            description: ABOUT.clone(),
             render: site.home,
         }],
     }
@@ -38,10 +42,13 @@ pub fn site() -> bloodydocs.Site {
 
 pub fn main() -> u8 needs { bloodydocs.System } {
     let whole = site.site()
-    let reference = bloodydocs.reference.load("reference", "/docs/reference")
-    whole.files = reference.files("reference")
+    let reference = bloodydocs.reference.load("reference", "/docs/api")
+    whole.files = reference.files("api")
     whole.components.append_cloned(reference.components())
+    whole.components.push(bloodydocs.components.files_from(["content/docs/(guide)/writing"]))
     whole.theme.script.push(bloodydocs.reference.SCRIPT)
     whole.style.push(bloodydocs.reference.STYLE)
+    bloodydocs.openapi.add(mut whole, "openapi/shelter.yaml", "(guide)/openapi/shelter", bloodydocs.openapi.Options { icon: "", tags: ["reference"] })
+    bloodydocs.openapi.add(mut whole, "openapi/site.yaml", "(guide)/openapi/this-site", bloodydocs.openapi.Options { per: .Tag, icon: "", playground: true })
     bloodydocs.run(whole)
 }

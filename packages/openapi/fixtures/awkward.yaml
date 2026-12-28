@@ -1,0 +1,96 @@
+openapi: 3.0.3
+info:
+  title: "Awkward: <b>API</b> & \"friends\""
+  version: 1
+  description: "Line one with `code` and a <script>alert(1)</script>.\n\n:::callout\nNot a component\n:::\n\n## Not a heading of the page\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+servers:
+  - url: "{scheme}://localhost:{port}/api"
+    variables: {scheme: {default: http, enum: [http, https]}, port: {default: "3396"}}
+  - {url: "http://localhost:3397/api", description: Without CORS}
+  - {url: "http://localhost:3398/api", description: Not running}
+paths:
+  /search/{kind}/{ids}:
+    parameters:
+      - {name: kind, in: path, required: true, schema: {type: string}, example: a b/c}
+      - {name: ids, in: path, required: true, style: simple, schema: {type: array, items: {type: integer}}, example: [1, 2]}
+      - {name: lang, in: query, description: The path's own, schema: {type: string}}
+    get:
+      deprecated: true
+      description: "Has every way to write a parameter. $dollars and 'quotes' and \"double\" ones."
+      parameters:
+        - {name: lang, in: query, required: true, description: The operation's, schema: {type: string, default: it's $5 "now"}}
+        - {name: each, in: query, schema: {type: array, items: {type: string}}, example: [x, y z]}
+        - {name: pipes, in: query, style: pipeDelimited, explode: false, schema: {type: array, items: {type: string}}, example: [x, y]}
+        - {name: spaces, in: query, style: spaceDelimited, explode: false, schema: {type: array, items: {type: string}}, example: [x, y]}
+        - {name: deep, in: query, style: deepObject, explode: true, schema: {type: object, properties: {a: {type: integer}, b: {type: string}}}, example: {a: 1, b: two}}
+        - {name: spread, in: query, schema: {type: object, properties: {c: {type: integer}}}, example: {c: 3}}
+        - {name: doc, in: query, content: {application/json: {schema: {type: object, properties: {q: {type: string}}}, example: {q: "a&b"}}}}
+        - {name: X-Trace, in: header, required: true, schema: {type: string, format: uuid}}
+        - {name: session, in: cookie, required: true, schema: {type: string}, example: s1}
+        - {name: page, in: query, schema: {type: integer, minimum: 0, exclusiveMinimum: true, nullable: true}}
+        - {name: On, in: query, schema: {type: boolean}, example: true}
+      security:
+        - basic: []
+        - inQuery: []
+          inHeader: []
+        - {}
+      responses:
+        default: {description: "", content: {application/json: {schema: {type: string}}}}
+        "200": {description: "Fine", content: {application/json: {schema: {type: object, additionalProperties: {type: integer}}}, application/xml: {schema: {type: object, additionalProperties: {type: integer}}}, text/csv: {schema: {type: string}, example: "a,b\n1,2"}}}
+        4XX: {description: Any mistake of yours}
+  /trees:
+    post:
+      operationId: PostTREEItems_v2
+      summary: "Post `trees` & *more* [here] #1 {x}"
+      tags: ["Trees & <Co>"]
+      externalDocs: {url: "https://example.com/trees"}
+      requestBody:
+        description: A tree in one of three forms.
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Shape"}
+            examples:
+              one: {summary: 'A "leaf" \ <b>', value: {type: leaf, size: 1.5, tint: null}}
+              two: {value: {type: branch, children: [], "odd \"name\" <x>": "it's `odd` $x"}}
+          application/x-www-form-urlencoded:
+            schema: {type: object, properties: {name: {type: string}}}
+      x-codeSamples:
+        - {lang: PHP, source: "<?php echo 'hi'; ```", label: PHP}
+      responses:
+        201: {description: Made, headers: {X-Left: {schema: {type: integer}}}}
+    head: {responses: {"200": {description: There}}}
+    options: {responses: {"204": {description: Allowed}}}
+  /login:
+    post:
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {type: object, required: [user], properties: {user: {type: string, example: "ada & co"}, scopes: {type: array, items: {type: string}, example: [a, b]}, remember: {type: boolean}}}
+      responses: {"200": {description: In, content: {application/json: {schema: {type: object, properties: {token: {type: string}}}}}}}
+  /upload:
+    post:
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: {type: object, required: [photo], properties: {photo: {type: string, format: binary}, caption: {type: string, example: "it's \"me\""}, extras: {type: array, items: {type: string, format: binary}}}}
+      responses: {"201": {description: Stored}}
+    put:
+      requestBody: {required: true, content: {application/octet-stream: {schema: {type: string, format: binary}}}}
+      responses: {"200": {description: The file back, content: {application/octet-stream: {schema: {type: string, format: binary}}}}}
+  /xml:
+    put:
+      requestBody: {content: {application/xml: {schema: {type: object}, example: "<a href=\"x\">it's $5 & more</a>"}}}
+      responses: {"200": {description: Ok, content: {application/xml: {example: "<ok/>"}}}}
+components:
+  securitySchemes:
+    basic: {type: http, scheme: basic}
+    inQuery: {type: apiKey, in: query, name: key}
+    inHeader: {type: apiKey, in: header, name: X-Key}
+  schemas:
+    Shape:
+      oneOf: [{$ref: "#/components/schemas/Leaf"}, {$ref: "#/components/schemas/Branch"}, {type: string, title: Name}]
+      discriminator: {propertyName: type, mapping: {leaf: "#/components/schemas/Leaf", branch: "#/components/schemas/Branch"}}
+    Leaf: {type: object, required: [type, size], properties: {type: {type: string}, size: {type: number, format: double, multipleOf: 0.25}, tint: {type: string, nullable: true, enum: [red, green, null]}}}
+    Branch: {type: object, required: [type], properties: {type: {type: string}, children: {type: array, maxItems: 9, items: {$ref: "#/components/schemas/Shape"}}, byName: {type: object, additionalProperties: {$ref: "#/components/schemas/Shape"}}, "odd \"name\" <x>": {type: string}}}

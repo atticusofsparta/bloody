@@ -123,9 +123,12 @@ priv fn taken_names(sheet: Sheet, item: Item) -> Vec<str> {
     taken
 }
 
-priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: Item, owner: str) {
+/// `level` is that of its heading.
+priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: Item, owner: str, level: u64) {
     out.push_str(":::api{id=")
     out.push_str(anchor_of(item.name))
+    if !is_type(item.kind) { out.push_str(" level=$level") }
+    out.push_str(words_attr(r.labels))
     if owner.len() > 0 {
         out.push_str(" owner=")
         out.push_str(owner)
@@ -162,6 +165,10 @@ priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: It
     }
     let links = links_of(r, item)
     for name in item.traits { add_name(r, name, "std", item.name, mut links) }
+    let here = sheet.address
+    for i in 0..links.len() {
+        if links[i].url.starts_with("$here#") { links[i].url = links[i].url[here.len()..].clone() }
+    }
     if links.len() > 0 {
         let base = r.base
         out.push_str(" base=\"$base\" links=\"")
@@ -186,21 +193,21 @@ priv struct Run {
     id: str
     /// The attribute that says what the label or the names are: `code` or `static`.
     mark: str = ""
+    /// The level of the label's heading. The names are one below it when there is one.
+    level: u64 = 4
 }
 
 /// Opens a run of rows. A long one gets a field that filters it.
-priv fn open_group(mut out: std.bytes.Bytes, run: Run, count: u64) {
+priv fn open_group(mut out: std.bytes.Bytes, r: Reference, run: Run, count: u64) {
     out.push_str("::::api-group[")
     out.push_str(run.label)
     out.push_str("]{")
     out.push_str(run.mark)
     if run.id.len() > 0 {
-        out.push_str(" id=")
-        out.push_str(run.id)
+        out.push_str(" id=${run.id} level=${run.level}")
     }
     if count >= 24 {
-        out.push_str(" count=")
-        out.push_u64(count)
+        out.push_str(" count=$count${words_attr(r.labels)}")
     }
     out.push_str("}\n\n")
 }
@@ -223,15 +230,15 @@ priv fn push_children(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, owne
     }
     let short = last_of(owner.name)
     let anchor = anchor_of(owner.name)
-    push_run(mut out, r, sheet, Run { label: "Called on the type", id: if listed { "$anchor-functions" } else { "" }, mark: "static" }, makers, short)
-    push_run(mut out, r, sheet, Run { label: "Methods", id: if listed { "$anchor-methods" } else { "" } }, methods, short)
-    push_run(mut out, r, sheet, Run { label: "Constants", id: if listed { "$anchor-constants" } else { "" }, mark: "static" }, values, short)
+    push_run(mut out, r, sheet, Run { label: r.labels.on_the_type.clone(), id: if listed { "$anchor-functions" } else { "" }, mark: "static" }, makers, short)
+    push_run(mut out, r, sheet, Run { label: r.labels.methods.clone(), id: if listed { "$anchor-methods" } else { "" } }, methods, short)
+    push_run(mut out, r, sheet, Run { label: r.labels.constants.clone(), id: if listed { "$anchor-constants" } else { "" }, mark: "static" }, values, short)
 }
 
 priv fn push_run(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, run: Run, items: Vec<Item>, owner: str) {
     if items.len() == 0 { return }
-    open_group(mut out, run, items.len())
-    for item in items { push_item(mut out, r, sheet, item, owner) }
+    open_group(mut out, r, run, items.len())
+    for item in items { push_item(mut out, r, sheet, item, owner, if run.id.len() > 0 { run.level + 1 } else { run.level }) }
     out.push_str("::::\n\n")
 }
 
@@ -297,6 +304,11 @@ priv fn push_front(mut out: std.bytes.Bytes, key: str, value: str) {
     out.push_str("\"\n")
 }
 
+/// The heading of a part of a page. Its anchor is the same in every language.
+priv fn push_part(mut out: std.bytes.Bytes, r: Reference, part: str) {
+    out.push_str("## ${part_title(part, r.labels)} [#${std.text.lower(part)}]\n\n")
+}
+
 /// The Markdown of one page.
 pub fn Reference.page(r: Reference, sheet: Sheet) -> str {
     let out = std.bytes.Bytes.with_capacity(65536)
@@ -335,20 +347,20 @@ pub fn Reference.page(r: Reference, sheet: Sheet) -> str {
                 for item in sheet.items {
                     if part_of(item.kind) == part && owner_of(item.name) == space { items.push(item.clone()) }
                 }
-                if !opened { out.push_str("## $part\n\n") }
+                if !opened { push_part(mut out, r, part) }
                 opened = true
                 let id = if spaces.len() < 2 { "" } else if part == "Functions" { "functions-$space" } else { "constants-$space" }
-                push_run(mut out, r, sheet, Run { label: space.clone(), id, mark: "code" }, items, last_of(space))
+                push_run(mut out, r, sheet, Run { label: space.clone(), id, mark: "code", level: 3 }, items, last_of(space))
             }
             continue
         }
         for item in sheet.items {
             if part_of(item.kind) != part { continue }
-            if !opened { out.push_str("## $part\n\n") }
+            if !opened { push_part(mut out, r, part) }
             opened = true
             // `Env.Fixed` says more than `Fixed`.
             let owner = owner_of(item.name)
-            push_item(mut out, r, sheet, item, if r.is_type_name(owner) { last_of(owner) } else { "" })
+            push_item(mut out, r, sheet, item, if r.is_type_name(owner) { last_of(owner) } else { "" }, 3)
             push_children(mut out, r, sheet, item, owners < 4)
         }
     }
@@ -429,7 +441,7 @@ priv fn Reference.front(r: Reference, place: str) -> str {
             out.push_str("## $name\n\n")
         }
         for group in section.groups {
-            if mine && group.title.len() > 0 {
+            if mine && group.title.len() > 0 && (place.len() > 0 || has_heading(section, group)) {
                 let name = group.title
                 out.push_str(if place.len() == 0 { "### $name\n\n" } else { "## $name\n\n" })
             }
@@ -440,14 +452,21 @@ priv fn Reference.front(r: Reference, place: str) -> str {
     out.to_str() ?? ""
 }
 
+/// Whether `group` needs a heading of its own under that of `section`. The only group of a section
+/// does not, and neither does one that would say the same again.
+priv fn has_heading(section: Section, group: Group) -> bool {
+    section.groups.len() > 1 && group.title.len() > 0 && group.title != section.title
+}
+
 /// The names `section`'s folder lists, after a `meta.json` for each of its groups in `inside`.
-priv fn push_groups(mut files: Vec<bloodydocs.File>, section: Section, inside: str) -> Vec<str> {
+/// `headed` states whether the title of the section stands above them.
+priv fn push_groups(mut files: Vec<bloodydocs.File>, section: Section, inside: str, headed: bool) -> Vec<str> {
     let names: Vec<str> = []
     for group in section.groups {
         let pages: Vec<str> = []
         for topic in group.topics { pages.push(topic.path.clone()) }
         if group.folder.len() == 0 {
-            if group.title.len() > 0 {
+            if group.title.len() > 0 && (!headed || has_heading(section, group)) {
                 let title = group.title
                 names.push("---$title---")
             }
@@ -471,15 +490,15 @@ pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
         let title = section.title
         if section.place.len() > 0 {
             let inside = join_file(up, section.place)
-            let names: Vec<str> = ["index"]
-            for name in push_groups(mut files, section, inside) { names.push(name.clone()) }
+            // The folder's own name leads to its first page, so the list does not repeat it.
+            let names = push_groups(mut files, section, inside, false)
             push_meta(mut files, inside, title, section.icon, "", names)
             files.push(bloodydocs.File { path: join_file(inside, "index.md"), text: r.front(section.place) })
             continue
         }
         top.push("---$title---")
         let inside = join_file(folder, section.folder)
-        let names = push_groups(mut files, section, inside)
+        let names = push_groups(mut files, section, inside, true)
         if section.folder.len() > 0 {
             push_meta(mut files, inside, title, "", "", names)
             let from = section.folder
@@ -509,6 +528,7 @@ pub fn Reference.components(r: Reference) -> Vec<bloodydocs.Component> {
             if !item.code.contains("\n") { continue }
             let out = std.bytes.Bytes.new()
             let base = r.base
+            if words_attr(r.labels).len() > 0 { out.push_str("words: ${std.json.encode<Labels>(r.labels)}\n") }
             out.push_str("links: $base ")
             push_links(mut out, links_of(r, item))
             out.push_byte('\n')

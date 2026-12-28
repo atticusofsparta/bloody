@@ -46,7 +46,7 @@ priv fn tab(title: str, url: str, active: bool) -> bloodydocs.Tab {
 }
 
 priv fn frame(url: str, tabs: Vec<bloodydocs.Tab>) -> Frame {
-    Frame { url: url.clone(), words: bloodydocs.Labels {}, lang: "en", tabs: tabs.clone(), dev: false }
+    Frame { url: url.clone(), words: bloodydocs.Labels {}, lang: "en", tabs: bloodydocs.group_tabs(tabs), dev: false }
 }
 
 priv fn made(out: std.bytes.Bytes) -> str {
@@ -69,7 +69,7 @@ test "a docs page is a sidebar, a panel with a bar, the article and its contents
         ])
         assert !html.contains("bd-header\"")
         // One page is marked in the tree, and only there.
-        assert times(html, "<a class=\"bd-row\" href=\"/docs\" aria-current=\"page\">") == 2
+        assert times(html, "<li><a href=\"/docs\" aria-current=\"page\">") == 2
         assert !html.contains("href=\"/docs/guide/setup\" aria-current")
     }
 }
@@ -118,22 +118,21 @@ priv fn some_tree() -> Vec<bloodydocs.Node> {
 
 priv fn tree_at(url: str, open_level: u64) -> str {
     let out = std.bytes.Bytes.new()
-    push_tree(mut out, some_tree(), url, "Part", 0, open_level)
+    push_tree(mut out, some_tree(), url, 0, open_level)
     made(out)
 }
 
 test "the folders around a page are open, and those a site opens itself" {
     let html = tree_at("/docs/basics/values", 0)
-    assert html.contains("data-key=\"Part/Basics\" open>")
-    assert html.contains("data-key=\"Part/Basics/Deep\"><summary class=\"bd-toggle\" aria-label=\"Deep\">")
-    assert html.contains("data-key=\"Part/Tools\"><summary class=\"bd-row\">")
-    assert html.contains("data-key=\"Part/Kept\" open>")
+    assert html.contains("<li><details open><summary>Basics</summary><ul>")
+    assert html.contains("<li><a href=\"/docs/basics/deep\">Deep</a><details><summary class=\"bd-toggle\" aria-label=\"Deep\"></summary>")
+    assert html.contains("<li><details><summary>Tools</summary>")
+    assert html.contains("<li><details open><summary>Kept</summary>")
     assert times(html, "aria-current=\"page\"") == 1
 
     // A folder with a page of its own is a link beside a button, and open while that page is read.
     let deep = tree_at("/docs/basics/deep", 0)
-    assert deep.contains("<a class=\"bd-row\" href=\"/docs/basics/deep\" aria-current=\"page\">")
-    assert deep.contains("data-key=\"Part/Basics/Deep\" open>")
+    assert deep.contains("<a href=\"/docs/basics/deep\" aria-current=\"page\">Deep</a><details open>")
 
     // At an address that is no page, only the folders that are always open are.
     assert times(tree_at("", 0), " open>") == 1
@@ -148,14 +147,7 @@ test "a link to another site opens beside the docs" {
 }
 
 test "the way to a page names the folders above it, and links those with a page" {
-    let trail: Vec<Crumb> = []
-    assert find_crumbs(some_tree(), "/docs/basics/deep/down", mut trail)
-    assert trail.len() == 2
-    assert trail[1].name == "Deep"
-    let none: Vec<Crumb> = []
-    assert !find_crumbs(some_tree(), "/docs/nowhere", mut none)
-    assert none.len() == 0
-
+    let trail: Vec<bloodydocs.Crumb> = [bloodydocs.Crumb { title: "Basics" }, bloodydocs.Crumb { title: "Deep", url: "/docs/basics/deep" }]
     let out = std.bytes.Bytes.new()
     push_crumbs(mut out, trail, "Down", frame("/docs/basics/deep/down", []), "bd-crumbs")
     let html = made(out)
@@ -204,7 +196,7 @@ test "versions inside a part of the site have a menu of their own" {
         bloodydocs.Tab { title: "Version 1", url: "/docs/ui/v1", kind: "version", level: 1 },
         bloodydocs.Tab { title: "Version 2", url: "/docs/ui/v2", active: true, kind: "version", level: 1 },
     ])
-    assert tab_groups(f).len() == 2
+    assert f.tabs.len() == 2
     assert main_tabs(f).len() == 2
     let out = std.bytes.Bytes.new()
     push_switchers(mut out, f)
@@ -223,11 +215,11 @@ test "a folder that does not close has no button, and a label may be a line" {
         ] },
         bloodydocs.Node.Separator { name: "" },
         bloodydocs.Node.Separator { name: "Next" },
-    ], "", "", 0, 0)
+    ], "", 0, 0)
     let html = made(out)
-    assert html.contains("<li class=\"bd-folder bd-fixed\"><span class=\"bd-row\"><span>Always</span></span><ul><li><a class=\"bd-row\" href=\"/docs/in\">")
+    assert html.contains("<li class=\"bd-fixed\"><span>Always</span><ul><li><a href=\"/docs/in\">")
     assert !html.contains("<details")
-    assert html.contains("role=\"separator\"></li><li class=\"bd-sep\">Next</li>")
+    assert html.contains("role=\"separator\"><li class=\"bd-sep\">Next</ul>")
 }
 
 test "the search dialog holds every state it can be in" {
@@ -274,10 +266,10 @@ test "the foot of an article dates the page and leads to its neighbors" {
         assert !html.contains("bd-prev")
         assert html.contains("<p class=\"bd-foot\">Made by &lt;hand&gt; &amp; heart.</p>")
 
-        // The script writes the date in other languages, so the page holds it as it was given.
+        // In another language it is written as that language writes it.
         let german = std.bytes.Bytes.new()
-        push_article_end(mut german, site, src, at, Frame { lang: "de", ..frame("/docs", []) })
-        assert made(german).contains("<time datetime=\"2026-12-28\">2026-12-28</time>")
+        push_article_end(mut german, site, src, at, Frame { lang: "de", words: bloodydocs.Labels.of("de"), ..frame("/docs", []) })
+        assert made(german).contains("<time datetime=\"2026-12-28\">28. Dezember 2026</time>")
         assert shown(site, "/docs/guide/setup").contains("<a class=\"bd-prev\" rel=\"prev\" href=\"/docs\">")
     }
 }
@@ -337,24 +329,13 @@ test "a route has the site's header and footer, and a bare one has neither" {
         ])
         // The drawer of small screens holds the links, not the tree of the docs.
         assert html.contains("id=\"bd-sidebar\"")
-        assert !html.contains("data-key=\"/")
+        assert !html.contains("<nav class=\"bd-tree\" data-part")
 
         let bare = shown(site, "/alone")
         assert bare.contains("data-kind=\"bare\"")
         assert bare.contains("<section class=\"hello\">")
         for part in ["bd-header\"", "bd-footer\"", "bd-topbar\"", "bd-sidebar\""] { assert !bare.contains(part) }
     }
-}
-
-test "the title leads to the home page when there is one, and to the docs when not" {
-    let site = test_site()
-    assert home_url(site) == "/docs"
-    site.routes = [hello_route("/about", false)]
-    assert home_url(site) == "/docs"
-    site.routes = [hello_route("/", false)]
-    assert home_url(site) == "/"
-    site.root = "/project"
-    assert home_url(site) == "/project"
 }
 
 test "the notebook layout puts the header above the docs" {
@@ -395,6 +376,68 @@ test "a page in a language written from right to left says so" {
         assert shown(bloodydocs.Site { lang: "ar", ..test_site() }, "/docs").contains("<html lang=\"ar\" dir=\"rtl\"")
         assert !shown(test_site(), "/docs").contains("dir=\"rtl\"")
     }
+}
+
+test "a link can keep to the docs, or to the pages around them" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = bloodydocs.Site {
+            links: [
+                bloodydocs.Link { text: "Tour", url: "/tour", on: .Home },
+                bloodydocs.Link { text: "Changes", url: "/changes", on: .Docs },
+                bloodydocs.Link { text: "Chat", url: "https://chat.example", icon_only: true, on: .Docs },
+                bloodydocs.Link { text: "Language", url: "https://lang.example" },
+            ],
+            routes: [hello_route("/", false)],
+            ..test_site()
+        }
+        let home = shown(site, "/")
+        for part in ["href=\"/tour\"", "href=\"https://lang.example\""] { assert home.contains(part) }
+        for part in ["Changes", "Chat"] { assert !home.contains(part) }
+        let docs = shown(site, "/docs")
+        for part in ["href=\"/changes\"", "aria-label=\"Chat\"", "href=\"https://lang.example\""] { assert docs.contains(part) }
+        assert !docs.contains("/tour")
+        assert shown(site, "/docs/nope").contains("href=\"/changes\"")
+    }
+}
+
+test "a row of the tree holds nothing but its link" {
+    let out = std.bytes.Bytes.new()
+    push_tree(mut out, [bloodydocs.Node.Page { name: "Values & types", url: "/docs/values", icon: "", external: false }], "", 0, 0)
+    assert made(out) == "<ul><li><a href=\"/docs/values\">Values &amp; types</a></ul>"
+    let badged = std.bytes.Bytes.new()
+    push_tree(mut badged, [bloodydocs.Node.Page { name: "Add a pet", url: "/docs/add", icon: "", external: false, badge: "POST" }], "", 0, 0)
+    assert made(badged) == "<ul><li><a href=\"/docs/add\">Add a pet <small>POST</small></a></ul>"
+}
+
+test "the shapes of icons are written once on a page" {
+    let copy = glyph("copy")
+    let page = "<body>\n$copy<p>a</p>$copy${glyph("check")}<svg class=\"bd-mark\"></svg></body>"
+    let html = share_icons(page)
+    assert times(html, "<symbol ") == 1
+    assert in_order(html, ["<body><svg style=\"display:none\"><symbol id=\"bd:0\"", "</symbol></svg>\n", "<use href=\"#bd:0\"/></svg><p>a</p>", "<use href=\"#bd:0\"/>", "viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path", "<svg class=\"bd-mark\"></svg></body>"])
+    assert share_icons("<p>none</p>") == "<p>none</p>"
+    // The theme's own icons open the way the framework's do, so one pass finds both.
+    let open = stroke("")
+    assert bloodydocs.icon("x").starts_with(open[..open.len() - 6])
+}
+
+test "the foot of a route names each place once" {
+    let f = Frame {
+        links: [bloodydocs.Link { text: "Read", url: "/docs/ui" }, bloodydocs.Link { text: "Blog", url: "/blog" }],
+        ..frame("/", [tab("Language", "/docs/language", false), tab("Ui", "/docs/ui", false)])
+    }
+    let foot = std.bytes.Bytes.new()
+    push_footer(mut foot, test_site(), f)
+    assert times(made(foot), "href=\"/docs/ui\"") == 1
+    assert made(foot).contains("href=\"/blog\">Blog")
+    let links = std.bytes.Bytes.new()
+    push_side_links(mut links, f, main_tabs(f))
+    assert !made(links).contains("Read")
+    // Outside every part there is nothing to switch from.
+    let menu = std.bytes.Bytes.new()
+    push_switchers(mut menu, f)
+    assert menu.len() == 0
 }
 
 /// Every word of the interface, replaced.

@@ -1,0 +1,159 @@
+---
+title: Documenting Blood code
+description: Make API pages from the comments and signatures in your code, show a type's fields on any page, and keep examples true.
+icon: hash
+---
+
+If your project is a Blood library, much of its reference is written already, in the `///` comments. Bloodydocs has four ways to use
+your code in the docs:
+
+| To show | Use |
+|---|---|
+| Every type and function | [API pages](#api-pages), made from comments and signatures |
+| The fields of one type, in the middle of a guide | [`::type`](#a-type-on-any-page) |
+| A piece of a file | [`::include`](./writing/includes.md#include-code), with a region of that file |
+| A user interface that runs in the page | [A live view](./writing/live-views.md) |
+
+## API pages
+
+The package `bloodydocs.reference` makes one page for each topic you choose. It has every type and function with its comment, what it
+needs, how it can fail, and a link to its line in the source. [The API of Bloodydocs](/docs/api) is made by it, and
+`site/reference/plan.json` in the repository is the plan behind it.
+
+It works in two steps. A script asks the compiler what your packages declare, and saves that as JSON files, which you commit. The
+site draws pages from those files, so building it needs neither the compiler nor your code.
+
+:::steps
+### Get the script
+
+It is in the Bloodydocs repository. Copy the `scripts` folder into your project, beside `workspace.blood`:
+
+```sh
+cp -R ../bloodydocs/scripts .
+```
+
+The packages you document have to be in the same workspace: `members: ["tidy", "packages/*", "docs"]`.
+
+### Plan the pages
+
+`reference/plan.json`, in the site's folder, states which pages there are and what is on each.
+
+```json title="docs/reference/plan.json"
+{
+  "title": "API",
+  "description": "Every type and function of Tidy.",
+  "origins": [
+    {
+      "name": "tidy",
+      "here": true,
+      "url": "https://github.com/you/tidy/blob/main/",
+      "packages": ["tidy"]
+    }
+  ],
+  "sections": [
+    {
+      "title": "Library",
+      "groups": [
+        {
+          "topics": [
+            {
+              "path": "rules",
+              "title": "Rules",
+              "names": ["tidy.Rule", "tidy.folder_for"]
+            },
+            { "path": "errors", "title": "Errors", "names": ["tidy.Trouble"] }
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+A name brings everything under it: `tidy.Rule` its fields and its methods, and `tidy` the whole package.
+
+### Capture your code
+
+```console
+$ scripts/reference.sh docs
+reference: tidy: 3 public names, 0 of them on no page
+reference: 3 declarations on 2 pages
+reference: wrote errors.json, rules.json
+```
+
+With `--left` it lists the public names that are on no page.
+
+### Draw the pages
+
+Add one more line to `deps` in the site's `package.blood`:
+
+```text title="docs/package.blood"
+Dep { name: "bloodydocs.reference", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
+```
+
+Then hand what the package makes to the site:
+
+```blood title="docs/main.blood" deps=bloodydocs
+namespace docs
+
+pub fn main() -> u8 needs { bloodydocs.System } {
+    let site = bloodydocs.Site {
+        title: "Tidy",
+        theme: bloodydocs.theme.standard(),
+    }
+    let reference = bloodydocs.reference.load("reference", "/docs/reference")
+    site.files = reference.files("reference")
+    site.components = reference.components()
+    site.theme.script.push(bloodydocs.reference.SCRIPT)
+    site.style.push(bloodydocs.reference.STYLE)
+    bloodydocs.run(site)
+}
+```
+
+`"reference"` is the folder with the plan in the call of `load`, and the folder in the content in that of `files`. The address goes
+with the second. Name the folder in `meta.json`, or leave it to `"..."`.
+:::
+
+### Keep them up to date
+
+Run the script again when the code changes. `--check` writes nothing, and fails when the saved files do not match the code, which
+is a job for your tests:
+
+```console
+$ scripts/reference.sh --check docs
+reference: tidy: 3 public names, 0 of them on no page
+reference: 3 declarations on 2 pages
+reference: rules.json no longer matches the code
+reference: run scripts/reference.sh docs and commit what it writes
+```
+
+### Code in another place
+
+An origin without `here` is code outside this project. The script captures it when you say where it is, as
+`scripts/reference.sh docs plotlib=../plotlib`, and otherwise leaves its files as they are.
+
+The plan's settings are the fields of [`Plan`, `Section`, `Group` and
+`Topic`](/docs/api/reference).
+
+## A type on any page
+
+`::type` shows the fields of a type, the cases of an enum or the functions of a service, with their comments. It knows every type that is
+in the plan.
+
+:::demo
+::type[bloodydocs.Link]{only="text, url, icon"}
+:::
+
+| Setting | What it does |
+|---|---|
+| `only="text, url"` | Shows these fields |
+| `skip="items"` | Shows all but these |
+| `doc` | Adds the comment of the type itself |
+
+[`:::fields`](./writing/components.md#struct-fields) looks similar, and takes the fields from the page's own text. Use it for what is
+not a Blood type.
+
+## Examples that keep working
+
+An example that is typed into a page can stop compiling without anyone noticing. Put it into a test of your package, between two
+`#region` comments, and [include that region](./writing/includes.md#include-code). `blood test` then runs what the page shows.

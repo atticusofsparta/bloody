@@ -1,4 +1,4 @@
-/// Diagrams written as Mermaid and drawn when the site is built, by Blood's own `mermaid` package.
+/// Diagrams written as Mermaid and drawn when the site is built, with Blood's own `mermaid` package.
 namespace bloodydocs.components
 
 /// Widths of the characters from space to `~` in a neo-grotesque typeface, in thousandths of the
@@ -52,8 +52,8 @@ priv const INKS: [(u32, str); 9] = [
     (0xfe0505ff, "--bd-active"),
     (0xfe0606ff, "--bd-line-strong"),
     (0xfe0707ff, "--bd-muted"),
-    (0xfe0808ff, "--bd-raised"),
-    (0xfe0909ff, "--bd-line"),
+    (0xfe0808ff, "--bd-strip, var(--bd-raised)"),
+    (0xfe0909ff, "--bd-line-strong"),
 ]
 
 priv fn ink(at: u64) -> color.Rgba {
@@ -104,54 +104,77 @@ priv fn themed(move svg: str) -> str {
     out
 }
 
-/// What a diagram says, for a reader who cannot see it: each connection as a sentence.
-priv fn spoken(chart: mermaid.Flowchart) -> str {
-    let text = ""
-    let said: u64 = 0
+/// What a diagram says to a reader who cannot see it, and the words it is said with.
+priv struct Said {
+    text: str = ""
+    words: bloodydocs.DiagramLabels = bloodydocs.DiagramLabels {}
+}
+
+/// Adds each connection of `chart` to what is said.
+priv fn say_chart(mut said: Said, chart: mermaid.Flowchart) {
+    let count: u64 = 0
     for i in 0..chart.edges.len() {
         let edge = chart.edges.at(mermaid.EdgeId.of(i))
         if edge.line is .Invisible { continue }
-        if said == 40 { break }
-        said += 1
-        if text.len() > 0 { text.push(" ") }
-        text.push(chart.nodes.at(edge.from).label.replace("\n", " "))
-        text.push(" to ")
-        text.push(chart.nodes.at(edge.to).label.replace("\n", " "))
-        if edge.label is .Some(label) {
-            text.push(": ")
-            text.push(label.replace("\n", " "))
-        }
-        text.push(".")
+        if count == 40 { break }
+        count += 1
+        let from = chart.nodes.at(edge.from).label
+        let to = chart.nodes.at(edge.to).label
+        let label = if edge.label is .Some(text) { text.clone() } else { "" }
+        let line = bloodydocs.fill_in(said.words.to, from, to)
+        say_out(mut said, "$line${said_after(label)}.")
     }
-    text
 }
 
-/// A ```` ```mermaid ```` code block, or `:::mermaid[Caption]`: a flowchart, drawn as SVG when the
-/// site is built. `title="..."` or the label is its caption. Blood's package draws flowcharts
-/// (`flowchart` and `graph`) and no other kind of Mermaid diagram.
+/// The kinds of diagram that can be drawn, for a problem to name.
+priv const KINDS: str = "`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram` and `erDiagram`"
+
+/// Draws `source` as SVG, and says in `said` what it shows.
+priv fn draw_diagram(source: str, mut said: Said) -> str fails { Misread, mermaid.Error } {
+    let text = read_diagram(source)
+    match text.kind {
+        "sequenceDiagram" => draw_sequence(text, mut said)?,
+        "stateDiagram" | "stateDiagram-v2" => draw_states(text, mut said)?,
+        "classDiagram" | "classDiagram-v2" => draw_classes(text, mut said)?,
+        "erDiagram" => draw_entities(text, mut said)?,
+        _ => {
+            let style = diagram_style()
+            let chart = mermaid.parse_flowchart(source, mermaid.Limits {})?
+            say_chart(mut said, chart)
+            let scene = mermaid.layout_flowchart(chart, style, PageText {})?
+            let svg = themed(mermaid.to_svg_bare(scene, style))
+            svg.replace("<svg ", "<svg style=\"${least_width(scene.width)}\" ")
+        }
+    }
+}
+
+/// A ```` ```mermaid ```` code block, or `:::mermaid[Caption]`: a flowchart, or a sequence, state,
+/// class or entity diagram, drawn as SVG when the site is built. `title="..."` or the label is its
+/// caption. Blood's `mermaid` package reads and draws flowcharts and lays out the others, which
+/// are read and drawn here.
 pub fn diagram(p: bloodydocs.Props) -> str {
     let wrong = unknown_setting(p.attrs, "title", "mermaid")
     if wrong.len() > 0 { return wrong }
-    let style = diagram_style()
     let caption = if p.has("title") { p.attr("title") } else { p.label.clone() }
     let report = ""
-    let said = ""
+    let said = Said { words: p.labels.diagram.clone() }
     let svg = try {
-        let chart = mermaid.parse_flowchart(p.source, mermaid.Limits {})?
-        said = spoken(chart)
-        let scene = mermaid.layout_flowchart(chart, style, PageText {})?
-        mermaid.to_svg_bare(scene, style)
+        draw_diagram(p.source, mut said)?
     } catch {
+        Misread { line, message } => {
+            report = "Line $line of a `mermaid` block cannot be drawn: $message."
+            ""
+        }
         mermaid.Error.Empty => {
             report = "A `mermaid` block is empty. Start it with `flowchart LR` and one connection on each line, such as `a --> b`."
             ""
         }
         mermaid.Error.UnsupportedDiagram { header, .. } => {
-            report = "`$header` is a kind of Mermaid diagram that cannot be drawn yet. Only `flowchart` and `graph` can."
+            report = "`$header` is a kind of Mermaid diagram that cannot be drawn yet. These can: $KINDS."
             ""
         }
         mermaid.Error.Syntax { line, message, .. } => {
-            report = "Line $line of a `mermaid` block does not read as a flowchart: $message."
+            report = "Line $line of a `mermaid` block cannot be drawn: $message."
             ""
         }
         mermaid.Error.LimitExceeded { limit, .. } => {
@@ -162,9 +185,10 @@ pub fn diagram(p: bloodydocs.Props) -> str {
     if report.len() > 0 { return bloodydocs.problem(report) }
     let out = std.bytes.Bytes.with_capacity(svg.len() + 1024)
     out.push_str("<figure class=\"bd-diagram\"><div class=\"bd-diagram-stage\" role=\"img\" tabindex=\"0\"")
-    put(mut out, "aria-label", if caption.len() > 0 { "${if p.has("title") { caption.clone() } else { words_of(p.title, caption) }}. $said" } else { "Diagram. $said" })
+    let called = if caption.len() == 0 { said.words.diagram.clone() } else if p.has("title") { caption.clone() } else { words_of(p.title, caption) }
+    put(mut out, "aria-label", "$called. ${said.text}")
     out.push_byte('>')
-    out.push_str(themed(move svg))
+    out.push_str(svg)
     out.push_str("</div>")
     if caption.len() > 0 {
         out.push_str("<figcaption>")

@@ -25,12 +25,19 @@ pub struct Page {
     pub body: str
     /// The day the page last changed, as `2026-12-28`, or empty when it is not known.
     pub updated: str = ""
+    /// The day the page was published, as `2026-12-28`, when its frontmatter says so.
+    pub date: str = ""
     /// Whether the page shows its table of contents.
     pub toc: bool = true
     /// Words the page is also found by.
     pub tags: Vec<str> = []
-    /// Whether search, the sitemap, `llms.txt` and search engines see the page.
+    /// Other words for what the page is about, for search.
+    pub keywords: Vec<str> = []
+    /// Whether search, the sitemap, feeds, `llms.txt` and search engines see the page.
     pub index: bool = true
+    /// The picture social cards show for the page: its address on the site, or a whole one
+    /// elsewhere. Empty for the site's.
+    pub image: str = ""
     /// The rest of the page's frontmatter.
     pub extra: Vec<Attr> = []
     /// The file without its language and its `.md`, such as `guide/install`.
@@ -84,8 +91,9 @@ pub struct Alternate {
 
 /// One entry of the page tree.
 pub enum Node {
-    /// A link to a page, or to another site when `external` is set.
-    Page { name: str, url: str, icon: str, external: bool }
+    /// A link to a page, or to another site when `external` is set. `badge` is a word beside the
+    /// name, from the `badge` in the page's frontmatter.
+    Page { name: str, url: str, icon: str, external: bool, badge: str = "" }
     /// A folder. `url` is its index page, or empty when it has none. `root` is `true` for a root
     /// folder, or its type.
     Folder {
@@ -115,6 +123,7 @@ pub struct Root {
     pub kind: str = ""
     /// The `tag` of the root folder around it, or empty.
     pub parent: str = ""
+    /// How many root folders it is inside: 0 for one that is in none.
     pub level: u64 = 0
     /// What its sidebar shows.
     pub nodes: Vec<Node> = []
@@ -122,8 +131,12 @@ pub struct Root {
 
 /// Every page under a content directory, in reading order, and the tree that orders them.
 pub struct Source {
+    /// The address the pages are served under, such as `/docs`, with the site's `root` and the
+    /// language in it. Empty when they are served from the top.
     pub base_url: str
+    /// Every page, in reading order. Those no `meta.json` lists come last.
     pub pages: Vec<Page>
+    /// What the sidebar shows, before it is narrowed to one root folder: see `Source.sidebar`.
     pub tree: Vec<Node>
     /// The site's live views. `Site.load` fills it in.
     pub views: Vec<LiveView> = []
@@ -139,6 +152,11 @@ pub struct Source {
     pub lang: str = ""
     /// Every language of the site, with the address of its docs.
     pub languages: Vec<Alternate> = []
+    /// What is worth knowing and is not wrong, such as a file that is not read: `check`, `build` and
+    /// `dev` print it.
+    pub notes: Vec<Error> = []
+    /// The icons that pages and `meta.json` files name, each with the file that does.
+    pub icons: Vec<Attr> = []
     /// Where each address and each `Page.path` is in `pages`.
     pub by_url: Map<str, u64> = Map.new()
     pub by_path: Map<str, u64> = Map.new()

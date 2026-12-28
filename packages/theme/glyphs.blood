@@ -8,6 +8,69 @@ priv fn stroke(shape: str) -> str {
     "<svg class=\"bd-icon\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">$shape</svg>"
 }
 
+/// The finished page `html` with every shape its icons draw written once. A page holds hundreds of
+/// icons and few different ones: arrows, copy buttons, the marks of files. A shape used more than
+/// once goes to the top of the page, and each icon points there. The attributes all icons share
+/// are in the stylesheet.
+priv fn share_icons(html: str) -> str {
+    let sample = stroke("")
+    let open = sample[..sample.len() - 6]
+    let known: Map<str, u64> = Map.new()
+    let shapes: Vec<str> = []
+    let uses: Vec<u64> = []
+    // Where each icon starts and ends, and which shape it has.
+    let icons: Vec<(u64, u64, u64)> = []
+    let from: u64 = 0
+    loop {
+        let at = bloodydocs.html.find_or_end(html, open, from)
+        if at >= html.len() { break }
+        let start = at + open.len()
+        let end = bloodydocs.html.find_or_end(html, "</svg>", start)
+        if end >= html.len() { break }
+        let shape = html[start..end]
+        let which = known.lookup(shape) ?? shapes.len()
+        if which == shapes.len() {
+            known.insert(shape.clone(), which)
+            shapes.push(shape.clone())
+            uses.push(0)
+        }
+        uses[which] += 1
+        from = end + 6
+        icons.push((at, from, which))
+    }
+    if icons.len() == 0 { return html.clone() }
+
+    let out = std.bytes.Bytes.with_capacity(html.len())
+    let body = bloodydocs.html.find_or_end(html, "<body>", 0)
+    let done = if body < icons[0].0 { body + 6 } else { 0 }
+    out.push_str(html[..done])
+    out.push_str("<svg style=\"display:none\">")
+    for i in 0..shapes.len() {
+        if uses[i] < 2 { continue }
+        out.push_str("<symbol id=\"bd:$i\" viewBox=\"0 0 16 16\">")
+        out.push_str(shapes[i])
+        out.push_str("</symbol>")
+    }
+    out.push_str("</svg>")
+    for icon in icons {
+        let which = icon.2
+        out.push_str(html[done..icon.0])
+        if uses[which] > 1 {
+            out.push_str("<svg class=\"bd-icon\" aria-hidden=\"true\"><use href=\"#bd:$which\"/></svg>")
+        } else {
+            out.push_str("<svg class=\"bd-icon\" viewBox=\"0 0 16 16\" aria-hidden=\"true\">")
+            out.push_str(shapes[which])
+            out.push_str("</svg>")
+        }
+        done = icon.1
+    }
+    out.push_str(html[done..])
+    out.to_str() ?? ""
+}
+
+/// The icons that `glyph` draws besides those of `bloodydocs.icon`.
+priv const OWN_ICONS: str = "sidebar screen return up down"
+
 /// The icon called `name`, or nothing when there is none.
 priv fn glyph(name: str) -> str {
     if name == "sidebar" { return stroke("<rect x=\"1.75\" y=\"2.75\" width=\"12.5\" height=\"10.5\" rx=\"2\"/><path d=\"M6 2.75v10.5\"/>") }
