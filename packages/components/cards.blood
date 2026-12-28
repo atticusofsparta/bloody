@@ -1,0 +1,95 @@
+/// Cards, and the card of a GitHub repository.
+namespace bloodydocs.components
+
+priv fn is_external(url: str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+/// `:::cards` with `::card[Title](address)` parts: a grid of cards. A card with an address is a
+/// link as a whole. `{cols=3}` fixes the number of columns on a wide page; a card takes
+/// `{icon=book}`, and `{wide}` to span the grid.
+pub fn cards(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "cols", ":::cards")
+    if wrong.len() > 0 { return wrong }
+    if p.parts.len() == 0 { return bloodydocs.problem("`:::cards` has no cards. Start each one with a `::card[Title](address)` line.") }
+    let cols = p.attr("cols")
+    if p.has("cols") && whole(cols, 1, 4) is .None { return bloodydocs.problem("`cols` is a number from 1 to 4, such as `{cols=3}`.") }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<div class=\"bd-cards\"")
+    if cols.len() > 0 { out.push_str(" data-cols=\"$cols\"") }
+    out.push_str(">\n")
+    for part in p.parts {
+        let wrong_card = unknown_setting(part.attrs, "icon wide", "::card")
+        if wrong_card.len() > 0 { return wrong_card }
+        if part.label.trim().len() == 0 { return bloodydocs.problem("A `::card` in `:::cards` has no title. Write one in brackets: `::card[Install](./install.md)`.") }
+        let icon = part.attr("icon")
+        if !icon_fits(icon) { return no_icon(icon) }
+        out.push_str(if part.has("wide") { "<div class=\"bd-card bd-card-wide\"" } else { "<div class=\"bd-card\"" })
+        put(mut out, "id", part.attr("id"))
+        out.push_byte('>')
+        out.push_str(bloodydocs.icon(icon))
+        out.push_str("<div class=\"bd-card-title\">")
+        if part.target.len() > 0 {
+            out.push_str("<a href=\"")
+            esc(mut out, part.target)
+            out.push_str("\">")
+            say(mut out, part.label)
+            out.push_str("</a>")
+            if is_external(part.target) { out.push_str(bloodydocs.icon("arrow-up-right")) }
+        } else {
+            say(mut out, part.label)
+        }
+        out.push_str("</div>")
+        if part.body.trim().len() > 0 {
+            out.push_str("<div class=\"bd-card-body\">\n")
+            out.push_str(part.body)
+            out.push_str("\n</div>")
+        }
+        out.push_str("</div>\n")
+    }
+    out.push_str("</div>\n")
+    out.to_str() ?? ""
+}
+
+/// Whether `s` can be the name of a GitHub account or repository.
+priv fn is_repo_name(s: str) -> bool {
+    if s.len() == 0 || s.len() > 100 { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let fits = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.'
+        if !fits { return false }
+    }
+    true
+}
+
+/// `::github[owner/repo]`: a card that links to a repository. `{description="..."}` is the line
+/// under its name. The card asks no server for anything, unless `{live}` tells the reader's
+/// browser to fetch the stars, the forks and the license from GitHub.
+pub fn github(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "description live", "::github")
+    if wrong.len() > 0 { return wrong }
+    let slash = bloodydocs.html.find_or_end(p.label, "/", 0)
+    if slash >= p.label.len() || !is_repo_name(p.label[0..slash]) || !is_repo_name(p.label[slash + 1..]) {
+        return bloodydocs.problem("`::github` needs a repository, written `::github[owner/name]`.")
+    }
+    let owner = p.label[0..slash]
+    let name = p.label[slash + 1..]
+    let out = std.bytes.Bytes.new()
+    out.push_str("<div class=\"bd-github bd-card\"")
+    if p.has("live") { put(mut out, "data-repo", p.label) }
+    out.push_byte('>')
+    out.push_str(bloodydocs.icon("github"))
+    out.push_str("<div class=\"bd-card-title\"><a href=\"https://github.com/$owner/$name\"><span class=\"bd-github-owner\">$owner/</span>$name</a>")
+    out.push_str(bloodydocs.icon("arrow-up-right"))
+    out.push_str("</div>")
+    if p.has("description") || p.has("live") {
+        out.push_str("<div class=\"bd-card-body\">")
+        esc(mut out, p.attr("description"))
+        out.push_str("</div>")
+    }
+    if p.has("live") {
+        out.push_str("<div class=\"bd-github-numbers\" hidden></div>")
+    }
+    out.push_str("</div>\n")
+    out.to_str() ?? ""
+}

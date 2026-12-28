@@ -5,13 +5,58 @@
 <title>{{name}}</title>
 <style>
   html, body { height: 100%; margin: 0; overflow: hidden; }
-  html { color-scheme: dark; background: #1b1b1d; }
-  html[data-theme="light"] { color-scheme: light; background: #f6f6f7; }
+  html { color-scheme: dark; background: #0f0f0f; }
+  html[data-theme="light"] { color-scheme: light; background: #f1f1f0; }
   #surface { position: relative; height: 100%; overflow: hidden; user-select: none; touch-action: pan-y; cursor: default; }
   #error { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: 8px 12px; font: 13px/1.4 system-ui, sans-serif; color: #ffd6d5; background: #4a1218; overflow-wrap: anywhere; }
 </style>
 <script>
-  if (new URLSearchParams(location.search).get('theme') === 'light') document.documentElement.dataset.theme = 'light';
+  // The page around this frame says which theme it has: in the address at first (`?theme=light`),
+  // then in messages, `{ type: 'bd-theme', theme: 'light' }`. The frame answers once, when the view
+  // runs, with `{ type: 'bd-view', follows: true }`; `follows` is false for a view that draws
+  // itself in one theme only, which then keeps the dark ground such views are written for, unless
+  // the page holds it to a theme with `&held`.
+  (function () {
+    var query = new URLSearchParams(location.search), light = query.get('theme') === 'light', held = query.has('held');
+    var root = document.documentElement, app = null, handle = null, follows = true;
+    function ground() { root.dataset.theme = light && (follows || held) ? 'light' : 'dark'; }
+    function tell() {
+      if (!app) return;
+      if (app.theme_surface) follows = !!app.theme_surface(handle, light ? 1 : 0); else follows = false;
+      ground();
+      // The host draws on events; the pointer leaving is one that changes nothing else
+      var surface = document.getElementById('surface');
+      if (follows && surface) surface.dispatchEvent(new PointerEvent('pointerleave'));
+    }
+    function answer() { if (parent !== window) parent.postMessage({ type: 'bd-view', follows: follows && !held }, '*'); }
+    ground();
+    addEventListener('message', function (e) {
+      if (e.source !== parent || !e.data || e.data.type !== 'bd-theme' || held) return;
+      if (light === (e.data.theme === 'light')) return;
+      light = e.data.theme === 'light';
+      ground();
+      tell();
+    });
+    // Blood's host opens the surface and keeps the handle to itself, so take note of it on the way
+    var instantiate = WebAssembly.instantiate;
+    WebAssembly.instantiate = function () {
+      return instantiate.apply(WebAssembly, arguments).then(function (made) {
+        var exports = Object.assign({}, made.instance.exports), open = exports.open_surface;
+        exports.open_surface = function () {
+          handle = open.apply(null, arguments);
+          app = exports;
+          tell();
+          requestAnimationFrame(function () { requestAnimationFrame(answer); });
+          return handle;
+        };
+        return { module: made.module, instance: { exports: exports } };
+      });
+    };
+    // A view that could not start says so itself, so it is ready to be seen too
+    addEventListener('DOMContentLoaded', function () {
+      new MutationObserver(answer).observe(document.getElementById('error'), { attributes: true, attributeFilter: ['hidden'] });
+    });
+  })();
 </script>
 <div id="surface" role="group" aria-label="{{name}}">
   <canvas id="back" aria-hidden="true"></canvas>

@@ -38,6 +38,8 @@ priv struct Posting {
 
 /// A search index being built.
 pub struct Index {
+    /// Whether only headings and the first sentence under each are held.
+    priv brief: bool
     priv tags: std.bytes.Bytes
     priv tag_count: u64
     priv tag_at: Map<str, u64>
@@ -66,6 +68,7 @@ pub fn Index.new() -> Index {
     let common: Map<str, bool> = Map.new()
     for word in COMMON.split(" ") { common.insert(word.clone(), true) }
     Index {
+        brief: false,
         tags: std.bytes.Bytes.new(),
         tag_count: 0,
         tag_at: Map.new(),
@@ -86,6 +89,24 @@ pub fn Index.new() -> Index {
         word: std.bytes.Bytes.with_capacity(64),
         whole: std.bytes.Bytes.with_capacity(64),
     }
+}
+
+/// An index for pages that are looked up rather than read, such as an API reference: it holds their
+/// headings and the first sentence under each, and its hits count for `ASIDE_WEIGHT` of others.
+pub fn Index.new_brief() -> Index {
+    let ix = Index.new()
+    ix.brief = true
+    ix
+}
+
+/// A page with this tag is held in an index of its own, which the browser loads after the first.
+pub const ASIDE: str = "reference"
+
+priv const ASIDE_WEIGHT: str = "0.4"
+
+/// Whether `page` belongs in the index that loads later.
+pub fn is_aside(page: bloodydocs.Page) -> bool {
+    page.tags.contains(ASIDE)
 }
 
 /// How many sections the index holds.
@@ -116,8 +137,9 @@ pub fn Index.add(mut ix: Index, page: bloodydocs.Page, body: bloodydocs.markdown
     let sections: u64 = 0
     for section in body.sections {
         if section.heading.len() == 0 {
+            if ix.brief && lead.len() > 0 { continue }
             if lead.len() > 0 { lead.push(" ") }
-            lead.push(section.text)
+            lead.push(if ix.brief { first_sentence(section.text) } else { section.text.clone() })
         } else {
             sections += 1
         }
@@ -140,7 +162,10 @@ pub fn Index.add(mut ix: Index, page: bloodydocs.Page, body: bloodydocs.markdown
     ix.page_count += 1
 
     add_words(mut ix, page.title, Field.Title)
-    for tag in page.tags { add_words(mut ix, tag, Field.Heading) }
+    for tag in page.tags {
+        // On every page of the index, it tells none of them apart.
+        if !ix.brief || tag != ASIDE { add_words(mut ix, tag, Field.Heading) }
+    }
     add_words(mut ix, lead, Field.Text)
     finish_document(mut ix, lead)
     for section in body.sections {
@@ -150,9 +175,28 @@ pub fn Index.add(mut ix: Index, page: bloodydocs.Page, body: bloodydocs.markdown
         ix.heads.push_byte(',')
         bloodydocs.html.push_json(mut ix.heads, section.heading)
         add_words(mut ix, section.heading, Field.Heading)
-        add_words(mut ix, section.text, Field.Text)
-        finish_document(mut ix, section.text)
+        let text = if ix.brief { first_sentence(section.text) } else { section.text.clone() }
+        add_words(mut ix, text, Field.Text)
+        finish_document(mut ix, text)
     }
+}
+
+/// `text` up to the end of its first sentence, and 240 bytes at most.
+priv fn first_sentence(text: str) -> str {
+    let bytes: [u8] = text
+    let end = std.num.min(bytes.len(), 240)
+    for i in 0..end {
+        let stops = bytes[i] == '.' || bytes[i] == '!' || bytes[i] == '?'
+        if stops && (i + 1 == bytes.len() || bytes[i + 1] == ' ' || bytes[i + 1] == '\n') { return text[0..i + 1].clone() }
+    }
+    if end < bytes.len() {
+        while end > 0 && bytes[end] != ' ' { end -= 1 }
+        if end == 0 {
+            end = 240
+            while !text.is_char_boundary(end) { end -= 1 }
+        }
+    }
+    text[0..end].clone()
 }
 
 /// The place of `trail` among those written so far, added when it is new.
@@ -428,13 +472,22 @@ pub fn Index.text(ix: Index) -> str {
     out.to_str() ?? "[]"
 }
 
-/// The index as JSON. `text_url` is where the script finds the text, relative to the index.
-pub fn Index.finish(ix: Index, text_url: str) -> str {
+/// The index as JSON. `text_url` is where the script finds the text, and `more_url` the index to
+/// load after this one, or empty. Both are relative to the index.
+pub fn Index.finish(ix: Index, text_url: str, more_url: str = "") -> str {
     let words = ix.terms.keys()
     words.sort()
     let out = std.bytes.Bytes.with_capacity(65536)
     out.push_str("{\"version\":1,\"text\":")
     bloodydocs.html.push_json(mut out, text_url)
+    if more_url.len() > 0 {
+        out.push_str(",\"more\":")
+        bloodydocs.html.push_json(mut out, more_url)
+    }
+    if ix.brief {
+        out.push_str(",\"weight\":")
+        out.push_str(ASIDE_WEIGHT)
+    }
     out.push_str(",\"docs\":")
     out.push_u64(ix.count)
     out.push_str(",\"tags\":[")

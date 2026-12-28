@@ -1,0 +1,511 @@
+/// Pages for readers that are programs: the page's Markdown with nothing in it that only this
+/// renderer understands.
+namespace bloodydocs.markdown
+
+/// A container being read, or the page itself, which is the first.
+priv struct Frame {
+    props: bloodydocs.Props
+    /// The component's place in the list, or the list's length when none has that name.
+    component: u64
+    /// The name of the lines that part it.
+    part: str
+    raw: bool
+    /// For a raw container: the containers opened inside it and not yet closed.
+    nested: u64
+    /// A `:::show`: its content belongs to the container around it, or, when it is also `raw`, to
+    /// nothing.
+    show: bool
+    steps: Vec<Steps>
+    /// The level of the last heading before it.
+    level: u64
+}
+
+/// The state of `to_markdown`.
+priv struct Plain {
+    frames: Vec<Frame>
+    /// The level of the last heading.
+    level: u64
+    fence_char: u8
+    fence_len: u64
+    fence_indent: str
+    /// What follows the open fence's backticks, and the code in it.
+    info: str
+    code: std.bytes.Bytes
+}
+
+/// The page `src` as plain Markdown, for language models and other programs. Callouts become
+/// quotes, tabs become headed sections, cards become a list of links, `[!code]` notes go or make
+/// the block a `diff`, and links are the addresses of pages. A component with a `markdown`
+/// function is what that answers, and any other is its content.
+pub fn to_markdown(src: str, opts: Options) -> str {
+    let st = Plain {
+        frames: [new_frame(bloodydocs.Props {}, opts.components.len())],
+        level: 1,
+        fence_char: 0,
+        fence_len: 0,
+        fence_indent: "",
+        info: "",
+        code: std.bytes.Bytes.new(),
+    }
+    let lines = src.split("\n")
+    for i in 0..lines.len() {
+        if i + 1 == lines.len() && lines[i].len() == 0 { break }
+        read_plain(mut st, opts, lines[i].trim_end())
+    }
+    if st.fence_len > 0 { end_fence(mut st, opts) }
+    while st.frames.len() > 1 { close_frame(mut st, opts) }
+    let page = st.frames[0].props.body.trim().clone()
+    if page.len() > 0 { page.push("\n") }
+    page
+}
+
+priv fn new_frame(move props: bloodydocs.Props, component: u64) -> Frame {
+    Frame { props, component, part: "", raw: false, nested: 0, show: false, steps: [], level: 1 }
+}
+
+/// The place in `frames` of the container that lines being read belong to.
+priv fn filled(st: Plain) -> u64 {
+    let n = st.frames.len() - 1
+    while n > 0 && st.frames[n].show { n -= 1 }
+    n
+}
+
+/// Adds `text` to the container being read.
+priv fn add(mut st: Plain, text: str) {
+    let at = filled(st)
+    let parts = st.frames[at].props.parts.len()
+    if parts > 0 {
+        st.frames[at].props.parts[parts - 1].body.push(text)
+    } else {
+        st.frames[at].props.body.push(text)
+    }
+}
+
+/// Whether the container being read has nothing yet, or ends in a blank line.
+priv fn is_apart(st: Plain) -> bool {
+    let at = filled(st)
+    let parts = st.frames[at].props.parts.len()
+    let text = if parts > 0 { st.frames[at].props.parts[parts - 1].body } else { st.frames[at].props.body }
+    text.len() == 0 || text.ends_with("\n\n")
+}
+
+/// Adds `text` as a block of its own.
+priv fn add_block(mut st: Plain, text: str) {
+    if text.trim().len() == 0 { return }
+    if !is_apart(st) { add(mut st, "\n") }
+    if !is_apart(st) { add(mut st, "\n") }
+    add(mut st, without_blank_start(text).trim_end())
+    add(mut st, "\n\n")
+}
+
+/// `text` from its first line that is not blank, with that line's indent.
+priv fn without_blank_start(text: str) -> view str {
+    let from: u64 = 0
+    while from < text.len() {
+        let nl = bloodydocs.html.find_or_end(text, "\n", from)
+        if nl >= text.len() || text[from..nl].trim().len() > 0 { break }
+        from = nl + 1
+    }
+    text[from..]
+}
+
+priv fn read_plain(mut st: Plain, opts: Options, line: str) {
+    let top = st.frames.len() - 1
+    let start = line.trim_start()
+    if st.fence_len > 0 {
+        let run = leading(start, st.fence_char)
+        if run >= st.fence_len && start[run..].trim().len() == 0 {
+            if st.frames[top].raw { st.fence_len = 0 } else { end_fence(mut st, opts) }
+        } else if !st.frames[top].raw {
+            // The indent of the fence is not part of its code.
+            let indent = leading(line, ' ')
+            let skip = if indent < st.fence_indent.len() { indent } else { st.fence_indent.len() }
+            st.code.push_str(line[skip..])
+            st.code.push_byte('\n')
+            return
+        }
+        if st.frames[top].raw { keep_source(mut st, line) }
+        return
+    }
+    let run = fence_run(start)
+    if run > 0 {
+        st.fence_char = start.byte(0)
+        st.fence_len = run
+        if st.frames[top].raw {
+            keep_source(mut st, line)
+            return
+        }
+        st.fence_indent = line[0..line.len() - start.len()].clone()
+        st.info = start[run..].trim().clone()
+        st.code.clear()
+        return
+    }
+    if start.starts_with("::") && line.len() - start.len() <= 3 {
+        let filled_line = if start.contains(":var[") && !st.frames[top].raw { fill(start, opts, false) } else { start.clone() }
+        if read_directive(mut st, opts, filled_line) { return }
+    }
+    if st.frames[top].raw {
+        keep_source(mut st, line)
+        return
+    }
+    if start.len() == 0 {
+        if !is_apart(st) { add(mut st, "\n") }
+        return
+    }
+    // Reports and notes to authors are not part of the page.
+    if start.starts_with("<div class=\"bd-problem\"") || (start.starts_with("<!--") && start.ends_with("-->")) { return }
+    let tone = alert_kind(line)
+    if tone.len() > 0 {
+        add(mut st, "> **${tone_title(tone)}**\n>\n")
+        return
+    }
+    let level = heading_level(line)
+    if level > 0 {
+        read_heading(mut st, opts, line, level)
+        return
+    }
+    add(mut st, plain_line(line, opts))
+    add(mut st, "\n")
+}
+
+/// `text` with its variables filled in.
+priv fn fill(text: str, opts: Options, prose: bool) -> str {
+    let reports: Vec<str> = []
+    fill_vars(mut reports, text, opts.vars, prose)
+}
+
+priv fn keep_source(mut st: Plain, line: str) {
+    let top = st.frames.len() - 1
+    st.frames[top].props.source.push(line)
+    st.frames[top].props.source.push("\n")
+}
+
+priv fn read_heading(mut st: Plain, opts: Options, line: str, level: u64) {
+    let text = line[level..].trim()
+    let m = read_markers(text)
+    st.level = level
+    if m.only_listed { return }
+    let at = filled(st)
+    let steps = st.frames[at].steps.clone()
+    let number: u64 = 0
+    // In `:::steps` the third level counts without a marker.
+    if m.step || (level == 3 && st.frames[at].props.name == "steps") {
+        while steps.len() > 0 && steps[steps.len() - 1].level > level { steps.truncate(steps.len() - 1) }
+        let n = steps.len()
+        if n > 0 && steps[n - 1].level == level {
+            steps[n - 1].count += 1
+        } else {
+            steps.push(Steps { level, depth: 0, count: 1 })
+        }
+        number = steps[steps.len() - 1].count
+    } else {
+        while steps.len() > 0 && steps[steps.len() - 1].level >= level { steps.truncate(steps.len() - 1) }
+    }
+    st.frames[at].steps = steps
+    let heading = line[0..level].clone()
+    if number > 0 { heading.push(" $number.") }
+    heading.push(" ")
+    heading.push(plain_line(text[0..m.end], opts))
+    add_block(mut st, heading)
+}
+
+priv fn is_tone(name: str) -> bool {
+    match name {
+        "callout" | "note" | "info" | "tip" | "success" | "important" | "warning" | "warn" | "danger" | "error" | "caution" => true
+        _ => false
+    }
+}
+
+priv fn tone_title(name: str) -> str {
+    match name {
+        "tip" | "success" => "Tip"
+        "important" => "Important"
+        "warning" | "warn" => "Warning"
+        "danger" | "error" | "caution" => "Caution"
+        _ => "Note"
+    }
+}
+
+/// The lines that part the usual components, for a caller that does not list them.
+priv fn usual_part(name: str) -> str {
+    match name {
+        "tabs" => "tab"
+        "cards" => "card"
+        "accordion" => "item"
+        _ => ""
+    }
+}
+
+/// Handles a line that starts with `::`, as `directive` does. Answers false when it is text.
+priv fn read_directive(mut st: Plain, opts: Options, text: str) -> bool {
+    let colons = leading(text, ':')
+    let rest = text[colons..].trim()
+    let top = st.frames.len() - 1
+    if st.frames[top].raw {
+        if colons < 3 { return false }
+        if rest.len() == 0 && st.frames[top].nested == 0 {
+            close_frame(mut st, opts)
+            return true
+        }
+        if rest.len() > 0 { st.frames[top].nested += 1 } else { st.frames[top].nested -= 1 }
+        return false
+    }
+    if colons >= 3 && rest.len() == 0 {
+        if top == 0 { return false }
+        close_frame(mut st, opts)
+        return true
+    }
+    let d = parse_directive(rest)
+    if d.name.len() == 0 { return false }
+    let found = find(opts.components, d.name)
+    let known = found < opts.components.len()
+    if colons >= 3 {
+        let frame = new_frame(props_of(d), found)
+        frame.level = st.level
+        if d.name == "show" {
+            let reports: Vec<str> = []
+            frame.show = true
+            frame.raw = !is_shown(mut reports, d.attrs, opts.vars)
+        } else {
+            frame.raw = if known { opts.components[found].raw } else { d.name == "files" || d.name == "fields" }
+            frame.part = if known && opts.components[found].part.len() > 0 { opts.components[found].part.clone() } else { usual_part(d.name) }
+        }
+        st.frames.push(frame)
+        return true
+    }
+    let at = filled(st)
+    if st.frames[at].part.len() > 0 && st.frames[at].part == d.name {
+        st.frames[at].props.parts.push(bloodydocs.Part { label: d.label.clone(), target: d.target.clone(), attrs: d.attrs.clone() })
+        // A tab becomes a heading, and what is in it goes below that.
+        if d.name == "tab" { st.level = st.frames[at].level + 1 }
+        return true
+    }
+    if !known || opts.components[found].inline { return false }
+    let leaf = new_frame(props_of(d), found)
+    let form = form_of(leaf, opts)
+    add_block(mut st, form)
+    true
+}
+
+priv fn close_frame(mut st: Plain, opts: Options) {
+    let top = st.frames.len() - 1
+    let frame = st.frames[top].clone()
+    st.frames.truncate(top)
+    if frame.show { return }
+    st.level = frame.level
+    add_block(mut st, form_of(frame, opts))
+}
+
+/// A container or a `::` line as Markdown.
+priv fn form_of(frame: Frame, opts: Options) -> str {
+    let p = frame.props
+    if frame.component < opts.components.len() {
+        if opts.components[frame.component].markdown is .Some(render) {
+            let form = render(p)
+            return form.clone()
+        }
+    }
+    if is_tone(p.name) {
+        let title = if p.label.len() > 0 { p.label.clone() } else { tone_title(if p.name == "callout" { p.attr("tone") } else { p.name }) }
+        return quote("**$title**\n\n${p.body.trim()}")
+    }
+    match p.name {
+        "tabs" => return headed_parts(p, frame.level)
+        "cards" => return list_of_links(p, opts)
+        "files" => return "```txt\n${without_settings(p.source).trim_end()}\n```"
+        "fields" => return "```blood\n${p.source.trim_end()}\n```"
+        "toc" | "graph" => return ""
+        "github" => return "[${p.label}](https://github.com/${p.label})"
+        "type" => return "`${p.label}`"
+        "ui" => {
+            for view in opts.views {
+                if view.name == p.label { return "```blood\n${view.source.trim_end()}\n```" }
+            }
+            return ""
+        }
+        _ => ()
+    }
+    if frame.raw {
+        // One that also takes code blocks reads its content as a language of its own.
+        let fenced = frame.component < opts.components.len() && opts.components[frame.component].fence
+        return if fenced { "```${p.name}\n${p.source.trim_end()}\n```" } else { p.source.trim_end().clone() }
+    }
+    let out = ""
+    if p.label.len() > 0 {
+        out.push(if p.target.len() > 0 { "[${p.label}](${plain_target(p.target, opts)})" } else { "**${p.label}**" })
+        out.push("\n\n")
+    }
+    out.push(p.body.trim())
+    for part in p.parts {
+        out.push("\n\n**${part.label}**\n\n")
+        out.push(part.body.trim())
+    }
+    out
+}
+
+/// A file tree without the braces at the ends of its lines.
+priv fn without_settings(tree: str) -> str {
+    let out = ""
+    let lines = tree.split("\n")
+    for line in lines {
+        let text = line.trim_end()
+        let open = text.rfind(" {") ?? text.len()
+        out.push(if text.ends_with("}") { text[0..open].trim_end() } else { text })
+        out.push("\n")
+    }
+    out
+}
+
+priv fn quote(text: str) -> str {
+    let out = ""
+    let lines = text.trim().split("\n")
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        out.push(if lines[i].len() > 0 { "> " } else { ">" })
+        out.push(lines[i])
+    }
+    out
+}
+
+/// Each part under a heading one level below the last one before it.
+priv fn headed_parts(p: bloodydocs.Props, level: u64) -> str {
+    let out = p.body.trim().clone()
+    let marks = if level < 6 { "######"[0..level + 1] } else { "######" }
+    for part in p.parts {
+        out.push("\n\n$marks ${part.label}\n\n")
+        out.push(part.body.trim())
+    }
+    out
+}
+
+priv fn list_of_links(p: bloodydocs.Props, opts: Options) -> str {
+    let out = p.body.trim().clone()
+    if out.len() > 0 { out.push("\n\n") }
+    for part in p.parts {
+        out.push(if part.target.len() > 0 { "- [${part.label}](${plain_target(part.target, opts)})" } else { "- **${part.label}**" })
+        let text = bloodydocs.html.squash(part.body)
+        if text.len() > 0 { out.push(": $text") }
+        out.push("\n")
+    }
+    out
+}
+
+/// Writes the fence that has been read, without what it says about how to show it.
+priv fn end_fence(mut st: Plain, opts: Options) {
+    let fence = read_info(st.info, opts)
+    let code = st.code.to_str_range(0, if st.code.len() > 0 { st.code.len() - 1 } else { 0 }) ?? ""
+    let ticks = st.fence_len
+    st.fence_len = 0
+    if fence.component < opts.components.len() {
+        if opts.components[fence.component].markdown is .Some(render) {
+            let form = render(bloodydocs.Props { name: fence.code.lang.clone(), attrs: fence.attrs.clone(), source: code })
+            add_block(mut st, form)
+            return
+        }
+    }
+    let out = ""
+    let indent = st.fence_indent.clone()
+    if fence.code.tab.len() > 0 { out.push("$indent**${fence.code.tab}**\n\n") }
+    let (text, lang) = if fence.code.lang == "add" {
+        (bloodydocs.highlight.add_versions(code)[0].text.clone(), "sh")
+    } else {
+        bloodydocs.highlight.plain(code_of(fence, code))
+    }
+    let bar = ""
+    for i in 0..ticks { bar.push(if st.fence_char == '~' { "~" } else { "`" }) }
+    out.push("$indent$bar$lang")
+    if fence.code.title.len() > 0 { out.push(" title=\"${fence.code.title}\"") }
+    let lines = text.split("\n")
+    for line in lines {
+        out.push("\n")
+        if line.len() > 0 { out.push(indent) }
+        out.push(line)
+    }
+    out.push("\n$indent$bar")
+    add_block(mut st, out)
+}
+
+/// The address of a link or an image written as `target`.
+priv fn plain_target(target: str, opts: Options) -> str {
+    link_target(target, opts)
+}
+
+/// A line of text with its inline components, its links and its code made plain.
+priv fn plain_line(text: str, opts: Options) -> str {
+    let line = if text.contains(":var[") { fill(text, opts, true) } else { text.clone() }
+    let out = std.bytes.Bytes.with_capacity(line.len() + 32)
+    let copied: u64 = 0
+    let i: u64 = 0
+    let image = false
+    while i < line.len() {
+        let b = line.byte(i)
+        if b == '\\' {
+            i += 2
+            continue
+        }
+        if b == '`' {
+            let run = leading(line[i..], '`')
+            let end = code_span_end(line, i, run)
+            if end > i + run {
+                let code = line[i + run..end - run]
+                let cut = inline_lang(code)
+                if cut < code.len() {
+                    out.push_str(line[copied..i + run + cut])
+                    copied = end - run
+                }
+            }
+            i = end
+            continue
+        }
+        if b == '!' && i + 1 < line.len() && line.byte(i + 1) == '[' { image = true }
+        if bloodydocs.html.starts_at(line, i, "](") {
+            let close = matching(line, i + 1, '(', ')')
+            let end = i + 2
+            while end < close && line.byte(end) != ' ' { end += 1 }
+            out.push_str(line[copied..i + 2])
+            let target = line[i + 2..end].clone()
+            out.push_str(plain_target(target, opts))
+            copied = end
+            i = if close < line.len() { close + 1 } else { end }
+            if image && i < line.len() && line.byte(i) == '{' {
+                let brace = bloodydocs.html.find_or_end(line, "}", i)
+                if brace < line.len() {
+                    out.push_str(line[copied..i])
+                    copied = brace + 1
+                    i = copied
+                }
+            }
+            image = false
+            continue
+        }
+        let end = inline_name(line, i)
+        if end > i {
+            let name = line[i + 1..end]
+            let found = find(opts.components, name)
+            let known = found < opts.components.len() && opts.components[found].inline
+            if known || name == "badge" || name == "kbd" || name == "icon" {
+                let d = Directive { name: name.clone(), label: "", target: "", attrs: [], end }
+                parse_args(line, end, mut d)
+                if d.end > end {
+                    out.push_str(line[copied..i])
+                    copied = d.end
+                    i = d.end
+                    if known && opts.components[found].markdown is .Some(render) {
+                        out.push_str(render(props_of(d)))
+                    } else if d.name != "icon" {
+                        out.push_str(d.label)
+                    } else if attr_value(d.attrs, "label") is .Some(meaning) {
+                        out.push_str(meaning)
+                    } else if copied < line.len() && line.byte(copied) == ' ' {
+                        // Nothing stands for an icon that only decorates, not even the space after it.
+                        copied += 1
+                    }
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    if copied < line.len() { out.push_str(line[copied..]) }
+    out.to_str() ?? ""
+}

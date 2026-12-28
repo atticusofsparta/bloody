@@ -4,8 +4,9 @@ namespace bloodydocs.search
 /// Defines `window.bloodydocsSearch(indexUrl)`, which answers an object with:
 ///
 /// - `load()`: fetches the index once. The promise it answers resolves when `query` works.
-/// - `full`: a promise that resolves a moment later, when the text of the pages has arrived too.
-///   Until then hits come without excerpts, so a search box asks again when it resolves.
+/// - `full`: a promise that resolves a moment later, when the rest has arrived too: the text of the
+///   pages, without which hits have no excerpts, and the index of the pages that are looked up
+///   rather than read (`ASIDE`). A search box asks again when it resolves.
 /// - `query(text, { tag, limit })`: hits in order, those of one page together: one of kind `page`,
 ///   then its best sections, of kind `heading` or `text`. `tag` keeps to one root folder, or to
 ///   several when it is a list; `limit` is the most hits, 24 unless given.
@@ -113,7 +114,7 @@ pub const SCRIPT: str = r#"(function () {
   }
 
   function prepare(raw) {
-    var ix = { pages: raw.pages, trails: raw.trails, tags: raw.tags, docs: raw.docs, text: null };
+    var ix = { weight: raw.weight || 1, pages: raw.pages, trails: raw.trails, tags: raw.tags, docs: raw.docs, text: null };
     ix.places = raw.places.split(' ');
     ix.read = [];
     ix.terms = [];
@@ -201,7 +202,8 @@ pub const SCRIPT: str = r#"(function () {
     return { list: out, exact: exact };
   }
 
-  function search(ix, text, options) {
+  // The pages of one index that hold the most of what `text` asks for.
+  function rank(ix, text, options) {
     var units = [], names = [], had = {}, seen = {};
     words(text, function (from, to, word, level) {
       var unit = { word: word, last: to === text.length, name: level > 0 };
@@ -209,7 +211,7 @@ pub const SCRIPT: str = r#"(function () {
       had[level + word] = 1;
       if (level) names.push(unit); else if (units.length < 12) units.push(unit);
     });
-    if (!units.length) return [];
+    if (!units.length) return null;
     var needed = 0;
     units.forEach(function (u, k) {
       if (!(COMMON[u.word] || (u.word.length === 1 && u.word < '\x7f' && !u.last))) needed |= 1 << k;
@@ -249,7 +251,7 @@ pub const SCRIPT: str = r#"(function () {
 
     var most = 0, p;
     for (p = 0; p < found.length; p++) if (found[p]) most = Math.max(most, bits(found[p] & needed));
-    if (!most) return [];
+    if (!most) return null;
     var list = [], all = bits(needed);
     for (p = 0; p < found.length; p++) {
       if (!found[p] || bits(found[p] & needed) < most) continue;
@@ -261,7 +263,7 @@ pub const SCRIPT: str = r#"(function () {
         rest += s;
         top = Math.max(top, s);
       }
-      list.push({ page: p, docs: docs, score: title[p] + top + 0.15 * Math.min(rest - top, top) });
+      list.push({ ix: ix, page: p, docs: docs, score: title[p] + top + 0.15 * Math.min(rest - top, top) });
     }
     list.sort(function (a, b) { return b.score - a.score || a.page - b.page; });
 
@@ -286,12 +288,27 @@ pub const SCRIPT: str = r#"(function () {
         d[1] *= more;
         best = Math.max(best, more);
       });
-      it.score *= gain * Math.max(1, best);
+      it.score *= gain * Math.max(1, best) * ix.weight;
       it.docs.sort(function (a, b) { return b[1] - a[1] || a[0] - b[0]; });
     });
-    list.sort(function (a, b) { return b.score - a.score || a.page - b.page; });
     // Only what a page has to hold is marked: not each `the`.
-    return show(ix, list, units.filter(function (u, k) { return needed >> k & 1; }), seen, options.limit || 24);
+    return { most: most, list: list, units: units.filter(function (u, k) { return needed >> k & 1; }), seen: seen };
+  }
+
+  function search(indexes, text, options) {
+    var parts = [], most = 0, list = [], seen = {};
+    indexes.forEach(function (ix) {
+      var part = rank(ix, text, options);
+      if (part) { parts.push(part); most = Math.max(most, part.most); }
+    });
+    parts.forEach(function (part) {
+      if (part.most < most) return;
+      list = list.concat(part.list);
+      Object.assign(seen, part.seen);
+    });
+    if (!list.length) return [];
+    list.sort(function (a, b) { return b.score - a.score || a.page - b.page; });
+    return show(list, parts[0].units, seen, options.limit || 24);
   }
 
   // The parts of `text` that match, as [from, to, unit], in order.
@@ -335,10 +352,10 @@ pub const SCRIPT: str = r#"(function () {
     return (from ? '\u2026' : '') + paint(text, found, from, to) + (to < text.length ? '\u2026' : '');
   }
 
-  function show(ix, list, units, seen, limit) {
+  function show(list, units, seen, limit) {
     var hits = [];
     for (var i = 0; i < list.length && hits.length < limit; i++) {
-      var p = ix.pages[list[i].page], tag = ix.tags[p[3]];
+      var ix = list[i].ix, p = ix.pages[list[i].page], tag = ix.tags[p[3]];
       var base = { url: p[0], page: p[1], crumbs: ix.trails[p[2]], heading: '', html: '', kind: 'page', tag: tag ? tag[0] : '' };
       var add = function (kind, html, head) {
         hits.push(Object.assign({}, base, { kind: kind, html: html, heading: head ? head[1] : '', url: head ? base.url + '#' + encodeURIComponent(head[0]) : base.url }));
@@ -365,11 +382,25 @@ pub const SCRIPT: str = r#"(function () {
   }
 
   window.bloodydocsSearch = function (url) {
-    var ix = null, loading = null, arrived;
+    var indexes = [], loading = null, arrived, folder = url.replace(/[^\/]*$/, '');
     function get(from) {
       return fetch(from).then(function (r) {
         if (!r.ok) throw new Error('search: ' + from + ' answered ' + r.status);
         return r.json();
+      });
+    }
+    // Adds the index at `from`, then in the background its text and the index after it.
+    function add(from) {
+      return get(from).then(function (raw) {
+        var ix = prepare(raw);
+        indexes.push(ix);
+        if (indexes.length === 1) api.tags = raw.tags.map(function (t) { return { tag: t[0], title: t[1] }; });
+        return {
+          rest: Promise.all([
+            get(folder + raw.text).then(function (text) { ix.text = text; }).catch(function () {}),
+            raw.more ? add(folder + raw.more).then(function (more) { return more.rest; }).catch(function () {}) : null
+          ])
+        };
       });
     }
     var api = {
@@ -377,17 +408,13 @@ pub const SCRIPT: str = r#"(function () {
       full: new Promise(function (done) { arrived = done; }),
       load: function () {
         if (loading) return loading;
-        loading = get(url).then(function (raw) {
-          ix = prepare(raw);
-          api.tags = raw.tags.map(function (t) { return { tag: t[0], title: t[1] }; });
-          get(url.replace(/[^\/]*$/, '') + raw.text).then(function (text) { ix.text = text; }).catch(function () {}).then(arrived);
-        });
+        loading = add(url).then(function (first) { first.rest.then(function () { arrived(); }); });
         // A failed load can be tried again.
         loading.catch(function () { loading = null; });
         return loading;
       },
       query: function (text, options) {
-        return ix && text ? search(ix, text, options || {}) : [];
+        return indexes.length && text ? search(indexes, text, options || {}) : [];
       }
     };
     return api;

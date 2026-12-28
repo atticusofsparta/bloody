@@ -57,9 +57,17 @@ for file in "${files[@]}"; do
     name="$(basename "$file" .blood)"
     wasm="$out/$name/surface.wasm"
     if [[ -f "$wasm" && "$wasm" -nt "$file" && "$wasm" -nt "$stage/preview/frame.blood" && "$wasm" -nt "$stage/preview/package.blood" ]]; then
+        [[ "$out/$name/index.html" -nt "$here/wasm/frame.html" ]] || sed "s/{{name}}/$name/g" "$here/wasm/frame.html" > "$out/$name/index.html"
         continue
     fi
     cp "$file" "$stage/preview/view.blood"
+    # A view whose model has a field `light: bool` is told which theme the page has.
+    if grep -qE '^[[:space:]]+(pub )?light: bool' "$file"; then
+        follow='mut m: Model, light: bool) -> bool {\n    m.light = light\n    true\n}'
+    else
+        follow='mut _m: Model, _light: bool) -> bool { false }'
+    fi
+    printf '/// Written by scripts/ui-views.sh.\nnamespace preview\n\n/// Gives the view the theme of the page, if it follows it.\nfn follow('"$follow"'\n' > "$stage/preview/theme.blood"
     if ! (cd "$stage" && "$blood" build preview --cdylib --target wasm32-unknown-unknown -o surface.wasm); then
         echo "ui-views: $file did not compile" >&2
         exit 1

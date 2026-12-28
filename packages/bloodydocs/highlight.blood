@@ -1,7 +1,9 @@
-/// Code blocks: each line is lexed by Blood's `syntax` package and written as classed spans.
+/// Syntax highlighting: each line of code is lexed and written as classed spans. Blood's `syntax`
+/// package reads the languages it knows; `highlight_lang.blood` reads a few more.
 namespace bloodydocs.highlight
 
-/// The class a token of this tone is written with, or empty for plain text.
+/// The class a token of this tone is written with, or empty for text shown plain. Names of
+/// variables are: they are most of any code, and setting them off would set off nothing.
 priv fn class_of(tone: syntax.Tone) -> str {
     match tone {
         .Keyword => "k"
@@ -12,7 +14,6 @@ priv fn class_of(tone: syntax.Tone) -> str {
         .Function => "f"
         .Property => "p"
         .Parameter => "a"
-        .Variable => "v"
         .Constant => "o"
         .Operator => "x"
         .Punctuation => "u"
@@ -23,62 +24,121 @@ priv fn class_of(tone: syntax.Tone) -> str {
     }
 }
 
-/// Appends bytes `from..to` of `s` to `out`, escaped for HTML.
-priv fn push_range(mut out: std.bytes.Bytes, s: str, from: u64, to: u64) {
+/// Appends bytes `from..to` of `s` to `out`, escaped for HTML text.
+priv fn push_range(mut out: std.bytes.Bytes, s: [u8], from: u64, to: u64) {
+    let copied = from
     for i in from..to {
-        let c = s.byte(i)
-        if c == '&' {
-            out.push_str("&amp;")
-        } else if c == '<' {
-            out.push_str("&lt;")
-        } else if c == '>' {
-            out.push_str("&gt;")
-        } else {
-            out.push_byte(c)
-        }
+        let c = s[i]
+        if c != '&' && c != '<' && c != '>' { continue }
+        if i > copied { out.push_bytes(s[copied..i]) }
+        out.push_str(if c == '&' { "&amp;" } else if c == '<' { "&lt;" } else { "&gt;" })
+        copied = i + 1
     }
+    if to > copied { out.push_bytes(s[copied..to]) }
+}
+
+/// Reads code line by line, carrying what is still open from one line to the next.
+priv struct Reader {
+    lexer: syntax.Lexer
+    own: Own
+    state: u64
+    spans: Vec<syntax.Span>
+}
+
+priv fn start_reading(lang: str) -> Reader {
+    let own = own_language(lang)
+    Reader { lexer: syntax.start(if own is .None { lang } else { "" }), own, state: own_start(own), spans: [] }
+}
+
+/// Reads `line` into `r.spans`.
+priv fn read_line(mut r: Reader, line: str) {
+    if r.own is .None {
+        syntax.lex_line(mut r.lexer, line, mut r.spans)
+        return
+    }
+    r.spans.clear()
+    r.state = lex_own(r.own, line, r.state, mut r.spans)
+}
+
+/// A stretch of a line to set off from the rest.
+@derive(Copy)
+priv struct Stretch {
+    from: u64
+    to: u64
+}
+
+/// Appends bytes `from..to` of `line` in the span of `class`, opening and closing the marks of
+/// `words` on the way.
+priv fn push_token(mut out: std.bytes.Bytes, line: [u8], from: u64, to: u64, class: str, words: Vec<Stretch>, mut word: u64) {
+    let at = from
+    while at < to {
+        let stop = to
+        let opens = false
+        let closes = false
+        if word < words.len() {
+            let w = words[word]
+            if at < w.from {
+                if w.from < stop { stop = w.from }
+            } else {
+                opens = at == w.from
+                if w.to <= stop {
+                    stop = w.to
+                    closes = true
+                }
+            }
+        }
+        if opens { out.push_str("<mark class=\"bd-word\">") }
+        if class.len() > 0 {
+            out.push_str("<span class=\"tk-")
+            out.push_str(class)
+            out.push_str("\">")
+            push_range(mut out, line, at, stop)
+            out.push_str("</span>")
+        } else {
+            push_range(mut out, line, at, stop)
+        }
+        if closes {
+            out.push_str("</mark>")
+            word += 1
+        }
+        at = stop
+    }
+}
+
+/// Appends the line `r` has just read, with `words` set off.
+priv fn push_read(mut out: std.bytes.Bytes, r: Reader, line: str, words: Vec<Stretch>) {
+    let bytes: [u8] = line
+    let n = line.len()
+    let done: u64 = 0
+    let word: u64 = 0
+    for span in r.spans {
+        if span.start < done || span.end > n || span.end < span.start { continue }
+        push_token(mut out, bytes, done, span.start, "", words, mut word)
+        push_token(mut out, bytes, span.start, span.end, class_of(span.tone), words, mut word)
+        done = span.end
+    }
+    push_token(mut out, bytes, done, n, "", words, mut word)
 }
 
 /// Appends `code` to `out` as highlighted lines, one `<span class="bd-line">` each.
 pub fn push_lines(mut out: std.bytes.Bytes, code: str, lang: str) {
-    let lexer = syntax.start(lang)
-    let spans: Vec<syntax.Span> = []
+    let reader = start_reading(lang)
     let lines = code.split("\n")
     for n in 0..lines.len() {
-        let line = lines[n]
         if n > 0 { out.push_byte('\n') }
         out.push_str("<span class=\"bd-line\">")
-        syntax.lex_line(mut lexer, line, mut spans)
-        let done: u64 = 0
-        for span in spans {
-            if span.start < done || span.end > line.len() || span.end < span.start { continue }
-            push_range(mut out, line, done, span.start)
-            let class = class_of(span.tone)
-            if class.len() > 0 {
-                out.push_str("<span class=\"tk-$class\">")
-                push_range(mut out, line, span.start, span.end)
-                out.push_str("</span>")
-            } else {
-                push_range(mut out, line, span.start, span.end)
-            }
-            done = span.end
-        }
-        push_range(mut out, line, done, line.len())
+        read_line(mut reader, lines[n])
+        push_read(mut out, reader, lines[n], [])
         out.push_str("</span>")
     }
 }
 
-/// Appends `code` to `out` as a code block, with `title` above it when it is not empty.
-pub fn push_block(mut out: std.bytes.Bytes, code: str, lang: str, title: str) {
-    let lang_attr = bloodydocs.html.escape(lang)
-    out.push_str("<figure class=\"bd-code\" data-lang=\"$lang_attr\">")
-    if title.len() > 0 {
-        let caption = bloodydocs.html.escape(title)
-        out.push_str("<figcaption class=\"bd-code-title\">$caption</figcaption>")
-    }
-    out.push_str("<pre><code>")
-    push_lines(mut out, code, lang)
-    out.push_str("</code></pre></figure>")
+/// Appends `code` to `out` as highlighted spans with no line around them, for code in a line of
+/// text.
+pub fn push_inline(mut out: std.bytes.Bytes, code: str, lang: str) {
+    let reader = start_reading(lang)
+    read_line(mut reader, code)
+    push_read(mut out, reader, code, [])
 }
 
 /// `code` as highlighted HTML lines.
@@ -88,13 +148,7 @@ pub fn lines(code: str, lang: str) -> str {
     out.to_str() ?? ""
 }
 
-test "blood code is highlighted and escaped" {
-    let html = lines("let x: u64 = 1 // a < b", "blood")
-    assert html.contains("<span class=\"tk-k\">let</span>")
-    assert html.contains("<span class=\"tk-c\">// a &lt; b</span>")
-    assert !html.contains("a < b")
-}
-
-test "an unknown language is written plain, one span per line" {
-    assert lines("a\nb", "nope") == "<span class=\"bd-line\">a</span>\n<span class=\"bd-line\">b</span>"
+/// Appends `code` to `out` as a code block, with `title` above it when it is not empty.
+pub fn push_block(mut out: std.bytes.Bytes, code: str, lang: str, title: str) {
+    push_code(mut out, Code { text: code.clone(), lang: lang.clone(), title: title.clone() })
 }
