@@ -138,7 +138,9 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloodyd
             // The page the text was taken from has the same problems.
             if page.fallback { continue }
             let file = join_path(site.content, page.file)
-            for problem in rendered[s][i].problems { out.push(Error { path: file.clone(), message: problem.clone() }) }
+            for n in 0..rendered[s][i].problems.len() {
+                out.push(Error { path: site.origin_of(page, rendered[s][i].problem_lines[n]), message: rendered[s][i].problems[n].clone() })
+            }
             for href in found[s][i].links {
                 let wrong = broken_link(here, known, page.url, href, mut files)
                 if wrong.len() > 0 { out.push(Error { path: place_of(file, page, href), message: wrong }) }
@@ -160,6 +162,33 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloodyd
     }
     for link in site.links { check_menu(site, known, link, mut files, mut out) }
     out
+}
+
+/// What is likely a mistake in the site's pages and yet leaves nothing out of them.
+pub fn Site.warnings(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloodydocs.markdown.Rendered>>) -> Vec<Error> needs { std.sys.Fs } {
+    let out: Vec<Error> = []
+    for s in 0..sources.len() {
+        for i in 0..sources[s].pages.len() {
+            if sources[s].pages[i].fallback { continue }
+            for one in rendered[s][i].warnings { out.push(Error { path: site.origin_of(sources[s].pages[i], one.line), message: one.text.clone() }) }
+        }
+    }
+    out
+}
+
+/// The file and line where line `line` of the text of `page` was written.
+priv fn Site.origin_of(site: Site, page: Page, line: u64) -> str needs { std.sys.Fs } {
+    let file = join_path(site.content, page.file)
+    let text = ""
+    if page.generated {
+        for f in site.files {
+            if f.path == page.file { text = f.text.clone() }
+        }
+    } else {
+        text = try { read_text(file)? } catch { Error { .. } => "" }
+    }
+    let origin = bloodydocs.markdown.trace_line(text, file, page.body, line)
+    if origin.line == 0 { origin.file } else { "${origin.file}:${origin.line}" }
 }
 
 /// Checks the links a `meta.json` adds to the tree.

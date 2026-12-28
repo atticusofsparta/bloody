@@ -10,6 +10,8 @@ pub struct Built {
     pub out: str
     /// Files of an earlier build that this one no longer has, and removed.
     pub removed: u64 = 0
+    /// What is likely a mistake in the pages, though they are all there.
+    pub warnings: Vec<Error> = []
 }
 
 /// Where a build notes the files it wrote, so that the next one can remove those it no longer
@@ -177,6 +179,7 @@ priv fn render_options(site: Site, src: Source) -> bloodydocs.markdown.Options {
         vars: site.vars.clone(),
         pages: moved_pages(src),
         sizes: src.sizes.clone(),
+        math: site.math,
     }
 }
 
@@ -298,6 +301,7 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
     for src in sources { rendered.push(known.in_language(src.lang).render_all(src)) }
     let problems = known.problems(sources, rendered)
     if problems.len() > 0 { fail joined(problems) }
+    let warnings = known.warnings(sources, rendered)
 
     let out = Output { dir: site.out.clone() }
     let records: u64 = 0
@@ -351,7 +355,7 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
     if file_exists(site.ui_built) { copy_tree(mut out, site.ui_built, "assets/ui")? }
     if file_exists(site.public_dir) { copy_tree(mut out, site.public_dir, "")? }
     let removed = sweep(mut out)?
-    Built { pages, records, out: out.dir, removed }
+    Built { pages, records, out: out.dir, removed, warnings }
 }
 
 /// All of `problems` as one error: each after the first is a line of its own.
