@@ -49,7 +49,7 @@ This page describes version 2.
 ## Across the whole site
 
 `Site.banner` is the line over every page. It is HTML, and it can be dismissed too: other text brings it back.
-The theme draws it, plain or dithered.
+`site_banner` draws it, plain or dithered.
 
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {

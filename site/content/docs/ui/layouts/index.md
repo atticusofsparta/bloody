@@ -63,7 +63,7 @@ Every part is a function of its own, with a page here.
 | [Footer](./footer.md) | `footer` |
 | [Theme switch](./theme-switch.md) | `theme_switch` |
 | [Language menu](./language-menu.md) | `language_menu` |
-| [Banner](../components/banner.md#across-the-whole-site) | `banner` |
+| [Banner](../components/banner.md#across-the-whole-site) | `site_banner` |
 
 ### Call a part
 
