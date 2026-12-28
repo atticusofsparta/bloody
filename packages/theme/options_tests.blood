@@ -30,6 +30,20 @@ test "the presets set corners, colors and the layout" {
     assert style_of(Options { accent_fill: "#086" }) == ":root { --bd-accent-fill: #086; }\n"
 }
 
+test "a site's stylesheet holds no layout but its own" {
+    for options in [Options {}, Options.notebook()] {
+        let css = with(options).style
+        for part in ["bd-dock", "\"floating\"", "--bd-pane:", ".bd-notice", ".bd-tree small"] { assert !css.contains(part) }
+    }
+    let floating = with(Options { layout: .Floating }).style
+    assert floating.contains("--bd-pane:") && floating.contains(FLOATING_STYLE) && !floating.contains(".bd-dock")
+    let dock = with(Options { layout: .Dock }).style
+    assert dock.contains("--bd-pane:") && dock.contains(DOCK_STYLE) && !dock.contains("\"floating\"")
+    assert layout_style(.Window) == "" && layout_style(.Notebook) == ""
+    // Print and forced colors have the last word.
+    assert dock.ends_with(LAST_STYLE) || in_order(dock, [DOCK_STYLE, LAST_STYLE])
+}
+
 test "a site's own typeface is fetched early, shown late and stood in for until then" {
     provide { std.sys.MemFs } {
         seed_site()?

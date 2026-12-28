@@ -288,6 +288,41 @@ test "tabs switch between root folders, and versions keep the page" {
     }
 }
 
+priv fn active_in(src: Source, url: str) -> str {
+    let names = ""
+    for tab in src.tabs(url) {
+        if tab.active { names.push(tab.title) }
+    }
+    names
+}
+
+test "sections that a site states take the place of root folders" {
+    provide { std.sys.MemFs } {
+        let site = rooted()
+        site.root = "/project"
+        site.tabs = [
+            Tab { title: "All", url: "/docs" },
+            Tab { title: "Versions", url: "/docs/api/v1", description: "The first", icon: "book" },
+            Tab { title: "Api", url: "/docs/api" },
+            Tab { title: "Blog", url: "https://blog.example" },
+        ]
+        let src = site.load()?
+        let tabs = src.tabs("/project/docs")
+        assert tabs.len() == 4
+        assert tabs[1].url == "/project/docs/api/v1" && tabs[1].description == "The first" && tabs[1].icon == "book"
+        assert tabs[3].url == "https://blog.example"
+        // The longest address around a page is its section, and a name that only starts alike is not.
+        assert active_in(src, "/project/docs") == "All"
+        assert active_in(src, "/project/docs/api/two") == "Api"
+        assert active_in(src, "/project/docs/api/v1/old") == "Versions"
+        assert active_in(src, "/project/docs/api/v10") == "Api"
+        assert active_in(src, "/elsewhere") == ""
+    }
+    assert is_under("/guide", "/")
+    assert is_under("/guide", "/guide")
+    assert !is_under("/guides", "/guide")
+}
+
 test "previous and next stay in the root folder" {
     provide { std.sys.MemFs } {
         let src = rooted().load()?

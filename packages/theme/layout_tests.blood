@@ -369,6 +369,64 @@ test "the notebook layout puts the header above the docs" {
     }
 }
 
+test "the floating layout holds what the window holds, under its own name" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let floating = shown(bloodydocs.Site { theme: with(Options { layout: .Floating }), ..full_site() }, "/docs")
+        assert floating.contains("data-kind=\"docs\" data-layout=\"floating\"")
+        let cut = "data-layout=\"window\""
+        let usual = shown(full_site(), "/docs")
+        assert usual.contains(cut)
+        assert in_order(floating, ["class=\"bd-topbar\"", "<aside class=\"bd-sidebar\"", "<main class=\"bd-panel\"", "class=\"bd-strip\"", "bd-side-toggle", "class=\"bd-toc\"", "<dialog class=\"bd-search\""])
+        for part in ["<nav ", "<button", "<details", "href="] { assert times(floating, part) == times(usual, part) }
+    }
+}
+
+test "the dock holds the pages, the contents, the neighbors and the search button" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = bloodydocs.Site { theme: with(Options { layout: .Dock, folded: true }), ..full_site() }
+        let html = shown(site, "/docs")
+        assert in_order(html, [
+            "data-layout=\"dock\"", "class=\"bd-skip\"", "<header class=\"bd-dock\">", "class=\"bd-brand\"",
+            "<a class=\"bd-well bd-drawer-open\" href=\"#bd-sidebar\"", "Menu: </span><span>Welcome</span>",
+            "class=\"bd-menu bd-toc-menu\"", "href=\"#first-steps\"", "<span class=\"bd-tap\" aria-hidden=\"true\">",
+            "<a class=\"bd-tap\" rel=\"next\" aria-label=\"Next: Setup\"", "class=\"bd-tap bd-search-open bd-js\"", "</header>",
+            "<aside class=\"bd-sidebar\" id=\"bd-sidebar\"", "<main class=\"bd-panel bd-no-toc\"", "class=\"bd-strip\"", "<h1>Welcome</h1>",
+        ])
+        // What the dock holds is not beside the article as well.
+        assert times(html, "bd-toc-menu") == 1
+        for part in ["class=\"bd-topbar\"", "class=\"bd-toc\"", "bd-side-toggle", "data-folded"] { assert !html.contains(part) }
+
+        let last = shown(site, "/docs/guide/setup")
+        assert in_order(last, ["rel=\"prev\" aria-label=\"Previous: Welcome\"", "<span class=\"bd-tap\" aria-hidden=\"true\">", "</header>"])
+        // Nowhere in the docs there is still a way to every page.
+        let missing = shown(site, "/docs/nope")
+        assert in_order(missing, ["<header class=\"bd-dock\">", "href=\"#bd-sidebar\"", "<span>Menu</span>", "bd-search-open", "</header>", "id=\"bd-sidebar\""])
+        assert !missing.contains("bd-dock-turn")
+        assert !shown(bloodydocs.Site { theme: with(Options { layout: .Dock, search: false }), ..test_site() }, "/docs").contains("bd-search-open")
+    }
+}
+
+test "sections that a site states are in the switcher and lead the breadcrumb once" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = test_site()
+        site.tabs = [
+            bloodydocs.Tab { title: "Start", url: "/docs", description: "Read first" },
+            bloodydocs.Tab { title: "Guide", url: "/docs/guide" },
+        ]
+        std.sys.write_text("/work/content/docs/guide/index.md", "---\ntitle: Guide\n---\n")?
+        let html = shown(site, "/docs/guide/setup")
+        assert in_order(html, ["class=\"bd-menu bd-switch bd-switch-main\"", "<span>Guide</span>", "href=\"/docs\"", "<small>Read first</small>", "href=\"/docs/guide\" aria-current=\"true\""])
+        // The section is a folder of the tree as well, and is said once.
+        let trail = html[bloodydocs.html.find_or_end(html, "<nav class=\"bd-crumbs\"", 0)..]
+        assert times(trail[0..bloodydocs.html.find_or_end(trail, "</nav>", 0)], "Guide</span>") == 1
+        // Search files pages under root folders, so it has no filter for these.
+        assert !html.contains("bd-search-tags")
+    }
+}
+
 test "a site with several languages has a menu of them" {
     provide { std.sys.MemFs } {
         seed_site()?

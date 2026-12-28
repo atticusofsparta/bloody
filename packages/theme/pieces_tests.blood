@@ -37,6 +37,7 @@ test "every piece draws itself alone, the same as on a whole page" {
             assert html.contains(start)
         }
         assert search_dialog(site, src, at).starts_with("<dialog class=\"bd-search\"")
+        assert dock(site, src, at).starts_with("<header class=\"bd-dock\">")
         assert sidebar(site, src, at).contains("<aside class=\"bd-sidebar\"")
         assert header(site, src, at).contains(">Blog</a>")
         assert footer(site, src, at).contains("<p>The end.</p>")
@@ -86,6 +87,30 @@ test "a site wraps a piece or draws its own" {
     }
 }
 
+priv fn own_notice(_site: bloodydocs.Site, _src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
+    if at.url == "/docs" { "Version <b>2</b>" } else { "" }
+}
+
+priv fn own_row(site: bloodydocs.Site, src: bloodydocs.Source, node: bloodydocs.Node) -> str {
+    let usual = sidebar_row(site, src, node)
+    if node is bloodydocs.Node.Page { name: "Setup", .. } { "$usual<small>New</small>" } else { usual }
+}
+
+test "a site says something over the page tree, and writes its rows" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let theme = with(Options { sidebar_notice: .Some(own_notice), sidebar_row: .Some(own_row) })
+        assert theme.style.contains(NOTICE_STYLE) && theme.style.contains(ROW_STYLE)
+        let site = bloodydocs.Site { theme, ..test_site() }
+        let html = shown(site, "/docs")
+        assert in_order(html, ["id=\"bd-sidebar\"", "<div class=\"bd-notice\">Version <b>2</b></div>", "class=\"bd-side-scroll\"", "href=\"/docs/guide/setup\">Setup<small>New</small></a>"])
+        assert times(html, "<small>New</small>") == 1
+        // Without words there is no box for them.
+        assert !shown(site, "/docs/guide/setup").contains("bd-notice")
+        assert !shown(test_site(), "/docs").contains("bd-notice")
+    }
+}
+
 priv fn own_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
     let at = view.spot(src)
     let panel = "<main class=\"bd-panel bd-no-toc\" id=\"content\">${breadcrumb(site, src, at)}${view.body.html}</main>\n"
@@ -107,6 +132,9 @@ test "a page of one's own goes in the layouts" {
         let home = home_layout(site, src, bloodydocs.Spot { url: "/", docs: false }, "<p>Inside</p>")
         assert in_order(home, ["data-kind=\"home\"", "<title>Test docs</title>", "class=\"bd-header\"", "<main class=\"bd-route\" id=\"content\">\n<p>Inside</p></main>", "class=\"bd-footer\""])
         let docs = docs_layout(site, src, first_spot(), docs_page(site, src, bloodydocs.View { index: 0, body: site.render(src, 0) }))
+        let inside = "<main id=\"content\">Mine</main>"
+        assert in_order(floating_layout(site, src, first_spot(), inside), ["data-layout=\"floating\"", "class=\"bd-topbar\"", "class=\"bd-sidebar\"", inside.clone()])
+        assert in_order(dock_layout(site, src, first_spot(), inside), ["data-layout=\"dock\"", "class=\"bd-dock\"", "class=\"bd-sidebar\"", inside])
         assert in_order(docs, ["data-layout=\"window\"", "class=\"bd-sidebar\"", "class=\"bd-panel\"", "<h1>Welcome</h1>"])
     }
 }
