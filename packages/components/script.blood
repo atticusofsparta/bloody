@@ -176,7 +176,11 @@ pub const SCRIPT: str = r#"(function () {
         if (e.key === 'ArrowLeft') turn(-1);
         if (e.key === 'ArrowRight') turn(1);
       });
-      viewer.addEventListener('touchstart', function (e) { from = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+      viewer.addEventListener('touchstart', function (e) {
+        // Not over the small pictures, which scroll, nor in a picture that fingers have made larger
+        var free = e.touches.length === 1 && !strip.contains(e.target) && !(window.visualViewport && visualViewport.scale > 1.05);
+        from = free ? e.touches[0].clientX : null;
+      }, { passive: true });
       viewer.addEventListener('touchend', function (e) {
         var by = from === null ? 0 : e.changedTouches[0].clientX - from;
         if (Math.abs(by) > 48) turn(by > 0 ? -1 : 1);
@@ -353,10 +357,12 @@ pub const SCRIPT: str = r#"(function () {
       nodes = nodes.filter(function (n) { return kept.has(n); });
       links = links.filter(function (l) { return kept.has(l[0]) && kept.has(l[1]); });
     }
+    // Many pages are drawn smaller, so that the lines between them stay in sight
+    var small = Math.max(0.5, Math.min(1, Math.sqrt(100 / nodes.length)));
     nodes.forEach(function (n, i) {
       var r = 14 * Math.sqrt(i + 0.5), a = i * 2.39996;
       n.x = r * Math.cos(a); n.y = r * Math.sin(a); n.vx = n.vy = 0;
-      n.size = 5 + 2 * Math.min(4, Math.round(Math.sqrt(n.by.length)));
+      n.size = Math.round((5 + 2 * Math.min(4, Math.round(Math.sqrt(n.by.length)))) * small);
     });
 
     function move() {
@@ -461,6 +467,10 @@ pub const SCRIPT: str = r#"(function () {
       stage.style.color = '';
     }
     function again() { if (!frame) frame = requestAnimationFrame(paint); }
+    // Paper is light, whatever the theme is
+    function paper(on) { stage.style.colorScheme = on ? 'light' : ''; mix(); paint(); }
+    addEventListener('beforeprint', function () { paper(true); });
+    addEventListener('afterprint', function () { paper(false); });
     function resize() {
       if (!stage.clientWidth || (stage.clientWidth === width && stage.clientHeight === height)) return;
       width = stage.clientWidth; height = stage.clientHeight;
@@ -562,14 +572,18 @@ pub const SCRIPT: str = r#"(function () {
     var stage = fig.querySelector('.bd-graph-stage'), wait = waiting(stage);
     whenNear(fig, function () {
       fetch(assets + 'graph.json').then(function (r) { return r.ok ? r.json() : Promise.reject(); }).then(function (data) {
-        var nodes = data.nodes.map(function (n) { return { url: n.url, title: n.title, group: n.group }; }), seen = {};
+        var under = fig.dataset.under, seen = {};
+        var nodes = data.nodes.map(function (n) { return under && (pathOf(n.url) + '/').indexOf(pathOf(under) + '/') ? null : { url: n.url, title: n.title, group: n.group }; });
         var links = data.links.filter(function (l) {
           var key = Math.min(l[0], l[1]) + '-' + Math.max(l[0], l[1]), fresh = !seen[key] && l[0] !== l[1] && nodes[l[0]] && nodes[l[1]];
           seen[key] = true;
           return fresh;
         }).map(function (l) { return [nodes[l[0]], nodes[l[1]]]; });
         wait.remove();
-        drawGraph(fig, stage, nodes, links);
+        nodes = nodes.filter(Boolean);
+        if (nodes.length) return drawGraph(fig, stage, nodes, links);
+        stage.style.height = 'auto';
+        stage.appendChild(make('div', 'bd-graph-note', 'No page has an address that starts with ' + under + '.'));
       }).catch(function () {
         wait.remove();
         stage.style.height = 'auto';

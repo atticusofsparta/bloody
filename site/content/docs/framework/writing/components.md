@@ -267,21 +267,21 @@ A tree can also be a real folder of your project, so that it cannot go out of da
 folders that pages may show in the site's program:
 
 ```blood
-components: [bloodydocs.components.files_from(["ui"])],
+components: [bloodydocs.components.files_from(["content/docs/framework/writing"])],
 ```
 
 Then a page draws one with `from`:
 
 :::demo
-::files{from="ui" only=".blood"}
+::files{from="content/docs/framework/writing" only=".md"}
 :::
 
 The folder is read when the program starts, from where it runs. Hidden files are left out.
 
 | Setting | On | Does |
 |---|---|---|
-| `from="ui"` | `::files` | Draws the folder `ui` |
-| `only=".blood .md"` | `::files` | Keeps files with these names or endings |
+| `from="..."` | `::files` | Draws that folder, named as in the program |
+| `only=".md .json"` | `::files` | Keeps files with these names or endings |
 
 ## Struct fields
 
@@ -513,11 +513,11 @@ place shrinks a little, and then scrolls.
 
 ## The graph of pages
 
-`::graph` draws every page of the site as a square and every link between two pages as a line.
+`::graph` draws each page of the site as a square and every link between two pages as a line.
 Drag a page to move it, or follow it with a click.
 
 :::demo
-::graph[This site]{height=380}
+::graph[Framework pages]{height=380 under="/docs/framework"}
 :::
 
 :::demo
@@ -528,6 +528,7 @@ Drag a page to move it, or follow it with a click.
 |---|---|
 | `[Label]` | The title. Without it, Pages |
 | `height=380` | The height in pixels, from 160 to 1200. Without it, 400 |
+| `under="..."` | Keeps the pages whose address starts that way |
 | `near=1` | Keeps the pages within that many links of this one, up to 6 |
 
 The List button shows the same pages as links, which is how to reach them with a keyboard or a

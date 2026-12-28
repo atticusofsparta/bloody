@@ -222,6 +222,7 @@ priv struct OpenBlock {
 }
 
 /// A stretch of time in which an actor works.
+@derive(Copy)
 priv struct Work {
     actor: u64
     depth: u64
@@ -353,8 +354,8 @@ priv fn side_of(stage: Stage, actor: u64, depth: u64, right: bool) -> f32 {
     stage.middles[actor] + if right { depth.to_f32() * 4.0 } else { -4.0 }
 }
 
-priv fn draw_sequence(text: DiagramText, mut said: str) -> str fails { Misread, mermaid.Error } {
-    let s = read_sequence(text)?
+priv fn draw_sequence(source: DiagramText, mut said: str) -> str fails { Misread, mermaid.Error } {
+    let s = read_sequence(source)?
     if s.actors.len() == 0 { fail mermaid.Error.Empty }
     let middles = actor_middles(s)
     let head: f32 = 0.0
@@ -502,22 +503,28 @@ priv fn close_block(mut stage: Stage) {
     }
     let left = block.left - 14.0
     let right = block.right + 14.0
+    // The first line of an actor in the block.
+    let line = block.right
+    for middle in stage.middles { if middle >= block.left { line = std.f32.min(line, middle) } }
     if block.kind == "rect" {
         draw_box(mut stage.back, mermaid.Rect.new(left, block.top, right - left, stage.y - block.top), 5.0, Paint { fill: DRAW_WELL })
         reach(mut stage, left, right)
         return
     }
     let tag = text_width(block.kind, NOTE_SIZE) + 16.0
-    right = std.f32.max(right, left + tag + text_width(block.text, NOTE_SIZE) + 20.0)
-    for part in block.parts { right = std.f32.max(right, left + text_width(part.1, NOTE_SIZE) + 20.0) }
+    // The name of the block stands before that line and what it says after it.
+    left = std.f32.min(left, line - tag - 8.0)
+    let text_at = std.f32.max(left + tag + 10.0, line + 14.0)
+    right = std.f32.max(right, text_at + text_width(block.text, NOTE_SIZE) + 10.0)
+    for part in block.parts { right = std.f32.max(right, text_at + text_width(part.1, NOTE_SIZE) + 10.0) }
     draw_box(mut stage.lines, mermaid.Rect.new(left, block.top, right - left, stage.y - block.top), 5.0, Paint { stroke: DRAW_BORDER })
     let quiet = Type { size: NOTE_SIZE, color: DRAW_SOFT, anchor: "start", behind: behind(stage) }
     draw_box(mut stage.lines, mermaid.Rect.new(left, block.top, tag, 20.0), 5.0, Paint { fill: DRAW_BOX, stroke: DRAW_BORDER })
     draw_text(mut stage.lines, left + tag / 2.0, block.top + 10.0, block.kind, Type { size: NOTE_SIZE, weight: "500" })
-    draw_text(mut stage.lines, left + tag + 10.0, block.top + 10.0, block.text, quiet)
+    draw_text(mut stage.lines, text_at, block.top + 10.0, block.text, quiet)
     for part in block.parts {
         draw_points(mut stage.lines, [mermaid.Pt.new(left, part.0), mermaid.Pt.new(right, part.0)], false, Paint { stroke: DRAW_BORDER, dashed: true })
-        draw_text(mut stage.lines, left + 10.0, part.0 + 12.0, part.1, quiet)
+        draw_text(mut stage.lines, text_at, part.0 + 12.0, part.1, quiet)
     }
     reach(mut stage, left, right)
 }

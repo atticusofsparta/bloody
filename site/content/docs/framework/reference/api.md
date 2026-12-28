@@ -39,9 +39,15 @@ Functions that read or write files need `std.sys.Fs` and fail with `bloodydocs.E
 
 ## bloodydocs.components
 
-The built-in components, each a `fn(Props) -> str`: `callout`, `tabs`, `cards`, `steps`,
-`details`, `accordion`, `gallery`, `files`, `fields`, `badge`, `kbd` and `ui`. `all()` lists them by the names
-pages call them by.
+The [built-in components](../writing/components.md), each a `fn(Props) -> str`: `callout`,
+`tabs`, `cards`, `steps`, `details`, `accordion`, `gallery`, `files`, `fields`, `diagram`, `graph`,
+`badge`, `kbd`, `ui` and more.
+
+| Item | What it is |
+|---|---|
+| `all() -> Vec<Component>` | All of them, by the names pages call them by |
+| `files_from(dirs) -> Component` | The `files` component with real folders for `::files{from="..."}`. Add it to `Site.components` |
+| `Field`, `Param`, `TypeLink` | One row of `fields`, with its parameters and the links of its types |
 
 ## bloodydocs.highlight
 
