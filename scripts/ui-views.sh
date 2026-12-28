@@ -62,13 +62,6 @@ if [[ ! -f "$views/package.blood" ]]; then
     exit 1
 fi
 
-# Blood 0.0.19 links WebAssembly with the newest wasm-ld it finds. Before LLVM 23 that link
-# lacks two routines, which scripts/wasm/wasm-ld adds.
-if [[ -z "${BLOOD_WASM_LD:-}" ]] && ! command -v wasm-ld-23 >/dev/null; then
-    chmod +x "$here/wasm/wasm-ld" 2>/dev/null || true
-    export BLOOD_WASM_LD="$here/wasm/wasm-ld"
-fi
-
 mkdir -p "$stage/preview" "$out/host"
 toolchain="$(grep -oE 'toolchain: "[^"]+"' "$root/workspace.blood" || true)"
 printf 'Workspace {\n    members: ["preview"]\n    %s\n}\n' "$toolchain" > "$stage/workspace.blood"
