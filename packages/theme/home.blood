@@ -1,0 +1,128 @@
+/// The header and footer around routes such as the home page. The notebook layout puts the same
+/// header above its docs pages.
+namespace bloodydocs.theme
+
+/// The site's links that are words, with menus for those that hold others.
+priv fn push_header_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    out.push_str("<nav class=\"bd-links\" aria-label=\"")
+    esc(mut out, f.words.links)
+    out.push_str("\">")
+    for link in site.links {
+        if link.items.len() > 0 {
+            out.push_str("<details class=\"bd-menu\"><summary>")
+            esc(mut out, link.text)
+            out.push_str(glyph("chevron-down"))
+            out.push_str("</summary><div class=\"bd-pop\">")
+            push_menu_links(mut out, link.items, f)
+            out.push_str("</div></details>")
+        } else if !link.icon_only && !link.button {
+            out.push_str("<a")
+            push_href(mut out, link.url, f.url)
+            out.push_byte('>')
+            esc(mut out, link.text)
+            out.push_str("</a>")
+        }
+    }
+    out.push_str("</nav>")
+}
+
+/// The root folders as tabs.
+priv fn push_header_tabs(mut out: std.bytes.Bytes, f: Frame) {
+    if f.tabs.len() < 2 { return }
+    out.push_str("<nav class=\"bd-header-tabs\" aria-label=\"")
+    esc(mut out, f.words.section)
+    out.push_str("\">")
+    for tab in f.tabs {
+        out.push_str("<a class=\"bd-pill\" href=\"")
+        esc(mut out, tab.url)
+        out.push_str(if tab.active { "\" aria-current=\"true\">" } else { "\">" })
+        push_name(mut out, tab.icon, tab.title)
+        out.push_str("</a>")
+    }
+    out.push_str("</nav>")
+}
+
+/// The header across the top of a page. With `docs` it carries the root folders as tabs.
+priv fn push_header(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, docs: bool) {
+    out.push_str("<header class=\"bd-header\"><div class=\"bd-header-in\">")
+    push_brand(mut out, site)
+    if docs { push_header_tabs(mut out, f) }
+    push_header_links(mut out, site, f)
+    out.push_str("<div class=\"bd-header-end\">")
+    push_search_field(mut out, site, f)
+    push_icon_links(mut out, site, f)
+    push_languages(mut out, site, src, f)
+    push_theme_switch(mut out, f, "head")
+    for link in site.links {
+        if !link.button || link.items.len() > 0 { continue }
+        out.push_str("<a class=\"bd-button\"")
+        push_href(mut out, link.url, "")
+        out.push_byte('>')
+        push_name(mut out, link.icon, link.text)
+        out.push_str("</a>")
+    }
+    out.push_str("</div></div></header>\n")
+}
+
+/// The foot of a route: the title, the root folders, the links and the site's own words.
+priv fn push_footer(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    out.push_str("<footer class=\"bd-footer\"><div class=\"bd-footer-in\"><div>")
+    push_brand(mut out, site)
+    if site.footer.len() > 0 {
+        out.push_str("<p>")
+        esc(mut out, site.footer)
+        out.push_str("</p>")
+    }
+    out.push_str("</div><nav aria-label=\"")
+    esc(mut out, f.words.links)
+    out.push_str("\">")
+    if f.tabs.len() > 0 {
+        out.push_str("<ul>")
+        for tab in f.tabs {
+            out.push_str("<li><a href=\"")
+            esc(mut out, tab.url)
+            out.push_str("\">")
+            esc(mut out, tab.title)
+            out.push_str("</a></li>")
+        }
+        out.push_str("</ul>")
+    }
+    if site.links.len() > 0 || site.github.len() > 0 {
+        out.push_str("<ul>")
+        for link in site.links {
+            if link.items.len() > 0 || link.button { continue }
+            out.push_str("<li><a")
+            push_href(mut out, link.url, f.url)
+            out.push_byte('>')
+            esc(mut out, link.text)
+            out.push_str("</a></li>")
+        }
+        if site.github.len() > 0 {
+            out.push_str("<li><a")
+            push_href(mut out, site.github, f.url)
+            out.push_str(">GitHub</a></li>")
+        }
+        out.push_str("</ul>")
+    }
+    out.push_str("</nav></div></footer>\n")
+}
+
+/// The document around a route: the site's header and footer, and `body` as wide as the window.
+/// A bare route gets neither.
+pub fn route(site: bloodydocs.Site, src: bloodydocs.Source, route: bloodydocs.Route, body: str, dev: bool) -> str {
+    let url = site.route_url(route.url)
+    let f = frame_for(site, src, if url.len() == 0 { "/" } else { url }, dev)
+    let out = std.bytes.Bytes.with_capacity(body.len() + 16384)
+    push_open(mut out, site, f, if route.bare { "bare" } else { "home" }, route.title, route.description)
+    if !route.bare {
+        push_header(mut out, site, src, f, false)
+        push_topbar(mut out, site, f)
+        push_sidebar(mut out, site, src, f, false)
+    }
+    out.push_str("<main class=\"bd-route\" id=\"content\">\n")
+    out.push_str(body)
+    out.push_str("</main>\n")
+    if !route.bare { push_footer(mut out, site, f) }
+    push_close(mut out, site, f)
+    out.to_str() ?? ""
+}

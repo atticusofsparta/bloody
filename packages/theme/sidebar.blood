@@ -1,0 +1,220 @@
+/// The sidebar: the title, the switch between root folders, the search field, the page tree and
+/// the row of switches at its foot. On a phone the same element is a drawer.
+namespace bloodydocs.theme
+
+/// Whether the page at `url` is one of `nodes` or lies inside one of them.
+priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
+    if url.len() == 0 { return false }
+    for node in nodes {
+        match node {
+            bloodydocs.Node.Page { url: page_url, external, .. } => {
+                if !external && page_url == url { return true }
+            }
+            bloodydocs.Node.Folder { url: index_url, children, .. } => {
+                if index_url == url || holds(children, url) { return true }
+            }
+            bloodydocs.Node.Separator { .. } => ()
+        }
+    }
+    false
+}
+
+/// The icon and the name of a row.
+priv fn push_name(mut out: std.bytes.Bytes, icon: str, name: str) {
+    out.push_str(glyph(icon))
+    out.push_str("<span>")
+    esc(mut out, name)
+    out.push_str("</span>")
+}
+
+/// The rows of `nodes`. `path` names the folders above them, `depth` counts those, and folders
+/// up to `open_level` deep start open.
+priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current: str, path: str, depth: u64, open_level: u64) {
+    out.push_str("<ul>")
+    for node in nodes {
+        match node {
+            bloodydocs.Node.Page { name, url, icon, external, .. } => {
+                out.push_str("<li><a class=\"bd-row\"")
+                if external && !leaves(url) {
+                    out.push_str(" target=\"_blank\" rel=\"noreferrer noopener\"")
+                }
+                push_href(mut out, url, current)
+                out.push_byte('>')
+                push_name(mut out, icon, name)
+                if external { out.push_str(glyph("arrow-up-right")) }
+                out.push_str("</a></li>")
+            }
+            bloodydocs.Node.Folder { name, url, icon, open, children, .. } => {
+                let inside = url == current || holds(children, current)
+                let key = "$path/$name"
+                let state = if open || inside || depth < open_level { " open" } else { "" }
+                let kind = if icon.len() > 0 { "bd-folder bd-with-icon" } else { "bd-folder" }
+                out.push_str("<li class=\"$kind\">")
+                if url.len() > 0 && children.len() == 0 {
+                    out.push_str("<a class=\"bd-row\"")
+                    push_href(mut out, url, current)
+                    out.push_byte('>')
+                    push_name(mut out, icon, name)
+                    out.push_str("</a></li>")
+                    continue
+                }
+                if url.len() > 0 {
+                    // The folder has a page of its own: the row leads there, and the arrow beside
+                    // it opens the folder.
+                    out.push_str("<a class=\"bd-row\"")
+                    push_href(mut out, url, current)
+                    out.push_byte('>')
+                    push_name(mut out, icon, name)
+                    out.push_str("</a><details data-key=\"")
+                    esc(mut out, key)
+                    out.push_str("\"$state><summary class=\"bd-toggle\" aria-label=\"")
+                    esc(mut out, name)
+                    out.push_str("\">")
+                } else {
+                    out.push_str("<details data-key=\"")
+                    esc(mut out, key)
+                    out.push_str("\"$state><summary class=\"bd-row\">")
+                    push_name(mut out, icon, name)
+                }
+                out.push_str(glyph("chevron-right"))
+                out.push_str("</summary>")
+                push_tree(mut out, children, current, key, depth + 1, open_level)
+                out.push_str("</details></li>")
+            }
+            bloodydocs.Node.Separator { name, .. } => {
+                out.push_str("<li class=\"bd-sep\">")
+                esc(mut out, name)
+                out.push_str("</li>")
+            }
+        }
+    }
+    out.push_str("</ul>")
+}
+
+/// The menu that switches between root folders. Nothing when there is only one.
+priv fn push_switcher(mut out: std.bytes.Bytes, f: Frame) {
+    if f.tabs.len() < 2 { return }
+    let at: u64 = 0
+    for i in 0..f.tabs.len() {
+        if f.tabs[i].active { at = i }
+    }
+    out.push_str("<details class=\"bd-menu bd-switch\"><summary class=\"bd-field\">")
+    out.push_str(glyph(f.tabs[at].icon))
+    out.push_str("<span class=\"bd-sr\">")
+    esc(mut out, f.words.section)
+    out.push_str("</span><span>")
+    esc(mut out, f.tabs[at].title)
+    out.push_str("</span>")
+    out.push_str(glyph("chevrons-up-down"))
+    out.push_str("</summary><div class=\"bd-pop\">")
+    for tab in f.tabs {
+        out.push_str("<a class=\"bd-option\" href=\"")
+        esc(mut out, tab.url)
+        out.push_str(if tab.active { "\" aria-current=\"true\">" } else { "\">" })
+        out.push_str(glyph(tab.icon))
+        push_two_lines(mut out, tab.title, tab.description)
+        if tab.active { out.push_str(glyph("check")) }
+        out.push_str("</a>")
+    }
+    out.push_str("</div></details>\n")
+}
+
+/// The site's links that are words, as rows above the tree. A link with links under it opens.
+priv fn push_side_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    let some = false
+    for link in site.links {
+        if !link.icon_only || link.items.len() > 0 { some = true }
+    }
+    if !some { return }
+    out.push_str("<nav class=\"bd-tree bd-side-links\" aria-label=\"")
+    esc(mut out, f.words.links)
+    out.push_str("\"><ul>")
+    for link in site.links {
+        if link.items.len() > 0 {
+            out.push_str("<li class=\"bd-folder bd-with-icon\"><details data-key=\"links/")
+            esc(mut out, link.text)
+            out.push_str("\"><summary class=\"bd-row\">")
+            push_name(mut out, link.icon, link.text)
+            out.push_str(glyph("chevron-right"))
+            out.push_str("</summary><ul>")
+            for item in link.items {
+                out.push_str("<li><a class=\"bd-row\"")
+                push_href(mut out, item.url, f.url)
+                out.push_byte('>')
+                push_name(mut out, item.icon, item.text)
+                out.push_str("</a></li>")
+            }
+            out.push_str("</ul></details></li>")
+        } else if !link.icon_only {
+            out.push_str("<li><a class=\"bd-row\"")
+            push_href(mut out, link.url, f.url)
+            out.push_byte('>')
+            push_name(mut out, link.icon, link.text)
+            out.push_str("</a></li>")
+        }
+    }
+    out.push_str("</ul></nav>\n")
+}
+
+/// The whole sidebar for the page `f.url`. With `tree` off it holds only the site's links, for
+/// pages outside the docs, where it is a drawer on small screens and nothing on wide ones.
+priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, tree: bool) {
+    let words = f.words
+    out.push_str("<div class=\"bd-edge\" aria-hidden=\"true\"></div>\n<aside class=\"bd-sidebar\" id=\"bd-sidebar\" aria-label=\"")
+    esc(mut out, words.menu)
+    out.push_str("\">\n<div class=\"bd-side-head\">")
+    push_brand(mut out, site)
+    out.push_str("<a class=\"bd-tool bd-drawer-close\" href=\"#content\" aria-label=\"")
+    esc(mut out, words.close)
+    out.push_str("\">")
+    out.push_str(glyph("x"))
+    out.push_str("</a></div>\n")
+    if tree {
+        push_switcher(mut out, f)
+        push_search_field(mut out, site, f)
+    }
+    out.push_str("<div class=\"bd-side-scroll\">\n")
+    push_side_links(mut out, site, f)
+    if tree {
+        out.push_str("<nav class=\"bd-tree\" aria-label=\"")
+        esc(mut out, words.pages)
+        out.push_str("\">")
+        let part = ""
+        for tab in f.tabs {
+            if tab.active { part = tab.title.clone() }
+        }
+        let level = std.num.parse_u64(setting(site, "open")) ?? 0
+        push_tree(mut out, src.sidebar(f.url), f.url, part, 0, level)
+        out.push_str("</nav>\n")
+    } else if f.tabs.len() > 0 {
+        out.push_str("<nav class=\"bd-tree\" aria-label=\"")
+        esc(mut out, words.pages)
+        out.push_str("\"><ul>")
+        for tab in f.tabs {
+            out.push_str("<li><a class=\"bd-row\"")
+            push_href(mut out, tab.url, f.url)
+            out.push_byte('>')
+            push_name(mut out, tab.icon, tab.title)
+            out.push_str("</a></li>")
+        }
+        out.push_str("</ul></nav>\n")
+    }
+    out.push_str("</div>\n<div class=\"bd-side-foot\">")
+    push_icon_links(mut out, site, f)
+    push_languages(mut out, site, src, f)
+    push_theme_switch(mut out, f, "side")
+    out.push_str("</div>\n</aside>\n<script>")
+    out.push_str(SIDEBAR_SCRIPT)
+    out.push_str("</script>\n")
+}
+
+/// The bar across the top on small screens: the title, the search button and the menu button.
+priv fn push_topbar(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    out.push_str("<header class=\"bd-topbar\">")
+    push_brand(mut out, site)
+    if wants(site, "search") { push_tool(mut out, "bd-search-open bd-js", f.words.search, "search", " aria-haspopup=\"dialog\"") }
+    let label = bloodydocs.html.escape(f.words.menu)
+    out.push_str("<a class=\"bd-tool bd-drawer-open\" href=\"#bd-sidebar\" aria-label=\"$label\" title=\"$label\">")
+    out.push_str(glyph("menu"))
+    out.push_str("</a></header>\n")
+}

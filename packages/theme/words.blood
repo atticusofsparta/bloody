@@ -1,0 +1,44 @@
+/// The words of the interface in the language of the page being drawn.
+namespace bloodydocs.theme
+
+/// The address of the page at `url` in the language at `index`.
+priv fn locale_url(site: bloodydocs.Site, _src: bloodydocs.Source, _url: str, index: u64) -> str {
+    let root = site.root
+    let code = site.locales[index].code
+    if index == 0 { site.docs_url() } else { "$root/$code${site.base_url}" }
+}
+
+/// Whether text in the language `lang` runs from right to left.
+priv fn right_to_left(lang: str) -> bool {
+    for code in ["ar", "he", "fa", "ur", "ps", "sd", "ug", "yi", "dv", "ckb"] {
+        if lang == code || lang.starts_with("$code-") { return true }
+    }
+    false
+}
+
+/// The day `iso` (`2026-12-28`) as English writes it: `28 December 2026`. Anything else is
+/// answered as it is.
+priv fn long_date(iso: str) -> str {
+    let parts = iso.split("-")
+    if parts.len() != 3 { return iso.clone() }
+    let month = std.num.parse_u64(parts[1]) ?? 0
+    let day = std.num.parse_u64(parts[2]) ?? 0
+    if month == 0 || month > 12 || day == 0 || day > 31 { return iso.clone() }
+    let names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    let name = names[month - 1]
+    let year = parts[0]
+    "$day $name $year"
+}
+
+test "a date is written out" {
+    assert long_date("2026-12-08") == "8 December 2026"
+    assert long_date("2026-13-08") == "2026-13-08"
+    assert long_date("last week") == "last week"
+}
+
+test "languages that run from right to left are known by their code" {
+    assert right_to_left("ar")
+    assert right_to_left("fa-IR")
+    assert !right_to_left("en")
+    assert !right_to_left("arn")
+}

@@ -1,0 +1,235 @@
+/// The parts every document of the theme shares: its head, the banner, the switches, the menus
+/// and the scripts at its end.
+namespace bloodydocs.theme
+
+/// What the parts of one document need to know.
+priv struct Frame {
+    /// The address being drawn.
+    url: str
+    words: bloodydocs.Labels
+    lang: str
+    /// The root folders the reader can switch between.
+    tabs: Vec<bloodydocs.Tab>
+    dev: bool
+}
+
+priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, url: str, dev: bool) -> Frame {
+    Frame { url: url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tabs(url), dev }
+}
+
+priv fn esc(mut out: std.bytes.Bytes, s: str) {
+    bloodydocs.html.push_escaped(mut out, s)
+}
+
+/// Where the site's title leads: its home page, or the docs when it has none.
+priv fn home_url(site: bloodydocs.Site) -> str {
+    let home = site.route_url("/")
+    if site.find_route(home) is .Some(_) { return if home.len() == 0 { "/" } else { home } }
+    site.docs_url()
+}
+
+/// A short name for `text` that changes when it does.
+@overflow(wrap)
+priv fn fingerprint(text: str) -> str {
+    let hash: u64 = 14695981039346656037
+    for i in 0..text.len() {
+        hash = (hash ^ text.byte(i).to_u64()) * 1099511628211
+    }
+    let short = hash % 1000000007
+    "$short"
+}
+
+/// Everything up to and including the opening of `<body>`, the skip link and the banner.
+/// `kind` is `docs` or `home`.
+priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, kind: str, title: str, description: str) {
+    let words = f.words
+    let lang = bloodydocs.html.escape(f.lang)
+    out.push_str("<!doctype html>\n<html lang=\"$lang\"")
+    if right_to_left(f.lang) { out.push_str(" dir=\"rtl\"") }
+    out.push_str(" data-kind=\"$kind\" data-layout=\"")
+    esc(mut out, setting(site, "layout"))
+    out.push_str("\" data-contents=\"")
+    esc(mut out, setting(site, "contents"))
+    out.push_byte('"')
+    if site.banner.len() > 0 {
+        let mark = fingerprint(site.banner)
+        out.push_str(" data-banner=\"$mark\"")
+    }
+    out.push_str(">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n<meta name=\"color-scheme\" content=\"light dark\">\n<title>")
+    esc(mut out, title)
+    if title != site.title {
+        out.push_str(" - ")
+        esc(mut out, site.title)
+    }
+    out.push_str("</title>\n")
+    out.push_str(site.head_tags(title, description, f.url))
+    out.push_str("<link rel=\"stylesheet\" href=\"")
+    esc(mut out, site.asset_url("bloodydocs.css"))
+    out.push_str("\">\n<script>")
+    out.push_str(THEME_SCRIPT)
+    out.push_str("</script>\n")
+    if !f.dev && wants(site, "prefetch") {
+        out.push_str("<script type=\"speculationrules\">{\"prefetch\":[{\"where\":{\"and\":[{\"href_matches\":\"/*\"},{\"not\":{\"href_matches\":\"/*.*\"}},{\"not\":{\"selector_matches\":\"[target=_blank]\"}}]},\"eagerness\":\"moderate\"}]}</script>\n")
+    }
+    out.push_str("</head>\n<body>\n<a class=\"bd-skip\" href=\"#content\">")
+    esc(mut out, words.skip)
+    out.push_str("</a>\n")
+    if site.banner.len() > 0 {
+        out.push_str("<div class=\"bd-banner\" role=\"region\" aria-label=\"")
+        esc(mut out, bloodydocs.html.squash(bloodydocs.html.strip_tags(site.banner)))
+        out.push_str("\"><div class=\"bd-banner-text\">")
+        out.push_str(site.banner)
+        out.push_str("</div><button type=\"button\" class=\"bd-tool bd-banner-close bd-js\" aria-label=\"")
+        esc(mut out, words.close)
+        out.push_str("\">")
+        out.push_str(glyph("x"))
+        out.push_str("</button></div>\n")
+    }
+}
+
+/// Everything after the page's own parts: the search dialog and the scripts.
+priv fn push_close(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    if wants(site, "search") { push_search(mut out, site, f) }
+    out.push_str("<script src=\"")
+    esc(mut out, site.asset_url("bloodydocs.js"))
+    out.push_str("\" defer></script>\n")
+    if f.dev {
+        out.push_str("<script>")
+        out.push_str(bloodydocs.RELOAD_SCRIPT)
+        out.push_str("</script>\n")
+    }
+    out.push_str("</body>\n</html>\n")
+}
+
+/// The site's mark and title, as a link to its home page.
+priv fn push_brand(mut out: std.bytes.Bytes, site: bloodydocs.Site) {
+    out.push_str("<a class=\"bd-brand\" href=\"")
+    esc(mut out, home_url(site))
+    out.push_str("\">")
+    out.push_str(if site.logo.len() > 0 { site.logo } else { MARK })
+    out.push_str("<span>")
+    esc(mut out, site.title)
+    out.push_str("</span></a>")
+}
+
+/// The keys that open the search dialog. The stylesheet shows the pair for the reader's system.
+priv const SEARCH_KEYS: str = r#"<span class="bd-keys-hint" aria-hidden="true"><kbd class="bd-pc">Ctrl K</kbd><kbd class="bd-mac">⌘ K</kbd></span>"#
+
+/// The field that opens the search dialog.
+priv fn push_search_field(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    if !wants(site, "search") { return }
+    out.push_str("<button type=\"button\" class=\"bd-field bd-search-open bd-js\" aria-haspopup=\"dialog\" aria-keyshortcuts=\"Control+K Meta+K /\">")
+    out.push_str(glyph("search"))
+    out.push_str("<span>")
+    esc(mut out, f.words.search)
+    out.push_str("</span>")
+    out.push_str(SEARCH_KEYS)
+    out.push_str("</button>")
+}
+
+/// A square button with an icon and no text.
+priv fn push_tool(mut out: std.bytes.Bytes, class: str, label: str, icon: str, more: str) {
+    let name = bloodydocs.html.escape(label)
+    out.push_str("<button type=\"button\" class=\"bd-tool $class\" aria-label=\"$name\" title=\"$name\"$more>")
+    out.push_str(glyph(icon))
+    out.push_str("</button>")
+}
+
+/// Light, dark, or the same as the system. `name` keeps the copies on one page apart.
+priv fn push_theme_switch(mut out: std.bytes.Bytes, f: Frame, name: str) {
+    let words = f.words
+    out.push_str("<fieldset class=\"bd-seg bd-theme bd-js\"><legend class=\"bd-sr\">")
+    esc(mut out, words.theme)
+    out.push_str("</legend>")
+    let choices = [("light", "sun", words.theme_light.clone()), ("system", "screen", words.theme_system.clone()), ("dark", "moon", words.theme_dark.clone())]
+    for choice in choices {
+        let value = choice.0
+        let label = bloodydocs.html.escape(choice.2)
+        out.push_str("<label title=\"$label\"><input type=\"radio\" name=\"bd-theme-$name\" value=\"$value\"><span class=\"bd-sr\">$label</span>")
+        out.push_str(glyph(choice.1))
+        out.push_str("</label>")
+    }
+    out.push_str("</fieldset>")
+}
+
+/// Whether `url` leads away from the site.
+priv fn leaves(url: str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//")
+}
+
+/// The attributes of a link to `url`, from `href` to the one that marks where the reader is.
+priv fn push_href(mut out: std.bytes.Bytes, url: str, current: str) {
+    out.push_str(" href=\"")
+    esc(mut out, url)
+    out.push_byte('"')
+    if leaves(url) {
+        out.push_str(" target=\"_blank\" rel=\"noreferrer noopener\"")
+    } else if url == current {
+        out.push_str(" aria-current=\"page\"")
+    }
+}
+
+/// The project's repository and the links that are icons alone.
+priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    for link in site.links {
+        if !link.icon_only || link.items.len() > 0 { continue }
+        let name = bloodydocs.html.escape(link.text)
+        out.push_str("<a class=\"bd-tool\" aria-label=\"$name\" title=\"$name\"")
+        push_href(mut out, link.url, f.url)
+        out.push_byte('>')
+        out.push_str(glyph(link.icon))
+        out.push_str("</a>")
+    }
+    if site.github.len() > 0 {
+        out.push_str("<a class=\"bd-tool\" aria-label=\"GitHub\" title=\"GitHub\"")
+        push_href(mut out, site.github, f.url)
+        out.push_byte('>')
+        out.push_str(glyph("github"))
+        out.push_str("</a>")
+    }
+}
+
+/// The rows of a menu: an icon, a name and what it is.
+priv fn push_menu_links(mut out: std.bytes.Bytes, links: Vec<bloodydocs.Link>, f: Frame) {
+    for link in links {
+        out.push_str("<a class=\"bd-option\"")
+        push_href(mut out, link.url, f.url)
+        out.push_byte('>')
+        out.push_str(glyph(link.icon))
+        push_two_lines(mut out, link.text, link.description)
+        out.push_str("</a>")
+    }
+}
+
+priv fn push_two_lines(mut out: std.bytes.Bytes, title: str, description: str) {
+    out.push_str("<span class=\"bd-lines\"><span>")
+    esc(mut out, title)
+    out.push_str("</span>")
+    if description.len() > 0 {
+        out.push_str("<small>")
+        esc(mut out, description)
+        out.push_str("</small>")
+    }
+    out.push_str("</span>")
+}
+
+/// The menu of the site's languages, for a site with more than one.
+priv fn push_languages(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
+    if site.locales.len() < 2 { return }
+    let label = bloodydocs.html.escape(f.words.language)
+    out.push_str("<details class=\"bd-menu bd-languages\"><summary class=\"bd-tool\" aria-label=\"$label\" title=\"$label\">")
+    out.push_str(glyph("globe"))
+    out.push_str("</summary><div class=\"bd-pop\">")
+    for i in 0..site.locales.len() {
+        let code = bloodydocs.html.escape(site.locales[i].code)
+        let here = site.locales[i].code == f.lang
+        out.push_str("<a class=\"bd-option\" lang=\"$code\" hreflang=\"$code\" href=\"")
+        esc(mut out, locale_url(site, src, f.url, i))
+        out.push_str(if here { "\" aria-current=\"true\"><span>" } else { "\"><span>" })
+        esc(mut out, site.locales[i].name)
+        out.push_str("</span>")
+        if here { out.push_str(glyph("check")) }
+        out.push_str("</a>")
+    }
+    out.push_str("</div></details>")
+}
