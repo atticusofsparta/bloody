@@ -130,8 +130,9 @@ priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: It
         out.push_str(" owner=")
         out.push_str(owner)
     }
+    let file = item.file
+    if item.line == 0 && file.len() > 0 && item.kind != "fn" && item.kind != "const" { out.push_str(" at=\"$file\"") }
     if item.line > 0 {
-        let file = item.file
         let line = item.line
         out.push_str(" at=\"$file:$line\"")
         if sheet.source_url.len() > 0 {
@@ -277,9 +278,8 @@ priv fn linked_markdown(r: Reference, doc: str, scope: str) -> str {
             }
             let at = find_link(found, if piece.ends_with("()") { piece[0..piece.len() - 2] } else { piece[0..] })
             if at < found.len() {
-                let base = r.base
-                let url = found[at].url
-                out.push_str("[`$piece`]($base/$url)")
+                let url = under(r.base, found[at].url)
+                out.push_str("[`$piece`]($url)")
             } else {
                 out.push_str("`$piece`")
             }
@@ -379,69 +379,107 @@ priv fn push_meta(mut files: Vec<bloodydocs.File>, folder: str, title: str, icon
     files.push(bloodydocs.File { path: join_file(folder, "meta.json"), text: out.to_str() ?? "" })
 }
 
-/// The first page: what the reference covers, group by group.
-priv fn Reference.front(r: Reference) -> str {
+priv fn push_index(mut out: std.bytes.Bytes, r: Reference, group: Group, first: u64) {
+    out.push_str("::::api-index\n")
+    for i in 0..group.topics.len() {
+        let name = group.topics[i].title
+        let url = under(r.base, r.sheets[first + i].address)
+        out.push_str("- [$name]($url)")
+        if group.topics[i].description.len() > 0 {
+            out.push_str(": ")
+            out.push_str(group.topics[i].description)
+        }
+        out.push_byte('\n')
+    }
+    out.push_str("::::\n\n")
+}
+
+/// The first page of the reference, or of the section at `place`: what is covered, group by group.
+priv fn Reference.front(r: Reference, place: str) -> str {
+    let title = r.plan.title.clone()
+    let description = r.plan.description.clone()
+    let about = r.plan.about.clone()
+    let pages: u64 = 0
+    for section in r.plan.sections {
+        if section.place != place { continue }
+        for group in section.groups { pages += group.topics.len() }
+        if place.len() == 0 { continue }
+        title = section.title.clone()
+        description = section.description.clone()
+        about = section.about.clone()
+    }
     let out = std.bytes.Bytes.with_capacity(8192)
     out.push_str("---\n")
-    push_front(mut out, "title", r.plan.title)
-    push_front(mut out, "description", r.plan.description)
+    push_front(mut out, "title", title)
+    push_front(mut out, "description", description)
     out.push_str("---\n\n")
-    if r.sheets.len() == 0 {
+    if pages == 0 {
         out.push_str("The reference is not here yet: `scripts/reference.sh` writes it from the source.\n")
         return out.to_str() ?? ""
     }
-    if r.plan.about.len() > 0 {
-        out.push_str(linked_markdown(r, r.plan.about, ""))
+    if about.len() > 0 {
+        out.push_str(linked_markdown(r, about, ""))
         out.push_str("\n\n")
     }
     let at: u64 = 0
     for section in r.plan.sections {
-        let title = section.title
-        out.push_str("## $title\n\n")
+        let mine = section.place == place
+        if mine && place.len() == 0 {
+            let name = section.title
+            out.push_str("## $name\n\n")
+        }
         for group in section.groups {
-            if group.title.len() > 0 {
+            if mine && group.title.len() > 0 {
                 let name = group.title
-                out.push_str("### $name\n\n")
+                out.push_str(if place.len() == 0 { "### $name\n\n" } else { "## $name\n\n" })
             }
-            out.push_str("::::api-index\n")
-            for topic in group.topics {
-                let name = topic.title
-                let base = r.base
-                let path = r.sheets[at].path
-                out.push_str("- [$name]($base/$path)")
-                if topic.description.len() > 0 {
-                    out.push_str(": ")
-                    out.push_str(topic.description)
-                }
-                out.push_byte('\n')
-                at += 1
-            }
-            out.push_str("::::\n\n")
+            if mine { push_index(mut out, r, group, at) }
+            at += group.topics.len()
         }
     }
     out.to_str() ?? ""
 }
 
+/// The names `section`'s folder lists, after a `meta.json` for each of its groups in `inside`.
+priv fn push_groups(mut files: Vec<bloodydocs.File>, section: Section, inside: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for group in section.groups {
+        let pages: Vec<str> = []
+        for topic in group.topics { pages.push(topic.path.clone()) }
+        if group.folder.len() == 0 {
+            if group.title.len() > 0 {
+                let title = group.title
+                names.push("---$title---")
+            }
+            for page in pages { names.push(page.clone()) }
+        } else {
+            names.push(group.folder.clone())
+            push_meta(mut files, join_file(inside, group.folder), group.title, group.icon, "", pages)
+        }
+    }
+    names
+}
+
 /// Every file of the reference, for `Site.files`, under `folder` in the content: `reference`. One
 /// without pages still makes the first, which says so, because a `meta.json` may name the folder.
+/// A section with a `place` goes there instead, seen from the folder that `folder` is in.
 pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
     let files: Vec<bloodydocs.File> = []
+    let up = above(folder)
     let top: Vec<str> = ["index"]
     for section in r.plan.sections {
         let title = section.title
-        top.push("---$title---")
-        let names: Vec<str> = []
-        let inside = join_file(folder, section.folder)
-        for group in section.groups {
-            let pages: Vec<str> = []
-            for topic in group.topics { pages.push(topic.path.clone()) }
-            if group.folder.len() == 0 {
-                for page in pages { names.push(page.clone()) }
-            } else {
-                names.push(group.folder.clone())
-                push_meta(mut files, join_file(inside, group.folder), group.title, group.icon, "", pages)
-            }
+        if section.place.len() > 0 {
+            let inside = join_file(up, section.place)
+            let names: Vec<str> = ["index"]
+            for name in push_groups(mut files, section, inside) { names.push(name.clone()) }
+            push_meta(mut files, inside, title, section.icon, "", names)
+            files.push(bloodydocs.File { path: join_file(inside, "index.md"), text: r.front(section.place) })
+            continue
         }
+        top.push("---$title---")
+        let inside = join_file(folder, section.folder)
+        let names = push_groups(mut files, section, inside)
         if section.folder.len() > 0 {
             push_meta(mut files, inside, title, "", "", names)
             let from = section.folder
@@ -454,9 +492,10 @@ pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
     about.push_str(",\n  \"root\": true,\n  \"description\": ")
     bloodydocs.html.push_json(mut about, r.plan.description)
     push_meta(mut files, folder, r.plan.title, r.plan.icon, about.to_str() ?? "", top)
-    files.push(bloodydocs.File { path: join_file(folder, "index.md"), text: r.front() })
+    files.push(bloodydocs.File { path: join_file(folder, "index.md"), text: r.front("") })
     for sheet in r.sheets {
-        files.push(bloodydocs.File { path: join_file(folder, sheet.file), text: r.page(sheet) })
+        let path = if sheet.apart { join_file(up, sheet.file) } else { join_file(folder, sheet.file) }
+        files.push(bloodydocs.File { path, text: r.page(sheet) })
     }
     files
 }
