@@ -1,0 +1,40 @@
+/// Tests of taking a declaration's head apart.
+namespace bloodydocs.reference
+
+test "a function's head comes apart into parameters, answer and clauses" {
+    let s = Sign.read("fn std.Map.each<K: std.Eq, V>(mut m: Map<K, V>, f: |K, V| -> bool fails E) -> Option<(K, V)> from { m } needs { std.sys.Fs, std.sys.Clock } fails E requires m.len() < 4 && m.len() > 0")
+    assert s.start == "fn std.Map.each<K: std.Eq, V>"
+    assert s.params == ["mut m: Map<K, V>", "f: |K, V| -> bool fails E"]
+    assert s.answer == "-> Option<(K, V)>"
+    assert s.list("needs") == ["std.sys.Fs", "std.sys.Clock"]
+    assert s.list("fails") == ["E"]
+    assert s.clause("from") == "m"
+    assert s.clause("requires") == "m.len() < 4 && m.len() > 0"
+    assert s.clause("ensures") == ""
+    assert s.receiver() == "Map"
+}
+
+test "other declarations come apart the same way" {
+    let layer = Sign.read("layer std.sys.Env.Fixed(move map: std.sys.EnvMap): std.sys.Env needs { std.sys.Fs }")
+    assert layer.start == "layer std.sys.Env.Fixed" && layer.params.len() == 1
+    assert layer.answer == ": std.sys.Env" && layer.list("needs") == ["std.sys.Fs"]
+    assert layer.broken(200) == "layer std.sys.Env.Fixed(move map: std.sys.EnvMap): std.sys.Env needs { std.sys.Fs }"
+    let plain = Sign.read("struct std.Vec<T>")
+    assert plain.start == "struct std.Vec<T>" && !plain.has_params
+    assert plain.broken(72) == "struct std.Vec<T>"
+    let none = Sign.read("fn now() -> u64")
+    assert none.has_params && none.params.len() == 0 && none.broken(72) == "fn now() -> u64"
+}
+
+test "a long head is broken over lines" {
+    let s = Sign.read("fn open(path: str) -> Fd needs { std.sys.Fs } fails { std.sys.IoError }")
+    assert s.broken(80) == "fn open(path: str) -> Fd needs { std.sys.Fs } fails { std.sys.IoError }"
+    assert s.broken(40) == "fn open(path: str) -> Fd\n    needs { std.sys.Fs }\n    fails { std.sys.IoError }"
+    assert s.broken(20) == "fn open(\n    path: str,\n) -> Fd\n    needs { std.sys.Fs }\n    fails { std.sys.IoError }"
+}
+
+test "the base of a type leaves out its arguments and how it is lent" {
+    assert base_type("view std.Vec<T>") == "std.Vec"
+    assert base_type(" Map<K, V>") == "Map"
+    assert base_type("[u8]") == ""
+}

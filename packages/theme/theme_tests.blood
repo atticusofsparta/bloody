@@ -40,7 +40,7 @@ test "the static build writes every page and asset" {
         assert setup.contains("tk-k")
 
         assert std.sys.Fs.read_text("/work/out/assets/bloodydocs.css")?.contains("--bd-accent")
-        assert std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("\"u\":\"/docs/guide/setup\"")
+        assert std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("[\"/docs/guide/setup\",")
         assert std.sys.Fs.read_text("/work/out/llms.txt")?.contains("/docs/guide/setup")
         assert std.sys.Fs.read_text("/work/out/404.html")?.contains("Page not found")
         assert std.sys.Fs.read_text("/work/out/index.html")?.contains("url=/docs")
@@ -61,7 +61,7 @@ test "the dev server answers pages, assets and missing addresses" {
 
         let home = site.respond("/")
         assert home.status == 302
-        assert home.kind == "/docs"
+        assert home.location == "/docs"
 
         assert site.respond("/assets/bloodydocs.css").kind.starts_with("text/css")
         assert site.respond("/assets/search.json").status == 200
@@ -103,7 +103,7 @@ test "a root prefix is written into addresses, not into the built files" {
         let _ = bloodydocs.build(site)?
         let home = std.sys.Fs.read_text("/work/out/docs/index.html")?
         assert home.contains("href=\"/project/docs/guide/setup\"")
-        assert home.contains("href=\"/project/assets/bloodydocs.css\"")
+        assert home.contains("href=\"/project/assets/bloodydocs.css?v=")
         assert home.contains("/project/assets/search.json")
         assert std.sys.Fs.read_text("/work/out/index.html")?.contains("url=/project/docs")
         assert site.respond("/project/docs/guide/setup").status == 200
@@ -209,6 +209,35 @@ test "a site's live views are found, built into the site and served" {
         assert site.respond("/assets/ui/host/host.js").kind.starts_with("text/javascript")
         assert site.respond("/assets/ui/nope/surface.wasm").status == 404
         assert site.respond("/assets/ui/../ui/counter.blood").status == 404
+    }
+}
+
+test "views in a folder are found by name, and two of one name are refused" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        seed_views()?
+        std.sys.Fs.make_dir_all("/work/ui/kit")?
+        std.sys.Fs.make_dir_all("/work/built/button")?
+        std.sys.write_text("/work/ui/kit/button.blood", "namespace preview\n// button\n")?
+        std.sys.write_text("/work/ui/kit/tabs.blood", "namespace preview\n")?
+        // Its module is shared, so only its page says that it has been compiled.
+        std.sys.write_text("/work/built/button/index.html", "<title>button</title>")?
+        let site = view_site()
+
+        let names = [v.name.clone() for v in site.views()?]
+        assert names == ["button", "counter", "draft", "tabs"]
+        assert site.views()?[0].source.contains("// button")
+        assert site.views()?[0].built
+        assert !site.views()?[3].built
+
+        std.sys.write_text("/work/ui/kit/counter.blood", "namespace preview\n")?
+        let report = try {
+            let _ = site.views()?
+            ""
+        } catch {
+            bloodydocs.Error { path, message } => "$path: $message",
+        }
+        assert report == "/work/ui/kit/counter.blood: There is another live view named `counter`"
     }
 }
 

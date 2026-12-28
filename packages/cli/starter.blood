@@ -1,0 +1,249 @@
+/// The site that `bloodydocs new` writes.
+namespace bloodydocs.cli
+
+/// Why a site could not be written.
+@derive(Eq, Show)
+pub struct Trouble {
+    pub path: str
+    pub why: str
+}
+
+priv const TOOLCHAIN: str = "0.0.19"
+
+priv const PACKAGE: str = r#"/// The docs of @TITLE@.
+Package {
+    name: "docs"
+    version: "0.1.0"
+    entry: "docs.main"
+    deps: [
+        Dep { name: "bloodydocs" }
+        Dep { name: "bloodydocs.components" }
+        Dep { name: "bloodydocs.theme" }
+    ]
+}
+"#
+
+priv const MAIN: str = r#"/// The docs of @TITLE@: a `Site`, handed to `bloodydocs.run`. Run this program with `dev` while
+/// you write, and with `build` to get the files to publish.
+namespace docs
+
+pub fn main() -> u8 needs { bloodydocs.System } {
+    bloodydocs.run(bloodydocs.Site {
+        title: "@TITLE@",
+        theme: bloodydocs.theme.standard(),
+        description: "The documentation of @TITLE@.",
+        // Where the site will be, for the sitemap and for link previews.
+        // origin: "https://example.com",
+        // The project's repository, shown as an icon.
+        // github: "https://github.com/owner/name",
+        links: [
+            bloodydocs.Link { text: "Docs", url: "/docs" },
+        ],
+    })
+}
+"#
+
+priv const META: str = r#"{
+  "pages": ["index", "writing", "---Guides---", "..."]
+}
+"#
+
+priv const INDEX: str = r#"---
+title: Introduction
+description: What @TITLE@ is, and where to start.
+icon: book
+---
+
+This is the first page of your docs: the file `content/docs/index.md`. Change it while `dev` runs and
+the page reloads by itself.
+
+:::cards
+::card[Writing pages](/docs/writing){icon=pencil}
+Markdown, code and components.
+::card[A first guide](/docs/guides/first){icon=rocket}
+A page in a folder.
+:::
+"#
+
+priv const WRITING: str = r#"---
+title: Writing pages
+description: Markdown, code and components.
+icon: pencil
+---
+
+Each Markdown file in `content/docs` is a page, and its folders are the folders of the sidebar. A
+`meta.json` names a folder and orders what is in it.
+
+## Code
+
+```blood title="main.blood"
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("Hello\n") ?? ()
+    0
+}
+```
+
+## Components
+
+> [!TIP]
+> Run the site's program with `check` to look for broken links before you publish.
+
+:::steps
+### Write a page
+
+Add a Markdown file, with a `title` between two `---` lines at its top.
+
+### Look at it
+
+The dev server shows it as soon as it is saved.
+:::
+"#
+
+priv const GUIDE_META: str = r#"{
+  "title": "Guides",
+  "defaultOpen": true
+}
+"#
+
+priv const GUIDE: str = r#"---
+title: A first guide
+description: A page in a folder.
+---
+
+This page is `content/docs/guides/first.md`. Pages link to each other by file, such as
+[the introduction](../index.md), or by address, such as [writing pages](/docs/writing#code). A link that leads
+nowhere stops `build`.
+"#
+
+priv const README: str = r#"# @TITLE@ docs
+
+A [Bloodydocs](https://bloodydocs.com) site. It needs [Blood](https://github.com/anomalyco/blood).
+
+```console
+$ blood build docs.main -o docs/docs
+$ cd docs
+$ ./docs dev
+```
+
+`./docs build` writes the site to `docs/out`, `./docs check` looks for broken links, and `./docs preview` serves what
+`build` wrote. The pages are in `docs/content/docs`, the site's settings in `docs/main.blood`, and the framework in
+`packages`.
+"#
+
+priv const IGNORE: str = "/.blood/\n/docs/docs\n/docs/out/\n.bloodydocs/\n"
+
+priv fn trouble(path: str, kind: std.sys.IoKind) -> Trouble {
+    let why = match kind {
+        .NotFound => "not found"
+        .Denied => "permission denied"
+        .NotDir => "is not a folder"
+        _ => "could not be read or written"
+    }
+    Trouble { path: path.clone(), why }
+}
+
+priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn list(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Trouble } {
+    try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { kind, path: _ } => fail trouble(dir, kind) }
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail trouble(path, kind),
+        std.Malformed { at: _ } => fail Trouble { path: path.clone(), why: "is not text" },
+    }
+}
+
+priv fn write(dir: str, name: str, text: str) needs { std.sys.Fs } fails { Trouble } {
+    let path = "$dir/$name"
+    let folder = path[0..path.rfind("/") ?? 0].clone()
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail trouble(path, kind),
+    }
+}
+
+/// The nearest folder above this one that holds Bloodydocs, or empty.
+priv fn find_checkout() -> str needs { std.sys.Fs } {
+    let dir = "."
+    for _ in 0..8 {
+        if exists("$dir/packages/bloodydocs/package.blood") { return dir }
+        dir = if dir == "." { ".." } else { "$dir/.." }
+    }
+    ""
+}
+
+/// The title a site in `folder` has when none is given: `my-project` is `My project`.
+priv fn title_of(folder: str) -> str {
+    let path = folder.clone()
+    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let slash = path.rfind("/") ?? path.len()
+    let name = if slash < path.len() { path[slash + 1..].clone() } else { path }
+    let out = std.bytes.Bytes.with_capacity(name.len())
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        out.push_byte(if c == '-' || c == '_' { ' ' } else if i == 0 && c >= 'a' && c <= 'z' { c - 32 } else { c })
+    }
+    let title = out.to_str() ?? ""
+    if title.trim().len() == 0 || title.starts_with(".") { return "My project" }
+    title
+}
+
+/// Copies the Blood files of a package, without its tests, from `from` to `to`.
+priv fn copy_package(from: str, to: str) needs { std.sys.Fs } fails { Trouble } {
+    for entry in list(from)? {
+        let name = entry.name
+        if name.starts_with(".") { continue }
+        if entry.kind is .Dir {
+            copy_package("$from/$name", "$to/$name")?
+        } else if name.ends_with(".blood") && !name.ends_with("_tests.blood") {
+            write(to, name, read("$from/$name")?)?
+        }
+    }
+}
+
+/// Writes a site titled `title` to `folder`, with the packages of the Bloodydocs checkout `from`.
+pub fn start(folder: str, title: str, from: str) needs { std.sys.Fs } fails { Trouble } {
+    if from.len() == 0 || !exists("$from/packages/bloodydocs/package.blood") {
+        let path = if from.len() > 0 { from.clone() } else { "." }
+        fail Trouble { path, why: "holds no Bloodydocs packages: name a checkout with --from" }
+    }
+    if exists(folder) && list(folder)?.len() > 0 { fail Trouble { path: folder.clone(), why: "is not empty; choose a new folder" } }
+
+    let name = if title.len() > 0 { title.clone() } else { title_of(folder) }
+    // The title goes into Blood text, YAML and JSON.
+    for bad in ["\"", "\\", "$", "\n", "{", "}"] {
+        if name.contains(bad) { fail Trouble { path: "--title", why: "should be plain words, without quotes, braces, `$$` or `\\`" } }
+    }
+    let toolchain = TOOLCHAIN.clone()
+    for line in read("$from/workspace.blood")?.split("\n") {
+        if line.trim().starts_with("toolchain:") {
+            let parts = line.split("\"")
+            if parts.len() > 1 { toolchain = parts[1].clone() }
+        }
+    }
+    write(folder, "workspace.blood", "/// $name: its docs, and the framework that builds them.\nWorkspace {\n    members: [\"packages/*\", \"docs\"]\n    toolchain: \"$toolchain\"\n}\n")?
+    write(folder, ".gitignore", IGNORE)?
+    write(folder, "README.md", README.replace("@TITLE@", name))?
+    write(folder, "docs/package.blood", PACKAGE.replace("@TITLE@", name))?
+    write(folder, "docs/main.blood", MAIN.replace("@TITLE@", name))?
+    write(folder, "docs/content/docs/meta.json", META)?
+    write(folder, "docs/content/docs/index.md", INDEX.replace("@TITLE@", name))?
+    write(folder, "docs/content/docs/writing.md", WRITING)?
+    write(folder, "docs/content/docs/guides/meta.json", GUIDE_META)?
+    write(folder, "docs/content/docs/guides/first.md", GUIDE)?
+    for entry in list("$from/packages")? {
+        let package = entry.name
+        // The program that writes sites is not part of one.
+        if !(entry.kind is .Dir) || package == "cli" || !exists("$from/packages/$package/package.blood") { continue }
+        copy_package("$from/packages/$package", "$folder/packages/$package")?
+    }
+    if exists("$from/package.lock") { write(folder, "package.lock", read("$from/package.lock")?)? }
+}

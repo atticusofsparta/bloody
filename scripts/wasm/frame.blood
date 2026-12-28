@@ -1,8 +1,9 @@
-/// What the browser calls to run a live view: the WebAssembly exports of Blood's `ui.web` host,
-/// bound to the `Model`, `Msg`, `draw` and `on` of the one view being compiled.
-/// `scripts/ui-views.sh` compiles this file together with each view in turn. It follows
-/// `tools/ui-preview/frame.blood` in the Blood repository (MIT), whose host expects exactly
-/// these names and signatures.
+/// What the browser calls to run live views: the WebAssembly exports of Blood's `ui.web` host,
+/// bound to the `Model`, `Msg`, `draw` and `on` of the module being compiled, and to the two
+/// functions `scripts/ui-views.sh` writes beside them, `open_model` and `follow`.
+/// It follows `tools/ui-preview/frame.blood` in the Blood repository (MIT), whose host expects
+/// exactly these names. `theme_surface`, and the last argument of `open_surface`, are this
+/// frame's own, and `frame.html` passes them.
 namespace preview
 
 struct State {
@@ -11,9 +12,9 @@ struct State {
 }
 
 @export("open_surface")
-pub fn open_surface(width: f32, height: f32, reduced: bool) -> u64 {
+pub fn open_surface(width: f32, height: f32, reduced: bool, view: u32) -> u64 {
     std.hot.box_new<State>(State {
-        model: Model {}
+        model: open_model(view)
         surface: ui.web.Surface.open<Msg>(width, height, reduced)
     })
 }
@@ -23,16 +24,17 @@ pub fn close_surface(handle: u64) -> bool {
     std.hot.try_box_drop<State>(handle)
 }
 
-/// Tells a running view which theme the page has. False when the view keeps to its own: it follows
-/// the page when its `Model` has a field `light: bool`, which `follow` in theme.blood sets.
-/// `scripts/ui-views.sh` writes that file for each view.
+/// Tells a running view which theme the page has. False when the view keeps to its own: it
+/// follows the page when its `Model` has a field `theme: ui.tokens.Theme`, which `follow` sets.
+/// The window has the same theme, because text without a color of its own takes its ink from it.
 @export("theme_surface")
 pub fn theme_surface(handle: u64, light: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if !follow(mut s.model, light) { return false }
-    s.surface.shell.core.theme = if light { .Light } else { .Dark }
-    s.surface.win.pending = s.surface.win.pending.join(ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Open })
+    let theme: ui.tokens.Theme = if light { .Light } else { .Dark }
+    if !follow(mut s.model, theme) { return false }
+    s.surface.shell.core.theme = theme
+    s.surface.win.invalidate()
     true
 }
 
@@ -43,7 +45,7 @@ pub fn step_surface(
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
-    ui.web.write_header(h, mut header)
+    ui.web.write_header(finish_runs(mut s.surface, h), mut header)
 }
 
 @export("edit_surface")

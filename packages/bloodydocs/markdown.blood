@@ -54,6 +54,12 @@ pub struct Options {
     pub views: Vec<bloodydocs.LiveView> = []
     /// What `:var[name]` and `:::show{when=name}` read.
     pub vars: Vec<bloodydocs.Attr> = []
+    /// The address of each page that is not where its file says, such as a translation, by the
+    /// address a link to its file has.
+    pub pages: Map<str, str> = Map.new()
+    /// The size of the images that are at hand, by address. An image that is written with its size
+    /// does not move the text under it when it arrives.
+    pub sizes: Map<str, bloodydocs.Size> = Map.new()
 }
 
 /// Plain Markdown to HTML, with no components: for a component that renders text of its own.
@@ -119,6 +125,20 @@ pub fn resolve_link(href: str, file: str, base_url: str) -> str {
     let url = address(if stem == "index" { "" } else if stem.ends_with("/index") { stem[0..stem.len() - 6] } else { stem }, file, base_url)
     if url.len() == 0 { url.push("/") }
     url.push(href[hash..])
+    url
+}
+
+/// The address a link written as `href` leads to: `resolve_link`, with `Options.pages`, and with other
+/// files found from where the page's file is.
+priv fn link_target(href: str, opts: Options) -> str {
+    if is_near(href) && !href[0..bloodydocs.html.find_or_end(href, "#", 0)].ends_with(".md") { return resolve_file(href, opts.file, opts.base_url) }
+    let url = resolve_link(href, opts.file, opts.base_url)
+    if opts.pages.len() == 0 || !url.starts_with("/") { return url }
+    let hash = bloodydocs.html.find_or_end(url, "#", 0)
+    if opts.pages.lookup(url[0..hash].clone()) is .Some(moved) {
+        moved.push(url[hash..])
+        return moved
+    }
     url
 }
 

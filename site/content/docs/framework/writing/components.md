@@ -596,7 +596,7 @@ the reader can use.
 | `nosource` | Leaves out the source and its button |
 | `theme=light` | Holds the view to one theme. Without it the view follows the page |
 
-A view follows the page's theme when its `Model` has a field `light: bool = false`, which the
+A view follows the page's theme when its `Model` has a field `theme: ui.tokens.Theme`, which the
 page sets. One without the field is shown on a dark ground.
 
 ## Badges

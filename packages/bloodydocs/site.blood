@@ -17,7 +17,8 @@ pub struct Link {
     pub items: Vec<Link> = []
 }
 
-/// A file that exists only in the program, loaded as if it were in the content folder.
+/// A file that exists only in the program, loaded as if it were in the content folder. Two files
+/// with one path, one of them on disk, are an error.
 pub struct File {
     /// Relative to the content folder, such as `reference/std/vec.md` or `reference/meta.json`.
     pub path: str
@@ -32,7 +33,8 @@ pub struct Site {
     /// How the site looks: `bloodydocs.theme.standard()`, or a theme of your own.
     pub theme: Theme
     pub description: str = ""
-    /// The language of the content, for the page's `lang` attribute.
+    /// The language of the content, for the page's `lang` attribute. While a site with `locales` is
+    /// drawn, this is the language being drawn.
     pub lang: str = "en"
     /// The folder of Markdown files, relative to where the program runs.
     pub content: str = "content/docs"
@@ -56,13 +58,16 @@ pub struct Site {
     /// Where the finished site is hosted, such as `https://bloodydocs.com`, without a final slash.
     /// Social cards, the sitemap and canonical addresses need it.
     pub origin: str = ""
+    /// The picture social cards show, such as `/card.png` from the public folder.
+    pub image: str = ""
     /// HTML shown across the top of every page until the reader closes it.
     pub banner: str = ""
     /// Files made by the program, on top of those in the content folder.
     pub files: Vec<File> = []
     /// The languages of the site, its default first. Empty for a site in one language.
     pub locales: Vec<Locale> = []
-    /// The words of the interface, for a site in one language.
+    /// The words of the interface, for a site in one language. While a site with `locales` is
+    /// drawn, these are the words of the language being drawn.
     pub labels: Labels = Labels {}
     /// Where pages are edited. The page's file is appended; empty leaves the link out.
     pub edit_url: str = ""
@@ -79,21 +84,105 @@ pub struct Site {
     pub ui: str = "ui"
     /// Where the compiled views are. `scripts/ui-views.sh` writes it.
     pub ui_built: str = ".bloodydocs/ui"
+    /// The day each content file last changed, by its path in the content folder. `run` reads it
+    /// from Git.
+    pub history: Map<str, str> = Map.new()
+    /// What loading found out about each page, by its address without `root` and language.
+    /// `Site.knowing` fills it in, for `Site.head_tags`.
+    pub facts: Map<str, Facts> = Map.new()
+    /// A hash of the contents of each built asset, which its address ends with. `build` fills it in.
+    pub versions: Vec<Attr> = []
 }
 
-/// The address the site's pages are served under: `root` then `base_url`.
+/// What the site knows about one page besides its content.
+pub struct Facts {
+    /// The languages the page is written in.
+    pub languages: Vec<str> = []
+    /// Whether search engines may list it.
+    pub index: bool = true
+}
+
+/// The language the site is in when none is named: the first of `locales`, or `lang`.
+pub fn Site.default_lang(site: Site) -> str {
+    if site.locales.len() > 0 { return site.locales[0].code.clone() }
+    site.lang.clone()
+}
+
+/// The site as it is drawn in the language `code`: with its `lang`, its words, and the addresses
+/// that go with them. An unknown language gives the default one.
+pub fn Site.in_language(site: Site, code: str) -> Site {
+    let lang = site.lang.clone()
+    let labels = site.labels.clone()
+    if site.locales.len() > 0 {
+        let at: u64 = 0
+        for i in 0..site.locales.len() {
+            if site.locales[i].code == code { at = i }
+        }
+        lang = site.locales[at].code.clone()
+        labels = site.locales[at].labels.clone()
+    }
+    Site { lang, labels, ..site.clone() }
+}
+
+/// What addresses in the site's current language start with after `root`: `/de`, or empty for the
+/// default language.
+priv fn lang_prefix(site: Site) -> str {
+    prefix_of(site, site.lang)
+}
+
+/// What addresses in the language `code` start with after `root`.
+priv fn prefix_of(site: Site, code: str) -> str {
+    if site.locales.len() == 0 || code.len() == 0 || code == site.locales[0].code { return "" }
+    "/$code"
+}
+
+/// The address the site's pages are served under: `root`, the language unless it is the default
+/// one, then `base_url`.
 pub fn Site.docs_url(site: Site) -> str {
+    docs_url_in(site, site.lang)
+}
+
+priv fn docs_url_in(site: Site, code: str) -> str {
     let url = site.root.clone()
+    url.push(prefix_of(site, code))
     url.push(site.base_url)
     if url.len() > 1 && url.ends_with("/") { return url[0..url.len() - 1].clone() }
     if url.len() == 0 { return "/" }
     url
 }
 
-/// The address of the theme asset `name`, such as `bloodydocs.css`.
+/// The address of the theme asset `name`, such as `bloodydocs.css`. In a built site it ends with
+/// a hash of the asset, so a browser may keep the asset for as long as it likes. `search.json` is
+/// the index of the current language.
 pub fn Site.asset_url(site: Site, name: str) -> str {
     let root = site.root
-    "$root/assets/$name"
+    let file = asset_file(site, name)
+    for v in site.versions {
+        if v.name == file {
+            let version = v.value
+            return "$root/assets/$file?v=$version"
+        }
+    }
+    "$root/assets/$file"
+}
+
+/// The file the asset `name` is in: search indexes other than the default language's are named
+/// after their language.
+priv fn asset_file(site: Site, name: str) -> str {
+    if !name.starts_with("search") || !name.ends_with(".json") || lang_prefix(site).len() == 0 { return name.clone() }
+    let stem = name[0..name.len() - 5]
+    let lang = site.lang
+    "$stem.$lang.json"
+}
+
+/// The address of the page at `url` as Markdown.
+pub fn Site.markdown_url(site: Site, url: str) -> str {
+    let path = site.local_path(url)
+    if path == "/" || path.len() == 0 {
+        let root = site.root
+        return "$root/index.md"
+    }
+    "$url.md"
 }
 
 /// Every component a page can call: the site's own, then the theme's.
@@ -105,12 +194,20 @@ pub fn Site.all_components(site: Site) -> Vec<Component> {
     all
 }
 
-/// Where the route `url` is served: `root` then the address.
+/// Where the route `url` is served: `root`, the language unless it is the default one, then the
+/// address.
 pub fn Site.route_url(site: Site, url: str) -> str {
-    if site.root.len() == 0 { return url.clone() }
-    let root = site.root
-    if url == "/" { return root.clone() }
-    "$root$url"
+    route_url_in(site, site.lang, url)
+}
+
+/// Where the route `url` is served in the language `code`; empty for the default one.
+priv fn route_url_in(site: Site, code: str, url: str) -> str {
+    let base = site.root.clone()
+    base.push(prefix_of(site, code))
+    if base.len() == 0 { return url.clone() }
+    if url == "/" { return base }
+    base.push(url)
+    base
 }
 
 /// The place in `site.routes` of the one served at `url`.
@@ -121,16 +218,59 @@ pub fn Site.find_route(site: Site, url: str) -> Option<u64> {
     .None
 }
 
-/// Loads the site's content and its live views.
-pub fn Site.load(site: Site) -> Source needs { std.sys.Fs } fails { Error } {
-    let base = site.docs_url()
-    let src = Source.load(site.content, if base == "/" { "" } else { base })?
-    src.views = site.views()?
-    src
+/// The language of the address `url`: the one it starts with after `root`, or the default one.
+pub fn Site.lang_of(site: Site, url: str) -> str {
+    let path = site.local_path(url)
+    for locale in site.locales {
+        let code = locale.code
+        if path == "/$code" || path.starts_with("/$code/") { return code.clone() }
+    }
+    site.default_lang()
+}
+
+/// `url` without `root` and without its language: the same for a page in every language.
+priv fn neutral_path(site: Site, url: str) -> str {
+    let path = site.local_path(url)
+    for i in 1..std.num.max(site.locales.len(), 1) {
+        let code = site.locales[i].code
+        if path == "/$code" { return "/" }
+        if path.starts_with("/$code/") { return path[code.len() + 1..].clone() }
+    }
+    if path.len() == 0 { return "/" }
+    path
+}
+
+/// The route or page at `url` in each of the site's languages, for a language menu beside
+/// something that is not a page. Empty for a site in one language. See `Source.alternates`.
+pub fn Site.languages(site: Site, url: str) -> Vec<Alternate> {
+    let out: Vec<Alternate> = []
+    if site.locales.len() < 2 { return out }
+    let path = neutral_path(site, url)
+    for locale in site.locales {
+        out.push(Alternate {
+            lang: locale.code.clone(),
+            name: locale.name.clone(),
+            url: route_url_in(site, locale.code, path),
+            current: locale.code == site.lang,
+            translated: true,
+        })
+    }
+    out
 }
 
 /// `url` without the site's `root` prefix: where the page's file goes in the built site.
 pub fn Site.local_path(site: Site, url: str) -> str {
     if site.root.len() > 0 && url.starts_with(site.root) { return url[site.root.len()..].clone() }
     url.clone()
+}
+
+/// The site with what `sources`, one for each language, say about its pages.
+pub fn Site.knowing(site: Site, sources: Vec<Source>) -> Site {
+    let facts: Map<str, Facts> = Map.new()
+    for src in sources {
+        for page in src.pages {
+            facts.insert(neutral_path(site, page.url), Facts { languages: page.languages.clone(), index: page.index })
+        }
+    }
+    Site { facts, ..site.clone() }
 }

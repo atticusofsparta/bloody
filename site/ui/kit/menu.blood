@@ -1,0 +1,57 @@
+/// A menu with a shortcut, a separator, a disabled action and one that deletes.
+namespace preview
+
+@derive(Copy)
+enum Msg { Toggle, Close, Pick(u32), Up, Down, Enter }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    menu: ui.kit.MenuState = ui.kit.MenuState.new()
+    last: str = "Nothing chosen yet"
+}
+
+const ENTRIES: [ui.kit.MenuEntry; 6] = [
+    .SectionHeader { label: "notes.md" },
+    .Action { id: "rename", label: "Rename", shortcut: "F2" },
+    .Action { id: "copy", label: "Duplicate", shortcut: "Ctrl D" },
+    .Action { id: "share", label: "Share", disabled: true },
+    .Separator,
+    .Action { id: "delete", label: "Delete", destructive: true },
+]
+
+/// Draws the button, the last choice and, while it is open, the menu.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill }) { mut v =>
+        v.row("toolbar", ui.Box { gap: 12.0, align: .Center, pad: ui.Insets { left: 8.0, top: 12.0 } }) { mut v =>
+            ui.kit.button(mut v, "open", "File", ui.kit.ButtonStyle {}, s.theme, Msg.Toggle)
+            v.text("last", s.last, ui.StyleId.none())
+        }
+        v.stack("page", ui.Box { h: .Fill }) { mut v =>
+            if s.menu.open {
+                v.key(.Up, ui.Mods {}, Msg.Up)
+                v.key(.Down, ui.Mods {}, Msg.Down)
+                v.key(.Enter, ui.Mods {}, Msg.Enter)
+            }
+            let config = ui.kit.MenuConfig { width: 220.0, side: .Top, align: .Start, dismiss_on_outside: true }
+            ui.kit.menu_with(mut v, "menu", s.menu, ENTRIES, s.theme, config, Msg.Close, |i| Msg.Pick(i))
+        }
+    }
+}
+
+fn pick(mut s: Model, i: u32) {
+    if ENTRIES[i.to_u64()] is .Action { label, .. } { s.last = "Chosen: $label" }
+    s.menu.close()
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Toggle => s.menu.set_open(!s.menu.open)
+        Msg.Close => s.menu.close()
+        Msg.Pick(i) => pick(mut s, i)
+        Msg.Up => { let _ = s.menu.move_prev(ENTRIES) }
+        Msg.Down => { let _ = s.menu.move_next(ENTRIES) }
+        Msg.Enter => { if s.menu.select_highlighted(ENTRIES) is .Some(i) { pick(mut s, i) } }
+    }
+    cmds
+}

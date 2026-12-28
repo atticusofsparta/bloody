@@ -1,0 +1,107 @@
+/// A table of packages that is filtered while you type and sorted by the column you press.
+namespace preview
+
+struct Package { name: str, kind: Kind, kilobytes: u32 }
+
+@derive(Copy, Eq, ui.Choice)
+enum Kind { All, Library, Tool }
+
+@derive(Copy, Eq)
+enum Column { Name, Size }
+
+enum Msg { Search(ui.FieldChange), Kind(Kind), Sort(Column), Pick(u64) }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    search: ui.TextField = ui.TextField {}
+    kind: Kind = .All
+    column: Column = .Name
+    down: bool = false
+    picked: Option<u64> = .None
+}
+
+const PACKAGES: [Package; 8] = [
+    Package { name: "bloodydocs", kind: .Tool, kilobytes: 412 },
+    Package { name: "http", kind: .Library, kilobytes: 288 },
+    Package { name: "json", kind: .Library, kilobytes: 96 },
+    Package { name: "markdown", kind: .Library, kilobytes: 174 },
+    Package { name: "sqlite", kind: .Library, kilobytes: 1630 },
+    Package { name: "terminal", kind: .Library, kilobytes: 220 },
+    Package { name: "tui", kind: .Library, kilobytes: 305 },
+    Package { name: "watch", kind: .Tool, kilobytes: 58 },
+]
+
+/// The packages that match the search and the kind, in the order asked for.
+fn found(s: Model) -> Vec<u64> {
+    let want = std.text.lower(s.search.value)
+    let rows: Vec<u64> = []
+    for i in 0..PACKAGES.len() {
+        if s.kind != .All && PACKAGES[i].kind != s.kind { continue }
+        if PACKAGES[i].name.contains(want) { rows.push(i) }
+    }
+    if s.column is .Size { rows.sort_by_key(|i| PACKAGES[i].kilobytes) }
+    if s.down { rows.reverse() }
+    rows
+}
+
+/// Draws the filter, the head of the table and the rows.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let t = if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
+    let rows = found(s)
+    let moves = v.style(ui.Style { animate: true, transition: .Curve(ui.motion.REFLOW.enter) })
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        v.row("filter", ui.Box.row(12.0)) { mut v =>
+            v.label("Find")
+            ui.kit.field(mut v, "search", "Search packages", s.search, s.theme, |move change| Msg.Search(move change))
+        }
+        ui.kit.segments_of(mut v, "kind", s.kind, 240.0, s.theme, |k| Msg.Kind(k))
+        v.row("head", ui.Box { pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+            head(s, mut v, "name", "Name", .Name)
+            v.space()
+            head(s, mut v, "size", "Size", .Size)
+        }
+        v.scroll("rows", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
+            for i in rows {
+                let picked = s.picked is .Some(p) && p == i
+                let press = v.style(ui.Style {
+                    bg: .Some(if picked { t.border } else { t.surface }), hover_bg: .Some(t.border)
+                    radius: 6.0, pad: ui.Insets.xy(12.0, 0.0)
+                })
+                v.stack_ix(i, ui.Box { h: .Fixed(32.0), style: moves }) { mut v =>
+                    // The whole row is one button. The size lies over it, and a screen reader hears both.
+                    let size = "${PACKAGES[i].kilobytes} KB"
+                    v.button_box("press", PACKAGES[i].name, .Fill, .Fill, press, Msg.Pick(i))
+                    v.describe(if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size)
+                    v.row("size", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.decorative()
+                        v.space()
+                        if PACKAGES[i].kind is .Tool { ui.kit.badge(mut v, "tool", "Tool", .Neutral, s.theme) }
+                        v.label(size)
+                    }
+                }
+            }
+            if rows.is_empty() { ui.kit.empty_state(mut v, "none", "", "Nothing found", "No package has \"${s.search.value}\" in its name.", "", s.theme, .None) }
+        }
+    }
+}
+
+/// The name of a column, which sorts the table when it is pressed.
+fn head(s: Model, mut v: ui.View<Msg>, key: str, name: str, column: Column) {
+    let sorted = s.column == column
+    let mark = if !sorted { "" } else if s.down { " ↓" } else { " ↑" }
+    ui.kit.button(mut v, key, "$name$mark", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, s.theme, Msg.Sort(column))
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        Msg.Search(change) => { let _ = s.search.apply_change(change) }
+        Msg.Kind(k) => s.kind = k
+        Msg.Sort(column) => {
+            s.down = s.column == column && !s.down
+            s.column = column
+        }
+        Msg.Pick(i) => s.picked = if s.picked is .Some(p) && p == i { .None } else { .Some(i) }
+    }
+    cmds
+}

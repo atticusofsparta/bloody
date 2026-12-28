@@ -1,0 +1,587 @@
+/// Reads the declarations of a Blood source file: what each states, the comment above it and the
+/// line it is on. It does not check or resolve anything, and it skips the bodies of functions.
+namespace bloodydocs.reference
+
+/// Something declared inside a type, trait or service.
+pub struct Member {
+    /// `field`, `variant` or `op`: a function of a trait or service.
+    pub kind: str
+    pub name: str
+    /// A field's type, what a variant carries as it is written, or a function's signature.
+    pub text: str = ""
+    /// The value a field has when it is left out. For a function, `..` when it has a body of its
+    /// own, which a layer or an `impl` may leave as it is.
+    pub default: str = ""
+    pub doc: str = ""
+}
+
+/// One declaration at the top level of a file.
+pub struct Decl {
+    /// `fn`, `const`, `struct`, `enum`, `trait`, `service`, `layer`, `bundle`, `type` or `impl`.
+    pub kind: str
+    /// The name as it is written, without the namespace the file adds.
+    pub name: str
+    /// The namespace in force where it stands.
+    pub namespace_name: str
+    pub line: u64
+    /// Everything before the body, on one line, without comments.
+    pub head: str
+    pub doc: str = ""
+    /// Its attributes, such as `@derive(Copy, Eq)`.
+    pub attrs: Vec<str> = []
+    pub members: Vec<Member> = []
+    /// The value of a `const`, or what a `bundle` holds.
+    pub value: str = ""
+    /// Whether it has fields other packages cannot read.
+    pub sealed: bool = false
+    pub private: bool = false
+}
+
+/// What `scan` found in one file.
+pub struct Scanned {
+    /// The comment at the top of the file, above its first `namespace`.
+    pub doc: str = ""
+    pub decls: Vec<Decl> = []
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\n' || b == '\t' || b == '\r'
+}
+
+priv fn is_ident(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+priv fn line_end(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && s.byte(i) != '\n' { i += 1 }
+    i
+}
+
+/// Where the string that opens at `at` ends, just past its last quote.
+priv fn skip_string(s: str, at: u64) -> u64 {
+    let long = bloodydocs.html.starts_at(s, at, "\"\"\"")
+    let i = if long { at + 3 } else { at + 1 }
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '\\' && !long {
+            i += 2
+        } else if b == '$' && i + 1 < s.len() && s.byte(i + 1) == '$' {
+            i += 2
+        } else if b == '$' && i + 1 < s.len() && s.byte(i + 1) == '{' {
+            i = skip_group(s, i + 1)
+        } else if b == '"' {
+            if !long { return i + 1 }
+            if bloodydocs.html.starts_at(s, i, "\"\"\"") { return i + 3 }
+            i += 1
+        } else {
+            i += 1
+        }
+    }
+    s.len()
+}
+
+/// Where the raw string that opens at `at`, an `r`, ends. `at` itself when none opens there.
+priv fn skip_raw(s: str, at: u64) -> u64 {
+    let i = at + 1
+    let hashes: u64 = 0
+    while i < s.len() && s.byte(i) == '#' {
+        hashes += 1
+        i += 1
+    }
+    if i >= s.len() || s.byte(i) != '"' { return at }
+    i += 1
+    while i < s.len() {
+        if s.byte(i) == '"' {
+            let n: u64 = 0
+            while n < hashes && i + 1 + n < s.len() && s.byte(i + 1 + n) == '#' { n += 1 }
+            if n == hashes { return i + 1 + hashes }
+        }
+        i += 1
+    }
+    s.len()
+}
+
+/// Where the piece of code at `at` ends: a comment, a string, a character, a whole word, or one
+/// byte of anything else.
+priv fn skip_piece(s: str, at: u64) -> u64 {
+    let b = s.byte(at)
+    if b == '/' && at + 1 < s.len() && s.byte(at + 1) == '/' { return line_end(s, at) }
+    if b == '"' { return skip_string(s, at) }
+    if b == '\'' {
+        if at + 1 < s.len() && s.byte(at + 1) == '\\' {
+            let i = at + 3
+            while i < s.len() && s.byte(i) != '\'' && s.byte(i) != '\n' { i += 1 }
+            return i + 1
+        }
+        if at + 2 < s.len() && s.byte(at + 2) == '\'' { return at + 3 }
+        return at + 1
+    }
+    if is_ident(b) {
+        if b == 'r' {
+            let end = skip_raw(s, at)
+            if end > at { return end }
+        }
+        let i = at
+        while i < s.len() && is_ident(s.byte(i)) { i += 1 }
+        return i
+    }
+    at + 1
+}
+
+/// Where the group that opens at `at` with `(`, `[` or `{` ends, just past what closes it.
+priv fn skip_group(s: str, at: u64) -> u64 {
+    let depth: u64 = 0
+    let i = at
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '(' || b == '[' || b == '{' {
+            depth += 1
+            i += 1
+        } else if b == ')' || b == ']' || b == '}' {
+            depth -= 1
+            i += 1
+            if depth == 0 { return i }
+        } else {
+            i = skip_piece(s, i)
+        }
+    }
+    s.len()
+}
+
+/// Whether the `<` at `at` opens type arguments, and not a comparison.
+priv fn opens_types(s: str, at: u64) -> bool {
+    if at == 0 || !is_ident(s.byte(at - 1)) { return false }
+    let i = at + 1
+    let depth: u64 = 1
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '<' {
+            depth += 1
+        } else if b == '>' && s.byte(i - 1) != '-' {
+            depth -= 1
+            if depth == 0 { return true }
+        } else if !(is_ident(b) || b == ' ' || b == '.' || b == ',' || b == '[' || b == ']' || b == '(' || b == ')' || b == ';' || b == '?' || b == ':' || b == '+' || b == '-' || b == '>' || b == '|' || b == '\n' || b == '#') {
+            return false
+        }
+        i += 1
+    }
+    false
+}
+
+/// Where the type arguments that open at `at` end, just past the `>`.
+priv fn skip_types(s: str, at: u64) -> u64 {
+    let depth: u64 = 0
+    let i = at
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '(' || b == '[' || b == '{' {
+            i = skip_group(s, i)
+            continue
+        }
+        if b == '<' {
+            depth += 1
+        } else if b == '>' && !(i > 0 && s.byte(i - 1) == '-') {
+            depth -= 1
+            if depth == 0 { return i + 1 }
+        }
+        i += 1
+    }
+    s.len()
+}
+
+/// `code` on one line: comments left out, runs of whitespace as one space, no comma before a
+/// closing bracket, and names without the `r#` that lets a keyword be one.
+pub fn tidy(code: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(code.len())
+    let gap = false
+    let i: u64 = 0
+    while i < code.len() {
+        let b = code.byte(i)
+        if is_space(b) {
+            gap = out.len() > 0
+            i += 1
+            continue
+        }
+        let end = skip_piece(code, i)
+        if b == '/' && end > i + 1 {
+            gap = out.len() > 0
+            i = end
+            continue
+        }
+        let last: u8 = if out.len() > 0 { out.byte(out.len() - 1) } else { ' ' }
+        if (b == ')' || b == ']' || b == '}' || b == '>') && last == ',' {
+            out.truncate(out.len() - 1)
+            if b != '}' { gap = false }
+            last = if out.len() > 0 { out.byte(out.len() - 1) } else { ' ' }
+        }
+        if gap && last != '(' && last != '[' && !(b == ')' || b == ']') { out.push_byte(' ') }
+        gap = false
+        if b == 'r' && end == i + 1 && end + 1 < code.len() && code.byte(end) == '#' && is_ident(code.byte(end + 1)) {
+            i = end + 1
+            continue
+        }
+        out.push_str(code[i..end])
+        i = end
+    }
+    out.to_str() ?? ""
+}
+
+/// Where the `=` that gives a value stands in `code` from `at` on, outside every bracket, or the
+/// length of `code` when there is none.
+priv fn find_assign(code: str, at: u64) -> u64 {
+    let i = at
+    while i < code.len() {
+        let b = code.byte(i)
+        if b == '(' || b == '[' || b == '{' {
+            i = skip_group(code, i)
+            continue
+        }
+        if b == '=' {
+            let next: u8 = if i + 1 < code.len() { code.byte(i + 1) } else { ' ' }
+            let last: u8 = if i > 0 { code.byte(i - 1) } else { ' ' }
+            if next != '=' && next != '>' && last != '=' && last != '!' && last != '<' && last != '>' { return i }
+        }
+        i = skip_piece(code, i)
+    }
+    code.len()
+}
+
+/// Whether the braces after `word` belong to the head of a declaration and are not its body.
+priv fn is_clause(word: str) -> bool {
+    word == "needs" || word == "fails" || word == "from" || word == "ensures"
+}
+
+/// Where the head of the declaration at `at` ends: at its body's `{`, at `;`, or at whatever
+/// starts the next declaration.
+priv fn head_end(s: str, at: u64) -> u64 {
+    let i = at
+    let word = ""
+    let started = false
+    while i < s.len() {
+        let b = s.byte(i)
+        if is_space(b) {
+            i += 1
+        } else if b == '(' || b == '[' {
+            i = skip_group(s, i)
+            word = ""
+        } else if b == '{' {
+            if !is_clause(word) { return i }
+            i = skip_group(s, i)
+            word = ""
+        } else if b == ';' || b == '}' || b == '@' {
+            return i
+        } else if b == '/' && bloodydocs.html.starts_at(s, i, "///") {
+            return i
+        } else if b == '=' {
+            let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { ' ' }
+            let last: u8 = if i > 0 { s.byte(i - 1) } else { ' ' }
+            if next != '=' && next != '>' && last != '=' && last != '!' && last != '<' && last != '>' { return i }
+            i += 1
+        } else if is_ident(b) {
+            let end = skip_piece(s, i)
+            let next = s[i..end]
+            if started && next == "fn" && end < s.len() && s.byte(end) == ' ' { return i }
+            if next == "fn" { started = true }
+            word = next.clone()
+            i = end
+        } else {
+            if !(b == '/' && i + 1 < s.len() && s.byte(i + 1) == '/') { word = "" }
+            i = skip_piece(s, i)
+        }
+    }
+    s.len()
+}
+
+/// Where a declaration that is written on a line ends: a `const` or a `type`. Its last line is one
+/// that leaves nothing open.
+priv fn statement_end(s: str, at: u64) -> u64 {
+    let i = at
+    let last: u8 = ' '
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == ';' { return i }
+        if b == '\n' {
+            let next = i
+            while next < s.len() && is_space(s.byte(next)) { next += 1 }
+            let more = bloodydocs.html.starts_at(s, next, "&&") || bloodydocs.html.starts_at(s, next, "||") || bloodydocs.html.starts_at(s, next, "where ") || bloodydocs.html.starts_at(s, next, ".")
+            if !(more || last == '=' || last == '&' || last == '|' || last == '+' || last == '*' || last == ',') { return i }
+            i = next
+        } else if b == '(' || b == '[' || b == '{' {
+            i = skip_group(s, i)
+            last = ')'
+        } else if b == '/' && i + 1 < s.len() && s.byte(i + 1) == '/' {
+            i = line_end(s, i)
+        } else {
+            let end = skip_piece(s, i)
+            if !is_space(b) { last = b }
+            i = end
+        }
+    }
+    s.len()
+}
+
+/// Where a field's type or value ends: at the comma or the line's end after it, outside every
+/// bracket.
+priv fn field_end(s: str, at: u64, limit: u64, stop_at_assign: bool) -> u64 {
+    let i = at
+    while i < limit {
+        let b = s.byte(i)
+        if b == ',' || b == '\n' || b == '}' || b == ';' { return i }
+        if b == '=' && stop_at_assign && find_assign(s[i..], 0) == 0 { return i }
+        if b == '(' || b == '[' || b == '{' {
+            i = skip_group(s, i)
+        } else if b == '<' && opens_types(s, i) {
+            i = skip_types(s, i)
+        } else if b == '/' && i + 1 < limit && s.byte(i + 1) == '/' {
+            return i
+        } else {
+            i = skip_piece(s, i)
+        }
+    }
+    limit
+}
+
+/// The comments and attributes in front of a declaration.
+priv struct Lead {
+    doc: str
+    attrs: Vec<str>
+    /// Where what they stand in front of begins.
+    at: u64
+}
+
+/// Reads what stands in front of the declaration at or after `at`. A comment that a blank line
+/// separates from what follows still belongs to it, unless another comment comes after.
+priv fn read_lead(s: str, at: u64) -> Lead {
+    let lead = Lead { doc: "", attrs: [], at }
+    let i = at
+    let fresh = true
+    while i < s.len() {
+        let b = s.byte(i)
+        if is_space(b) || b == ',' || b == ';' {
+            i += 1
+        } else if bloodydocs.html.starts_at(s, i, "///") {
+            let end = line_end(s, i)
+            if fresh { lead.doc = "" }
+            fresh = false
+            let text = s[i + 3..end].trim_end()
+            if lead.doc.len() > 0 { lead.doc.push("\n") }
+            lead.doc.push(if text.starts_with(" ") { text[1..] } else { text[0..] })
+            i = end + 1
+            // A blank line ends the comment: one that comes after it starts another.
+            if i < s.len() && s.byte(i) == '\n' { fresh = true }
+        } else if bloodydocs.html.starts_at(s, i, "//") {
+            i = line_end(s, i)
+        } else if b == '@' {
+            let end = i + 1
+            while end < s.len() && (is_ident(s.byte(end)) || s.byte(end) == '.') { end += 1 }
+            if end < s.len() && s.byte(end) == '(' { end = skip_group(s, end) }
+            lead.attrs.push(tidy(s[i..end]))
+            i = end
+        } else {
+            break
+        }
+    }
+    lead.at = i
+    if lead.doc.len() > 0 { lead.doc = lead.doc.trim_end().clone() }
+    lead
+}
+
+/// Reads a name with its dots at `at`: `std.Vec.push`. Answers it without `r#`, and where it ends.
+priv fn read_name(s: str, at: u64) -> (str, u64) {
+    let i = at
+    let name = ""
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 'r' && i + 1 < s.len() && s.byte(i + 1) == '#' {
+            i += 2
+        } else if is_ident(b) || b == '.' {
+            let end = i + 1
+            while end < s.len() && is_ident(s.byte(end)) { end += 1 }
+            name.push(s[i..end])
+            i = end
+        } else {
+            break
+        }
+    }
+    (name, i)
+}
+
+priv fn skip_space(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && is_space(s.byte(i)) { i += 1 }
+    i
+}
+
+/// Reads the fields between `at` and `limit` into `decl`.
+priv fn read_fields(s: str, at: u64, limit: u64, mut decl: Decl) {
+    let i = at
+    while i < limit {
+        let lead = read_lead(s, i)
+        i = lead.at
+        if i >= limit || s.byte(i) == '}' { break }
+        let hidden = false
+        if bloodydocs.html.starts_at(s, i, "pub ") {
+            i = skip_space(s, i + 4)
+        } else if bloodydocs.html.starts_at(s, i, "priv ") {
+            hidden = true
+            decl.sealed = true
+            i = skip_space(s, i + 5)
+        }
+        let (name, after) = read_name(s, i)
+        let colon = skip_space(s, after)
+        if name.len() == 0 || colon >= limit || s.byte(colon) != ':' {
+            i = field_end(s, i, limit, false) + 1
+            continue
+        }
+        let from = skip_space(s, colon + 1)
+        let end = field_end(s, from, limit, true)
+        let text = tidy(s[from..end])
+        let default = ""
+        if end < limit && s.byte(end) == '=' {
+            let value = skip_space(s, end + 1)
+            let stop = field_end(s, value, limit, false)
+            default = tidy(s[value..stop])
+            end = stop
+        }
+        if !hidden { decl.members.push(Member { kind: "field", name, text, default, doc: lead.doc.clone() }) }
+        i = end
+    }
+}
+
+/// Reads the variants between `at` and `limit` into `decl`.
+priv fn read_variants(s: str, at: u64, limit: u64, mut decl: Decl) {
+    let i = at
+    while i < limit {
+        let lead = read_lead(s, i)
+        i = lead.at
+        if i >= limit || s.byte(i) == '}' { break }
+        let (name, after) = read_name(s, i)
+        if name.len() == 0 {
+            i = skip_piece(s, i)
+            continue
+        }
+        let end = field_end(s, after, limit, false)
+        decl.members.push(Member { kind: "variant", name, text: tidy(s[after..end]), doc: lead.doc.clone() })
+        i = end
+    }
+}
+
+/// Reads the functions of a trait or service between `at` and `limit` into `decl`.
+priv fn read_ops(s: str, at: u64, limit: u64, mut decl: Decl) {
+    let i = at
+    while i < limit {
+        let lead = read_lead(s, i)
+        i = lead.at
+        if i >= limit || s.byte(i) == '}' { break }
+        let hidden = bloodydocs.html.starts_at(s, i, "priv ")
+        if hidden { i = skip_space(s, i + 5) }
+        if bloodydocs.html.starts_at(s, i, "pub ") { i = skip_space(s, i + 4) }
+        if !bloodydocs.html.starts_at(s, i, "fn ") {
+            i = statement_end(s, i) + 1
+            continue
+        }
+        let end = head_end(s, i)
+        let (name, _) = read_name(s, skip_space(s, i + 3))
+        let text = tidy(s[i..end])
+        let body = end < limit && s.byte(end) == '{'
+        if !hidden { decl.members.push(Member { kind: "op", name, text, default: if body { ".." } else { "" }, doc: lead.doc.clone() }) }
+        if body {
+            i = skip_group(s, end)
+        } else if end < limit && s.byte(end) == '=' {
+            i = statement_end(s, end)
+        } else {
+            i = end
+        }
+    }
+}
+
+/// Finds the declarations in `text`, a Blood source file.
+pub fn scan(text: str) -> Scanned {
+    let found = Scanned {}
+    let space = ""
+    let lines: u64 = 1
+    let counted: u64 = 0
+    let first = true
+    let i: u64 = 0
+    while i < text.len() {
+        let lead = read_lead(text, i)
+        i = lead.at
+        if i >= text.len() { break }
+        while counted < i {
+            if text.byte(counted) == '\n' { lines += 1 }
+            counted += 1
+        }
+        let start = i
+        let private = false
+        let kind = ""
+        // The words in front of a name: `pub shareable extern service`.
+        while i < text.len() && is_ident(text.byte(i)) {
+            let end = skip_piece(text, i)
+            let word = text[i..end]
+            if word == "priv" { private = true }
+            let known = word == "fn" || word == "const" || word == "struct" || word == "enum" || word == "trait" || word == "service" || word == "layer" || word == "bundle" || word == "type" || word == "impl" || word == "test" || word == "namespace"
+            i = skip_space(text, end)
+            if known {
+                kind = word.clone()
+                break
+            }
+        }
+        if kind.len() == 0 {
+            // Not a declaration this reads. Go on with the next line.
+            i = if i > start { i } else { skip_piece(text, i) }
+            continue
+        }
+        if kind == "namespace" {
+            let (name, end) = read_name(text, i)
+            space = name
+            if first { found.doc = lead.doc.clone() }
+            first = false
+            i = end
+            continue
+        }
+        first = false
+        if kind == "test" {
+            while i < text.len() && text.byte(i) != '{' { i = skip_piece(text, i) }
+            if i < text.len() { i = skip_group(text, i) }
+            continue
+        }
+        let decl = Decl { kind: kind.clone(), name: "", namespace_name: space.clone(), line: lines, head: "", doc: lead.doc.clone(), attrs: lead.attrs.clone(), private }
+        if kind != "impl" {
+            let (name, _) = read_name(text, i)
+            decl.name = name
+        }
+        if kind == "const" || kind == "type" || kind == "bundle" {
+            let end = statement_end(text, start)
+            let whole = tidy(text[start..end])
+            let eq = find_assign(whole, 0)
+            if eq < whole.len() && kind != "type" {
+                decl.head = whole[0..eq].trim().clone()
+                decl.value = whole[eq + 1..].trim().clone()
+            } else {
+                decl.head = whole
+            }
+            i = end
+        } else {
+            let end = head_end(text, i)
+            decl.head = tidy(text[start..end])
+            i = end
+            if end < text.len() && text.byte(end) == '{' {
+                let close = skip_group(text, end)
+                if kind == "struct" {
+                    read_fields(text, end + 1, close - 1, mut decl)
+                } else if kind == "enum" {
+                    read_variants(text, end + 1, close - 1, mut decl)
+                } else if kind == "trait" || kind == "service" {
+                    read_ops(text, end + 1, close - 1, mut decl)
+                }
+                i = close
+            } else if end < text.len() && text.byte(end) == '=' {
+                i = statement_end(text, end)
+            }
+        }
+        if i <= start { i = start + 1 }
+        found.decls.push(decl)
+    }
+    found
+}

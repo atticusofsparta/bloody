@@ -14,13 +14,15 @@ priv fn seed_docs() needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "frontmatter is split from the body" {
-    let (fm, body) = split_frontmatter("---\ntitle: 'Hi there'\nfull: true\n---\nBody *text*\n")
-    assert fm.title == "Hi there"
-    assert fm.full
-    assert body == "Body *text*\n"
-    let (none, all) = split_frontmatter("Just text\n")
-    assert none.title == ""
-    assert all == "Just text\n"
+    let doc = split_frontmatter("---\ntitle: 'Hi there'\nfull: true\n---\nBody *text*\n")?
+    assert doc.frontmatter.title == "Hi there"
+    assert doc.frontmatter.full
+    assert doc.body == "Body *text*\n"
+    assert doc.line == 5
+    let none = split_frontmatter("Just text\n")?
+    assert none.frontmatter.title == ""
+    assert none.body == "Just text\n"
+    assert none.line == 1
 }
 
 test "pages load in reading order with their addresses" {
@@ -44,7 +46,7 @@ test "the tree follows meta.json" {
         let src = Source.load("/site", "/docs")?
         assert src.tree.len() == 4
         let ok = match src.tree[3] {
-            Node.Folder { name, url, icon, open, children } => {
+            Node.Folder { name, url, icon, open, children, .. } => {
                 name == "Guide" && url == "/docs/guide" && icon == "book" && open && children.len() == 5
             }
             _ => false
@@ -86,5 +88,285 @@ test "a folder named with ... is shown in place" {
         }
         assert flat
         assert src.trail("/docs/api/a").len() == 0
+    }
+}
+
+// ---- Frontmatter
+
+/// The error in the frontmatter `lines`, as `line: message`, or empty.
+priv fn wrong_with(lines: str) -> str {
+    try {
+        let _ = split_frontmatter("---\n$lines\n---\nText\n")?
+        ""
+    } catch {
+        BadFrontmatter { line, message } => "$line: $message",
+    }
+}
+
+test "every setting is read" {
+    let doc = split_frontmatter("---\ntitle: Vectors\ndescription: >\n  Lists that\n  grow.\nicon: list\ndraft: true\ntags: [vec, \"a, b\"]\nupdated: 2026-12-01\ntoc: false\nindex: false\nlayout: wide # for the theme\n---\n")?
+    let fm = doc.frontmatter
+    assert fm.title == "Vectors" && fm.icon == "list"
+    assert fm.description.trim() == "Lists that grow."
+    assert fm.draft && !fm.full && !fm.toc && !fm.index
+    assert fm.updated == "2026-12-01"
+    assert std.text.join(fm.tags, "|") == "vec|a, b"
+    assert fm.extra.len() == 1 && fm.extra[0].name == "layout" && fm.extra[0].value == "wide"
+}
+
+test "tags can be a list of lines or of words" {
+    let lines = split_frontmatter("---\ntags:\n  - one\n  - 'two words'\ntitle: T\n---\n")?
+    assert std.text.join(lines.frontmatter.tags, "|") == "one|two words"
+    assert lines.frontmatter.title == "T"
+    let words = split_frontmatter("---\ntags: one, two\n---\n")?
+    assert std.text.join(words.frontmatter.tags, "|") == "one|two"
+}
+
+test "a malformed setting names its line" {
+    assert wrong_with("title: A\nfull: maybe").starts_with("3: ")
+    assert wrong_with("title: A\n\nupdated: yesterday").starts_with("4: ")
+    assert wrong_with("title: \"open").starts_with("2: ")
+    assert wrong_with("titel: A").contains("title")
+    assert wrong_with("title: A\ntitle: B").starts_with("3: ")
+    assert wrong_with("just words").starts_with("2: ")
+    assert wrong_with("title: A") == ""
+}
+
+// ---- The tree
+
+/// A tree as one line: pages by name, folders as `Name(...)`, separators as `-Name-`.
+priv fn outline(nodes: Vec<Node>) -> str {
+    let parts: Vec<str> = []
+    for node in nodes {
+        match node {
+            Node.Page { name, external, .. } => parts.push(if external { "$name^" } else { name.clone() })
+            Node.Folder { name, children, .. } => {
+                let inner = outline(children)
+                parts.push("$name($inner)")
+            }
+            Node.Separator { name, .. } => parts.push("-$name-")
+        }
+    }
+    std.text.join(parts, " ")
+}
+
+/// A site whose content is `files`, each with the text a page of that name has, or its own.
+priv fn made_of(files: Vec<File>) -> Site {
+    let all: Vec<File> = []
+    for f in files {
+        let text = f.text.clone()
+        if text.len() == 0 {
+            let path = f.path
+            text = "Text of $path.\n"
+        }
+        all.push(File { path: f.path.clone(), text })
+    }
+    Site { theme: Theme.plain(), content: "/none", files: all }
+}
+
+priv fn page_file(path: str) -> File { File { path: path.clone(), text: "" } }
+
+priv fn meta_file(path: str, text: str) -> File { File { path: path.clone(), text: text.clone() } }
+
+/// Why the site does not load, or empty.
+priv fn load_error(site: Site) -> str needs { std.sys.Fs } {
+    try {
+        let _ = site.load()?
+        ""
+    } catch {
+        Error { path, message } => "$path: $message",
+    }
+}
+
+test "meta.json entries: rest, reverse, exceptions, separators, links and paths" {
+    provide { std.sys.MemFs } {
+        let src = made_of([
+            page_file("a.md"), page_file("b.md"), page_file("c.md"), page_file("d.md"), page_file("deep/inner/x.md"), page_file("deep/y.md"),
+            meta_file("meta.json", "{\"pages\": [\"./b\", \"---[rocket]Start---\", \"deep/inner/x\", \"[link][Site](https://example.com)\", \"external:[Local](/x)\", \"[Home](/)\", \"---\", \"z...a\", \"!c\"]}"),
+        ]).load()?
+        assert outline(src.tree) == "B -Start- X Site^ Local^ Home -- Deep(Y) D A"
+        let icon = match src.tree[1] {
+            Node.Separator { icon, .. } => icon.clone()
+            _ => ""
+        }
+        assert icon == "rocket"
+        // A page left out of the tree has an address.
+        let .Some(c) = src.find("/docs/c") else { fail std.NotFound {} }
+        assert !src.pages[c].listed
+    }
+}
+
+test "a group folder adds nothing to addresses" {
+    provide { std.sys.MemFs } {
+        let src = made_of([page_file("(start)/index.md"), page_file("(start)/install.md"), page_file("api/(core)/vec.md")]).load()?
+        assert src.find("/docs") is .Some(_)
+        assert src.find("/docs/install") is .Some(_)
+        assert src.find("/docs/api/vec") is .Some(_)
+        assert std.text.join(src.trail("/docs/api/vec"), " > ") == "Api > Core"
+    }
+}
+
+test "two pages with one address are an error that names both" {
+    provide { std.sys.MemFs } {
+        let why = load_error(made_of([page_file("(a)/x.md"), page_file("(b)/x.md")]))
+        assert why.contains("(a)/x.md") && why.contains("(b)/x.md") && why.contains("/docs/x")
+    }
+}
+
+test "a folder with an index and nothing else is a page" {
+    provide { std.sys.MemFs } {
+        let src = made_of([page_file("solo/index.md"), page_file("pair/index.md"), page_file("pair/more.md")]).load()?
+        assert outline(src.tree) == "Pair(More) Solo"
+        assert src.find("/docs/solo") is .Some(_)
+    }
+}
+
+test "pagesIndex chooses the page a folder opens" {
+    provide { std.sys.MemFs } {
+        let src = made_of([page_file("guide/one.md"), page_file("guide/two.md"), meta_file("guide/meta.json", "{\"pagesIndex\": \"two\", \"collapsible\": false, \"icon\": \"book\"}")]).load()?
+        let ok = match src.tree[0] {
+            Node.Folder { url, open, collapsible, children, icon, .. } => url == "/docs/guide/two" && open && !collapsible && children.len() == 1 && icon == "book"
+            _ => false
+        }
+        assert ok
+    }
+}
+
+test "wrong entries are explained" {
+    provide { std.sys.MemFs } {
+        assert load_error(made_of([page_file("install.md"), meta_file("meta.json", "{\"pages\": [\"instal\"]}")])).contains("did you mean `install`?")
+        assert load_error(made_of([page_file("a.md"), meta_file("meta.json", "{\"pages\": [\"a\", \"a\"]}")])).contains("already has")
+        assert load_error(made_of([page_file("a.md"), meta_file("meta.json", "{\n  \"pages\": [,]\n}")])).contains("meta.json:2")
+        assert load_error(made_of([page_file("a.md"), meta_file("meta.json", "{\"titel\": \"A\"}")])).contains("did you mean `title`?")
+        assert load_error(made_of([meta_file("a.md", "---\ntitle: A\nfull: maybe\n---\n")])).starts_with("/none/a.md:3: ")
+    }
+}
+
+// ---- Root folders
+
+priv fn rooted() -> Site {
+    made_of([
+        page_file("index.md"),
+        page_file("guide/index.md"), page_file("guide/one.md"), meta_file("guide/meta.json", "{\"root\": true, \"title\": \"Guide\", \"description\": \"Learn it\", \"icon\": \"book\"}"),
+        page_file("api/index.md"), page_file("api/two.md"), meta_file("api/meta.json", "{\"root\": true, \"title\": \"API\"}"),
+        page_file("api/v1/index.md"), page_file("api/v1/same.md"), page_file("api/v1/old.md"), meta_file("api/v1/meta.json", "{\"root\": \"version\", \"title\": \"v1\"}"),
+        page_file("api/v2/index.md"), page_file("api/v2/same.md"), meta_file("api/v2/meta.json", "{\"root\": \"version\", \"title\": \"v2\"}"),
+    ])
+}
+
+test "a root folder has a sidebar of its own" {
+    provide { std.sys.MemFs } {
+        let src = rooted().load()?
+        assert outline(src.sidebar("/docs/guide/one")) == "Index One" || outline(src.sidebar("/docs/guide/one")) == "Guide One"
+        assert outline(src.sidebar("/docs/api/v1/same")).contains("Same")
+        assert !outline(src.sidebar("/docs/api/v1/same")).contains("Two")
+        assert src.sidebar("/docs").len() == src.tree.len()
+        assert src.pages[src.find("/docs/api/v1/old") ?? 0].root == "api/v1"
+    }
+}
+
+test "tabs switch between root folders, and versions keep the page" {
+    provide { std.sys.MemFs } {
+        let src = rooted().load()?
+        let outer = src.tabs("/docs/guide/one")
+        assert outer.len() == 2
+        assert outer[0].title == "API" || outer[0].title == "Guide"
+        for tab in outer {
+            assert tab.active == (tab.title == "Guide")
+            if tab.title == "Guide" { assert tab.description == "Learn it" && tab.icon == "book" && tab.url == "/docs/guide" }
+        }
+        let inner = src.tabs("/docs/api/v1/same")
+        assert inner.len() == 4
+        for tab in inner {
+            if tab.title == "v2" { assert tab.url == "/docs/api/v2/same" && tab.kind == "version" && tab.level == 1 && !tab.active }
+            if tab.title == "v1" { assert tab.active }
+        }
+        // A page the other version lacks leads to its first page.
+        for tab in src.tabs("/docs/api/v1/old") {
+            if tab.title == "v2" { assert tab.url == "/docs/api/v2" }
+        }
+    }
+}
+
+test "previous and next stay in the root folder" {
+    provide { std.sys.MemFs } {
+        let src = rooted().load()?
+        for i in 0..src.pages.len() {
+            let (before, after) = src.neighbors(i)
+            if before is .Some(b) { assert src.pages[b].root == src.pages[i].root }
+            if after is .Some(a) { assert src.pages[a].root == src.pages[i].root }
+        }
+        let .Some(one) = src.find("/docs/guide/one") else { fail std.NotFound {} }
+        let (before, after) = src.neighbors(one)
+        assert before is .Some(b) && src.pages[b].url == "/docs/guide"
+        assert after is .None
+    }
+}
+
+// ---- Files made by the program
+
+test "files of the program join those in the folder" {
+    provide { std.sys.MemFs } {
+        seed_docs()?
+        let site = Site { theme: Theme.plain(), content: "/site", files: [
+            File { path: "guide/made.md", text: "---\ntitle: Made\n---\nHi.\n" },
+            File { path: "std/meta.json", text: "{\"title\": \"Standard library\"}" },
+            File { path: "std/vec.md", text: "Vec.\n" },
+            File { path: "_parts/x.md", text: "Not a page.\n" },
+        ] }
+        let src = site.load()?
+        let .Some(at) = src.find("/docs/guide/made") else { fail std.NotFound {} }
+        assert src.pages[at].generated && src.pages[at].title == "Made"
+        assert std.text.join(src.trail("/docs/std/vec"), "") == "Standard library"
+        assert src.find("/docs/_parts/x") is .None
+        site.files.push(File { path: "guide/install.md", text: "Twice.\n" })
+        assert load_error(site).contains("written twice")
+    }
+}
+
+test "the day a page changed comes from its frontmatter, then from Git" {
+    provide { std.sys.MemFs } {
+        let site = made_of([meta_file("a.md", "---\nupdated: 2026-01-02\n---\n"), page_file("b.md"), page_file("c.md")])
+        site.history.insert("a.md", "2025-05-05")
+        site.history.insert("b.md", "2025-06-06")
+        let src = site.load()?
+        assert src.pages[0].updated == "2026-01-02"
+        assert src.pages[1].updated == "2025-06-06"
+        assert src.pages[2].updated == ""
+    }
+}
+
+// ---- Languages
+
+priv fn translated() -> Site {
+    let site = made_of([
+        meta_file("index.md", "---\ntitle: Welcome\n---\n"), meta_file("index.de.md", "---\ntitle: Willkommen\n---\n"),
+        meta_file("guide/one.md", "---\ntitle: One\n---\n"), meta_file("de/guide/one.md", "---\ntitle: Eins\n---\n"),
+        meta_file("guide/two.md", "---\ntitle: Two\n---\n"),
+        meta_file("guide/meta.json", "{\"title\": \"Guide\"}"), meta_file("guide/meta.de.json", "{\"title\": \"Anleitung\"}"),
+        meta_file("nur.de.md", "---\ntitle: Nur hier\n---\n"),
+    ])
+    site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch", labels: Labels { search: "Suche" } }]
+    site
+}
+
+test "each language has its pages, and the default one fills the gaps" {
+    provide { std.sys.MemFs } {
+        let all = translated().load_all()?
+        assert all.len() == 2
+        assert outline(all[0].tree) == "Welcome Guide(One Two)"
+        assert outline(all[1].tree) == "Willkommen Nur hier Anleitung(Eins Two)"
+        assert all[0].find("/docs/guide/one") is .Some(_)
+        let .Some(two) = all[1].find("/de/docs/guide/two") else { fail std.NotFound {} }
+        assert all[1].pages[two].fallback && all[1].pages[two].lang == "de"
+        let .Some(one) = all[1].find("/de/docs/guide/one") else { fail std.NotFound {} }
+        assert !all[1].pages[one].fallback
+        let others = all[1].alternates(one)
+        assert others.len() == 2
+        assert others[0].url == "/docs/guide/one" && !others[0].current && others[0].translated
+        assert others[1].url == "/de/docs/guide/one" && others[1].current
+        // A page the default language lacks leads to that language's docs.
+        let .Some(own) = all[1].find("/de/docs/nur") else { fail std.NotFound {} }
+        assert all[1].alternates(own)[0].url == "/docs"
     }
 }

@@ -42,7 +42,7 @@ priv fn in_order(text: str, parts: [str]) -> bool {
 }
 
 priv fn tab(title: str, url: str, active: bool) -> bloodydocs.Tab {
-    bloodydocs.Tab { title: title.clone(), description: "About $title", url: url.clone(), active }
+    bloodydocs.Tab { title: title.clone(), description: "About $title", url: url.clone(), active, tag: "part-$title" }
 }
 
 priv fn frame(url: str, tabs: Vec<bloodydocs.Tab>) -> Frame {
@@ -171,7 +171,7 @@ test "the way to a page names the folders above it, and links those with a page"
 test "root folders are a menu in the sidebar, tabs in a header and sections in the search dialog" {
     let f = frame("/docs/ui", [tab("Language", "/docs/language", false), tab("Ui", "/docs/ui", true)])
     let menu = std.bytes.Bytes.new()
-    push_switcher(mut menu, f)
+    push_switchers(mut menu, f)
     let switcher = made(menu)
     assert in_order(switcher, ["<summary class=\"bd-well\">", "Section</span><span>Ui</span>", "</summary>", "href=\"/docs/language\">", "<small>About Language</small>", "href=\"/docs/ui\" aria-current=\"true\">"])
 
@@ -183,18 +183,51 @@ test "root folders are a menu in the sidebar, tabs in a header and sections in t
     push_search(mut dialog, test_site(), f)
     let search = made(dialog)
     assert times(search, "name=\"bd-search-tag\"") == 3
+    assert search.contains("value=\"part-Ui\">")
     assert in_order(search, ["value=\"\" checked><span>Everything</span>", "<span>Language</span></label>", "<span>Ui</span></label>"])
     assert search.contains("data-part=\"sections\"><div class=\"bd-search-group\" role=\"group\"><a class=\"bd-hit\" role=\"option\" href=\"/docs/language\">")
 
     // One root folder is nothing to switch between.
     let one = frame("/docs/ui", [tab("Ui", "/docs/ui", true)])
     let alone = std.bytes.Bytes.new()
-    push_switcher(mut alone, one)
+    push_switchers(mut alone, one)
     push_header_tabs(mut alone, one)
     assert alone.len() == 0
     let small = std.bytes.Bytes.new()
     push_search(mut small, test_site(), one)
     assert !made(small).contains("bd-search-tag")
+}
+
+test "versions inside a part of the site have a menu of their own" {
+    let f = frame("/docs/ui/v2", [
+        tab("Language", "/docs/language", false), tab("Ui", "/docs/ui", true),
+        bloodydocs.Tab { title: "Version 1", url: "/docs/ui/v1", kind: "version", level: 1 },
+        bloodydocs.Tab { title: "Version 2", url: "/docs/ui/v2", active: true, kind: "version", level: 1 },
+    ])
+    assert tab_groups(f).len() == 2
+    assert main_tabs(f).len() == 2
+    let out = std.bytes.Bytes.new()
+    push_switchers(mut out, f)
+    let html = made(out)
+    assert in_order(html, ["class=\"bd-menu bd-switch bd-switch-main\"", "<span>Ui</span>", "class=\"bd-menu bd-switch\"", "<span>Version 2</span>", "href=\"/docs/ui/v1\""])
+    let header = std.bytes.Bytes.new()
+    push_header_tabs(mut header, f)
+    assert !made(header).contains("Version")
+}
+
+test "a folder that does not close has no button, and a label may be a line" {
+    let out = std.bytes.Bytes.new()
+    push_tree(mut out, [
+        bloodydocs.Node.Folder { name: "Always", url: "", icon: "", open: true, collapsible: false, children: [
+            bloodydocs.Node.Page { name: "In", url: "/docs/in", icon: "", external: false },
+        ] },
+        bloodydocs.Node.Separator { name: "" },
+        bloodydocs.Node.Separator { name: "Next" },
+    ], "", "", 0, 0)
+    let html = made(out)
+    assert html.contains("<li class=\"bd-folder bd-fixed\"><span class=\"bd-row\"><span>Always</span></span><ul><li><a class=\"bd-row\" href=\"/docs/in\">")
+    assert !html.contains("<details")
+    assert html.contains("role=\"separator\"></li><li class=\"bd-sep\">Next</li>")
 }
 
 test "the search dialog holds every state it can be in" {
@@ -221,9 +254,8 @@ test "a page can be copied, read as Markdown and edited" {
         // Nothing to edit: the site names no place for it, or the program wrote the page.
         assert !shown(test_site(), "/docs/guide/setup").contains("Edit this page")
         let site = full_site()
-        site.files = [bloodydocs.File { path: "guide/setup.md", text: "" }]
-        assert is_virtual(site, "guide/setup.md")
-        assert !is_virtual(site, "index.md")
+        site.files = [bloodydocs.File { path: "guide/made.md", text: "---\ntitle: Made\n---\n\nText.\n" }]
+        assert !shown(site, "/docs/guide/made").contains("Edit this page")
     }
 }
 
@@ -341,14 +373,19 @@ test "a site with several languages has a menu of them" {
         let one = std.bytes.Bytes.new()
         push_languages(mut one, site, site.load()?, frame("/docs", []))
         assert one.len() == 0
-        site.locales = [bloodydocs.Locale { code: "en", name: "English" }, bloodydocs.Locale { code: "de", name: "Deutsch" }]
-        let out = std.bytes.Bytes.new()
-        push_languages(mut out, site, site.load()?, frame("/docs", []))
-        let html = made(out)
+        site.locales = [bloodydocs.Locale { code: "en", name: "English" }, bloodydocs.Locale { code: "de", name: "Deutsch", labels: bloodydocs.Labels { on_this_page: "Auf dieser Seite" } }]
+        let html = shown(site, "/docs")
         assert html.contains("aria-label=\"Language\"")
-        assert times(html, "class=\"bd-option\"") == 2
+        assert times(html, "class=\"bd-option\" lang=") == 2
         assert html.contains("lang=\"en\" hreflang=\"en\" href=\"/docs\" aria-current=\"true\"><span>English</span>")
         assert html.contains("lang=\"de\" hreflang=\"de\" href=\"/de/docs\"><span>Deutsch</span>")
+
+        // The page in German: its words are German, and its text says that it is not.
+        let german = shown(site, "/de/docs")
+        assert german.contains("<html lang=\"de\"")
+        assert german.contains("Auf dieser Seite")
+        assert german.contains("<article class=\"bd-article\" dir=\"ltr\" lang=\"en\">")
+        assert german.contains("hreflang=\"de\" href=\"/de/docs\" aria-current=\"true\">")
     }
 }
 

@@ -102,25 +102,11 @@ priv fn push_contents_menu(mut out: std.bytes.Bytes, toc: Vec<bloodydocs.markdow
     out.push_str("</div></details>")
 }
 
-/// The address of the page at `url` as Markdown.
-priv fn markdown_url(url: str) -> str {
-    if url.ends_with("/") { return "${url}index.md" }
-    "$url.md"
-}
-
-/// Whether the program made the page's file, so there is nothing to edit.
-priv fn is_virtual(site: bloodydocs.Site, file: str) -> bool {
-    for made in site.files {
-        if made.path == file { return true }
-    }
-    false
-}
-
 /// The button that copies the page, and the menu beside it.
 priv fn push_actions(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloodydocs.Page, f: Frame) {
     if !wants(site, "actions") { return }
     let words = f.words
-    let source = bloodydocs.html.escape(markdown_url(page.url))
+    let source = bloodydocs.html.escape(site.markdown_url(page.url))
     out.push_str("<div class=\"bd-split\"><button type=\"button\" class=\"bd-copy-page bd-js\" data-source=\"$source\" data-done=\"")
     esc(mut out, words.copied)
     out.push_str("\" data-failed=\"")
@@ -138,7 +124,7 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloo
     out.push_str("<span>")
     esc(mut out, words.view_markdown)
     out.push_str("</span></a>")
-    if site.edit_url.len() > 0 && !is_virtual(site, page.file) {
+    if site.edit_url.len() > 0 && !page.generated {
         out.push_str("<a class=\"bd-option\" target=\"_blank\" rel=\"noreferrer noopener\" href=\"")
         push_edit_url(mut out, site, page)
         out.push_str("\">")
@@ -194,7 +180,7 @@ priv fn push_neighbor(mut out: std.bytes.Bytes, page: bloodydocs.Page, label: st
 priv fn push_article_end(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, index: u64, f: Frame) {
     let page = src.pages[index]
     let words = f.words
-    let editable = site.edit_url.len() > 0 && !is_virtual(site, page.file)
+    let editable = site.edit_url.len() > 0 && !page.generated
     out.push_str("<footer class=\"bd-end\">\n")
     if page.updated.len() > 0 || editable {
         out.push_str("<div class=\"bd-meta\">")
@@ -238,7 +224,7 @@ priv fn push_article_end(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: b
 /// The whole HTML document for the page `view` shows.
 pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
     let page = src.pages[view.index]
-    let toc = view.body.toc
+    let toc = if page.toc { view.body.toc.clone() } else { [] }
     let f = frame_for(site, src, page.url, view.dev)
     let trail = crumbs(src, f)
     let out = std.bytes.Bytes.with_capacity(view.body.html.len() + 32768)
@@ -253,7 +239,15 @@ pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View
     push_crumbs(mut out, trail, page.title, f, "bd-crumbs")
     push_contents_menu(mut out, toc, f)
     push_actions(mut out, site, page, f)
-    out.push_str("</div>\n<div class=\"bd-page\">\n<article class=\"bd-article\">\n<header class=\"bd-title\">")
+    out.push_str("</div>\n<div class=\"bd-page\">\n<article class=\"bd-article\"")
+    if page.fallback {
+        // Shown in the default language, for want of a translation.
+        out.push_str(" dir=\"")
+        out.push_str(if right_to_left(site.default_lang()) { "rtl\" lang=\"" } else { "ltr\" lang=\"" })
+        esc(mut out, site.default_lang())
+        out.push_byte('"')
+    }
+    out.push_str(">\n<header class=\"bd-title\">")
     if trail.len() > 1 { push_crumbs(mut out, trail, "", f, "bd-crumbs-top") }
     out.push_str("<h1>")
     esc(mut out, page.title)

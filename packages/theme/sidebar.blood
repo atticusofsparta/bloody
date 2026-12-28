@@ -44,7 +44,23 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                 if external { out.push_str(glyph("arrow-up-right")) }
                 out.push_str("</a></li>")
             }
-            bloodydocs.Node.Folder { name, url, icon, open, children, .. } => {
+            bloodydocs.Node.Folder { name, url, icon, open, children, collapsible, .. } => {
+                if !collapsible {
+                    // Always open: a name over its pages, with nothing to press.
+                    out.push_str("<li class=\"bd-folder bd-fixed\">")
+                    if url.len() > 0 {
+                        out.push_str("<a class=\"bd-row\"")
+                        push_href(mut out, url, current)
+                        out.push_byte('>')
+                    } else {
+                        out.push_str("<span class=\"bd-row\">")
+                    }
+                    push_name(mut out, icon, name)
+                    out.push_str(if url.len() > 0 { "</a>" } else { "</span>" })
+                    push_tree(mut out, children, current, "$path/$name", depth + 1, open_level)
+                    out.push_str("</li>")
+                    continue
+                }
                 let inside = (url.len() > 0 && url == current) || holds(children, current)
                 let key = "$path/$name"
                 let state = if open || inside || depth < open_level { " open" } else { "" }
@@ -81,8 +97,13 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                 push_tree(mut out, children, current, key, depth + 1, open_level)
                 out.push_str("</details></li>")
             }
-            bloodydocs.Node.Separator { name, .. } => {
+            bloodydocs.Node.Separator { name, icon } => {
+                if name.len() == 0 {
+                    out.push_str("<li class=\"bd-sep bd-sep-line\" role=\"separator\"></li>")
+                    continue
+                }
                 out.push_str("<li class=\"bd-sep\">")
+                out.push_str(glyph(icon))
                 esc(mut out, name)
                 out.push_str("</li>")
             }
@@ -91,23 +112,31 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
     out.push_str("</ul>")
 }
 
-/// The menu that switches between root folders. Nothing when there is only one.
-priv fn push_switcher(mut out: std.bytes.Bytes, f: Frame) {
-    if f.tabs.len() < 2 { return }
-    let at: u64 = 0
-    for i in 0..f.tabs.len() {
-        if f.tabs[i].active { at = i }
+/// The menus that switch between root folders: one for the parts of the site and, inside those,
+/// one for each other choice, such as the version. Nothing where there is only one.
+priv fn push_switchers(mut out: std.bytes.Bytes, f: Frame) {
+    let groups = tab_groups(f)
+    for i in 0..groups.len() {
+        push_switcher(mut out, groups[i], if i == 0 { "bd-switch bd-switch-main" } else { "bd-switch" }, f.words.section)
     }
-    out.push_str("<details class=\"bd-menu bd-switch\"><summary class=\"bd-well\">")
-    out.push_str(glyph(f.tabs[at].icon))
+}
+
+priv fn push_switcher(mut out: std.bytes.Bytes, tabs: Vec<bloodydocs.Tab>, class: str, label: str) {
+    if tabs.len() < 2 { return }
+    let at: u64 = 0
+    for i in 0..tabs.len() {
+        if tabs[i].active { at = i }
+    }
+    out.push_str("<details class=\"bd-menu $class\"><summary class=\"bd-well\">")
+    out.push_str(glyph(tabs[at].icon))
     out.push_str("<span class=\"bd-sr\">")
-    esc(mut out, f.words.section)
+    esc(mut out, label)
     out.push_str("</span><span>")
-    esc(mut out, f.tabs[at].title)
+    esc(mut out, tabs[at].title)
     out.push_str("</span>")
     out.push_str(glyph("chevrons-up-down"))
     out.push_str("</summary><div class=\"bd-sheet\">")
-    for tab in f.tabs {
+    for tab in tabs {
         out.push_str("<a class=\"bd-option\" href=\"")
         esc(mut out, tab.url)
         out.push_str(if tab.active { "\" aria-current=\"true\">" } else { "\">" })
@@ -170,7 +199,7 @@ priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blood
     out.push_str(glyph("x"))
     out.push_str("</a></div>\n")
     if tree {
-        push_switcher(mut out, f)
+        push_switchers(mut out, f)
         push_search_field(mut out, site, f)
     }
     out.push_str("<div class=\"bd-side-scroll\">\n")
@@ -186,11 +215,11 @@ priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blood
         let level = std.num.parse_u64(setting(site, "open")) ?? 0
         push_tree(mut out, src.sidebar(f.url), f.url, part, 0, level)
         out.push_str("</nav>\n")
-    } else if f.tabs.len() > 0 {
+    } else if main_tabs(f).len() > 0 {
         out.push_str("<nav class=\"bd-tree\" aria-label=\"")
         esc(mut out, words.pages)
         out.push_str("\"><ul>")
-        for tab in f.tabs {
+        for tab in main_tabs(f) {
             out.push_str("<li><a class=\"bd-row\"")
             push_href(mut out, tab.url, f.url)
             out.push_byte('>')

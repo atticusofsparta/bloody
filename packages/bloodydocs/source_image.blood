@@ -1,0 +1,158 @@
+/// The size of a picture, read from its file, so that a page can keep its place for it.
+namespace bloodydocs
+
+/// How large a picture is, in pixels.
+@derive(Copy, Eq, Show)
+pub struct Size {
+    pub width: u64
+    pub height: u64
+}
+
+/// The size of the PNG, JPEG, WebP, GIF or SVG picture in `bytes`. Nothing for any other file, and
+/// for an SVG that states no size of its own.
+pub fn image_size(bytes: [u8]) -> Option<Size> {
+    if bytes.len() > 0 && bytes[0] == 137 && holds(bytes, 1, "PNG") { return sized(big(bytes, 16, 4), big(bytes, 20, 4)) }
+    if holds(bytes, 0, "GIF8") { return sized(little(bytes, 6, 2), little(bytes, 8, 2)) }
+    if bytes.len() > 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 { return jpeg_size(bytes) }
+    if holds(bytes, 0, "RIFF") && holds(bytes, 8, "WEBP") {
+        if holds(bytes, 12, "VP8X") { return sized(little(bytes, 24, 3) + 1, little(bytes, 27, 3) + 1) }
+        if holds(bytes, 12, "VP8L") {
+            let packed = little(bytes, 21, 4)
+            return sized(packed % 16384 + 1, packed / 16384 % 16384 + 1)
+        }
+        if holds(bytes, 12, "VP8 ") { return sized(little(bytes, 26, 2) % 16384, little(bytes, 28, 2) % 16384) }
+        return .None
+    }
+    svg_size(bytes)
+}
+
+priv fn sized(width: u64, height: u64) -> Option<Size> {
+    if width == 0 || height == 0 { return .None }
+    .Some(Size { width, height })
+}
+
+/// Whether `text` is at `at` in `bytes`.
+priv fn holds(bytes: [u8], at: u64, text: str) -> bool {
+    let wanted: [u8] = text
+    if at + wanted.len() > bytes.len() { return false }
+    for i in 0..wanted.len() {
+        if bytes[at + i] != wanted[i] { return false }
+    }
+    true
+}
+
+/// The number in the `count` bytes at `at`, the highest first; 0 past the end.
+priv fn big(bytes: [u8], at: u64, count: u64) -> u64 {
+    if at + count > bytes.len() { return 0 }
+    let n: u64 = 0
+    for i in 0..count { n = n * 256 + bytes[at + i].to_u64() }
+    n
+}
+
+/// The number in the `count` bytes at `at`, the lowest first; 0 past the end.
+priv fn little(bytes: [u8], at: u64, count: u64) -> u64 {
+    if at + count > bytes.len() { return 0 }
+    let n: u64 = 0
+    for i in 0..count { n = n * 256 + bytes[at + count - 1 - i].to_u64() }
+    n
+}
+
+/// A JPEG is a row of parts, each with its length; the size is in the one that starts the picture.
+priv fn jpeg_size(bytes: [u8]) -> Option<Size> {
+    let at: u64 = 2
+    while at + 9 < bytes.len() {
+        if bytes[at] != 0xFF { return .None }
+        let part = bytes[at + 1]
+        if part == 0xFF {
+            at += 1
+            continue
+        }
+        if part >= 0xC0 && part <= 0xCF && part != 0xC4 && part != 0xC8 && part != 0xCC { return sized(big(bytes, at + 7, 2), big(bytes, at + 5, 2)) }
+        at += 2
+        // These have no length.
+        if part == 0x01 || (part >= 0xD0 && part <= 0xD9) { continue }
+        at += std.num.max(big(bytes, at, 2), 2)
+    }
+    .None
+}
+
+/// The `width` and `height` of an SVG's first tag, when both are plain numbers or pixels.
+priv fn svg_size(bytes: [u8]) -> Option<Size> {
+    let text = std.text.from_utf8_lossy(bytes[0..std.num.min(bytes.len(), 4096)])
+    let from = bloodydocs.html.find_or_end(text, "<svg", 0)
+    if from >= text.len() { return .None }
+    let tag = text[from..bloodydocs.html.find_or_end(text, ">", from)]
+    sized(svg_length(tag, " width=\""), svg_length(tag, " height=\""))
+}
+
+priv fn svg_length(tag: str, name: str) -> u64 {
+    let from = bloodydocs.html.find_or_end(tag, name, 0) + name.len()
+    if from >= tag.len() { return 0 }
+    let value = tag[from..bloodydocs.html.find_or_end(tag, "\"", from)].trim()
+    let number = if value.ends_with("px") { value[0..value.len() - 2] } else { value[0..] }
+    std.num.parse_u64(number[0..bloodydocs.html.find_or_end(number, ".", 0)]) ?? 0
+}
+
+/// The targets of the images in the Markdown `body`.
+priv fn image_targets(body: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while true {
+        let start = bloodydocs.html.find_or_end(body, "![", at)
+        let from = bloodydocs.html.find_or_end(body, "](", start) + 2
+        if from >= body.len() { return out }
+        let to = from
+        while to < body.len() && body.byte(to) != ')' && body.byte(to) != ' ' && body.byte(to) != '\n' { to += 1 }
+        out.push(body[from..to].clone())
+        at = to
+    }
+    out
+}
+
+/// The file that the address `url` of the site shows: one beside the pages, or in the public
+/// folder. Empty when there is none.
+priv fn file_at(site: Site, src: Source, url: str) -> str needs { std.sys.Fs } {
+    let path = decode_address(split_target(url).path)
+    if src.media.lookup(path) is .Some(file) { return join_path(site.content, file) }
+    let local = site.local_path(path)
+    if local.len() < 2 || !local.starts_with("/") || local.contains("..") { return "" }
+    let file = join_path(site.public_dir, local[1..].clone())
+    if file_exists(file) { file } else { "" }
+}
+
+/// The size of every image the pages of `src` show, by address.
+priv fn read_sizes(site: Site, src: Source) -> Map<str, Size> needs { std.sys.Fs } {
+    let out: Map<str, Size> = Map.new()
+    let seen: Map<str, bool> = Map.new()
+    for page in src.pages {
+        if !page.body.contains("![") { continue }
+        for target in image_targets(page.body) {
+            let url = bloodydocs.markdown.resolve_file(target, page.file, src.base_url)
+            if is_external(url) || seen.contains(url) { continue }
+            seen.insert(url.clone(), true)
+            let file = file_at(site, src, url)
+            if file.len() == 0 { continue }
+            let bytes = try { std.sys.Fs.read(file)? } catch { std.sys.IoError { .. } => continue }
+            if image_size(bytes) is .Some(size) { out.insert(url, size) }
+        }
+    }
+    out
+}
+
+test "the size of a picture is read from its file" {
+    let png: Vec<u8> = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 4, 176, 0, 0, 2, 118, 8]
+    assert image_size(png) is .Some(a) && a == Size { width: 1200, height: 630 }
+    let jpeg: Vec<u8> = [255, 216, 255, 224, 0, 4, 1, 2, 255, 255, 192, 0, 17, 8, 1, 44, 2, 88, 3, 1, 2, 3]
+    assert image_size(jpeg) is .Some(b) && b == Size { width: 600, height: 300 }
+    let gif: Vec<u8> = [71, 73, 70, 56, 57, 97, 10, 0, 20, 0]
+    assert image_size(gif) is .Some(c) && c == Size { width: 10, height: 20 }
+    let extended: Vec<u8> = [82, 73, 70, 70, 0, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 88, 10, 0, 0, 0, 0, 0, 0, 0, 63, 1, 0, 239, 0, 0]
+    assert image_size(extended) is .Some(d) && d == Size { width: 320, height: 240 }
+    let lossless: Vec<u8> = [82, 73, 70, 70, 0, 0, 0, 0, 87, 69, 66, 80, 86, 80, 56, 76, 10, 0, 0, 0, 47, 99, 192, 18, 0, 0]
+    assert image_size(lossless) is .Some(e) && e == Size { width: 100, height: 76 }
+    assert image_size("<?xml version=\"1.0\"?>\n<svg xmlns=\"x\" width=\"40.5px\" height=\"30\" viewBox=\"0 0 8 6\"><path/></svg>") is .Some(f) && f == Size { width: 40, height: 30 }
+    assert image_size("<svg viewBox=\"0 0 8 6\"></svg>") is .None
+    assert image_size("<svg width=\"100%\" height=\"30\"></svg>") is .None
+    assert image_size("not a picture") is .None
+    assert image_size(png[0..18]) is .None
+}

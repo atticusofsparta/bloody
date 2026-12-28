@@ -13,3 +13,259 @@ test "a site needs no theme package to build" {
         assert site.respond("/docs").status == 200
     }
 }
+
+/// A site in memory: `files` are written under `/work/content/docs`.
+priv fn site_with(files: Vec<File>) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        let path = join_path("/work/content/docs", f.path)
+        std.sys.Fs.make_dir_all(parent_of(path))?
+        std.sys.write_text(path, f.text)?
+    }
+    Site { title: "Plain", theme: Theme.plain(), content: "/work/content/docs", public_dir: "/work/public", out: "/work/out", ui: "/work/ui", ui_built: "/work/ui-built" }
+}
+
+/// Everything `build` says is wrong, or empty.
+priv fn build_error(site: Site) -> str needs { std.sys.Fs } {
+    try {
+        let _ = build(site)?
+        ""
+    } catch {
+        Error { path, message } => "$path: $message",
+    }
+}
+
+test "every page is also Markdown, and the site has its maps" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Welcome\ndescription: Start\n---\n\nHello.\n" },
+            File { path: "guide/one.md", text: "---\ntitle: One\nupdated: 2026-03-04\n---\n\nFirst.\n" },
+            File { path: "guide/secret.md", text: "---\ntitle: Secret\nindex: false\n---\n\nQuiet.\n" },
+        ])?
+        site.origin = "https://example.com"
+        let built = build(site)?
+        assert built.pages == 3
+        let twin = std.sys.Fs.read_text("/work/out/docs/guide/one.md")?
+        assert twin.contains("# One") && twin.contains("First.")
+        let map = std.sys.Fs.read_text("/work/out/sitemap.xml")?
+        assert map.contains("<loc>https://example.com/docs/guide/one</loc>")
+        assert map.contains("<lastmod>2026-03-04</lastmod>")
+        assert !map.contains("secret")
+        assert std.sys.Fs.read_text("/work/out/robots.txt")?.contains("https://example.com/sitemap.xml")
+        let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
+        assert llms.contains("## Guide") && llms.contains("[One](https://example.com/docs/guide/one.md)") && !llms.contains("Secret")
+        assert std.sys.Fs.read_text("/work/out/llms-full.txt")?.contains("First.")
+        assert !std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("Secret")
+    }
+}
+
+test "assets are addressed by their contents" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hello.\n" }])?
+        let _ = build(site)?
+        let before = std.sys.Fs.read_text("/work/out/docs/index.html")?
+        assert before.contains("/assets/bloodydocs.css?v=")
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/docs/index.html")? == before
+        site.style = "p { color: red }"
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/docs/index.html")? != before
+    }
+}
+
+test "a build removes what the last one wrote and nothing else" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hello.\n" }, File { path: "old/page.md", text: "Old.\n" }])?
+        std.sys.Fs.make_dir_all("/work/out/docs/old")?
+        std.sys.write_text("/work/out/CNAME", "example.com")?
+        std.sys.write_text("/work/out/docs/old/mine.txt", "keep me")?
+        let first = build(site)?
+        assert first.removed == 0
+        assert std.sys.Fs.exists("/work/out/docs/old/page/index.html")?
+        std.sys.Fs.remove("/work/content/docs/old/page.md")?
+        // A manifest somebody changed cannot lead out of the folder.
+        std.sys.write_text("/work/outside.txt", "keep me too")?
+        let list = std.sys.Fs.read_text("/work/out/.bloodydocs-files")?
+        std.sys.write_text("/work/out/.bloodydocs-files", "$list../outside.txt\n/work/outside.txt\n")?
+        let second = build(site)?
+        assert second.removed == 2
+        assert !std.sys.Fs.exists("/work/out/docs/old/page/index.html")?
+        assert !std.sys.Fs.exists("/work/out/docs/old/page")?
+        assert !std.sys.Fs.exists("/work/out/docs/old/page.md")?
+        assert std.sys.Fs.read_text("/work/out/docs/old/mine.txt")? == "keep me"
+        assert std.sys.Fs.read_text("/work/out/CNAME")? == "example.com"
+        assert std.sys.Fs.read_text("/work/outside.txt")? == "keep me too"
+    }
+}
+
+test "broken links stop the build, with where they are and what was meant" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Home\n---\n\nSee [install](./instal.md).\n\n[There](/docs/install#setpu) and [here](#nope).\n\n![x](/missing.png)\n" },
+            File { path: "install.md", text: "# Install\n\n## Setup\n\nGo [home](./index.md), to [setup](#setup), [out](https://example.com) or [mail](mailto:a@example.com).\n" },
+        ])?
+        let why = build_error(site)
+        assert why.contains("/work/content/docs/index.md:5: links to `/docs/instal`")
+        assert why.contains("did you mean `/docs/install`?")
+        assert why.contains("index.md:7: links to `/docs/install#setpu`") && why.contains("did you mean `#setup`?")
+        assert why.contains("no heading `#nope`")
+        assert why.contains("/missing.png")
+        assert !why.contains("install.md:")
+        assert !std.sys.Fs.exists("/work/out/docs/index.html")?
+    }
+}
+
+test "links to files, routes and Markdown twins are right" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "[a](/files/a.pdf) [b](/) [c](/docs.md) [d](/llms.txt) ![e](/e.png)\n" }])?
+        std.sys.Fs.make_dir_all("/work/public/files")?
+        std.sys.write_text("/work/public/files/a.pdf", "pdf")?
+        std.sys.write_text("/work/public/e.png", "png")?
+        site.routes = [Route { url: "/", render: bloodydocs.test_home }]
+        let why = build_error(site)
+        assert why == ""
+        assert std.sys.Fs.read_text("/work/out/index.html")?.contains("Home of Plain")
+        assert std.sys.Fs.read_text("/work/out/files/a.pdf")? == "pdf"
+    }
+}
+
+priv fn test_home(site: Site, _src: Source) -> str {
+    let title = site.title
+    "<p>Home of $title</p>"
+}
+
+test "a site in two languages is built under two addresses" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Welcome\n---\n\nSee [one](./one.md).\n" },
+            File { path: "index.de.md", text: "---\ntitle: Willkommen\n---\n\nSiehe [eins](./one.md).\n" },
+            File { path: "one.md", text: "---\ntitle: One\n---\n\nText.\n" },
+        ])?
+        site.origin = "https://example.com"
+        site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+        let built = build(site)?
+        assert built.pages == 4
+        let german = std.sys.Fs.read_text("/work/out/de/docs/index.html")?
+        assert german.contains("Willkommen") && german.contains("href=\"/de/docs/one\"")
+        assert std.sys.Fs.exists("/work/out/de/docs/one/index.html")?
+        assert std.sys.Fs.read_text("/work/out/assets/search.de.json")?.contains("Willkommen")
+        assert !std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("Willkommen")
+        assert std.sys.Fs.exists("/work/out/de/llms.txt")?
+        assert std.sys.Fs.read_text("/work/out/sitemap.xml")?.contains("hreflang=\"de\"")
+    }
+}
+
+test "the head of a page names its address, card and languages" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi\n" }, File { path: "index.de.md", text: "Hallo\n" }, File { path: "one.md", text: "---\nindex: false\n---\n" }])?
+        site.origin = "https://example.com"
+        site.root = "/x"
+        site.image = "/card.png"
+        site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+        let all = site.load_all()?
+        let known = site.in_language("de").knowing(all)
+        let tags = known.head_tags("T \"q\"", "D", "/x/de/docs")
+        assert tags.contains("<link rel=\"canonical\" href=\"https://example.com/x/de/docs\">")
+        assert tags.contains("hreflang=\"en\" href=\"https://example.com/x/docs\"")
+        assert tags.contains("hreflang=\"x-default\" href=\"https://example.com/x/docs\"")
+        assert tags.contains("<meta property=\"og:title\" content=\"T &quot;q&quot;\">")
+        assert tags.contains("<meta property=\"og:image\" content=\"https://example.com/x/card.png\">")
+        assert tags.contains("summary_large_image")
+        let quiet = known.in_language("en").head_tags("One", "", "/x/docs/one")
+        assert quiet.contains("noindex") && !quiet.contains("canonical")
+    }
+}
+
+test "pages that are looked up have an index of their own" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Welcome\n---\n\nHello.\n" },
+            File { path: "api.md", text: "---\ntitle: std.vec\ntags: reference\n---\n\nA list. It grows.\n" },
+        ])?
+        let _ = build(site)?
+        let first = std.sys.Fs.read_text("/work/out/assets/search.json")?
+        assert first.contains("Welcome") && !first.contains("std.vec") && first.contains("\"more\":\"search-more.json?v=")
+        let more = std.sys.Fs.read_text("/work/out/assets/search-more.json")?
+        assert more.contains("std.vec") && more.contains("\"weight\":0.4")
+        assert more.contains("A list.") && !more.contains("It grows.")
+        assert std.text.from_utf8_lossy(site.respond("/assets/search-more.json").body).contains("std.vec")
+
+        // Language models are told where the reference is, and are not sent all of it.
+        let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
+        assert llms.contains("## Pages\n\n- [Welcome](/docs.md)\n\n## Reference\n\n- [std.vec](/docs/api.md)")
+        let full = std.sys.Fs.read_text("/work/out/llms-full.txt")?
+        assert full.contains("Hello.") && !full.contains("It grows.") && full.contains("/llms.txt lists each of them")
+
+        // Without such pages there is no second index.
+        std.sys.Fs.remove("/work/content/docs/api.md")?
+        let _ = build(site)?
+        assert !std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("\"more\"")
+        assert !std.sys.Fs.exists("/work/out/assets/search-more.json")?
+    }
+}
+
+test "pictures beside a page are shown, sized and published with it" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "Hi\n" },
+            File { path: "(start)/guide/one.md", text: "# One\n\n![A plan](./img/plan.svg)\n\n![Small](../../_img/b.svg){width=50}\n\n[Data](./img/data.csv)\n" },
+            File { path: "(start)/guide/img/plan.svg", text: "<svg width=\"640\" height=\"480\"></svg>" },
+            File { path: "(start)/guide/img/data.csv", text: "1,2" },
+            File { path: "(start)/guide/img/notes.txt", text: "Not for readers." },
+            File { path: "_img/b.svg", text: "<svg width=\"200\" height=\"100\"></svg>" },
+            File { path: "_img/_draft.md", text: "Not a page.\n" },
+        ])?
+        let built = build(site)?
+        assert built.pages == 2
+        let html = std.sys.Fs.read_text("/work/out/docs/guide/one/index.html")?
+        assert html.contains("<img src=\"/docs/guide/img/plan.svg\" alt=\"A plan\" width=\"640\" height=\"480\" ")
+        assert html.contains("<img src=\"/docs/_img/b.svg\" alt=\"Small\" width=\"50\" height=\"25\" ")
+        assert html.contains("href=\"/docs/guide/img/data.csv\"")
+        assert std.sys.Fs.read_text("/work/out/docs/guide/img/plan.svg")?.contains("640")
+        assert std.sys.Fs.exists("/work/out/docs/_img/b.svg")?
+        assert std.sys.Fs.exists("/work/out/docs/guide/img/data.csv")?
+        assert !std.sys.Fs.exists("/work/out/docs/guide/img/notes.txt")?
+        let served = site.respond("/docs/guide/img/plan.svg")
+        assert served.status == 200 && served.kind == "image/svg+xml"
+
+        site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/de/docs/guide/one/index.html")?.contains("src=\"/de/docs/guide/img/plan.svg\"")
+        assert std.sys.Fs.exists("/work/out/de/docs/guide/img/plan.svg")?
+        assert site.respond("/de/docs/guide/img/plan.svg").status == 200
+
+        std.sys.Fs.remove("/work/content/docs/(start)/guide/img/plan.svg")?
+        assert build_error(site).contains("one.md:3: shows `/docs/guide/img/plan.svg`, but there is no such file")
+    }
+}
+
+test "the graph has every page and each link once" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Welcome\n---\n\n[one](./guide/one.md) [again](./guide/one.md#here) [me](./index.md) [out](https://example.com)\n" },
+            File { path: "guide/one.md", text: "---\ntitle: One\n---\n\n## Here\n\n[back](../index.md) [two](./two.md)\n" },
+            File { path: "guide/two.md", text: "---\ntitle: Two\n---\n\nAlone.\n" },
+        ])?
+        let _ = build(site)?
+        let graph = std.sys.Fs.read_text("/work/out/assets/graph.json")?
+        assert graph == "{\"nodes\":[{\"url\":\"/docs\",\"title\":\"Welcome\",\"group\":\"\"},\n{\"url\":\"/docs/guide/one\",\"title\":\"One\",\"group\":\"Guide\"},\n{\"url\":\"/docs/guide/two\",\"title\":\"Two\",\"group\":\"Guide\"}],\n\"links\":[[0,1],[1,2]]}\n"
+        assert std.text.from_utf8_lossy(site.respond("/assets/graph.json").body) == graph
+    }
+}
+
+test "a Markdown twin has its variables filled in and its links whole" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Welcome\n---\n\nVersion :var[version]. See [one](./one.md).\n" },
+            File { path: "one.md", text: "::include(../../parts/shared.md)\n" },
+        ])?
+        std.sys.Fs.make_dir_all("/work/parts")?
+        std.sys.write_text("/work/parts/shared.md", "Said in two places.\n")?
+        site.vars = [Attr { name: "version", value: "1.2" }]
+        let _ = build(site)?
+        let twin = std.sys.Fs.read_text("/work/out/docs.md")?
+        assert twin.contains("Version 1.2. See [one](/docs/one).")
+        assert std.sys.Fs.read_text("/work/out/docs/one.md")?.contains("Said in two places.")
+        let full = std.sys.Fs.read_text("/work/out/llms-full.txt")?
+        assert full.contains("Version 1.2.") && full.contains("Said in two places.")
+    }
+}

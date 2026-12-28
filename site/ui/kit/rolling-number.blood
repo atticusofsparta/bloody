@@ -1,0 +1,47 @@
+/// A number whose digits roll to their new value.
+namespace preview
+
+@derive(Copy)
+enum Msg { Add(u64), Reset, Frame }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    count: u64 = 1843
+    shown: ui.kit.Odometer = ui.kit.Odometer.new(1843, 5, 0.5)
+    rolling: bool = false
+}
+
+/// Draws the number from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        ui.kit.rolling_number(mut v, "count", s.shown, ui.kit.NumberType.from_theme(s.theme, 44.0))
+        v.row("actions", ui.Box.row(8.0)) { mut v =>
+            ui.kit.button(mut v, "one", "Add 1", ui.kit.ButtonStyle { kind: .Primary }, s.theme, Msg.Add(1))
+            ui.kit.button(mut v, "many", "Add 250", ui.kit.ButtonStyle {}, s.theme, Msg.Add(250))
+            ui.kit.button(mut v, "reset", "Start again", ui.kit.ButtonStyle { kind: .Ghost }, s.theme, Msg.Reset)
+        }
+    }
+}
+
+const FRAME: std.time.Duration = std.time.millis(16)
+
+fn roll(mut s: Model, to: u64, mut cmds: ui.Cmds<Msg>) {
+    s.count = to
+    if s.shown.set(to, false) && !s.rolling {
+        s.rolling = true
+        cmds.after(FRAME, Msg.Frame)
+    }
+}
+
+/// Applies `msg` to `s`, and moves the digits on, frame by frame, until they rest.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Add(n) => roll(mut s, (s.count + n) % 100000, mut cmds)
+        Msg.Reset => roll(mut s, 0, mut cmds)
+        Msg.Frame => {
+            s.rolling = s.shown.advance(0.016)
+            if s.rolling { cmds.after(FRAME, Msg.Frame) }
+        }
+    }
+    cmds
+}
