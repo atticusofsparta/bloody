@@ -201,6 +201,10 @@ pub struct Labels {
     pub view_drag: str = "Drag to change the height"
     /// In place of a live view in a browser without JavaScript.
     pub view_script: str = "This live example needs JavaScript."
+    /// How a day is written, with `{day}`, `{month}` and `{year}` in it.
+    pub day: str = "{day} {month} {year}"
+    /// The names of the twelve months, with a space between them.
+    pub months: str = "January February March April May June July August September October November December"
     /// What a screen reader says for a diagram.
     pub diagram: DiagramLabels = DiagramLabels {}
 }
@@ -230,6 +234,10 @@ pub struct DiagramLabels {
     pub pointed: str = "{1} is pointed to by {2}"
     /// A relation between classes that says nothing more.
     pub with: str = "{1} with {2}"
+    /// Where a state diagram starts.
+    pub start: str = "Start"
+    /// Where a state diagram ends.
+    pub end: str = "End"
     /// How many of an entity there are.
     pub one: str = "one"
     /// How many of an entity there are.
@@ -295,14 +303,14 @@ priv fn script_labels(l: Labels) -> Vec<Attr> {
 }
 
 /// The words the scripts of components use, as a JSON object with those that are not the usual
-/// ones. Empty when all of them are. `Site.head_tags` puts it in each document, in an element
-/// `bd-words`; the scripts have the usual words in them.
-pub fn Labels.for_scripts(l: Labels) -> str {
+/// ones, or with `all` every one. Empty when there are none. `Site.head_tags` puts it in each
+/// document, in an element `bd-words`; the scripts have the usual words in them.
+pub fn Labels.for_scripts(l: Labels, all: bool = false) -> str {
     let usual = script_labels(Labels {})
     let own = script_labels(l)
     let out = std.bytes.Bytes.new()
     for i in 0..own.len() {
-        if own[i].value == usual[i].value { continue }
+        if !all && own[i].value == usual[i].value { continue }
         out.push_byte(if out.len() == 0 { '{' } else { ',' })
         bloodydocs.html.push_json(mut out, own[i].name)
         out.push_byte(':')
@@ -311,6 +319,25 @@ pub fn Labels.for_scripts(l: Labels) -> str {
     if out.len() == 0 { return "" }
     out.push_byte('}')
     out.to_str() ?? ""
+}
+
+/// The day `iso`, such as `2026-12-28`, as the language writes it: `28 December 2026`. Anything
+/// that is not a day is answered as it is.
+pub fn Labels.date(l: Labels, iso: str) -> str {
+    let parts = iso.split("-")
+    if parts.len() != 3 { return iso.clone() }
+    let month = std.num.parse_u64(parts[1]) ?? 0
+    let day = std.num.parse_u64(parts[2]) ?? 0
+    let names = l.months.split(" ")
+    if month == 0 || month > names.len() || day == 0 || day > 31 { return iso.clone() }
+    l.day.replace("{day}", "$day").replace("{month}", names[month - 1]).replace("{year}", parts[0])
+}
+
+test "a day is written as the language writes it" {
+    assert Labels {}.date("2026-12-08") == "8 December 2026"
+    assert Labels {}.date("2026-13-08") == "2026-13-08" && Labels {}.date("last week") == "last week"
+    assert Labels.of("de").date("2026-03-01") == "1. März 2026"
+    assert Labels.of("ja").date("2026-03-01") == "2026年3月1日"
 }
 
 /// One language the site is written in. `Locale.of("de")` is one with its name and its words.
