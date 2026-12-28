@@ -1,6 +1,6 @@
 ---
 title: Bloodydocs
-description: A docs framework for Blood. Write Markdown, state what your site is in a few lines of Blood, and publish a folder of static files.
+description: The docs framework built on Blood. Write Markdown, state what your site is in a few lines of Blood, and publish a folder of static files.
 ---
 
 Your docs site is a small Blood program. It describes the site and hands it to `bloodydocs.run`:
