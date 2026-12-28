@@ -38,129 +38,16 @@ priv fn push_link(mut out: std.bytes.Bytes, class: str, url: str, text: str) {
     out.push_str("</a>")
 }
 
-/// Whether the page at `url` is one of `nodes` or lies inside one of them.
-priv fn holds(nodes: Vec<bloody.Node>, url: str) -> bool {
-    for node in nodes {
-        match node {
-            bloody.Node.Page { url: page_url, .. } => { if page_url == url { return true } }
-            bloody.Node.Folder { url: index_url, children, .. } => { if index_url == url || holds(children, url) { return true } }
-            bloody.Node.Separator { .. } => ()
-        }
-    }
-    false
-}
-
-priv fn push_tree_link(mut out: std.bytes.Bytes, icon: str, name: str, url: str, reading: bool) {
-    let here = if reading { " aria-current=\"page\"" } else { "" }
-    let mark = bloody.icon(icon)
-    out.push_str("<a$here href=\"")
-    esc(mut out, url)
-    out.push_str("\">$mark")
-    esc(mut out, name)
-    out.push_str("</a>")
-}
-
-/// The docs' own page tree, in the theme's markup. The folder that holds the page is open.
-priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloody.Node>, current: str) {
-    out.push_str("<ul>")
-    for node in nodes {
-        match node {
-            bloody.Node.Page { name, url, icon, external, .. } => {
-                if external { continue }
-                out.push_str("<li>")
-                push_tree_link(mut out, icon, name, url, url == current)
-                out.push_str("</li>")
-            }
-            bloody.Node.Folder { name, url, icon, children, .. } => {
-                let state = if url == current || holds(children, current) { " open" } else { "" }
-                out.push_str("<li>")
-                if url.len() > 0 { push_tree_link(mut out, icon, name, url, url == current) }
-                if children.len() > 0 {
-                    let label = bloody.html.escape(name)
-                    if url.len() > 0 {
-                        out.push_str("<details$state><summary class=\"bd-toggle\" aria-label=\"$label\">")
-                    } else {
-                        let mark = bloody.icon(icon)
-                        out.push_str("<details$state><summary>$mark$label")
-                    }
-                    out.push_str("</summary>")
-                    push_tree(mut out, children, current)
-                    out.push_str("</details>")
-                }
-                out.push_str("</li>")
-            }
-            bloody.Node.Separator { name, .. } => {
-                out.push_str("<li class=\"bd-sep\">")
-                esc(mut out, name)
-                out.push_str("</li>")
-            }
-        }
-    }
-    out.push_str("</ul>")
-}
-
-/// The row that switches between the parts of the docs. Nothing when there is only one.
-priv fn push_switch(mut out: std.bytes.Bytes, tabs: Vec<bloody.Tab>) {
-    if tabs.len() < 2 { return }
-    for tab in tabs {
-        if !tab.active { continue }
-        out.push_str("<details class=\"bd-menu bd-switch\"><summary class=\"bd-well\">")
-        out.push_str(bloody.icon(tab.icon))
-        out.push_str("<span>")
-        esc(mut out, tab.title)
-        out.push_str("</span>")
-        out.push_str(bloody.icon("chevrons-up-down"))
-        out.push_str("</summary><div class=\"bd-sheet\">")
-    }
-    for tab in tabs {
-        out.push_str("<a class=\"bd-option\" href=\"")
-        esc(mut out, tab.url)
-        out.push_str(if tab.active { "\" aria-current=\"true\">" } else { "\">" })
-        out.push_str(bloody.icon(tab.icon))
-        esc(mut out, tab.title)
-        out.push_str("</a>")
-    }
-    out.push_str("</div></details>")
-}
-
-/// How high one entry of the contents is, in pixels.
-priv const ENTRY: u64 = 27
-
-/// The line beside the contents, as the path of an SVG: straight along the headings of one level,
-/// and a stair of two cells to the next.
-priv fn rail(toc: Vec<bloody.markdown.Heading>) -> str {
-    let path = "M0.5 0"
-    let x: u64 = 0
-    for i in 0..toc.len() {
-        let depth = std.num.clamp(toc[i].depth, 2, 4)
-        let to = (depth - 2) * 10
-        if to == x { continue }
-        let steps = (if to > x { to - x } else { x - to }) / 5
-        let from = i * ENTRY - steps * 5 / 2
-        let sign = if to > x { "" } else { "-" }
-        path.push("V$from.5")
-        for n in 0..steps { path.push(if n > 0 { "v5h${sign}5" } else { "h${sign}5" }) }
-        x = to
-    }
-    let end = toc.len() * ENTRY
-    path.push("V$end")
-    path
-}
-
-priv fn push_contents(mut out: std.bytes.Bytes, toc: Vec<bloody.markdown.Heading>, url: str) {
-    if toc.len() == 0 { return }
-    let path = rail(toc)
-    let height = toc.len() * ENTRY
-    let rest = height - ENTRY
-    out.push_str("<nav class=\"bd-h-toc\" aria-label=\"Contents of the page\"><p>On this page</p><ol>")
-    for i in 0..toc.len() {
-        let depth = std.num.clamp(toc[i].depth, 2, 4)
-        let id = toc[i].id
-        out.push_str(if i == 0 { "<li class=\"bd-h-lit bd-h-d$depth\">" } else { "<li class=\"bd-h-d$depth\">" })
-        push_link(mut out, "", "$url#$id", toc[i].text)
-        out.push_str("</li>")
-    }
-    out.push_str("</ol><svg width=\"24\" height=\"$height\" fill=\"none\" aria-hidden=\"true\"><path d=\"$path\"/><path class=\"bd-h-lit\" style=\"clip-path: inset(0 0 ${rest}px)\" d=\"$path\"/></svg></nav>")
+/// The theme's "On this page" for the page at `at`, as it stands when that page has just been opened:
+/// the first heading is lit, and nothing has been read. Its links lead to the page itself, and by
+/// them the theme's script knows that they are not about this one.
+priv fn unread(contents: str, at: bloody.Spot) -> str {
+    let url = bloody.html.escape(at.url)
+    let html = contents.replace("<a href=\"#", "<a href=\"$url#").replace("bd-read-amount\">", "bd-read-amount\">0%")
+    let first = bloody.html.find_or_end(html, "<li class=\"bd-d", 0)
+    let link = bloody.html.find_or_end(html, "<a ", first)
+    if link >= html.len() { return html }
+    "${html[..link]}<a data-on ${html[link + 3..]}"
 }
 
 priv fn render(site: bloody.Site, src: bloody.Source, text: str, file: str) -> bloody.markdown.Rendered {
@@ -179,46 +66,33 @@ priv fn opening(text: str) -> str {
     text[..bloody.html.find_or_end(text, "\n## ", 0)]
 }
 
-/// The window over the horizon: the first page of the docs, drawn as the docs' theme draws it.
+/// The window over the horizon: the first page of the docs. It is put together from the theme's own
+/// pieces inside the theme's own elements, so it looks as the docs do, whatever they look like.
 priv fn push_docs_window(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source) {
     let url = site.docs_url()
-    let at = src.find(url) ?? { return }
-    let page = src.pages[at]
-    let tabs = src.tabs(url)
+    let index = src.find(url) ?? { return }
+    let page = src.pages[index]
+    let at = bloody.Spot { url, page: .Some(index), toc: render(site, src, page.body, page.file).toc }
     let dots = "<span class=\"bd-h-dots\"><i></i><i></i><i></i></span>"
     out.push_str("<div class=\"bd-h-win bd-h-docs\">\n<div class=\"bd-h-side\">\n<div class=\"bd-h-side-head\">$dots<span class=\"bd-brand\">")
     out.push_str(site.logo)
     out.push_str("<span>")
     esc(mut out, site.title)
     out.push_str("</span></span></div>\n")
-    push_switch(mut out, tabs)
-    out.push_str("<button type=\"button\" class=\"bd-well bd-search-open bd-js\" aria-haspopup=\"dialog\">")
-    out.push_str(bloody.icon("search"))
-    out.push_str("<span>Search</span><span class=\"bd-keys-hint\" aria-hidden=\"true\"><kbd class=\"bd-pc\">Ctrl K</kbd><kbd class=\"bd-mac\">\u{2318} K</kbd></span></button>\n<nav class=\"bd-tree\" aria-label=\"Pages of the docs\">")
-    push_tree(mut out, src.sidebar(url), url)
-    out.push_str("</nav>\n</div>\n<div class=\"bd-h-page\"><div class=\"bd-h-strip\"><span class=\"bd-pill\">")
-    let trail = src.trail(url)
-    let part = (page.icon.clone(), if trail.len() > 0 { trail[0].clone() } else { site.title.clone() })
-    for tab in tabs { if tab.active { part = (tab.icon.clone(), tab.title.clone()) } }
-    let (icon, name) = part
-    out.push_str(bloody.icon(icon))
-    out.push_str("<span>")
-    esc(mut out, name)
-    out.push_str("</span></span>")
-    out.push_str(bloody.icon("chevron-right"))
-    out.push_str("<span>")
-    esc(mut out, page.title)
-    out.push_str("</span>")
-    push_link(mut out, "bd-h-open", url, "Open this page")
-    let whole = render(site, src, page.body, page.file)
-    out.push_str("</div>\n<div class=\"bd-h-body\"><div class=\"bd-h-article\"><h2 class=\"bd-h-h1\">")
+    out.push_str(bloody.ui.sidebar_top(site, src, at))
+    out.push_str(bloody.ui.page_tree(site, src, at))
+    out.push_str("</div>\n<div class=\"bd-panel\"><div class=\"bd-strip\">")
+    out.push_str(bloody.ui.breadcrumb(site, src, at))
+    out.push_str(unread(bloody.ui.contents_menu(site, src, at), at))
+    out.push_str(bloody.ui.page_actions(site, src, at))
+    out.push_str("</div>\n<div class=\"bd-page\"><div class=\"bd-article\"><h2 class=\"bd-h-h1\">")
     esc(mut out, page.title)
     out.push_str("</h2><p class=\"bd-h-sub\">")
     esc(mut out, page.description)
     out.push_str("</p><div class=\"bd-prose\">")
     out.push_str(render(site, src, opening(page.body), page.file).html)
     out.push_str("</div></div>\n")
-    push_contents(mut out, whole.toc, url)
+    out.push_str(unread(bloody.ui.contents(site, src, at), at))
     out.push_str("</div></div>\n</div>\n")
 }
 

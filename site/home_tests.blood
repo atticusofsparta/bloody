@@ -103,9 +103,9 @@ test "the window shows the first page of the docs, up to its first heading" {
 
 test "the window's sidebar opens the folder that holds the page" {
     let html = home(site.site(), small_source())
-    assert html.contains("<details open><summary>")
-    assert html.contains("<a aria-current=\"page\" href=\"/docs\">")
-    assert html.contains("<details><summary>Later</summary>")
+    let tree = html[bloody.html.find_or_end(html, "<nav class=\"bd-tree\"", 0)..]
+    assert tree.contains("<details open")
+    assert tree.contains("aria-current=\"page\"") && tree.contains("Later")
 }
 
 test "the window's contents list every heading of the page" {
@@ -119,12 +119,23 @@ test "without a first page there is no window" {
     assert !home(site.site(), empty_source()).contains("bd-h-docs\"")
 }
 
-test "the line beside the contents steps in and out with the headings" {
-    let toc: Vec<bloody.markdown.Heading> = []
-    for depth in [2u64, 3, 2] {
-        toc.push(bloody.markdown.Heading { depth, id: "a", text: "A" })
+test "the window is made of the theme's own pieces" {
+    let own = site.site()
+    let src = small_source()
+    let html = home(own, src)
+    let at = bloody.Spot { url: "/docs", page: .Some(0), toc: render(own, src, src.pages[0].body, "index.md").toc }
+    for piece in [bloody.ui.sidebar_top(own, src, at), bloody.ui.page_tree(own, src, at), bloody.ui.breadcrumb(own, src, at), bloody.ui.page_actions(own, src, at)] {
+        assert piece.len() > 0 && html.contains(piece)
     }
-    assert rail(toc) == "M0.5 0V22.5h5v5h5V49.5h-5v5h-5V81"
+}
+
+test "the window's contents stand at the top of the page they are of" {
+    let html = home(site.site(), small_source())
+    let list = html[bloody.html.find_or_end(html, "<nav class=\"bd-toc\"", 0)..]
+    assert list.contains("<a data-on href=\"/docs#one\">One</a>") && list.contains("bd-read-amount\">0%</span>")
+    // Both lists, the one beside the article and the one in the bar, light their first heading alone.
+    assert html.split("<a data-on ").len() == 3
+    assert !html.contains("<a href=\"#one\"")
 }
 
 test "a link to a page that is not there goes to the first page of the docs" {
