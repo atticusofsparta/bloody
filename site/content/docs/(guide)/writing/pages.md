@@ -43,6 +43,7 @@ Download it, then run it.
 | `title` | The page's name: its heading, its row in the sidebar, the browser tab |
 | `description` | One sentence. It is shown under the title, to search engines and in `llms.txt` |
 | `icon` | An [icon](./components.md#icons) beside the name in the sidebar and in menus |
+| `badge` | A word beside its name in the sidebar, such as `New`. The page of a folder does not show one |
 | `keywords` | What readers call the subject when they search and the page does not: `[setup, brew]`. They count like the title |
 | `tags` | The same, but they count like a heading. The tag `reference` [has a meaning](./search.md#large-sites) |
 | `updated` | The day it last changed, as `2026-12-28`. [Git knows it](#when-a-page-changed) already |
