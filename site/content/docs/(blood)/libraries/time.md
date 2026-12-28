@@ -59,7 +59,7 @@ A `std.time.Date` is a day without a time, for birthdays and due dates:
 /// The last day to pay: one month later, moved from Sunday to Monday.
 pub fn due(sent: std.time.Date) -> std.time.Date {
     let day = std.time.add_months(sent, 1)
-    if std.time.weekday(day) == .Sunday { std.time.add_days(day, 1) } else { day }
+    if std.time.weekday(day) == .Sun { std.time.add_days(day, 1) } else { day }
 }
 
 test "months have different lengths" {
@@ -83,7 +83,8 @@ pub fn timed(work: || -> ()) -> u64 needs { std.sys.Clock } {
 
 test "a pause is measured" {
     provide { std.sys.Clock.Test } {
-        assert timed { std.sys.Clock.sleep(std.time.millis(250)) } == 250
+        let ms = timed { std.sys.Clock.sleep(std.time.millis(250)) }
+        assert ms == 250
     }
 }
 ```

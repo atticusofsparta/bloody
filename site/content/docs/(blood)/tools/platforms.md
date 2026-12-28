@@ -22,7 +22,7 @@ blood build app.main --target aarch64-unknown-linux-gnu -o app-arm64
 | `wasm32-unknown-unknown` | [WebAssembly](./webassembly.md) |
 
 For iPhone and other Apple devices, build a library with `--emit staticlib` and a target such as
-`ios-arm64`. For Android, see [Native UI](../ui/index.md).
+`ios-arm64`. Xcode links it into an app.
 
 ## Bring the system libraries
 
@@ -38,16 +38,20 @@ integration](./continuous-integration.md#test-on-several-systems) does it withou
 
 ## Write code for one system
 
-`@target` picks a definition by operating system:
+`std.os.target()` says what the program is built for. The compiler knows the answer, so only the matching
+branch ends up in the program:
 
 ```blood
-@target(os: "windows")
-fn config_folder() -> str { "AppData/Roaming" }
+fn config_folder() -> str {
+    match std.os.target() {
+        .Windows => "AppData/Roaming",
+        .MacOs => "Library/Application Support",
+        .Linux => ".config",
+        .Wasm => "",
+    }
+}
 
-@target(os: "linux", os: "macos")
-fn config_folder() -> str { ".config" }
-
-test "every system has one" {
+test "this system has one" {
     assert config_folder().len() > 0
 }
 ```

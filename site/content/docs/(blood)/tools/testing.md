@@ -45,7 +45,7 @@ A test that takes a seed runs with several, 0 to 7 unless you say otherwise:
 ```blood
 test "sorting keeps every item" (seed: u64) {
     let rng = std.rand.seeded(seed)
-    let items: Vec<u64> = [rng.next_u64() % 100 for _ in 0..20]
+    let items: Vec<u64> = [rng.below(100) for _ in 0..20]
     let sorted = items.clone()
     sorted.sort()
     assert sorted.len() == items.len()
@@ -72,7 +72,7 @@ something outside, such as the real clock. [Fakes](../testing/fakes.md) remove t
 | Option | Shows |
 | --- | --- |
 | `--show-output` | what passing tests print, too |
-| `--trace` | the last 256 steps of one test, and its variables when it stopped |
+| `--trace` | the last 256 steps of one test, and its variables when it stopped. Name the test after it |
 | `--slowest 5` | the five slowest tests |
 | `--last` | the report of the last run again |
 

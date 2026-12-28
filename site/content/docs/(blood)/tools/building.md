@@ -86,8 +86,9 @@ BLOOD_CPU=generic blood build app.main -o app
 blood build shapes --emit cdylib --emit-header shapes.h -o libshapes.so
 ```
 
-`cdylib` is a shared library and `staticlib` an archive to link in. Every function marked `@export` is in
-the header.
+`cdylib` is a shared library. `staticlib` is an archive to link in, for Linux and for Apple devices with an
+Arm processor. The header has every function marked `@export`. Such functions must also be listed in the
+manifest, as the first step of [WebAssembly](./webassembly.md) shows.
 
 ## Next
 

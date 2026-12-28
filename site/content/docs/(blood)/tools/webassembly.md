@@ -11,7 +11,17 @@ You need `wasm-ld`, which comes with LLVM. On Ubuntu and Debian it is in the pac
 :::steps
 ### Export a function
 
-Mark what JavaScript may call with `@export`. Numbers go across as they are:
+Mark what JavaScript may call with `@export`, and list the same names in the manifest. A name that is not
+listed is refused:
+
+```blood title="package.blood"
+Package {
+    name: "mix"
+    ffi: Ffi { symbols: ["add", "count_spaces"] }
+}
+```
+
+Numbers go across as they are:
 
 ```blood title="lib.blood"
 namespace mix
@@ -80,8 +90,6 @@ Three rules save time:
 - `dbg` prints nothing.
 - After a trap, throw the instance away and make a new one.
 - `wasm32-wasip1` exists, but links only code that makes no system calls. Even printing fails.
-
-For whole interfaces in the browser, use [Native UI](../ui/index.md). It brings its own page and loader.
 
 ## Make it small
 
