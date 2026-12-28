@@ -167,9 +167,21 @@ priv fn whole_name(names: Map<str, u64>, name: str, scope: str) -> str {
     ""
 }
 
-/// How a trait is shown in a list: without `std.` and without its arguments.
-priv fn trait_label(text: str) -> str {
-    let name = base_type(text)
+/// The package a file is in, by its folders: `std`, or `pkg/sql`.
+priv fn package_of(file: str) -> str {
+    let slash = bloodydocs.html.find_or_end(file, "/", 0)
+    if slash >= file.len() { return "" }
+    if file[0..slash] != "pkg" && file[0..slash] != "packages" { return file[0..slash].clone() }
+    file[0..bloodydocs.html.find_or_end(file, "/", slash + 1)].clone()
+}
+
+/// How the trait written `text` in `scope` is shown in a list: its whole name without `std.` and
+/// without its arguments. Empty for one that is not public. A listing without std cannot tell what
+/// of std is public, so what is written as std's stays.
+priv fn trait_label(names: Map<str, u64>, text: str, scope: str) -> str {
+    let written = base_type(text)
+    let found = whole_name(names, written, scope)
+    let name = if found.len() == 0 && written.starts_with("std.") && !names.contains("std.Eq") { written } else { found }
     if name.starts_with("std.") { return name[4..].clone() }
     name
 }
@@ -210,7 +222,11 @@ pub fn capture(mut sheets: Vec<Sheet>, mine: Vec<bool>, code: Code) -> Vec<str> 
                 let (what, whom) = read_impl(decl.head)
                 if whom.len() == 0 { continue }
                 let full = whole_name(names, whom, decl.namespace_name)
-                if names.get_cloned(full) is .Some(at) { add_trait(mut traits, at, trait_label(what)) }
+                if names.get_cloned(full) is .Some(at) {
+                    // What a package adds to another's type is that package's business.
+                    if package_of(code.known[at].file) != package_of(code.files[f]) { continue }
+                    add_trait(mut traits, at, trait_label(names, what, decl.namespace_name))
+                }
                 continue
             }
             let space = decl.namespace_name
@@ -223,7 +239,7 @@ pub fn capture(mut sheets: Vec<Sheet>, mine: Vec<bool>, code: Code) -> Vec<str> 
                 decl_of[at] = d
                 for attr in decl.attrs {
                     if !attr.starts_with("@derive(") { continue }
-                    for part in split_list(attr[8..attr.len() - 1]) { add_trait(mut traits, at, trait_label(part)) }
+                    for part in split_list(attr[8..attr.len() - 1]) { add_trait(mut traits, at, trait_label(names, part, space)) }
                 }
             }
         }

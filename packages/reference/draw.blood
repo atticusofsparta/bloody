@@ -587,7 +587,19 @@ pub fn api(p: bloodydocs.Props) -> str {
     let traits = p.attr("traits")
     if traits.len() > 0 {
         out.push_str("<p class=\"bd-api-traits\"><span>Implements</span> ")
-        bloodydocs.html.push_escaped(mut out, traits.replace(" ", ", "))
+        let names = traits.split(" ")
+        for i in 0..names.len() {
+            let name = names[i]
+            if i > 0 { out.push_str(", ") }
+            let at = find_link(given.links, name)
+            if at < given.links.len() {
+                out.push_str("<a href=\"")
+                bloodydocs.html.push_escaped(mut out, given.links[at].url)
+                out.push_str("\">")
+            }
+            bloodydocs.html.push_escaped(mut out, name)
+            if at < given.links.len() { out.push_str("</a>") }
+        }
         out.push_str("</p>\n")
     }
     if decl.members.len() > 0 {
@@ -604,11 +616,11 @@ pub fn api_group(p: bloodydocs.Props) -> str {
     let label = bloodydocs.html.escape(p.label)
     let count = p.attr("count")
     let out = std.bytes.Bytes.with_capacity(p.body.len() + 256)
-    out.push_str("<div class=\"bd-api-group\">\n")
+    out.push_str(if p.has("static") { "<div class=\"bd-api-group bd-api-static\">\n" } else { "<div class=\"bd-api-group\">\n" })
     if label.len() > 0 {
         let shown = if p.has("code") { "<code>$label</code>" } else { label }
         let id = bloodydocs.html.escape(p.attr("id"))
-        out.push_str(if id.len() > 0 { "<h4 id=\"$id\"><span class=\"bd-api-label\">$shown</span></h4>\n" } else { "<p class=\"bd-api-label\">$shown</p>\n" })
+        out.push_str(if id.len() > 0 { "<h4 id=\"$id\">$shown</h4>\n" } else { "<p class=\"bd-api-label\">$shown</p>\n" })
     }
     if count.len() > 0 {
         let many = bloodydocs.html.escape(count)
