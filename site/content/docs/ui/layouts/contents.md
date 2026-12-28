@@ -1,6 +1,6 @@
 ---
 title: Contents
-description: The table of contents beside the text, with a mark that follows the reader.
+description: The table of contents beside the text, with a line that follows the reader and how far down the page they are.
 ---
 
 :::frame[Contents]{site=window page="/docs/guide/install" part=".bd-toc" height=700}
@@ -9,19 +9,10 @@ bloody.ui.contents(site, src, view.spot(src))
 ```
 :::
 
-The mark covers every heading that is on the screen. Without JavaScript it is a list of links.
+The bright part of the line covers every heading that is on the screen, and glides as the reader scrolls. Beside the title stands how far down
+the page they are, as a number and as a ring that fills. Without JavaScript it is a list of links.
 
-## Options
-
-`Options.contents` is the shape of the mark:
-
-| Value | What it looks like |
-|---|---|
-| `.Rail` | A line that steps in with each level. The usual one |
-| `.Line` | A straight line |
-| `.Block` | No line: the headings lie on a tint |
-
-A page leaves the list out with `toc: false` in its frontmatter. It holds headings down to the fourth level.
+It holds headings down to the fourth level. A page leaves the list out with `toc: false` in its frontmatter.
 
 ## In the bar
 
@@ -47,7 +38,8 @@ to heading. The menu has the keys of the other menus: :kbd[Down], :kbd[Up] and :
 |---|---|
 | `.bd-toc` | The list beside the text. `--bd-toc` is its width |
 | `.bd-toc a[data-on]` | A heading on the screen |
-| `.bd-rail` | The line. `.bd-rail-lit` for the part that is lit |
+| `.bd-toc-head` | The row with the title. `.bd-read` in it is how far down the reader is |
+| `.bd-toc-thumb` | The bright part of the line |
 | `.bd-toc-menu` | The menu in the bar |
 
 ## Replace it
