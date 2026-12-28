@@ -219,7 +219,8 @@ priv fn answer_all(listener: std.os.Fd, mut server: Server, built: str, told: st
                         } else {
                             // The state is asked for all the time; a page has to be what is on disk.
                             let polled = target == "/__bloodydocs/rev"
-                            if now - looked > (if polled { LOOK_NS } else { LOOK_NS / 5 }) {
+                            // `looked` can be after `now`: the request before this one may have moved it.
+                            if now > looked + (if polled { LOOK_NS } else { LOOK_NS / 5 }) {
                                 if server.refresh() && server.errors.len() > 0 { said = say_wrong(server, said) }
                                 looked = std.sys.Clock.now()
                             }
