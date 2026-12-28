@@ -4,7 +4,7 @@ namespace bloodydocs.theme
 
 /// Runs in `<head>` before the page paints, so nothing the reader chose flashes in late: the
 /// theme, the hidden sidebar and the closed banner.
-pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(g('bd-sidebar')==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac=''})()"#
+pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if((g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac=''})()"#
 
 /// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
 /// left them, and scrolls the tree to where it was.
@@ -148,6 +148,41 @@ pub const SCRIPT: str = r#"(function () {
         ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': source.then(function (t) { return new Blob([t], { type: 'text/plain' }); }) })])
         : source.then(function (t) { return navigator.clipboard.writeText(t); });
       written.then(function () { say('done', button.dataset.done); }, function () { say('failed', button.dataset.failed); });
+    });
+  });
+
+  // "Was this page helpful?": an answer opens the rest of the form, and only its button sends it
+  all('.bd-feedback').forEach(function (form) {
+    var data = form.dataset, more = form.querySelector('.bd-feedback-more'), status = form.querySelector('[role="status"]');
+    var send = form.querySelector('[type="submit"]'), answers = all('fieldset button', form), helpful = null;
+    answers.forEach(function (button) {
+      button.addEventListener('click', function () {
+        helpful = helpful === button.value ? null : button.value;
+        answers.forEach(function (b) { b.setAttribute('aria-pressed', String(b.value === helpful)); });
+        more.hidden = helpful === null;
+        status.textContent = '';
+      });
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (helpful === null || send.disabled) return;
+      var message = form.elements.message.value.trim();
+      if (data.mode === 'open') {
+        var text = (message ? message + '\n\n' : '') + 'Helpful: ' + helpful + '\nPage: ' + location.href.split('#')[0];
+        window.open(data.url + encodeURIComponent(text), '_blank', 'noopener');
+        return;
+      }
+      send.disabled = true;
+      status.textContent = '';
+      fetch(data.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: data.page, title: data.title, lang: data.lang, helpful: helpful === 'yes', message: message }) })
+        .then(function (r) {
+          if (!r.ok) throw new Error(r.status);
+          form.dataset.sent = '';
+          status.textContent = data.thanks;
+          status.focus({ preventScroll: true });
+        })
+        .catch(function () { status.textContent = data.failed; })
+        .then(function () { send.disabled = false; });
     });
   });
 
