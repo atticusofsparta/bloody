@@ -339,6 +339,8 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
     for locale in site.locales {
         all.push(Alternate { lang: locale.code.clone(), name: locale.name.clone(), url: docs_url_in(site, locale.code) })
     }
+    let stated: Vec<Tab> = []
+    for tab in site.tabs { stated.push(Tab { url: tab_url(site, tab), ..tab.clone() }) }
     Source {
         base_url: ld.base_url,
         pages: ld.pages,
@@ -348,9 +350,15 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         included: held.included.clone(),
         lang,
         languages: all,
+        stated,
         by_url: ld.by_url,
         by_path: ld.by_path,
     }
+}
+
+/// Where one of `Site.tabs` leads in the site's current language.
+priv fn tab_url(site: Site, tab: Tab) -> str {
+    if is_external(tab.url) { tab.url.clone() } else { site.route_url(tab.url) }
 }
 
 /// Reads the page `f`, whose path without its language and `.md` is `path`.

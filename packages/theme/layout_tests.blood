@@ -116,9 +116,13 @@ priv fn some_tree() -> Vec<bloodydocs.Node> {
     ]
 }
 
+priv fn no_pages() -> bloodydocs.Source {
+    bloodydocs.Source { base_url: "/docs", pages: [], tree: [] }
+}
+
 priv fn tree_at(url: str, open_level: u64) -> str {
     let out = std.bytes.Bytes.new()
-    push_tree(mut out, some_tree(), url, 0, open_level)
+    push_tree(mut out, test_site(), no_pages(), some_tree(), url, open_level)
     made(out)
 }
 
@@ -216,13 +220,13 @@ test "versions inside a part of the site have a menu of their own" {
 
 test "a folder that does not close has no button, and a label may be a line" {
     let out = std.bytes.Bytes.new()
-    push_tree(mut out, [
+    push_tree(mut out, test_site(), no_pages(), [
         bloodydocs.Node.Folder { name: "Always", url: "", icon: "", open: true, collapsible: false, children: [
             bloodydocs.Node.Page { name: "In", url: "/docs/in", icon: "", external: false },
         ] },
         bloodydocs.Node.Separator { name: "" },
         bloodydocs.Node.Separator { name: "Next" },
-    ], "", 0, 0)
+    ], "", 0)
     let html = made(out)
     assert html.contains("<li class=\"bd-fixed\"><span>Always</span><ul><li><a href=\"/docs/in\">")
     assert !html.contains("<details")
@@ -421,7 +425,7 @@ test "a link can keep to the docs, or to the pages around them" {
 
 test "a row of the tree holds nothing but its link" {
     let out = std.bytes.Bytes.new()
-    push_tree(mut out, [bloodydocs.Node.Page { name: "Values & types", url: "/docs/values", icon: "", external: false }], "", 0, 0)
+    push_tree(mut out, test_site(), no_pages(), [bloodydocs.Node.Page { name: "Values & types", url: "/docs/values", icon: "", external: false }], "", 0)
     assert made(out) == "<ul><li><a href=\"/docs/values\">Values &amp; types</a></ul>"
 }
 
@@ -447,7 +451,7 @@ test "the foot of a route names each place once" {
     assert times(made(foot), "href=\"/docs/ui\"") == 1
     assert made(foot).contains("href=\"/blog\">Blog")
     let links = std.bytes.Bytes.new()
-    push_side_links(mut links, f, main_tabs(f))
+    push_side_links(mut links, test_site(), no_pages(), f, main_tabs(f))
     assert !made(links).contains("Read")
     // Outside every part there is nothing to switch from.
     let menu = std.bytes.Bytes.new()

@@ -139,6 +139,8 @@ pub struct Source {
     pub lang: str = ""
     /// Every language of the site, with the address of its docs.
     pub languages: Vec<Alternate> = []
+    /// The sections of `Site.tabs`, with their addresses in this language.
+    pub stated: Vec<Tab> = []
     /// Where each address and each `Page.path` is in `pages`.
     pub by_url: Map<str, u64> = Map.new()
     pub by_path: Map<str, u64> = Map.new()
@@ -164,8 +166,9 @@ pub fn Source.sidebar(s: Source, url: str) -> Vec<Node> {
 
 /// The root folders a reader at `url` can switch between: those beside each root folder around the
 /// page, outermost first. On a page in none, the outermost ones with no type. Empty when the site
-/// has no root folders.
+/// has no root folders. A site that states its sections in `Site.tabs` has those.
 pub fn Source.tabs(s: Source, url: str) -> Vec<Tab> {
+    if s.stated.len() > 0 { return stated_tabs(s.stated, url) }
     let around: Vec<u64> = []
     let page = s.find(url)
     if page is .Some(i) {
@@ -198,6 +201,25 @@ pub fn Source.tabs(s: Source, url: str) -> Vec<Tab> {
         }
     }
     tabs
+}
+
+/// `stated` with the one around `url` active in each group: of two that both hold it, the one with
+/// the longer address.
+priv fn stated_tabs(stated: Vec<Tab>, url: str) -> Vec<Tab> {
+    let tabs: Vec<Tab> = []
+    for tab in stated {
+        let active = is_under(url, tab.url)
+        for other in stated {
+            if other.kind == tab.kind && other.level == tab.level && other.url.len() > tab.url.len() && is_under(url, other.url) { active = false }
+        }
+        tabs.push(Tab { active, ..tab.clone() })
+    }
+    tabs
+}
+
+/// Whether `url` is `top` or an address under it.
+priv fn is_under(url: str, top: str) -> bool {
+    url == top || (url.starts_with(top) && url[top.len()..].starts_with("/"))
 }
 
 priv fn root_tab(root: Root, url: str, active: bool) -> Tab {
