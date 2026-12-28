@@ -125,11 +125,11 @@ pub fn seal(key: [u8; 32], nonce: [u8; 12], text: str) -> std.bytes.Bytes fails 
 test "changed data does not open" {
     let sealed = seal([7; 32], [1; 12], "meet at noon")?
     let plain = std.bytes.Bytes.new()
-    std.crypto.chacha20_poly1305_open([7; 32], [1; 12], "", sealed.as_slice(), mut plain)?
+    std.crypto.chacha20_poly1305_open([7; 32], [1; 12], "", sealed, mut plain)?
     assert plain.to_str()? == "meet at noon"
 
     let other = std.bytes.Bytes.new()
-    let result = try std.crypto.chacha20_poly1305_open([8; 32], [1; 12], "", sealed.as_slice(), mut other)
+    let result = try std.crypto.chacha20_poly1305_open([8; 32], [1; 12], "", sealed, mut other)
     assert result.is_err()
 }
 ```

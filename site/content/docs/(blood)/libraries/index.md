@@ -110,7 +110,7 @@ Gzip, Deflate and Zstandard are in `std.compress`. See [Compression](./compressi
 | `diff` | Compares texts, applies patches and merges three versions. | C code |
 | `fuzzy` | Ranks names by how well they match a few typed letters. | nothing |
 | `grammar` | Keeps the output of a language model inside a JSON Schema, regex or grammar. | C code |
-| `regex` | Regular expressions that take linear time. | nothing |
+| `regex` | Regular expressions that take linear time, and a second engine for Perl features. | nothing |
 | `syntax` | Colors source code in ten languages, line by line. | nothing |
 | `tree_sitter` :badge[alpha]{tone=warning} | Runs Tree-sitter grammars and builds full syntax trees. | random |
 
