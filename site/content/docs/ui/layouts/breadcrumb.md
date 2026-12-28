@@ -1,6 +1,6 @@
 ---
 title: Breadcrumb
-description: The way to the page, from the part of the site it is in.
+description: The way to the page: the part of the site, the folders around it, and the page itself.
 ---
 
 :::frame[Breadcrumb]{site=window page="/docs/guide/folders/downloads" part=".bd-crumbs" height=400}
@@ -9,8 +9,7 @@ bloody.ui.breadcrumb(site, src, view.spot(src))
 ```
 :::
 
-It is in the bar over the text, which stays while the page scrolls. Once the page's heading has scrolled away, the page's
-own name is added at the end. On small screens it stands over the heading.
+It is in the bar over the text, which stays while the page scrolls, and ends with the page itself. On small screens it stands over the heading.
 
 A folder leads to its first page. There is nothing to set: the names come from `meta.json`.
 
