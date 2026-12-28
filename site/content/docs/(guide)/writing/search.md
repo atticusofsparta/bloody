@@ -25,11 +25,18 @@ is in.
 
 | In the frontmatter | What it does |
 |---|---|
-| `tags: [setup, brew]` | Finds the page by words it does not say |
-| `index: false` | Leaves the page out, and out of search engines too |
+| `keywords: [setup, brew]` | Finds the page by words it does not say, as if they were in its title |
+| `tags: [setup, brew]` | The same, as if they were in a heading |
+| `index: false` | Leaves the page [out](#hide-a-page-from-search) |
 | `tags: [reference]` | Puts the page in a second index: see below |
 
-Clear headings help the most, since that is what readers look at in a list of results.
+Clear headings help the most, since that is what readers look at in a list of results. Use the words a reader would type: "Hide a page"
+and not "Visibility".
+
+### Hide a page from search
+
+`index: false` leaves a page out of the search of the site, and tells search engines to leave it out as well. There is no setting for one of the two
+alone. It stays in the sidebar, unless [you hide it there](./navigation.md#hide-a-page-from-the-sidebar).
 
 ## Large sites
 
@@ -59,5 +66,5 @@ matched in `<mark>`. The text arrives a little after the rest: `await search.ful
 
 To leave out the dialog and its button, set `search: false` in [the theme's options](../../ui/theme/index.md).
 
-There is no server for search and no connection to a hosted service. For one of those, build your own dialog, and give the
+There is no server for search and no connection to a hosted service such as Algolia. For one of those, build your own dialog, and give the
 service the site's pages: each is there [as Markdown](../language-models.md).

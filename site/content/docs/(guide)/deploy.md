@@ -2,6 +2,7 @@
 title: Deploying
 description: Check the site, build it, and put a folder of files on any host.
 icon: globe
+keywords: [seo, hosting]
 ---
 
 ## Before you publish
@@ -16,10 +17,38 @@ let site = bloodydocs.Site {
     description: "Sorts folders.",
     origin: "https://tidy.example.com",
     image: "/card.png",
+    favicon: ["/favicon.svg", "/apple-icon.png"],
 }
 ```
 
-`image` is the picture shown for a link, 1200 by 630 pixels, from `public`. One picture serves the whole site.
+`favicon` is the site's icon, for browser tabs and bookmarks. With several files, a browser takes the one that suits it, and a phone's
+home screen takes the `.png` with `apple` in its name.
+
+### Link previews
+
+`image` is the picture that chats and social networks show beside a link to the site: 1200 by 630 pixels, from `public`. A page can have
+one of its own, from `public` or from beside the page:
+
+```md
+---
+title: Sorting
+image: ./sorting.png
+---
+```
+
+### Analytics and other tags
+
+`Site.head` is HTML for the `<head>` of every page, such as the script of a service that counts visits:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    head: "<script defer src=\"https://example.com/count.js\"></script>",
+}
+```
+
+It is written as it is, on every page, and `check` does not look at the files it names. Bloodydocs itself loads nothing from other sites and counts nobody.
 
 ## Check it
 
@@ -30,14 +59,17 @@ bloodydocs: 4 pages, and nothing wrong with them, in 0 ms
 
 `check` renders everything and writes nothing. It finds:
 
-- links to pages, headings and files that are not there, in pages, routes, `meta.json` and `Site.links`
-- pictures that are not there
+- broken links, to pages, headings and files that are not there, in pages, routes, `meta.json` and `Site.links`
+- pictures that are not there, and files that `favicon` or `image` names
 - components that do not exist, or are used wrongly
 - settings in frontmatter and `meta.json` that are likely typos
 - two pages with one address
 - includes and variables that lead to nothing
 
 Links to other sites are not tried.
+
+It also notes what may be meant and may be a mistake: a `.mdx` file, which is not read, a page that `meta.json` leaves out, and a key in
+`meta.json` that does nothing. A note does not stop a build.
 
 ## Build it
 
@@ -119,9 +151,9 @@ We have not run this workflow on GitHub yet. Its commands are those above, and t
 
 A site with [live views](./writing/live-views.md) needs `scripts/ui-views.sh docs` before the build, and `wasm-ld` for that.
 
-## In a folder of a host
+## In a folder of a host, under a base path [#in-a-folder-of-a-host]
 
-A project's site on GitHub Pages is at `https://you.github.io/tidy/`, not at the top of its host. Set `root`:
+A project's site on GitHub Pages is at `https://you.github.io/tidy/`, in a subfolder and not at the top of its host. Set `root`:
 
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {

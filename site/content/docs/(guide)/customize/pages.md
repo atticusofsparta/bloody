@@ -2,6 +2,7 @@
 title: Pages drawn by Blood
 description: Draw a home page, or any page that is not Markdown, with a Blood function.
 icon: window
+keywords: [landing page]
 ---
 
 A route is an address whose HTML comes from a function, not from Markdown. A home page is one.

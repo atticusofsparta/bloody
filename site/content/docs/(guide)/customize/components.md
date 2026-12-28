@@ -4,7 +4,7 @@ description: A component is a Blood function from what the page wrote to HTML. W
 icon: package
 ---
 
-The [built-in components](../writing/components.md) are ordinary ones, and yours work the same way.
+The [built-in components](../writing/components.md) are ordinary ones, and a custom component works the same way.
 
 ## Write one
 

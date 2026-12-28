@@ -54,5 +54,5 @@ A page with `index: false` is in neither list. Pages with the tag `reference` ar
 
 ## What there is not
 
-There is no "ask the docs" chat, and no server for the Model Context Protocol. Both need a program that runs while the site is
+There is no "ask the docs" chat, and no MCP server, for the Model Context Protocol. Both need a program that runs while the site is
 read, and a built site is files. The files above are what such a program would read.

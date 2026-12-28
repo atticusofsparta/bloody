@@ -43,8 +43,12 @@ Markdown and writes HTML files, and pages cannot run code.
 | `package-install` code blocks | [`add` code blocks](./writing/code.md#adding-a-blood-package), for Blood packages |
 | `[!code highlight]`, `title=`, `tab=`, `lineNumbers` | [The same](./writing/code.md) |
 | `defineI18n`, translations | [`Site.locales`](./writing/languages.md) |
+| Language packs, such as `@fumadocs/language` | [`Locale.of("de")`](./writing/languages.md), for 8 languages besides English |
+| Color themes, such as `ocean.css` | [`palette` and `neutral`](../ui/theme/options.md) in the theme's options |
+| `openGraph` images in a page's metadata | [`image`](./deploy.md#link-previews) in its frontmatter |
+| RSS routes | [`Site.feeds`](./writing/feeds.md) |
 | Orama search | [Built in](./writing/search.md) |
-| The feedback component | [`Site.feedback`](./writing/pages.md#ask-whether-a-page-helped) |
+| The feedback component | [`Site.feedback`](./writing/pages.md#ask-for-feedback) |
 | `llms.txt` routes | [Always written](./language-models.md) |
 | `DocsLayout`, `NotebookLayout` | [`layout: .Window`, `layout: .Notebook`](../ui/theme/index.md#layout) |
 | Slots of a layout | [`header`, `sidebar_top`, `article_end` and three more](../ui/theme/options.md), functions in the theme's options |
@@ -53,7 +57,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | MDX components | [Components written in Blood](./customize/components.md) |
 | `--color-fd-*` properties | [`--bd-*` properties](../ui/theme/index.md#your-own-css) |
 
-## Move a site
+## Migrate a site
 
 :::steps
 ### Start a new site
@@ -87,7 +91,8 @@ This moves files.
 ./docs check
 ```
 
-It names each file with a component or an icon it does not know, or a link that leads nowhere. JSX that is left over is not an error:
+It names each file with a component or an icon it does not know, or a link that leads nowhere, and notes each `.mdx` file that is
+still there, since those are not read. JSX that is left over is not an error:
 it is taken for HTML, so look for `<` followed by a capital letter yourself.
 :::
 
@@ -103,16 +108,15 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Search by Algolia, Orama Cloud and others | No, only the built-in search |
 | Another key for search | No |
 | Ask AI, an MCP server | No. A menu opens the page in Claude or ChatGPT, and [the Markdown](./language-models.md) is there for other programs |
-| Collections with schemas of their own, such as a blog | No. There is one content folder. Unknown keys in frontmatter are kept in `page.extra` as text |
+| Collections with schemas of their own | No. There is one content folder, and [a blog](./writing/feeds.md) is a folder in it. Unknown keys in frontmatter are kept in `page.extra` as text |
 | Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |
 | Reference pages from an OpenAPI file | No |
 | Type hovers in code (Twoslash) | No |
 | Math | No |
-| Sequence, class and other Mermaid diagrams | Flowcharts only |
+| All kinds of Mermaid diagram | [Five](./writing/components.md#diagrams): flowcharts, sequences, states, classes and entities |
 | Footnotes, addresses that become links by themselves | No. Write `<https://example.com>` |
 | Resized and converted pictures | No. Pictures are copied as they are |
-| A picture for link previews made for each page | No. One for the whole site |
-| Language packs for the interface | No. You write the words, and [some stay English](./writing/languages.md#what-is-not-translated) |
+| Pictures for link previews drawn from the title | No. A page or the site names a picture you made |
 | The Flux, Glass and Spacious layouts | No |
 | Installing one component's source with a command | No. The packages are in your project already |
 | Export as an e-book | No |

@@ -30,6 +30,18 @@ let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.theme.standard() }
 
 ::type[bloodydocs.File]
 
+## Feeds [#feed]
+
+[How to publish one](../writing/feeds.md).
+
+::type[bloodydocs.Feed]
+
+## Feedback [#feedback]
+
+[What each does](../writing/pages.md#ask-for-feedback).
+
+::type[bloodydocs.Feedback]
+
 ## Languages [#locale]
 
 ::type[bloodydocs.Locale]

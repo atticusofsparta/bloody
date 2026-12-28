@@ -79,6 +79,7 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 | `packages/reference` | API pages from Blood code |
 | `packages/cli` | `bloodydocs new`, and the files it writes |
 | `site` | bloodydocs.com: `main.blood`, the home page, its own components |
+| `examples/own-ui` | A docs UI in one file, on the core alone |
 | `site/content/docs` | The pages: `(guide)`, `ui` and `headless`. The API pages are made from `site/reference` |
 | `site/ui` | The live views, one Blood file each |
 | `site/reference` | What `scripts/reference.sh` captured, and the plan for it |

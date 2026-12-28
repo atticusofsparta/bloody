@@ -43,12 +43,15 @@ Download it, then run it.
 | `title` | The page's name: its heading, its row in the sidebar, the browser tab |
 | `description` | One sentence. It is shown under the title, to search engines and in `llms.txt` |
 | `icon` | An [icon](./components.md#icons) beside the name in the sidebar and in menus |
-| `tags` | Words that search finds the page by, though it does not say them: `[setup, brew]` |
+| `keywords` | What readers call the subject when they search and the page does not: `[setup, brew]`. They count like the title |
+| `tags` | The same, but they count like a heading. The tag `reference` [has a meaning](./search.md#large-sites) |
 | `updated` | The day it last changed, as `2026-12-28`. [Git knows it](#when-a-page-changed) already |
+| `date` | The day it was published, which puts it in [a feed](./feeds.md) |
+| `image` | The picture shown for [a link to the page](../deploy.md#link-previews) |
 | `toc` | `false` hides the list of headings beside the page |
 | `full` | `true` gives the page the whole width, without that list |
 | `draft` | `true` leaves the page out of the site |
-| `index` | `false` keeps it out of search, the sitemap, `llms.txt` and search engines. It is still there for those with the link |
+| `index` | `false` keeps it out of search, the sitemap, feeds, `llms.txt` and search engines. `noindex: true` is the same |
 
 The settings are the plain part of YAML: text with or without quotes, `true` and `false`, a list as `[a, b]` or
 one `- item` per line, and `|` or `>` for text over several lines. Put quotes around text that has `: ` in it.
@@ -61,6 +64,16 @@ bloodydocs: content/docs/install.md:3: `descripton` is not a setting; did you me
 ```
 
 Any other key is kept, for [a layout of your own](../customize/pages.md) to read from `Page.extra`.
+
+## Hide a page
+
+| To hide it from | Do this |
+|---|---|
+| The sidebar | [Write `"!name"`](./navigation.md#hide-a-page-from-the-sidebar) in the folder's `meta.json` |
+| [Search](./search.md#hide-a-page-from-search), on the site and elsewhere | `index: false` at its top |
+| Everyone | `draft: true` at its top, or a file name that starts with `_` |
+
+The first two leave the page at its address, for those who have the link.
 
 ## Titles
 
@@ -128,7 +141,7 @@ let site = bloodydocs.Site {
 }
 ```
 
-## Ask whether a page helped
+## Ask for feedback
 
 `feedback` puts the question "Was this page helpful?" at the end of each page, with room for a message:
 

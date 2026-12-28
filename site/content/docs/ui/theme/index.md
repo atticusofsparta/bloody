@@ -2,6 +2,7 @@
 title: Theme
 description: Choose a layout, corners, colors and typefaces, and change the rest with CSS.
 icon: sliders
+keywords: [dark mode]
 ---
 
 `bloodydocs.theme.standard()` is the usual look. `with` takes options:

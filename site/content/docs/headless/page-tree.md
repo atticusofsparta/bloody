@@ -11,7 +11,7 @@ on.
 |---|---|
 | `source.sidebar(url)` | The nodes to show beside the page: those of its part of the site, or the whole tree |
 | `source.tabs(url)` | The parts of the site and the versions a reader can switch between, with the current one marked |
-| `source.trail(url)` | The names of the folders around the page, for a path above its title |
+| `source.breadcrumb(url)` | The parts of the site and the folders around the page, each with its address, for a breadcrumb above the title |
 | `source.neighbors(index)` | The places in `source.pages` of the page before and the page after |
 
 ## Draw it
@@ -48,6 +48,6 @@ test "a folder is drawn with what is in it" {
 ## Parts of the site
 
 A tab is a [root folder](../(guide)/writing/navigation.md#parts-of-a-site). Tabs with the same `level` and `kind` belong
-together, as one menu. For versions, `url` is the same page in the other version, when there is one.
+together, as one menu, and `source.tab_groups(url)` divides them so. For versions, `url` is the same page in the other version, when there is one.
 
 ::type[bloodydocs.Tab]

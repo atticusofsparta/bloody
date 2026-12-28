@@ -2,6 +2,7 @@
 title: Head tags and files
 description: What search engines, link previews and language models read, from a few functions on `Site`.
 icon: code
+keywords: [seo]
 ---
 
 ## In the page
@@ -12,6 +13,7 @@ icon: code
 - `canonical`, and `hreflang` for each translation, when the site has an `origin`
 - a link to the page [as Markdown](../(guide)/language-models.md)
 - `noindex`, for a page that asked for it
+- the icons of `Site.favicon`, a link to each of `Site.feeds`, and the HTML of `Site.head`
 
 You write `<title>`, the character set and the viewport yourself.
 
@@ -24,6 +26,7 @@ You write `<title>`, the character set and the viewport yourself.
 | `site.sitemap(sources)` | `sitemap.xml`. Empty without an `origin` |
 | `site.robots()` | `robots.txt` |
 | `site.llms(source, false)` | `llms.txt`, and with `true`, `llms-full.txt` |
+| `site.atom(source, feed)`, `site.json_feed(source, feed)` | A [feed](../(guide)/writing/feeds.md), in both forms |
 | `site.page_markdown(source, index)` | One page as Markdown |
 
 ## Addresses

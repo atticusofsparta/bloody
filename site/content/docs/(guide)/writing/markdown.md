@@ -34,7 +34,7 @@ own](./code.md).
 
 Every heading can be linked to: its address is its text in lower case with hyphens, as on GitHub. Two headings
 that read the same get different ones, `#a-heading` and `#a-heading-1`. The headings from `##` to
-`####` make the list beside the page.
+`####` make the list beside the page, its table of contents.
 
 A few words in brackets, at the end of the line, change that:
 
@@ -74,7 +74,8 @@ The words in brackets describe the picture for those who cannot see it. The buil
 that is on your disk, so the text does not jump when it arrives. Pictures below the first screen load when
 the reader comes near.
 
-A picture with a title, alone on its line, becomes a figure with a caption. Settings go in braces after it.
+An image is as wide as its file, or as the text when that is narrower. To set its size, put `width` in braces after it. A
+picture with a title, alone on its line, becomes a figure with a caption.
 
 :::demo
 ![A red disc drawn in square pixels](/img/cell-dithered.png "A disc in two colors"){width=240}

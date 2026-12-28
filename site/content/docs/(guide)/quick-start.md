@@ -1,6 +1,6 @@
 ---
 title: Quick start
-description: Start a site, change a page and build the files to publish.
+description: Start a site on Linux, macOS or Windows, change a page and build the files to publish.
 icon: rocket
 ---
 

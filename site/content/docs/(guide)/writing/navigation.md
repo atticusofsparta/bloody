@@ -12,9 +12,9 @@ closes, and shows what is in it in the same order.
 A folder's own `index.md` is the folder's page: its name in the sidebar leads there. A folder with an
 `index.md` and nothing else is shown as a page.
 
-## Name and order a folder
+## Name a folder and order its pages
 
-Put a `meta.json` in the folder.
+Put a `meta.json` in the folder. Its `pages` set the order of the sidebar, and to reorder them is to move a name in that list.
 
 ```json title="content/docs/guides/meta.json"
 {
@@ -44,9 +44,9 @@ Put a `meta.json` in the folder.
 | `"index"` | The folder's own page, as a row among the others |
 | `"..."` | Everything the list does not name, by file name |
 | `"z...a"` | The same in reverse, for release notes named by date |
-| `"!internal"` | Nothing. It keeps `internal` out of `"..."` |
+| `"!internal"` | Nothing. It [hides](#hide-a-page-from-the-sidebar) `internal` |
 | `"...commands"` | What the folder `commands` holds, without the folder around it |
-| `"---Going further---"` | A label between groups. `"---[rocket]Label---"` adds an icon |
+| `"---Going further---"` | A separator: a label between groups. `"---[rocket]Label---"` adds an icon |
 | `"[Releases](https://example.com)"` | A link. `"[tag][Releases](https://example.com)"` adds an icon |
 | `"external:[Demo](/demo/)"` | A link that is marked, and opens, as one to another site |
 
@@ -57,8 +57,24 @@ $ ./docs check
 bloodydocs: content/docs/meta.json: lists `instal` in `pages`, but there is no such page or folder; did you mean `install`?
 ```
 
-A page that the list does not name, in a list without `"..."`, is not in the sidebar. It still has its address, and
-search finds it.
+### Hide a page from the sidebar
+
+Put `!` before its name. The page still has its address, and search finds it. [Other ways to hide one](./pages.md#hide-a-page) go
+further.
+
+```json title="content/docs/meta.json"
+{
+  "pages": ["index", "install", "...", "!internal"]
+}
+```
+
+In a list without `"..."`, a page or folder that is not named is left out too. Since that is often a mistake, `check`, `build` and `dev` say so:
+
+```console
+$ ./docs check
+bloodydocs: note: content/docs/hidden.md: is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `hidden` there, or `!hidden` to say that it is meant
+bloodydocs: 5 pages, and nothing wrong with them, in 1 ms
+```
 
 ## The order of reading
 
