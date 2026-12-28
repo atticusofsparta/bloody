@@ -33,9 +33,13 @@ struct BadAmount { text: str }
 /// "12.50" is 1250 cents, and "12" is 1200.
 fn parse_cents(text: str) -> u64 fails { BadAmount } {
     let dot = text.find(".") ?? text.len()
-    let whole = std.num.parse_u64(text[..dot]) ?? { fail BadAmount { text: text.clone() } }
+    let whole = std.num.parse_u64(text[..dot]) ?? {
+        fail BadAmount { text: text.clone() }
+    }
     if dot == text.len() { return whole * 100 }
-    let part = std.num.parse_u64(text[dot + 1..]) ?? { fail BadAmount { text: text.clone() } }
+    let part = std.num.parse_u64(text[dot + 1..]) ?? {
+        fail BadAmount { text: text.clone() }
+    }
     whole * 100 + part
 }
 
@@ -74,9 +78,13 @@ struct BadAmount { text: str }
 /// "12.50" is 1250 cents, "12.5" is too, and "12" is 1200.
 fn parse_cents(text: str) -> u64 fails { BadAmount } {
     let dot = text.find(".") ?? text.len()
-    let whole = std.num.parse_u64(text[..dot]) ?? { fail BadAmount { text: text.clone() } }
+    let whole = std.num.parse_u64(text[..dot]) ?? {
+        fail BadAmount { text: text.clone() }
+    }
     if dot == text.len() { return whole * 100 }
-    let part = std.num.parse_u64(text[dot + 1..]) ?? { fail BadAmount { text: text.clone() } }
+    let part = std.num.parse_u64(text[dot + 1..]) ?? {
+        fail BadAmount { text: text.clone() }
+    }
     match text.len() - dot - 1 { // [!code highlight:5]
         1 => whole * 100 + part * 10
         2 => whole * 100 + part
@@ -114,13 +122,16 @@ enum LineError { WrongShape { line: str }, WrongAmount { text: str } }
 fn parse_line(line: str) -> Entry fails { LineError } {
     let words = line.split(" ")
     if words.len() != 3 { fail .WrongShape(line.clone()) }
-    let cents = try { parse_cents(words[2])? } catch { BadAmount { text } => fail .WrongAmount(text) }
+    let cents = try { parse_cents(words[2])? } catch {
+        BadAmount { text } => fail .WrongAmount(text)
+    }
     Entry { date: words[0].clone(), category: words[1].clone(), cents }
 }
 
 test "reads a line" {
     let entry = parse_line("2026-03-02 food 12.50")?
-    assert entry == Entry { date: "2026-03-02", category: "food", cents: 1250 }
+    let wanted = Entry { date: "2026-03-02", category: "food", cents: 1250 }
+    assert entry == wanted
 }
 
 test "says what is wrong with a line" {
@@ -142,7 +153,11 @@ when the function ends, and the compiler would refuse it.
 fn totals(entries: [Entry]) -> Vec<(str, u64)> {
     let sums: Map<str, u64> = Map.new()
     for entry in entries {
-        sums.update_or_insert(entry.category.clone(), { => entry.cents }, { mut sum => sum += entry.cents })
+        sums.update_or_insert(
+            entry.category.clone(),
+            { => entry.cents },
+            { mut sum => sum += entry.cents },
+        )
     }
     let rows: Vec<(str, u64)> = []
     sums.for_each { name, sum => rows.push((name.clone(), sum)) }
@@ -151,7 +166,11 @@ fn totals(entries: [Entry]) -> Vec<(str, u64)> {
 }
 
 test "adds up each category" {
-    let entries = [parse_line("d food 2")?, parse_line("d train 9")?, parse_line("d food 3")?]
+    let entries = [
+        parse_line("d food 2")?,
+        parse_line("d train 9")?,
+        parse_line("d food 3")?,
+    ]
     assert totals(entries) == [("train", 900), ("food", 500)]
 }
 ```
@@ -178,7 +197,8 @@ fn load(path: str) -> Vec<Entry>
 
 test "loads a file and skips empty lines" {
     provide { std.sys.MemFs } {
-        std.sys.write_text("march.txt", "2026-03-02 food 12.50\n\n2026-03-04 train 30\n")?
+        let text = "2026-03-02 food 12.50\n\n2026-03-04 train 30\n"
+        std.sys.write_text("march.txt", text)?
         assert load("march.txt")?.len() == 2
     }
 }
@@ -207,7 +227,8 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         }
         0
     } catch {
-        LineError.WrongShape(line) => complain("expected DATE CATEGORY AMOUNT: $line")
+        LineError.WrongShape(line) =>
+            complain("expected DATE CATEGORY AMOUNT: $line")
         LineError.WrongAmount(text) => complain("not an amount: $text")
         std.sys.IoError { .. } => complain("cannot read $path")
         std.Malformed { .. } => complain("$path is not text")

@@ -43,13 +43,16 @@ impl verify.Model<State, Action> for Design {
             .Open => .Some(State { open: true, ..s })
             .Close => .Some(State { open: false, ..s })
             .Start => .Some(State { moving: true, ..s })
-            .Arrive => .Some(State { moving: false, floor: (s.floor + 1) % m.floors, ..s })
+            .Arrive =>
+                .Some(State { moving: false, floor: (s.floor + 1) % m.floors, ..s })
         }
     }
 
     fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
         if s.moving && s.open {
-            broken.push(verify.FailureId.invariant("state", .Custom("open while moving")))
+            broken.push(
+                verify.FailureId.invariant("state", .Custom("open while moving")),
+            )
         }
     }
 }
@@ -101,13 +104,16 @@ impl verify.Model<State, Action> for Design {
             .Open => .Some(State { open: true, ..s })
             .Close => .Some(State { open: false, ..s })
             .Start => .Some(State { moving: true, ..s })
-            .Arrive => .Some(State { moving: false, floor: (s.floor + 1) % m.floors, ..s })
+            .Arrive =>
+                .Some(State { moving: false, floor: (s.floor + 1) % m.floors, ..s })
         }
     }
 
     fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
         if s.moving && s.open {
-            broken.push(verify.FailureId.invariant("state", .Custom("open while moving")))
+            broken.push(
+                verify.FailureId.invariant("state", .Custom("open while moving")),
+            )
         }
     }
 }

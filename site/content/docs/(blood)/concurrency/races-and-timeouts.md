@@ -52,7 +52,8 @@ If all of them fail, `race_ok` fails with the first error.
 `with_timeout` fails with `std.tasks.Timeout` when the block takes too long.
 
 ```blood
-fn slow_lookup(ms: i64) -> str needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
+fn slow_lookup(ms: i64) -> str
+needs { std.tasks.Tasks } fails { std.tasks.Cancelled } {
     std.tasks.sleep(std.time.millis(ms))?
     "found"
 }

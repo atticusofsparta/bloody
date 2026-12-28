@@ -152,7 +152,10 @@ fn Shape.area(s: Shape) -> u64 {
 }
 
 test "adds up a mixed list" {
-    let shapes: Vec<Shape> = [.Round(Circle { radius: 1 }), .Boxy(Square { side: 2 })]
+    let shapes: Vec<Shape> = [
+        .Round(Circle { radius: 1 }),
+        .Boxy(Square { side: 2 }),
+    ]
     let sum: u64 = 0
     for s in shapes { sum += s.area() }
     assert sum == 7

@@ -148,7 +148,9 @@ layer Ids.Zero: Ids { fn next() -> u64 { 0 } }
 
 bundle TestWorld = { Ids.Zero, std.sys.Clock.Fixed, std.sys.MemFs }
 
-fn stamp() -> str needs { Ids, std.sys.Clock } { "${Ids.next()} at ${std.sys.Clock.now()}" }
+fn stamp() -> str needs { Ids, std.sys.Clock } {
+    "${Ids.next()} at ${std.sys.Clock.now()}"
+}
 
 test "a small world" {
     provide { TestWorld } { assert stamp() == "0 at 0" }

@@ -57,7 +57,8 @@ fn load_name(id: u64) -> str fails { NoSuchUser } {
     "user $id"
 }
 
-fn load_pair(a: u64, b: u64) -> (str, str) needs { std.tasks.Tasks } fails { NoSuchUser } {
+fn load_pair(a: u64, b: u64) -> (str, str)
+needs { std.tasks.Tasks } fails { NoSuchUser } {
     let (first, second) = all { load_name(a)?, load_name(b)? }
     (first, second)
 }
@@ -119,7 +120,9 @@ fn fetch_all(ids: Vec<u64>) -> Vec<u64> needs { std.tasks.Tasks } {
 }
 
 test "keeps the order" {
-    provide { std.tasks.Tasks.Deterministic } { assert fetch_all([1, 2, 3]) == [10, 20, 30] }
+    provide { std.tasks.Tasks.Deterministic } {
+        assert fetch_all([1, 2, 3]) == [10, 20, 30]
+    }
 }
 ```
 

@@ -7,6 +7,7 @@
 #
 #   nocheck        skip this fence. The report counts them.
 #   cont           continue the project of the checked fence before it, instead of starting a new one.
+#   part           add this fence to the project, and check it with the `cont` fence that completes it.
 #   file=NAME      put this fence in the file NAME of the project (any language), replacing it.
 #                  A title that ends in .blood names the file too, and adds to it.
 #   with=NAME      add the hidden file _examples/NAME.blood.txt from the nearest folder above the page.
@@ -128,12 +129,12 @@ function take(    f, k, was_text, was_body, was_last, was_wraps, was_deps, hidde
     if (lang != "blood" && attr(info, "file") == "") return
     if (has(info, "nocheck")) { skipped++; print page ":" start > (out "/../skipped.txt"); previous = ""; return }
     if (!has(info, "cont")) forget()
-    else if (last == "" && !("package.blood" in text)) complain("cont, but there is no checked fence before this one")
+    else if (last == "" && !("package.blood" in text) && !("workspace.blood" in text)) complain("cont, but there is no checked fence before this one")
     if (attr(info, "deps") != "") deps = attr(info, "deps")
     f = attr(info, "file")
     if (f == "" && lang == "blood" && attr(info, "title") ~ /\.blood$/) f = attr(info, "title")
     k = lang == "blood" ? kind(code) : "other"
-    if (k == "manifest") f = code ~ /(^|\n)Workspace/ ? "workspace.blood" : "package.blood"
+    if (k == "manifest" && attr(info, "file") == "") f = code ~ /(^|\n)Workspace/ ? "workspace.blood" : "package.blood"
     if (attr(info, "with") != "") {
         folder = page; hidden = ""
         while (sub(/\/[^\/]*$/, "", folder) && hidden == "") {
@@ -170,7 +171,7 @@ function take(    f, k, was_text, was_body, was_last, was_wraps, was_deps, hidde
     expect = "pass"; want = ""
     if (attr(info, "fails") != "") { expect = "fails"; want = attr(info, "fails") }
     if (attr(info, "traps") != "") { expect = "traps"; want = attr(info, "traps") }
-    if (k == "other" || (k == "manifest" && last == "")) { previous = ""; added = last != ""; return }
+    if (k == "other" || has(info, "part") || (k == "manifest" && last == "")) { previous = ""; added = last != ""; return }
     write_unit()
     if (expect != "pass") { text[f] = was_text; body[f] = was_body; last = was_last; wraps = was_wraps
         if (was_last == "") { delete text[f]; delete body[f]; last = "main.blood" } }
@@ -335,6 +336,11 @@ check_unit() {
             grep -qF -- "$code" "$unit/log" || say "$where" "this stops, but not with $code" "$(cat "$unit/log")"
         else
             [ $status -eq 0 ] || say "$where" "a test fails" "$(cat "$unit/log")"
+            # `blood check` accepts a `main` whose return type a program cannot have.
+            if grep -Eqs '^(pub )?fn main\(' -- *.blood; then
+                blood build --dev "$ns.main" -o .blood/program > "$unit/log" 2>&1 \
+                    || say "$where" "main does not build" "$(cat "$unit/log")"
+            fi
         fi
     fi
 

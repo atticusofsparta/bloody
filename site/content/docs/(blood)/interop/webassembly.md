@@ -22,7 +22,9 @@ namespace textstats
 @export("ts_words")
 pub fn ts_words(text: [u8]) -> u64 {
     let count: u64 = 0
-    for word in (std.bytes.to_str(text) ?? "").split(" ") { if word.len() > 0 { count += 1 } }
+    for word in (std.bytes.to_str(text) ?? "").split(" ") {
+        if word.len() > 0 { count += 1 }
+    }
     count
 }
 ```
@@ -36,7 +38,8 @@ WebAssembly only knows numbers. To pass text, JavaScript puts the bytes in the m
 passes where they are:
 
 ```js title="textstats.js"
-const { instance } = await WebAssembly.instantiateStreaming(fetch("textstats.wasm"));
+const file = fetch("textstats.wasm");
+const { instance } = await WebAssembly.instantiateStreaming(file);
 const wasm = instance.exports;
 wasm.__wasm_call_ctors(); // once, before the first call
 
@@ -102,7 +105,8 @@ const env = {
     document.title = new TextDecoder().decode(bytes);
   },
 };
-const { instance } = await WebAssembly.instantiateStreaming(fetch("page.wasm"), { env });
+const file = fetch("page.wasm");
+const { instance } = await WebAssembly.instantiateStreaming(file, { env });
 memory = instance.exports.memory;
 instance.exports.start(); // the title is now "Hello, Ada"
 ```

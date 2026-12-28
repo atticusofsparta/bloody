@@ -38,7 +38,7 @@ double average(const uint8_t *values, size_t count) {
 
 int32_t divide_all(uint8_t *values, size_t count, uint32_t by) {
     if (by == 0) { errno = EINVAL; return -1; }
-    for (size_t i = 0; i < count; i++) values[i] = (uint8_t)(values[i] / by);
+    for (size_t i = 0; i < count; i++) values[i] /= by;
     return 0;
 }
 ```
@@ -50,7 +50,8 @@ namespace imaging
 
 extern service Native {
     fn average(values: [u8]) -> f64 = "average";
-    fn divide_all(mut values: [u8], by: u32) -> i32 fails { std.os.Errno } = "divide_all";
+    fn divide_all(mut values: [u8], by: u32) -> i32
+        fails { std.os.Errno } = "divide_all";
 }
 ```
 
@@ -63,7 +64,9 @@ An `extern service` is a service like any other, so callers need it, and it is i
 
 ```blood title="main.blood" cont
 /// How bright an image is, from 0 to 255.
-fn brightness(pixels: [u8]) -> f64 needs { Native } { Native.average(pixels) }
+fn brightness(pixels: [u8]) -> f64 needs { Native } {
+    Native.average(pixels)
+}
 
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     provide { Native } {

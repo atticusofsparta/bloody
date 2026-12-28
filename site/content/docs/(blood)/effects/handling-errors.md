@@ -88,7 +88,8 @@ impl std.Show for ConfigError {
     fn show(e: Self, mut out: str) {
         match e {
             .Missing(path) => out.push("There is no file at $path.")
-            .BadPort(text) => out.push("\"$text\" is not a port. Use a number from 1 to 65535.")
+            .BadPort(text) =>
+                out.push("\"$text\" is not a port. Use a number from 1 to 65535.")
         }
     }
 }

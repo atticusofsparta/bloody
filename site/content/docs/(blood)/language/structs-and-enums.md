@@ -164,7 +164,8 @@ fn Expr.eval(e: Expr) -> i64 {
 }
 
 test "walks both" {
-    let docs = Folder { name: "docs", folders: [Folder { name: "img", folders: [] }] }
+    let images = Folder { name: "img", folders: [] }
+    let docs = Folder { name: "docs", folders: [images] }
     assert docs.count() == 2
     assert Expr.Add { left: .Number(2), right: .Number(3) }.eval() == 5
 }
