@@ -122,7 +122,5 @@ Only the last two need Node.js. No test runs by itself on a server yet.
 
 ## License
 
-This repository has no license yet, so the usual copyright rules apply: ask the owner before you use the code
-in something you publish.
-
-- Geist and Geist Mono, in `site/public/fonts`, are under the [SIL Open Font License](site/public/fonts/OFL.txt).
+[MIT](LICENSE). The fonts of bloodydocs.com and a few other parts have licenses of their own, which
+[the notices](THIRD-PARTY-NOTICES.md) list.
