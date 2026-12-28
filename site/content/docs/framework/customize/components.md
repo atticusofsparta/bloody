@@ -1,7 +1,7 @@
 ---
 title: Your own components
 description: A component is a Blood function from what the page wrote to HTML. Write one, name it, and every page can call it.
-icon: box
+icon: package
 ---
 
 The [built-in components](../writing/components.md) are ordinary ones, and yours work the same way.

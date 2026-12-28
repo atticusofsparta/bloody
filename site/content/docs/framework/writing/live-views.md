@@ -1,6 +1,7 @@
 ---
 title: Live views
 description: Run Blood's own ui components inside a page, so readers can use what the code draws.
+icon: play
 ---
 
 A live view is a small Blood program, written with Blood's `ui` package, that runs in the

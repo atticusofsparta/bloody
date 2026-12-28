@@ -44,7 +44,11 @@ The packages you document have to be in the same workspace: `members: ["tidy", "
       "groups": [
         {
           "topics": [
-            { "path": "rules", "title": "Rules", "names": ["tidy.Rule", "tidy.folder_for"] },
+            {
+              "path": "rules",
+              "title": "Rules",
+              "names": ["tidy.Rule", "tidy.folder_for"]
+            },
             { "path": "errors", "title": "Errors", "names": ["tidy.Trouble"] }
           ]
         }

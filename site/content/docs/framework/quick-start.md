@@ -123,8 +123,8 @@ Package {
 }
 ```
 
-Then add each package from inside that folder. `OWNER/REPO` stands for the repository on GitHub, and
-`TAG` for one of its tags:
+Then add each package from inside that folder. `OWNER/REPO` stands for the repository on GitHub, whose address is not
+public yet, and `TAG` for one of its tags:
 
 ```sh
 blood pkg add github:OWNER/REPO@TAG --path packages/bloodydocs \

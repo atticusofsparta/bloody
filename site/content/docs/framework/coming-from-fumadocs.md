@@ -114,7 +114,7 @@ Some of these are missing for now. Others do not fit a site that is only files.
 
 ## What there is besides
 
-- One program does everything. A site of a few hundred pages builds in well under a second.
+- One program does everything. A site of a few hundred pages is built in less than a second.
 - `check` finds broken links to pages, headings and files, and typos in settings, before anything is published.
 - `console` code blocks, comparisons, and API pages for Blood code.
 - Pages work without JavaScript: the sidebar, tabs, accordions and links.
