@@ -21,6 +21,8 @@ priv fn plain(src: str) -> str {
             bloodydocs.Component { name: "box", render: bloodydocs.markdown.as_html },
             bloodydocs.Component { name: "table", render: bloodydocs.markdown.as_html, markdown: .Some(bloodydocs.markdown.as_table) },
             bloodydocs.Component { name: "chart", render: bloodydocs.markdown.as_html, raw: true, fence: true, markdown: .Some(bloodydocs.markdown.as_table) },
+            bloodydocs.Component { name: "draw", render: bloodydocs.markdown.as_html, raw: true, fence: true },
+            bloodydocs.Component { name: "verse", render: bloodydocs.markdown.as_html, raw: true },
             bloodydocs.Component { name: "ui", render: bloodydocs.markdown.as_html, view: true },
             bloodydocs.Component { name: "pkg", render: bloodydocs.markdown.as_html, inline: true, markdown: .Some(bloodydocs.markdown.as_word) },
         ],
@@ -42,6 +44,7 @@ test "callouts become quotes" {
 
 test "tabs become headed sections" {
     assert plain("## Install\n\n:::tabs{group=os}\n::tab[Linux]{icon=terminal}\nRun it.\n::tab[macOS]\nBrew it.\n:::\n") == "## Install\n\n### Linux\n\nRun it.\n\n### macOS\n\nBrew it.\n"
+    assert plain(":::tabs\n::tab[A]\n:::tabs\n::tab[B]\nb\n:::\n::tab[C]\nc\n:::\n\n:::tabs\n::tab[D]\nd\n:::\n") == "## A\n\n### B\n\nb\n\n## C\n\nc\n\n## D\n\nd\n"
 }
 
 test "cards become a list of links" {
@@ -54,7 +57,7 @@ test "steps are numbered" {
 }
 
 test "trees and fields become code, and other components their content" {
-    assert plain(":::files\nsrc/ {open}\n  a.blood  the start\n:::\n") == "```txt\nsrc/\n  a.blood  the start\n```\n"
+    assert plain(":::files\nsrc/ {open}\n  a.blood  the start {highlight icon=file}\n:::\n") == "```txt\nsrc/\n  a.blood  the start\n```\n"
     assert plain(":::fields\n/// Doc\nname: str\n:::\n") == "```blood\n/// Doc\nname: str\n```\n"
     assert plain(":::accordion\n::item[Why?]{open}\nBecause.\n:::\n\n:::details[More]\nText.\n:::\n") == "**Why?**\n\nBecause.\n\n**More**\n\nText.\n"
     assert plain(":::box\nIn **box**.\n:::\n\n:::unknown\nText.\n:::\n") == "In **box**.\n\nText.\n"
@@ -63,6 +66,12 @@ test "trees and fields become code, and other components their content" {
 
 test "a component can say what it is in Markdown" {
     assert plain(":::table[T]\nBody :pkg[md].\n:::\n\n```chart\na -> b\n```\n") == "TABLE T 0 Body <md>.\n\nTABLE  0 a -> b\n"
+}
+
+test "content a component reads itself is kept" {
+    assert plain("```draw\na --> b\n```\n") == "```draw\na --> b\n```\n"
+    assert plain(":::draw\na --> b\n\nb --> c\n:::\n") == "```draw\na --> b\n\nb --> c\n```\n"
+    assert plain(":::verse\nOne\nTwo\n:::\n") == "One\nTwo\n"
 }
 
 test "code loses its notes and how it is shown" {
@@ -77,6 +86,10 @@ test "text loses what only this renderer reads" {
     assert plain("Press :kbd[Ctrl+K] :icon[search] now :badge[New]{tone=tip} `let x{:blood}` and `:kbd[x]`.\n") == "Press Ctrl+K now New `let x` and `:kbd[x]`.\n"
     assert plain("[Next](./usage.md#top \"T\") ![x](./a.png \"Cap\"){width=60} [out](https://x.dev) [![b](b.svg)](c.md)\n") == "[Next](/docs/guide/usage#top \"T\") ![x](/docs/guide/a.png \"Cap\") [out](https://x.dev) [![b](/docs/guide/b.svg)](/docs/guide/c)\n"
     assert plain("On :var[os].\n\n:::show{when=os is=linux}\nYes.\n:::\n:::show{when=os is=mac}\nNo.\n:::\n\n<!-- a note -->\n\nEnd.\n") == "On linux.\n\nYes.\n\nEnd.\n"
+}
+
+test "an icon that means something is its meaning" {
+    assert plain("Choose :icon[sliders]{label=\"Settings\"} now.\n") == "Choose Settings now.\n"
 }
 
 test "an unclosed container or fence loses nothing" {

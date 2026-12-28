@@ -276,6 +276,8 @@ priv fn read_directive(mut st: Plain, opts: Options, text: str) -> bool {
     let at = filled(st)
     if st.frames[at].part.len() > 0 && st.frames[at].part == d.name {
         st.frames[at].props.parts.push(bloodydocs.Part { label: d.label.clone(), target: d.target.clone(), attrs: d.attrs.clone() })
+        // A tab becomes a heading, and what is in it goes below that.
+        if d.name == "tab" { st.level = st.frames[at].level + 1 }
         return true
     }
     if !known || opts.components[found].inline { return false }
@@ -310,7 +312,7 @@ priv fn form_of(frame: Frame, opts: Options) -> str {
     match p.name {
         "tabs" => return headed_parts(p, frame.level)
         "cards" => return list_of_links(p, opts)
-        "files" => return "```txt\n${p.source.replace(" {open}", "").trim_end()}\n```"
+        "files" => return "```txt\n${without_settings(p.source).trim_end()}\n```"
         "fields" => return "```blood\n${p.source.trim_end()}\n```"
         "toc" | "graph" => return ""
         "github" => return "[${p.label}](https://github.com/${p.label})"
@@ -323,6 +325,11 @@ priv fn form_of(frame: Frame, opts: Options) -> str {
         }
         _ => ()
     }
+    if frame.raw {
+        // One that also takes code blocks reads its content as a language of its own.
+        let fenced = frame.component < opts.components.len() && opts.components[frame.component].fence
+        return if fenced { "```${p.name}\n${p.source.trim_end()}\n```" } else { p.source.trim_end().clone() }
+    }
     let out = ""
     if p.label.len() > 0 {
         out.push(if p.target.len() > 0 { "[${p.label}](${plain_target(p.target, opts)})" } else { "**${p.label}**" })
@@ -332,6 +339,19 @@ priv fn form_of(frame: Frame, opts: Options) -> str {
     for part in p.parts {
         out.push("\n\n**${part.label}**\n\n")
         out.push(part.body.trim())
+    }
+    out
+}
+
+/// A file tree without the braces at the ends of its lines.
+priv fn without_settings(tree: str) -> str {
+    let out = ""
+    let lines = tree.split("\n")
+    for line in lines {
+        let text = line.trim_end()
+        let open = text.rfind(" {") ?? text.len()
+        out.push(if text.ends_with("}") { text[0..open].trim_end() } else { text })
+        out.push("\n")
     }
     out
 }
@@ -477,8 +497,10 @@ priv fn plain_line(text: str, opts: Options) -> str {
                         out.push_str(render(props_of(d)))
                     } else if d.name != "icon" {
                         out.push_str(d.label)
+                    } else if attr_value(d.attrs, "label") is .Some(meaning) {
+                        out.push_str(meaning)
                     } else if copied < line.len() && line.byte(copied) == ' ' {
-                        // Nothing stands for an icon, not even the space after it.
+                        // Nothing stands for an icon that only decorates, not even the space after it.
                         copied += 1
                     }
                     continue
