@@ -514,10 +514,11 @@ place shrinks a little, and then scrolls.
 ## The graph of pages
 
 `::graph` draws each page of the site as a square and every link between two pages as a line.
-Drag a page to move it, or follow it with a click.
+Drag a page to move it, or follow it with a click. On a site with more pages than fit, a folder
+is a block of small squares, and a click opens it.
 
 :::demo
-::graph[Framework pages]{height=380 under="/docs/framework"}
+::graph[The whole site]{height=440}
 :::
 
 :::demo
@@ -528,11 +529,12 @@ Drag a page to move it, or follow it with a click.
 |---|---|
 | `[Label]` | The title. Without it, Pages |
 | `height=380` | The height in pixels, from 160 to 1200. Without it, 400 |
-| `under="..."` | Keeps the pages whose address starts that way |
+| `under="..."` | Keeps the pages whose address starts that way, such as `/docs/framework` |
 | `near=1` | Keeps the pages within that many links of this one, up to 6 |
+| `all` | Draws every page, with no folders |
 
-The List button shows the same pages as links, which is how to reach them with a keyboard or a
-screen reader.
+The folders around the page you are on start open. The List button shows every page as a link,
+which is how to reach them with a keyboard or a screen reader.
 
 ## GitHub
 

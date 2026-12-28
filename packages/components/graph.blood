@@ -1,16 +1,18 @@
 /// The graph of the site's pages.
 namespace bloodydocs.components
 
-/// `::graph`: every page of the site as a dot, with a line between two pages when one links to
-/// the other. The reader can drag a dot, follow it to its page, or read the same thing as a list.
-/// `{height=420}` sets its height in pixels, `{near=2}` keeps only the pages within that many
-/// links of this one, and `{under="/docs/guide"}` those whose address starts that way.
+/// `::graph`: every page of the site as a square, with a line between two pages when one links to
+/// the other. The reader can drag a square, follow it to its page, or read the same thing as a
+/// list. Where there are more pages than fit, a folder is one square that opens with a click;
+/// `{all}` draws every page. `{height=420}` sets its height in pixels, `{near=2}` keeps only the
+/// pages within that many links of this one, and `{under="/docs/guide"}` those whose address
+/// starts that way.
 ///
 /// The browser reads the pages from `assets/graph.json`, which the build writes:
-/// `{"nodes": [{"url": "/docs", "title": "Welcome", "group": "Guide"}], "links": [[0, 3]]}`, a link
-/// being the places of two pages in `nodes`.
+/// `{"nodes": [{"url": "/docs/start", "title": "Start", "trail": ["Guide"]}], "links": [[0, 3]]}`,
+/// a link being the places of two pages in `nodes`.
 pub fn graph(p: bloodydocs.Props) -> str {
-    let wrong = unknown_setting(p.attrs, "height near under", "::graph")
+    let wrong = unknown_setting(p.attrs, "height near under all", "::graph")
     if wrong.len() > 0 { return wrong }
     let height = if p.has("height") { p.attr("height") } else { "400" }
     if whole(height, 160, 1200) is .None { return bloodydocs.problem("`height` is a number of pixels from 160 to 1200, such as `{height=420}`.") }
@@ -20,10 +22,13 @@ pub fn graph(p: bloodydocs.Props) -> str {
     out.push_str("<figure class=\"bd-graph\"")
     put(mut out, "data-near", p.attr("near"))
     put(mut out, "data-under", p.attr("under"))
+    if p.has("all") { out.push_str(" data-all") }
     out.push_str("><figcaption class=\"bd-bar\">")
     out.push_str(bloodydocs.icon("graph"))
     out.push_str("<span class=\"bd-bar-title\">")
     say(mut out, if p.label.len() > 0 { p.label.clone() } else { "Pages" })
-    out.push_str("</span></figcaption><div class=\"bd-graph-stage\" style=\"height:${height}px\"><noscript>The graph needs JavaScript. The sidebar lists the same pages.</noscript></div></figure>\n")
+    out.push_str("</span><span class=\"bd-tools\"><button type=\"button\" class=\"bd-tool\" aria-label=\"Close the folders again\" title=\"Close the folders again\" hidden>")
+    out.push_str(bloodydocs.icon("folder"))
+    out.push_str("</button></span></figcaption><div class=\"bd-graph-stage\" style=\"height:${height}px\"><noscript>The graph needs JavaScript. The sidebar lists the same pages.</noscript></div></figure>\n")
     out.to_str() ?? ""
 }
