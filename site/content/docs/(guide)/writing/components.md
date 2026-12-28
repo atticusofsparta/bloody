@@ -1,6 +1,7 @@
 ---
 title: Components
 description: Call callouts, tabs, cards, diagrams and more from Markdown, by name.
+icon: box
 ---
 
 A component is a piece of a page that Markdown has no syntax of its own for: a callout, a set of tabs, a file

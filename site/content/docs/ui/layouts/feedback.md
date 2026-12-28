@@ -3,11 +3,9 @@ title: Feedback
 description: Asks under each page whether it helped, and takes the answer to where you work.
 ---
 
-:::frame[Feedback]{site=window page="/docs/guide/install" part=".bd-feedback" height=600}
-```blood deps=bloodydocs
-fn asked(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.feedback(site, src, view.spot(src))
-}
+:::frame[Feedback]{site=window page="/docs/guide/install" part=".bd-feedback" height=1800}
+```blood nocheck
+bloodydocs.theme.feedback(site, src, view.spot(src))
 ```
 :::
 

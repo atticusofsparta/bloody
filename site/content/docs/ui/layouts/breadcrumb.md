@@ -4,10 +4,8 @@ description: The way to the page, from the part of the site it is in.
 ---
 
 :::frame[Breadcrumb]{site=window page="/docs/guide/folders/downloads" part=".bd-crumbs" height=400}
-```blood deps=bloodydocs
-fn way_here(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.breadcrumb(site, src, view.spot(src))
-}
+```blood nocheck
+bloodydocs.theme.breadcrumb(site, src, view.spot(src))
 ```
 :::
 

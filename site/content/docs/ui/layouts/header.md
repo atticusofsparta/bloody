@@ -3,18 +3,16 @@ title: Header
 description: The row across the window, with the site's title, its links, search and the switches.
 ---
 
-:::frame[Header]{site=window part=".bd-header" width=1000 height=400}
-```blood deps=bloodydocs
-fn top(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
-    bloodydocs.theme.header(site, src, bloodydocs.Spot { url: "/", docs: false })
-}
+:::frame[Header]{site=window part=".bd-header" width=960 height=400 ground}
+```blood nocheck
+bloodydocs.theme.header(site, src, bloodydocs.Spot { url: "/", docs: false })
 ```
 :::
 
 It stands over the pages of [the home layout](./home.md) and, with the parts of the site as tabs in it, over all of
 [the notebook layout](./notebook.md):
 
-:::frame[Header of the notebook layout]{site=notebook page="/docs/guide/install" part=".bd-header" width=1000 height=400}
+:::frame[Header of the notebook layout]{site=notebook page="/docs/guide/install" part=".bd-header" width=960 height=400 ground}
 :::
 
 ## Settings

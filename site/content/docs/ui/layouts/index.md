@@ -5,7 +5,7 @@ icon: columns
 ---
 
 A layout is what stands around a page's text: the sidebar, the search, the list of headings, the links to the next page.
-The theme has these, and each frame below is a page of a real site built with it. Use them.
+Each frame in this section is a page of a real site, small but whole: click in it.
 
 :::frame[Docs]{site=window page="/docs/guide/install" height=520}
 :::
@@ -45,9 +45,10 @@ Every part is a function of its own, with a page here.
 
 ### Call a part
 
-They all take the same three things and answer HTML. A part that has nothing to show answers an empty string.
+They all take the same three things and answer HTML. A part that has nothing to show answers an empty
+string. A page of the docs is drawn with a `View`, which knows its `Spot`.
 
-```blood deps=bloodydocs
+```blood deps=bloodydocs with=parts
 fn way_here(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
     bloodydocs.theme.breadcrumb(site, src, view.spot(src))
 }

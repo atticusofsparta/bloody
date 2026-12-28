@@ -62,3 +62,20 @@ test "the sheets hold every icon and every token" {
         if trimmed.starts_with("--bd-") { assert tokens.contains("<code>${trimmed[0..bloodydocs.html.find_or_end(trimmed, ":", 0)]}</code>") }
     }
 }
+
+test "a frame shows a page of a sample, or a part of one" {
+    let whole = page_of(":::frame[Docs]{site=window page=\"/docs/guide\"}\n:::\n")
+    assert whole.problems.len() == 0
+    assert whole.html.contains("src=\"/assets/ui/samples/window/docs/guide\" title=\"Docs\"")
+    assert whole.html.contains("data-width=\"390\">Phone</button>")
+    let part = page_of(":::frame[Footer]{site=notebook part=\".bd-footer\" ground}\n```blood\nx\n```\n:::\n")
+    assert part.problems.len() == 0
+    assert part.html.contains("class=\"frame frame-part frame-ground\" data-part=\".bd-footer\"")
+    assert !part.html.contains("bd-bar\">") && part.html.contains("bd-code")
+}
+
+test "a frame says what is wrong with it" {
+    assert page_of(":::frame{site=window}\n:::\n").problems[0].contains("needs a title")
+    assert page_of(":::frame[A]{site=other}\n:::\n").problems[0].contains("no sample named `other`")
+    assert page_of(":::frame[A]{site=window width=12}\n:::\n").problems[0].contains("320 to 1600")
+}

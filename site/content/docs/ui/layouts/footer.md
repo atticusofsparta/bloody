@@ -3,11 +3,9 @@ title: Footer
 description: The foot of the pages outside the docs, with the parts of the site and its links.
 ---
 
-:::frame[Footer]{site=window part=".bd-footer" width=900 height=600}
-```blood deps=bloodydocs
-fn bottom(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
-    bloodydocs.theme.footer(site, src, bloodydocs.Spot { url: "/", docs: false })
-}
+:::frame[Footer]{site=window part=".bd-footer" width=900 height=700 ground}
+```blood nocheck
+bloodydocs.theme.footer(site, src, bloodydocs.Spot { url: "/", docs: false })
 ```
 :::
 

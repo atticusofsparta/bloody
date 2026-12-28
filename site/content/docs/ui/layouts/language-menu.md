@@ -4,10 +4,8 @@ description: The same page in every language of the site.
 ---
 
 :::frame[Language menu]{site=window page="/docs/guide/install" part=".bd-sidebar .bd-languages" open=".bd-sidebar .bd-languages" height=500}
-```blood deps=bloodydocs
-fn tongues(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.language_menu(site, src, view.spot(src))
-}
+```blood nocheck
+bloodydocs.theme.language_menu(site, src, view.spot(src))
 ```
 :::
 

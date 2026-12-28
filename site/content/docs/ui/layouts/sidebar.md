@@ -3,11 +3,9 @@ title: Sidebar
 description: The site's title, a menu of its parts, search, and the pages of this part as a tree.
 ---
 
-:::frame[Sidebar]{site=window page="/docs/guide/install" part=".bd-sidebar" height=620}
-```blood deps=bloodydocs
-fn side(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.sidebar(site, src, view.spot(src))
-}
+:::frame[Sidebar]{site=window page="/docs/guide/install" part=".bd-sidebar" height=620 ground}
+```blood nocheck
+bloodydocs.theme.sidebar(site, src, view.spot(src))
 ```
 :::
 

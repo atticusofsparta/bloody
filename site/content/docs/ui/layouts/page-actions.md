@@ -4,10 +4,8 @@ description: Copies the page as Markdown, and opens it as text, in an assistant 
 ---
 
 :::frame[Page actions]{site=window page="/docs/guide/install" part=".bd-split" open=".bd-split .bd-menu" height=520}
-```blood deps=bloodydocs
-fn actions(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.page_actions(site, src, view.spot(src))
-}
+```blood nocheck
+bloodydocs.theme.page_actions(site, src, view.spot(src))
 ```
 :::
 

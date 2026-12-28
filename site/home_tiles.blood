@@ -1,0 +1,282 @@
+/// The homepage's tiles: windows over pixel fields, and the framework's parts at work in them.
+namespace site
+
+/// `text` rendered as a page of the docs renders it.
+priv fn push_prose(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, text: str) {
+    out.push_str("<div class=\"bd-prose\">")
+    out.push_str(render(site, src, text, "").html)
+    out.push_str("</div>")
+}
+
+/// Starts a tile that is dark in both themes, named by the heading that `push_cap` writes.
+priv fn open_tile(mut out: std.bytes.Bytes, name: str) {
+    out.push_str("<section class=\"bd-h-tile bd-h-night bd-h-$name\" aria-labelledby=\"bd-h-$name\">\n")
+}
+
+/// A tile's heading and the sentence under it, which is HTML.
+priv fn push_cap(mut out: std.bytes.Bytes, name: str, title: str, about: str) {
+    out.push_str("<div class=\"bd-h-cap\"><h2 id=\"bd-h-$name\">$title</h2><p>$about</p></div>\n")
+}
+
+priv fn push_file_pill(mut out: std.bytes.Bytes, icon: str, name: str) {
+    out.push_str("<div class=\"bd-h-tabs\"><span class=\"bd-h-pill bd-h-on\">")
+    out.push_str(bloodydocs.icon(icon))
+    esc(mut out, name)
+    out.push_str("</span></div>")
+}
+
+/// A panel with a file in it. `lang` is `blood` or `md`.
+priv fn push_file(mut out: std.bytes.Bytes, name: str, lang: str, code: str) {
+    out.push_str("<div class=\"bd-h-code\">")
+    push_file_pill(mut out, if lang == "md" { "markdown" } else { "file-code" }, name)
+    out.push_str("<pre tabindex=\"0\"><code>")
+    out.push_str(bloodydocs.highlight.lines(code, lang))
+    out.push_str("</code></pre></div>\n")
+}
+
+/// Markdown on the left, and the page it makes on the right.
+priv fn push_markdown_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source) {
+    open_tile(mut out, "markdown")
+    push_art(mut out, site, "field-page", "", 220, 130)
+    out.push_str("<div class=\"bd-h-win\"><div class=\"bd-h-panes\">\n<div class=\"bd-h-written\">")
+    push_cap(mut out, "markdown", "Markdown in, components out", "A page calls a component by its name, between lines of <code>:::</code>.")
+    let page = PAGE_HEAD.clone()
+    page.push(PAGE_BODY)
+    push_file(mut out, "index.md", "md", page)
+    out.push_str("</div>\n<div class=\"bd-h-made\"><div class=\"bd-h-article\"><h3 class=\"bd-h-h1\">Get started</h3><p class=\"bd-h-sub\">Sort a folder in one command.</p>")
+    push_prose(mut out, site, src, PAGE_BODY)
+    out.push_str("</div></div>\n</div></div>\n</section>\n")
+}
+
+/// The choice the packages are divided by, set large.
+priv fn push_line_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source) {
+    out.push_str("<section class=\"bd-h-tile bd-h-night bd-h-line\">\n")
+    push_art(mut out, site, "night", "", 280, 160)
+    out.push_str("<div class=\"bd-h-say\"><h2>Use our UI, or bring your own.</h2><p>")
+    push_link(mut out, "bd-h-pill bd-h-on", page_or_docs(site, src, "/ui"), "The docs UI")
+    push_link(mut out, "bd-h-pill bd-h-on", page_or_docs(site, src, "/headless"), "The headless core")
+    out.push_str("</p></div>\n</section>\n")
+}
+
+/// One component in a tile of its own, under its name and what a page writes to call it.
+priv fn push_component(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, name: str, call: str, text: str) {
+    out.push_str("<section class=\"bd-h-tile bd-h-part\"><div class=\"bd-h-part-head\"><h3>$name</h3><code>$call</code></div>")
+    push_prose(mut out, site, src, text)
+    out.push_str("</section>\n")
+}
+
+/// Whether pages of `site` can call the component `name`.
+priv fn has_component(site: bloodydocs.Site, name: str) -> bool {
+    for c in site.components { if c.name == name { return true } }
+    false
+}
+
+/// The components of the docs UI, to use as they are.
+priv fn push_components(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source) {
+    out.push_str("<section class=\"bd-h-own\" aria-labelledby=\"bd-h-kit\">\n<div class=\"bd-h-intro\"><h2 id=\"bd-h-kit\">A docs UI in packages of its own</h2><div><p><code>bloodydocs.components</code> holds what pages call by name, and <code>bloodydocs.theme</code> the layouts around them. Use both as they are, replace a component with yours, or leave the packages out.</p>")
+    let all = page_or_docs(site, src, "/ui/components")
+    if all == site.docs_url() { all = page_or_docs(site, src, "/writing/components") }
+    push_link(mut out, "bd-h-button", all, "See every component")
+    out.push_str("</div></div>\n<div class=\"bd-h-parts\">\n")
+    out.push_str("<div class=\"bd-h-stack\">")
+    push_component(mut out, site, src, "File tree", ":::files", FILES)
+    push_component(mut out, site, src, "Accordion", ":::accordion", QUESTIONS)
+    out.push_str("</div>\n<div class=\"bd-h-stack\">")
+    push_component(mut out, site, src, "Tabs", ":::tabs", TABS)
+    // The program adds this one, with the types it knows.
+    if has_component(site, "type") { push_component(mut out, site, src, "Type table", "::type", FIELDS) }
+    out.push_str("</div>\n<div class=\"bd-h-stack\">")
+    push_component(mut out, site, src, "Callouts", ":::tip", CALLOUTS)
+    push_component(mut out, site, src, "Diagram", "```mermaid", DIAGRAM)
+    out.push_str("</div>\n")
+    out.push_str("</div>\n</section>\n")
+}
+
+/// The site's own search. The script answers in place; without it, the parts of the docs are
+/// listed, as the dialog lists them before anything is typed.
+priv fn push_search_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source) {
+    open_tile(mut out, "find")
+    push_art(mut out, site, "field-search", "", 130, 104)
+    out.push_str("<div class=\"bd-h-win bd-search\"><div class=\"bd-search-head\">")
+    out.push_str(bloodydocs.icon("search"))
+    out.push_str("<input type=\"search\" aria-label=\"Search these docs\" placeholder=\"Search these docs\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\" data-first=\"theme\" disabled></div>\n<div class=\"bd-search-body\" aria-label=\"Results\" role=\"region\" tabindex=\"0\"><div class=\"bd-search-group\">")
+    for tab in src.tabs(site.docs_url()) {
+        out.push_str("<a class=\"bd-hit\" href=\"")
+        esc(mut out, tab.url)
+        out.push_str("\">")
+        out.push_str(bloodydocs.icon(tab.icon))
+        out.push_str("<span class=\"bd-hit-main\"><span class=\"bd-hit-name\">")
+        esc(mut out, tab.title)
+        out.push_str("</span></span></a>")
+    }
+    out.push_str("</div></div></div>\n")
+    push_cap(mut out, "find", "Search, with no service to run", "<code>build</code> writes the index and the reader's browser searches it: pages, headings, text and your API.")
+    out.push_str("</section>\n")
+}
+
+/// Code blocks behind tabs, each showing what a note in the code can do.
+priv fn push_code_tile(mut out: std.bytes.Bytes) {
+    open_tile(mut out, "blocks")
+    push_cap(mut out, "blocks", "Code blocks that point", "A note in a comment, such as <code>[!code ++]</code>, marks its line. Readers never see it, and never copy it.")
+    out.push_str("<div class=\"bd-prose\">")
+    bloodydocs.highlight.push_tabs(mut out, [
+        bloodydocs.highlight.Code { text: CHANGED.clone(), lang: "ts", title: "pages.ts", tab: "What changed" },
+        bloodydocs.highlight.Code { text: FOCUSED.clone(), lang: "rust", title: "count.rs", tab: "Where to look" },
+        bloodydocs.highlight.Code { text: WRONG.clone(), lang: "blood", title: "main.blood", tab: "What is wrong" },
+    ], "bd-h-block")
+    out.push_str("</div>\n</section>\n")
+}
+
+/// A declaration, and the entry the API pages have for it.
+priv fn push_reference_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site) {
+    open_tile(mut out, "api")
+    out.push_str("<div class=\"bd-h-pair-of\"><div class=\"bd-h-told\">")
+    let api = bloodydocs.html.escape(site.docs_url())
+    push_cap(mut out, "api", "An API reference from your code", "For projects written in Blood. The pages come from the declarations and their comments, and search and link like the rest. <a class=\"bd-h-link\" href=\"$api/api\">See ours</a>")
+    let code = "/// $PLACE_DOC\npub $PLACE_CODE"
+    push_file(mut out, "site.blood", "blood", code)
+    out.push_str("</div><div class=\"bd-h-entry bd-prose\">")
+    out.push_str(bloodydocs.reference.api(bloodydocs.Props { name: "api", source: "```blood\n$PLACE_CODE\n```\n\n$PLACE_DOC\n" }))
+    out.push_str("</div></div>\n</section>\n")
+}
+
+/// A finished step: what was done, how it went, and the output as HTML.
+priv struct Step {
+    title: str
+    failed: bool = false
+    note: str = ""
+    output: str
+    open: bool = false
+}
+
+/// One raised row that opens in place, as the product shows a finished step.
+priv fn push_step(mut out: std.bytes.Bytes, step: Step) {
+    let state = if step.open { " open" } else { "" }
+    let tone = if step.failed { "bad" } else { "good" }
+    let mark = bloodydocs.icon(if step.failed { "x" } else { "check" })
+    let turn = bloodydocs.icon("chevron-right")
+    let body = step.output
+    out.push_str("<details class=\"bd-h-row\"$state><summary><span class=\"bd-h-$tone\">$mark</span><b>")
+    esc(mut out, step.title)
+    out.push_str("</b>")
+    if step.note.len() > 0 {
+        out.push_str("<span class=\"bd-h-row-note\">")
+        esc(mut out, step.note)
+        out.push_str("</span>")
+    }
+    out.push_str("<span class=\"bd-h-turn\">$turn</span></summary><div class=\"bd-h-row-body\">$body</div></details>\n")
+}
+
+/// A build that stops at a broken link, the change, and the build after it.
+priv fn push_check_tile(mut out: std.bytes.Bytes) {
+    open_tile(mut out, "links")
+    push_cap(mut out, "links", "A broken link stops the build", "So does a picture that is not there, or a component used wrongly.")
+    push_step(mut out, Step { title: "./docs build", failed: true, note: "1 problem", open: true, output: "<pre>${bloodydocs.html.escape(BROKEN)}</pre>" })
+    let old = bloodydocs.html.escape(LINK_OLD)
+    let new = bloodydocs.html.escape(LINK_NEW)
+    push_step(mut out, Step { title: "Edit first.md", open: true, output: "<pre><span class=\"bd-h-del\">$old</span><span class=\"bd-h-add\">$new</span></pre>" })
+    push_step(mut out, Step { title: "./docs build", note: "3 pages", open: true, output: "<pre>$MENDED</pre>" })
+    out.push_str("</section>\n")
+}
+
+/// The core without our UI: a program that draws its own pages.
+priv fn push_own_ui_tile(mut out: std.bytes.Bytes) {
+    open_tile(mut out, "bare")
+    push_file(mut out, "main.blood", "blood", OWN_UI)
+    push_cap(mut out, "bare", "A UI of your own", "The core loads, renders and indexes the pages. This program draws them, and uses neither of our UI packages.")
+    out.push_str("</section>\n")
+}
+
+/// An accent a reader can try: the values are what `Options` is given, in the page and in the code
+/// beside it.
+priv struct Accent {
+    key: str
+    name: str
+    accent: str
+    fill: str
+}
+
+priv fn accents() -> Vec<Accent> {
+    [
+        Accent { key: "red", name: "Red", accent: "light-dark(#d3001f, #ff3b41)", fill: "light-dark(#d3001f, #dd1230)" },
+        Accent { key: "blue", name: "Blue", accent: "light-dark(#0b57d0, #7ab0ff)", fill: "#1a5fd0" },
+        Accent { key: "green", name: "Green", accent: "light-dark(#0b6b43, #45c98b)", fill: "#0e7148" },
+        Accent { key: "amber", name: "Amber", accent: "light-dark(#8a4f00, #f2ab45)", fill: "#8f5200" },
+    ]
+}
+
+/// The corners `Options.radius` offers, with the sizes the theme gives each.
+priv const CORNERS: [(str, str, str); 3] = [
+    ("Round", "12px", "7px"),
+    ("Small", "7px", "5px"),
+    ("Square", "0", "0"),
+]
+
+/// The rules that carry a choice in the theme tile to its window and its code. They need no script.
+priv fn push_accent_styles(mut out: std.bytes.Bytes) {
+    for a in accents() {
+        let key = a.key
+        let accent = a.accent
+        let fill = a.fill
+        out.push_str(".bd-h-swatch-$key { background: $accent; }\n.bd-h-theme:has([value=\"$key\"]:checked) .bd-h-try { --bd-accent: $accent; --bd-accent-fill: $fill; --bd-accent-soft: color-mix(in srgb, $accent 14%, var(--bd-panel)); }\n.bd-h-theme:has([value=\"$key\"]:checked) .bd-h-when-$key { display: grid; }\n")
+    }
+    for i in 0..CORNERS.len() {
+        let (key, panel, control) = CORNERS[i]
+        out.push_str(".bd-h-theme:has([value=\"$key\"]:checked) .bd-h-try { --bd-radius-window: $panel; --bd-radius-panel: $panel; --bd-radius-card: $control; --bd-radius-control: $control; --bd-radius-chip: $control; }\n.bd-h-theme:has([value=\"$key\"]:checked) .bd-h-when-$key { display: grid; }\n")
+    }
+}
+
+/// The theme's options, and a small page that follows them.
+priv fn push_theme_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source) {
+    open_tile(mut out, "theme")
+    push_art(mut out, site, "field-theme", "", 220, 140)
+    out.push_str("<div class=\"bd-h-win bd-h-options\">")
+    push_cap(mut out, "theme", "A theme with options", "Try two of them. Others set the layout, the typefaces and the banner, and every color is a CSS custom property.")
+    out.push_str("<fieldset><legend>Accent</legend>")
+    for a in accents() {
+        let key = a.key
+        let name = a.name
+        let on = if key == "red" { " checked" } else { "" }
+        out.push_str("<label class=\"bd-h-swatch\"><input type=\"radio\" name=\"bd-h-accent\" value=\"$key\"$on aria-label=\"$name\"><i class=\"bd-h-swatch-$key\"></i></label>")
+    }
+    out.push_str("</fieldset><fieldset><legend>Corners</legend>")
+    for i in 0..CORNERS.len() {
+        let (key, _, _) = CORNERS[i]
+        let on = if i == 0 { " checked" } else { "" }
+        out.push_str("<label class=\"bd-h-pick\"><input type=\"radio\" name=\"bd-h-corners\" value=\"$key\"$on><span>$key</span></label>")
+    }
+    out.push_str("</fieldset><pre tabindex=\"0\"><code>")
+    out.push_str(bloodydocs.highlight.lines("bloodydocs.theme.Options {", "blood"))
+    for a in accents() {
+        let accent = a.accent
+        let fill = a.fill
+        out.push_str("<span class=\"bd-h-when bd-h-when-${a.key}\">")
+        out.push_str(bloodydocs.highlight.lines("    accent: \"$accent\",\n    accent_fill: \"$fill\",", "blood"))
+        out.push_str("</span>")
+    }
+    for i in 0..CORNERS.len() {
+        let (key, _, _) = CORNERS[i]
+        out.push_str("<span class=\"bd-h-when bd-h-when-$key\">")
+        out.push_str(bloodydocs.highlight.lines("    radius: .$key,", "blood"))
+        out.push_str("</span>")
+    }
+    out.push_str(bloodydocs.highlight.lines("}", "blood"))
+    out.push_str("</code></pre></div>\n<div class=\"bd-h-win bd-h-try\" aria-hidden=\"true\"><div class=\"bd-h-try-side\"><b></b>")
+    for name in ["Get started", "Install", "First steps", "Settings"] {
+        out.push_str(if name == "Install" { "<span class=\"bd-h-here\">$name</span>" } else { "<span>$name</span>" })
+    }
+    out.push_str("</div><div class=\"bd-h-try-page\"><h3>Install</h3><p>Tidy is one file. Put it where your shell looks for programs, or let the <u>installer</u> do it.</p><div class=\"bd-h-try-note\">")
+    out.push_str(bloodydocs.icon("lightbulb"))
+    out.push_str("<span>Start with a copy of the folder.</span></div><span class=\"bd-h-button\">Next page</span></div></div>\n</section>\n")
+}
+
+/// How a site is started, and what is honest to say before that.
+priv fn push_start(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source) {
+    out.push_str("<section class=\"bd-h-own\" id=\"start\" aria-labelledby=\"bd-h-start\">\n<div class=\"bd-h-intro\"><h2 id=\"bd-h-start\">Start your site</h2><div><p>A site is a small Blood program and a folder of Markdown. One command writes both. You need Blood 0.0.19 and a copy of the Bloodydocs source, which has no public home yet.</p>")
+    push_link(mut out, "bd-h-button", page_or_docs(site, src, "/quick-start"), "Quick start")
+    out.push_str("</div></div>\n<div class=\"bd-h-pair\">\n<div class=\"bd-h-tile bd-h-run bd-prose\">")
+    bloodydocs.highlight.push_code(mut out, bloodydocs.highlight.Code { text: MAKE.clone(), lang: "console", copy: false })
+    out.push_str("</div>\n<div class=\"bd-h-tile\">")
+    push_file(mut out, "docs/main.blood", "blood", PROGRAM)
+    out.push_str("</div>\n</div>\n<p class=\"bd-h-note\">Bloodydocs is a community project. It is built on <a class=\"bd-h-link\" href=\"https://blood-lang.org\">Blood</a>, a language that is still pre-alpha and will change, and follows the model of <a class=\"bd-h-link\" href=\"https://fumadocs.dev\">Fumadocs</a>, the docs framework for React, with thanks.</p>\n</section>\n")
+}

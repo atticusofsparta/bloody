@@ -4,10 +4,8 @@ description: Light, dark, or whatever the reader's system says.
 ---
 
 :::frame[Theme switch]{site=window page="/docs/guide/install" part=".bd-sidebar .bd-theme" height=500}
-```blood deps=bloodydocs
-fn switch_(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.theme_switch(site, src, view.spot(src))
-}
+```blood nocheck
+bloodydocs.theme.theme_switch(site, src, view.spot(src))
 ```
 :::
 

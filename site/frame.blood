@@ -11,13 +11,14 @@ priv fn number_in(s: str, low: u64, high: u64) -> bool {
 /// `:::frame[Title]{site=window page="/docs/guide/install"}`: a page of a sample, with buttons for
 /// a wide screen and a phone, and under it the code blocks the frame holds. `{part=".bd-sidebar"}`
 /// cuts out the first thing that selector finds. `width` and `height` are the window the sample is
-/// drawn in, `open` a menu to open at the start, and `search` a word to search for.
+/// drawn in, `open` a menu to open at the start, and `search` a word to search for. `{ground}` lays a part
+/// on the color of the window, for those that lie on it.
 pub fn frame(p: bloodydocs.Props) -> str {
     let part = p.attr("part")
     let width = if p.has("width") { p.attr("width") } else { "1280" }
     let height = if p.has("height") { p.attr("height") } else { "600" }
     if p.label.len() == 0 { return bloodydocs.problem("`:::frame` needs a title, such as `:::frame[The sidebar]`.") }
-    if !number_in(width, 320, 1600) || !number_in(height, 40, 1200) { return bloodydocs.problem("`width` is 320 to 1600 and `height` 40 to 1200 for `:::frame`.") }
+    if !number_in(width, 320, 1600) || !number_in(height, 40, 2000) { return bloodydocs.problem("`width` is 320 to 1600 and `height` 40 to 2000 for `:::frame`.") }
     let known = false
     for one in samples() {
         if one.root == "$SAMPLES/${p.attr("site")}" { known = true }
@@ -27,7 +28,9 @@ pub fn frame(p: bloodydocs.Props) -> str {
     let url = bloodydocs.html.escape("$SAMPLES/${p.attr("site")}${p.attr("page")}")
     let out = std.bytes.Bytes.new()
     out.push_str("<div class=\"demo\">\n<div class=\"frame")
-    out.push_str(if part.len() > 0 { " frame-part\"" } else { "\"" })
+    if part.len() > 0 { out.push_str(" frame-part") }
+    if p.has("ground") { out.push_str(" frame-ground") }
+    out.push_byte('"')
     for name in ["part", "open", "search"] {
         if p.has(name) { out.push_str(" data-$name=\"${bloodydocs.html.escape(p.attr(name))}\"") }
     }
@@ -37,7 +40,8 @@ pub fn frame(p: bloodydocs.Props) -> str {
         out.push_str("<span class=\"bd-segments\"><button type=\"button\" aria-pressed=\"true\" data-width=\"$width\">Desktop</button><button type=\"button\" aria-pressed=\"false\" data-width=\"390\">Phone</button></span>")
         out.push_str("<a class=\"bd-tool\" href=\"$url\" target=\"_blank\" aria-label=\"Open in a tab\" title=\"Open in a tab\">${bloodydocs.icon("external")}</a></span></div>")
     }
-    out.push_str("<div class=\"frame-stage\"><iframe src=\"$url\" title=\"$title\" loading=\"lazy\"></iframe></div></div>\n")
+    let size = if part.len() > 0 { " style=\"width:${width}px;height:${height}px\"" } else { "" }
+    out.push_str("<div class=\"frame-stage\"><iframe$size src=\"$url\" title=\"$title\" loading=\"lazy\"></iframe></div></div>\n")
     out.push_str(p.body)
     out.push_str("</div>\n")
     out.to_str() ?? ""
@@ -53,8 +57,9 @@ pub const FRAME_STYLE: str = r#".frame > .bd-bar { padding-inline: 0.875rem 0.37
 .frame:not(:last-child) > .frame-stage { border-radius: 0; }
 .frame-stage iframe { position: absolute; inset-block-start: 0; left: 0; display: block; width: 100%; height: 100%; border: 0; transform-origin: 0 0; background: var(--bd-ground); }
 .frame-part { padding: 1.5rem; }
-.frame-part > .frame-stage { max-width: 100%; height: 6rem; margin-inline: auto; border-radius: var(--bd-radius-card); }
-.frame-part > .frame-stage[data-plain], .frame-part > .frame-stage[data-plain] iframe { border-radius: 0; background: none; }
+.frame-part > .frame-stage { max-width: 100%; height: 6rem; margin-inline: auto; border-radius: 0; background: none; }
+.frame-part iframe { background: none; }
+.frame-part.frame-ground > .frame-stage { border-radius: var(--bd-radius-card); background: var(--bd-ground); }
 .frame-part > .frame-stage:not([data-ready]) iframe { opacity: 0; }
 @media (max-width: 640px) { .frame-part { padding: 1rem; } }
 @media print { .frame-stage { display: none; } }
@@ -77,15 +82,12 @@ pub const FRAME_SCRIPT: str = r#"(function () {
     function cut() {
       var doc = inside(), el = doc && doc.querySelector(set.part);
       if (!el) return;
-      frame.style.width = wide + 'px';
-      frame.style.height = high + 'px';
-      var r = el.getBoundingClientRect();
-      if (r.bottom > high) { frame.style.height = Math.ceil(r.bottom) + 'px'; r = el.getBoundingClientRect(); }
-      var left = r.left, top = r.top, right = r.right, bottom = r.bottom;
+      var r = el.getBoundingClientRect(), left = r.left, top = r.top, right = r.right, bottom = r.bottom;
       el.querySelectorAll('details[open] > .bd-sheet').forEach(function (sheet) {
         var s = sheet.getBoundingClientRect();
         left = Math.min(left, s.left - 8); right = Math.max(right, s.right + 8); top = Math.min(top, s.top - 8); bottom = Math.max(bottom, s.bottom + 12);
       });
+      // Only ever taller: the sample says when it has a new size, and is measured again.
       if (bottom > parseFloat(frame.style.height)) frame.style.height = Math.ceil(bottom) + 'px';
       var scale = Math.min(1, (box.clientWidth - parseFloat(getComputedStyle(box).paddingLeft) * 2) / (right - left));
       stage.style.width = Math.ceil((right - left) * scale) + 'px';
@@ -98,8 +100,12 @@ pub const FRAME_SCRIPT: str = r#"(function () {
       var doc = inside();
       if (!doc || doc.URL === 'about:blank') return;
       if (set.part) {
-        doc.documentElement.style.overflow = 'hidden';
+        var alone = doc.createElement('style');
+        alone.textContent = 'html{overflow:hidden}html,body{background:none!important}body{visibility:hidden}' + set.part + '{visibility:visible}.bd-search[open]{position:fixed;inset:0 auto auto 0;margin:0;max-height:none;box-shadow:none}';
+        doc.head.appendChild(alone);
         doc.addEventListener('toggle', fit, true);
+        doc.defaultView.addEventListener('resize', fit);
+        new frame.contentWindow.ResizeObserver(fit).observe(doc.querySelector(set.part));
       }
       if (set.open) { var menu = doc.querySelector(set.open); if (menu) menu.open = true; }
       if (set.search) {

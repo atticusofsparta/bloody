@@ -3,14 +3,9 @@ title: Search dialog
 description: Finds pages, headings and lines of text as you type, without a server.
 ---
 
-:::frame[Search dialog]{site=window page="/docs/guide" part=".bd-search" search="undo" width=900 height=620}
-```blood deps=bloodydocs
-fn finding(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let at = view.spot(src)
-    let button = bloodydocs.theme.search_button(site, src, at)
-    let dialog = bloodydocs.theme.search_dialog(site, src, at)
-    "$button$dialog"
-}
+:::frame[Search dialog]{site=window page="/docs/guide" part=".bd-search" search="undo" width=900 height=760}
+```blood nocheck
+bloodydocs.theme.search_dialog(site, src, view.spot(src))
 ```
 :::
 
@@ -20,7 +15,10 @@ The layouts hold the dialog already. A document of your own needs it once, howev
 
 ## The button
 
-:::frame[Search button]{site=window page="/docs/guide" part=".bd-sidebar .bd-search-open" height=400}
+:::frame[Search button]{site=window page="/docs/guide" part=".bd-sidebar .bd-search-open" height=700}
+```blood nocheck
+bloodydocs.theme.search_button(site, src, view.spot(src))
+```
 :::
 
 Every element with the class `bd-search-open` opens the dialog. The field shows the keys of the reader's system.

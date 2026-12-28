@@ -3,11 +3,9 @@ title: Previous and next
 description: What stands under the text, from the day it changed to the pages before and after.
 ---
 
-:::frame[Previous and next]{site=window page="/docs/guide/install" part=".bd-pager" height=600}
-```blood deps=bloodydocs
-fn onward(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.neighbors(site, src, view.spot(src))
-}
+:::frame[Previous and next]{site=window page="/docs/guide/install" part=".bd-pager" height=1800}
+```blood nocheck
+bloodydocs.theme.neighbors(site, src, view.spot(src))
 ```
 :::
 
@@ -15,12 +13,10 @@ The order is the sidebar's, inside one part of the site.
 
 ## When it changed, and where to edit it
 
-:::frame[Last updated and edit link]{site=window page="/docs/guide/install" part=".bd-meta" height=600}
-```blood deps=bloodydocs
-fn about(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let at = view.spot(src)
-    "${bloodydocs.theme.last_updated(site, src, at)}${bloodydocs.theme.edit_link(site, src, at)}"
-}
+:::frame[Last updated and edit link]{site=window page="/docs/guide/install" part=".bd-meta" height=1800}
+```blood nocheck
+bloodydocs.theme.last_updated(site, src, view.spot(src))
+bloodydocs.theme.edit_link(site, src, view.spot(src))
 ```
 :::
 
