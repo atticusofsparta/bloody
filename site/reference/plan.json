@@ -1,201 +1,202 @@
 {
-  "title": "API reference",
-  "description": "Blood's standard library and main packages: every type and function, with what it needs and how it can fail.",
-  "icon": "code",
-  "about": "Each page covers one part of the library. A function shows what it takes and answers, and opens to its whole signature, its comment and its line in the source.\n\nTwo things in a signature say what calling it involves. **Needs** lists the services it uses, such as the clock or the file system: `main` gets the real ones, and a test provides its own. **Fails** lists the errors it can end with, which the caller handles or passes on with `?`.",
-  "origins": [
-    {"name": "blood", "url": "https://github.com/anomalyco/blood/blob/v0.0.19/", "packages": ["std", "http", "sql", "ui", "tui", "md", "syntax", "regex", "toml", "yaml"]},
-    {"name": "bloodydocs", "here": true, "packages": ["bloodydocs", "bloodydocs.components", "bloodydocs.theme", "bloodydocs.reference", "bloodydocs.cli"]}
-  ],
-  "sections": [
-    { "title": "Standard library", "folder": "std", "groups": [
-      { "title": "Core types", "folder": "(core)", "icon": "box", "topics": [
-        {"path": "option", "title": "Option", "description": "A value that may be missing.", "about": "A function that can find nothing fails with `std.NotFound`. `std.Option` is for a value that may be missing and is kept as data, such as a field or an entry of a map.", "names": ["std.Option"]},
-        {"path": "result", "title": "Result and errors", "description": "A success or a failure kept as a value, and the errors std fails with.", "about": "Functions state how they can fail with `fails { .. }`, so a program seldom names `std.Result`. It is for keeping an outcome to look at later.", "names": ["std.Result", "std.NotFound", "std.Malformed", "std.Overflow", "std.DivByZero"]},
-        {"path": "box", "title": "Box and Cell", "description": "One value on the heap, and one that changes through a shared view.", "names": ["std.Box", "std.cell", "std.Pinned"]},
-        {"path": "compare", "title": "Comparing and hashing", "description": "Equality, order, hashing keys, and the smaller or larger of two.", "names": ["std.Eq", "std.Ord", "std.Ordering", "std.Hash", "std.SipHash", "std.num.min", "std.num.max", "std.num.clamp", "std.num.by_key"]},
-        {"path": "iter", "title": "Iterators and ranges", "description": "What `for` goes over.", "names": ["std.Iter", "std.Range", "std.InclusiveRange", "std.iter"]},
-        {"path": "traits", "title": "Traits for every type", "description": "Showing, copying, defaults, and the names of variants.", "about": "Most of these are written for you: put `@derive(std.Eq, std.Show)` above a type. The compiler decides `std.Copy`, `std.Portable` and `std.Shareable` from a type's parts.", "names": ["std.Show", "std.dbg", "std.Clone", "std.Copy", "std.Discard", "std.Portable", "std.Shareable", "std.Storable", "std.Unsafe", "std.Default", "std.DefaultAttrs", "std.Enum", "std.EnumTag", "std.Name", "std.FromName", "std.Variants", "std.NameAttrs"]},
-        {"path": "mem", "title": "Memory", "description": "Swapping and replacing values, sizes, and arenas.", "names": ["std.mem"]}
-      ] },
-      { "title": "Numbers", "folder": "(numbers)", "icon": "hash", "topics": [
-        {"path": "unsigned", "title": "Unsigned integers", "description": "u8, u16, u32 and u64.", "about": "Plain arithmetic traps when a result does not fit. The `checked_`, `saturating_` and `wrapping_` functions say what should happen instead.", "names": ["std.u64", "std.u32", "std.u16", "std.u8"], "skip": ["std.u64.Wide", "std.u32.Wide", "std.u16.Wide", "std.u8.Wide"]},
-        {"path": "signed", "title": "Signed integers", "description": "i8, i16, i32 and i64.", "about": "Plain arithmetic traps when a result does not fit. The `checked_`, `saturating_` and `wrapping_` functions say what should happen instead.", "names": ["std.i64", "std.i32", "std.i16", "std.i8"]},
-        {"path": "floats", "title": "Floats", "description": "f64, f32 and f16: rounding, powers, logarithms and angles.", "names": ["std.f64", "std.f32", "std.f16"]},
-        {"path": "num", "title": "Reading numbers", "description": "Numbers and booleans from text.", "names": ["std.num", "std.bool", "std.f64_from_parts"]},
-        {"path": "nonzero", "title": "Limited integers", "description": "Integers that are never zero, or never the largest.", "names": ["std.NonZeroU64", "std.NonZeroU32", "std.NonZeroU16", "std.NonZeroU8", "std.NonMaxU64", "std.NonMaxU32", "std.NonMaxU16", "std.NonMaxU8"]},
-        {"path": "bigint", "title": "BigInt", "description": "Whole numbers of any size.", "names": ["std.bigint"]}
-      ] },
-      { "title": "Text and bytes", "folder": "(text)", "icon": "file-text", "topics": [
-        {"path": "text", "title": "Text", "description": "Searching, splitting, joining and changing a `str`.", "about": "A `str` is always valid UTF-8, and lengths and offsets count bytes. The functions here are methods of `str`: `std.text.trim(s)` is `s.trim()`. Text is built with `\"$name has $count\"`.", "names": ["std.text"], "files": ["std/text.blood", "std/text/split.blood", "std/text/ops.blood", "std/text/case.blood", "std/text/bytes.blood", "std/text/utf8.blood"]},
-        {"path": "text-builder", "title": "Text builder", "description": "Building a long text piece by piece.", "names": ["std.text.Builder"]},
-        {"path": "text-format", "title": "Formatting numbers", "description": "Numbers into text: digits, padding, exponents and quoting.", "names": ["std.text"], "files": ["std/text/fmt.blood", "std/text/float.blood"]},
-        {"path": "unicode", "title": "Unicode", "description": "Characters as readers see them: clusters, width on screen and folding case.", "names": ["std.text"], "files": ["std/unicode.blood"]},
-        {"path": "utf16", "title": "UTF-16", "description": "To and from the text of Windows and JavaScript.", "names": ["std.utf16"]},
-        {"path": "bytes", "title": "Bytes", "description": "A buffer of bytes, and searching, comparing and reading them.", "names": ["std.bytes", "std.store_u24_be", "std.store_u24_le"], "skip": ["std.bytes.Reader", "std.bytes.Writer", "std.bytes.SpareWriter", "std.bytes.Span"]},
-        {"path": "bytes-io", "title": "Reading and writing bytes", "description": "Numbers and text out of a buffer, and into one.", "names": ["std.bytes.Reader", "std.bytes.Writer", "std.bytes.SpareWriter", "std.bytes.Span"]}
-      ] },
-      { "title": "Collections", "folder": "(collections)", "icon": "layers", "topics": [
-        {"path": "vec", "title": "Vec", "description": "A list that grows.", "about": "`for x in v` goes over the items. An index past the end traps; `std.Vec.get` answers an error instead.", "names": ["std.Vec"]},
-        {"path": "slice", "title": "Slices", "description": "A view of items in a row, whoever holds them.", "names": ["std.slice", "std.sort"]},
-        {"path": "map", "title": "Map", "description": "Values found by their key, in the order they were added.", "names": ["std.Map"]},
-        {"path": "set", "title": "Set", "description": "Values without repeats.", "names": ["std.Set"]},
-        {"path": "ordered-map", "title": "OrderedMap", "description": "A map that keeps its order when entries are removed.", "names": ["std.OrderedMap"]},
-        {"path": "secure-map", "title": "SecureMap", "description": "A map for keys that strangers choose.", "names": ["std.SecureMap"]},
-        {"path": "btree", "title": "BTreeMap and BTreeSet", "description": "Maps and sets sorted by key.", "names": ["std.BTreeMap", "std.BTreeSet", "std.Bound"]},
-        {"path": "vec-deque", "title": "VecDeque", "description": "A list that grows at both ends.", "names": ["std.VecDeque"]},
-        {"path": "binary-heap", "title": "BinaryHeap", "description": "The largest item first.", "names": ["std.BinaryHeap", "std.Reverse"]},
-        {"path": "bits", "title": "Bit sets and flags", "description": "Many yes-or-no values in little space.", "names": ["std.BitSet", "std.BitSet64", "std.BitSet128", "std.BitMatrix", "std.BitFlags", "std.Flags", "std.Flags8", "std.Flags16", "std.Flags32"]},
-        {"path": "arena", "title": "Arenas and ids", "description": "Items found by a typed number, and sets and queues of ids.", "names": ["std.arena", "std.IdSet", "std.Worklist"]},
-        {"path": "soa", "title": "Structs by column", "description": "One list for each field, and changes to some fields.", "names": ["std.SoA", "std.derive_soa", "std.FieldPatch"]}
-      ] },
-      { "title": "Files and system", "folder": "(system)", "icon": "folder", "topics": [
-        {"path": "fs", "title": "Files", "description": "Reading, writing, listing and watching files.", "about": "Every function that touches a file needs `std.sys.Fs`. A program gets the real one from `main`; a test provides `std.sys.MemFs`.", "names": ["std.sys.Fs", "std.sys.SystemFs", "std.sys.write_text", "std.sys.IoError", "std.sys.IoKind", "std.sys.Stat", "std.sys.DirEntry", "std.sys.FileKind", "std.sys.FileTime", "std.sys.FileId", "std.sys.OpenHow", "std.sys.CopyOptions", "std.sys.CopyMode", "std.sys.CopyOverwrite", "std.sys.AtomicFile", "std.sys.AtomicCommitError", "std.sys.FileAdvice", "std.sys.advise_file", "std.sys.set_file_nocache", "std.sys.set_file_mode", "std.sys.cwd", "std.os.DirListing", "std.os.Durability", "std.os.SyncMode", "std.os.FlockMode", "std.sys.MAX_FILE_LEN"]},
-        {"path": "fs-ops", "title": "Trees and scratch files", "description": "Walking a folder, writing in one step, and files that clean up.", "names": ["std.fs_ops"]},
-        {"path": "path", "title": "Paths", "description": "Joining, splitting and tidying paths.", "names": ["std.path"], "skip": ["std.path.OsPath"]},
-        {"path": "os-path", "title": "OsPath", "description": "A path that need not be valid text.", "names": ["std.path.OsPath"]},
-        {"path": "stdio", "title": "Standard streams", "description": "Input, output and the terminal.", "names": ["std.sys.Stdio", "std.sys.SystemStdio", "std.sys.Tty", "std.sys.TtyMode", "std.sys.Winsize", "std.sys.ColorMode", "std.sys.stdin_size", "std.sys.stdin_stat"], "skip": ["std.sys.Stdio.Capture", "std.sys.Stdio.CaptureControl", "std.sys.Stdio.BrokenPipe", "std.sys.Stdio.Full", "std.sys.Stdio.Null"]},
-        {"path": "io", "title": "Buffered input and output", "description": "Reading line by line and writing in blocks.", "names": ["std.io"]},
-        {"path": "env", "title": "Environment", "description": "Variables, arguments and the user's folders.", "names": ["std.sys.Env", "std.sys.SystemEnv", "std.sys.EnvMap", "std.sys.EnvPatch", "std.sys.EnvCase", "std.sys.EnvEntryBytes", "std.sys.ChildEnv", "std.sys.env_knob", "std.sys.home_dir", "std.sys.config_dir", "std.sys.cache_dir", "std.sys.state_dir", "std.sys.temp_dir", "std.sys.host_is_windows", "std.os.args", "std.os.args_bytes", "std.os.arg_bytes", "std.sys.Host"], "skip": ["std.sys.Env.Test", "std.sys.Env.TestControl"]},
-        {"path": "process", "title": "Processes", "description": "Running other programs and reading what they print.", "names": ["std.sys.command", "std.sys.arg", "std.sys.in_dir", "std.sys.io", "std.sys.timeout", "std.sys.Command", "std.sys.Process", "std.sys.SystemProcess", "std.sys.Output", "std.sys.Exit", "std.sys.Nonzero", "std.sys.SpawnOptions", "std.sys.StdinMode", "std.sys.Stream", "std.sys.RawCommand", "std.sys.BytesOutput", "std.sys.Child", "std.sys.IoChild", "std.sys.PipeChild", "std.sys.ReadPipeChild", "std.sys.IoDetachError", "std.sys.WhichMode", "std.sys.Width", "std.sys.run_*", "std.sys.spawn_io", "std.sys.spawn_stdin", "std.sys.which", "std.sys.width", "std.sys.default_width", "std.sys.shell_command", "std.sys.argv_command", "std.sys.exec_replace", "std.sys.ShBuilder", "std.sys.ShError", "std.sys.ToShArg"]},
-        {"path": "signals", "title": "Signals", "description": "Being told to stop, and other signals.", "names": ["std.sys.Signals", "std.sys.Signal", "std.sys.SignalWatcher", "std.sys.SigpipeGuard", "std.sys.WatchedSpawn", "std.sys.ignore_sigpipe_scoped", "std.sys.WATCHED_SIGNALS"], "skip": ["std.sys.Signals.Test", "std.sys.Signals.TestControl"]},
-        {"path": "net", "title": "Network", "description": "Sockets and addresses.", "names": ["std.sys.Net", "std.sys.ListenOptions", "std.sys.SockKind", "std.sys.DatagramInfo", "std.sys.bind_udp", "std.sys.dial_udp", "std.sys.SocketAddr", "std.sys.IpAddr", "std.sys.IpFamily", "std.sys.Ipv4Addr", "std.sys.Ipv6Addr", "std.sys.format_ipv4", "std.sys.format_ipv6"]},
-        {"path": "dns", "title": "Host names", "description": "Finding the addresses of a host.", "names": ["std.sys.Dns", "std.sys.DnsError", "std.sys.DnsTable", "std.sys.DnsRecords", "std.sys.dns_validate_host", "std.sys.DNS_MAX_HOST_LEN"]},
-        {"path": "poll", "title": "Waiting for readiness", "description": "Many sockets in one loop.", "names": ["std.sys.Poll", "std.sys.Poller", "std.sys.PollEvent", "std.sys.Interest", "std.sys.InterestFlag", "std.sys.Ready", "std.sys.ReadySet", "std.sys.Token", "std.sys.Waker"], "skip": ["std.sys.Poll.Test"]},
-        {"path": "host", "title": "The host", "description": "What the machine can do, its load, and its trusted certificates.", "names": ["std.sys.Caps", "std.sys.Cap", "std.sys.CapState", "std.sys.CapSnapshot", "std.sys.cap_all", "std.sys.caps_snapshot", "std.sys.HostTelemetry", "std.sys.TelemetrySnapshot", "std.sys.TlsRoots", "std.sys.RootSource", "std.sys.Unix"], "skip": ["std.sys.TlsRoots.Test", "std.sys.TlsRoots.TestControl", "std.sys.TlsRoots.Empty"]},
-        {"path": "mmap", "title": "Mapped files", "description": "Files read as memory, and tables kept in them.", "names": ["std.ReadMap", "std.MmapAdvice", "std.MmapTable", "std.MmapTableBuilder", "std.MmapTableBacking", "std.MmapTableError", "std.MmapTableHeader", "std.MmapTableValue", "std.mmap_table", "std.SharedReadMap", "std.SharedReadWriteMap", "std.SharedRwHandle", "std.SharedRwPin"]}
-      ] },
-      { "title": "Concurrency", "folder": "(concurrency)", "icon": "branch", "topics": [
-        {"path": "tasks", "title": "Tasks", "description": "Work that runs side by side and ends together.", "names": ["std.tasks"], "skip": ["std.tasks.TASK_BOX_*", "std.tasks.fiber_*", "std.tasks.ScopeFrame", "std.tasks.TaskCell", "std.tasks.CancelWaitNode", "std.tasks.scope_*"]},
-        {"path": "channel", "title": "Channels", "description": "Passing values between tasks.", "names": ["std.sync.Channel", "std.sync.Sink", "std.sync.Receiver", "std.sync.ChannelClosed", "std.sync.SendError", "std.sync.TryRecvError", "std.sync.RecvTimeoutError"], "skip": ["std.sync.SinkRaw"]},
-        {"path": "mutex", "title": "Mutex and semaphore", "description": "One task at a time, or a few.", "names": ["std.sync.Mutex", "std.sync.Semaphore"], "skip": ["std.sync.MUTEX_*", "std.sync.TLS_*"]},
-        {"path": "latch", "title": "Latches and barriers", "description": "Tasks that wait for each other.", "names": ["std.sync.Latch", "std.sync.Barrier", "std.sync.WaitFlag"]},
-        {"path": "shared", "title": "Shared", "description": "One value held by many owners.", "names": ["std.sync.Shared"]},
-        {"path": "atomic", "title": "Atomics", "description": "Numbers that many tasks change without a lock.", "names": ["std.sync.Atomic", "std.sync.Ordering", "std.sync.fence", "std.sync.next_unique_id", "std.sync.CachePadded", "std.sync.CACHE_LINE_BYTES"]},
-        {"path": "wait", "title": "Waiting for several things", "description": "The first of several channels, deadlines and descriptors.", "names": ["std.sync.wait_any", "std.sync.wait_clock_ns", "std.sync.WaitKind", "std.sync.WaitSource", "std.sync.IoSlot", "std.sync.ChanSource", "std.sync.InboxSignal"]}
-      ] },
-      { "title": "Encoding", "folder": "(encoding)", "icon": "code", "topics": [
-        {"path": "json", "title": "JSON", "description": "Types to JSON and back.", "about": "Put `@derive(std.Json)` above a type, then `std.json.encode(value)` writes it and `std.json.decode<T>(text)?` reads it.", "names": ["std.json.encode", "std.json.decode", "std.json.decode_bytes", "std.json.encode_pretty", "std.json.format_pretty", "std.json.get_str", "std.json.get_str_bytes", "std.Json", "std.json.Attrs", "std.json.Bad", "std.json.Location", "std.json.encode_*", "std.json.decode_secure*", "std.json.format_*", "std.json.PrettyOptions", "std.json.DEFAULT_MAX_PRETTY_OUTPUT", "std.json.MAX_PRETTY_INDENT", "std.json.bytes_encoded_len"]},
-        {"path": "json-value", "title": "JSON without a type", "description": "Values whose shape is known only when they are read.", "names": ["std.json.Value", "std.json.Number", "std.json.object", "std.json.ObjectBuilder", "std.json.Doc", "std.json.DocNode", "std.json.DocElems", "std.json.DocField", "std.json.DocFields", "std.json.ParseOptions", "std.json.decode_value_bytes", "std.json.MAX_DEPTH", "std.json.MAX_VALUE_DEPTH"]},
-        {"path": "json-stream", "title": "JSON piece by piece", "description": "Reading a few fields, writing as you go, and splitting a stream.", "names": ["std.json"], "skip": ["std.json.decode_*", "std.json.lex", "std.json.skip_*", "std.json.is_*", "std.json.check_depth_at", "std.json.scan_string_span", "std.json.stop_at", "std.json.raw_value_at", "std.json.push_escape_*", "std.json.find_escape", "std.json.StringSpan", "std.json.DecodedEscape", "std.json.Surrogates", "std.json.Token"]},
-        {"path": "enc", "title": "Hex, base64 and percent", "description": "Bytes written as plain characters.", "names": ["std.enc"]},
-        {"path": "url", "title": "URLs and MIME types", "description": "Reading, building and resolving addresses, and the media type of a file.", "names": ["std.url", "std.mime"]},
-        {"path": "gzip", "title": "Gzip", "description": "Gzip files.", "names": ["std.compress.gzip"]},
-        {"path": "deflate", "title": "Deflate and zlib", "description": "The compression inside gzip, zip and PNG.", "names": ["std.compress.deflate"], "skip": ["std.compress.deflate.Bits", "std.compress.deflate.BitWriter", "std.compress.deflate.Alphabet"]},
-        {"path": "zstd", "title": "Zstandard", "description": "Zstandard frames and dictionaries.", "names": ["std.compress.zstd"]},
-        {"path": "pack", "title": "Binary pack", "description": "A compact binary form for caches and messages.", "names": ["bind"], "skip": ["bind.derive"]}
-      ] },
-      { "title": "Hashing and cryptography", "folder": "(crypto)", "icon": "lock", "topics": [
-        {"path": "hash", "title": "Hashes", "description": "Checksums and fingerprints.", "about": "`std.hash.blake3` is early, unaudited work: its authors say not to use it in production. The others are not cryptographic.", "names": ["std.hash", "std.crc32_ieee_update"]},
-        {"path": "sha", "title": "SHA and BLAKE2", "description": "Cryptographic digests.", "about": "Blood's own cryptography is early, unaudited work: its authors say not to use it in production, and its names will change.", "names": ["std.crypto"], "files": ["std/crypto/md5.blood", "std/crypto/sha1.blood", "std/crypto/sha256.blood", "std/crypto/sha512.blood", "std/crypto/sha3.blood", "std/crypto/blake2b.blood", "std/crypto/blake2s.blood"]},
-        {"path": "mac", "title": "HMAC and key derivation", "description": "Keyed digests, HKDF and Argon2.", "about": "Blood's own cryptography is early, unaudited work: its authors say not to use it in production, and its names will change.", "names": ["std.crypto"], "files": ["std/crypto/hmac.blood", "std/crypto/hkdf.blood", "std/crypto/argon2.blood", "std/crypto/siphash.blood"]},
-        {"path": "cipher", "title": "Ciphers", "description": "AES-GCM and ChaCha20-Poly1305.", "about": "Blood's own cryptography is early, unaudited work: its authors say not to use it in production, and its names will change.", "names": ["std.crypto"], "files": ["std/crypto/aead.blood", "std/crypto/aes", "std/crypto/chacha20_poly1305.blood"]},
-        {"path": "public-key", "title": "Signatures and key exchange", "description": "Ed25519 and X25519.", "about": "Blood's own cryptography is early, unaudited work: its authors say not to use it in production, and its names will change.", "names": ["std.crypto"], "files": ["std/crypto/ed25519.blood", "std/crypto/x25519.blood"]},
-        {"path": "secret", "title": "Secrets", "description": "Values that are never shown and are wiped after use, and comparing them safely.", "about": "Blood's own cryptography is early, unaudited work: its authors say not to use it in production, and its names will change.", "names": ["std.crypto", "std.Redacted"]}
-      ] },
-      { "title": "Time and randomness", "folder": "(time)", "icon": "clock", "topics": [
-        {"path": "time", "title": "Dates and times", "description": "Dates, times and durations, read and written.", "names": ["std.time"]},
-        {"path": "clock", "title": "Clock", "description": "The time now, and waiting.", "names": ["std.sys.Clock", "std.sys.SleepSys", "std.sys.sleep_step_us"], "skip": ["std.sys.Clock.Test", "std.sys.Clock.TestControl", "std.sys.Clock.Fixed"]},
-        {"path": "random", "title": "Random", "description": "Random bytes, and numbers that repeat from a seed.", "names": ["std.sys.Random", "std.rand"]},
-        {"path": "uuid", "title": "Uuid", "description": "Identifiers of 128 bits.", "names": ["std.Uuid", "std.uuid"]}
-      ] },
-      { "title": "Command line and logs", "folder": "(cli)", "icon": "terminal", "topics": [
-        {"path": "cli", "title": "Command line", "description": "Options, arguments and subcommands from a type.", "about": "A struct with `@derive(cli.Command)` is a command: each field is an option, a flag or an argument, and its comment is the help text.", "names": ["cli"], "skip": ["cli.internal", "cli.testing"]},
-        {"path": "log", "title": "Logs and spans", "description": "Structured lines and traces.", "names": ["std.Log", "std.log"]}
-      ] },
-      { "title": "Testing", "folder": "(testing)", "icon": "flask", "topics": [
-        {"path": "test", "title": "Assertions and helpers", "description": "Checks, scratch folders, and tests that expect a trap.", "about": "`assert` is part of the language. `blood test` runs every `test \"..\" { .. }` block.", "names": ["std.test", "std.sys.Fs.Empty"], "skip": ["std.test.MemFs", "std.test.verify_*", "std.test.*clang*", "std.test.assert_clang_c11", "std.test.find_clang", "std.test.find_clang_in", "std.test.ClangFile", "std.test.MemFs"]},
-        {"path": "fakes", "title": "Stand-ins for the system", "description": "Files, clocks, streams and variables that live in the test.", "about": "A test provides one of these where the program would get the real thing.", "names": ["std.sys.MemFs", "std.sys.MemoryVolume", "std.sys.VolumeSwap", "std.test.MemFs", "std.sys.Stdio.Capture", "std.sys.Stdio.CaptureControl", "std.sys.Stdio.Null", "std.sys.Stdio.Full", "std.sys.Stdio.BrokenPipe", "std.sys.Clock.Test", "std.sys.Clock.TestControl", "std.sys.Clock.Fixed", "std.sys.Env.Test", "std.sys.Env.TestControl", "std.sys.Signals.Test", "std.sys.Signals.TestControl", "std.sys.TlsRoots.Test", "std.sys.TlsRoots.TestControl", "std.sys.TlsRoots.Empty", "std.sys.Poll.Test", "std.sys.test_poll*", "std.sys.Process.Test", "std.sys.Dns.Memory"]},
-        {"path": "gen", "title": "Property tests", "description": "Drawing values, recording the choices, and replaying them.", "names": ["std.Gen", "std.gen", "std.Draw", "std.draw", "std.Tape", "std.tape"], "skip": ["std.Gen.FromTape", "std.tape.PROP_*", "std.tape.PropSlot", "std.tape.PropSlotKind", "std.tape.prop_*", "std.tape.replace_slot"]},
-        {"path": "sim", "title": "Simulation", "description": "A whole system with one clock, faults and power loss, replayed from a seed.", "names": ["std.sim", "std.Gen.FromTape", "std.sys.SimFs"], "skip": ["std.sim.mem_tree*", "std.sim.MemTree*"]},
-        {"path": "perf", "title": "Measuring", "description": "Time, counters and memory of the running program.", "names": ["std.perf"]}
-      ] },
-      { "title": "Close to the machine", "folder": "(low)", "icon": "cpu", "topics": [
-        {"path": "ffi", "title": "C functions and memory", "description": "Pointers, C strings and calls to C.", "names": ["std.ffi"]},
-        {"path": "os", "title": "Operating system", "description": "File descriptors, errors and system calls.", "about": "Most programs want the services in Files and system. These are the calls under them.", "names": ["std.os.Fd", "std.os.Errno", "std.os.Libc", "std.os.Os", "std.os.Argv", "std.os.ExitCleanup", "std.os.BorrowedFd", "std.os.FileTimes", "std.os.OsNames", "std.os.PollFd", "std.os.PollBatch", "std.os.UnixPeer", "std.os.target", "std.os.target_os", "std.os.linux", "std.os.macos", "std.os.windows", "std.os.os_names", "std.os.exit", "std.os.print", "std.os.eprint", "std.os.close", "std.os.env", "std.os.env_bytes", "std.os.environ_bytes", "std.os.argv0_bytes", "std.os.cpu_count", "std.os.nproc_soft_limit", "std.os.nofile_soft_limit", "std.os.shell_quote", "std.os.settle", "std.os.interrupted", "std.os.raise_stack_limit"]},
-        {"path": "os-dirs", "title": "Directory handles", "description": "Opening, listing and changing files under an open directory.", "names": ["std.os.DirFd", "std.os.BorrowedDirFd", "std.os.DirCursor", "std.os.DirPin", "std.os.DirPinPool", "std.os.RawDirent"]},
-        {"path": "os-calls", "title": "System calls", "description": "Files, folders and sockets without a service in between.", "about": "Most programs want `std.sys.Fs`, `std.sys.Net` and the other services in Files and system, which a test can stand in for.", "names": ["std.os"], "files": ["std/os.blood", "std/os/fd.blood", "std/os/fd", "std/os/net.blood", "std/os/unix.blood"], "skip": ["std.os.term_*", "std.os.Term*", "std.os.ep_*", "std.os.Epoll*", "std.os.Kevent*", "std.os.ktls_*", "std.os.Ktls*", "std.os.Attempt", "std.os.SelfBuf", "std.os.SockLen", "std.os.SockAddrIn", "std.os.StatxBuf", "std.os.FdAtSys", "std.os.PollBatch", "std.os.Kqueue*", "std.os.*_unsupported"]},
-        {"path": "uring", "title": "io_uring", "description": "Submitting and completing work on Linux.", "names": ["std.sys.Uring", "std.sys.UringCqe", "std.sys.UringSendPush", "std.sys.UringWake", "std.sys.URING_*"]},
-        {"path": "simd-floats", "title": "SIMD floats", "description": "Several floats in one instruction.", "names": ["std.simd.f64x4", "std.simd.f64x2", "std.simd.f32x8", "std.simd.f32x4", "std.simd.f32x2", "std.simd.f16x8", "std.simd.f16x4", "std.simd.f16x2"]},
-        {"path": "simd-unsigned", "title": "SIMD unsigned integers", "description": "Several unsigned integers in one instruction.", "names": ["std.simd.u8x16", "std.simd.u8x32", "std.simd.u8x64", "std.simd.u16*", "std.simd.u32*", "std.simd.u64*"]},
-        {"path": "simd-signed", "title": "SIMD signed integers", "description": "Several signed integers in one instruction.", "names": ["std.simd.i*"]},
-        {"path": "simd-masks", "title": "SIMD masks", "description": "One yes or no for each lane, from a comparison.", "names": ["std.simd"]},
-        {"path": "buf", "title": "Buffers", "description": "The memory under `Vec`.", "names": ["std.buf"]},
-        {"path": "meta", "title": "Derives", "description": "Reading a type and writing code for it at compile time.", "names": ["std.meta.Schema", "std.meta.DerivePlan", "std.meta.DefInfo", "std.meta.DefShape", "std.meta.Field", "std.meta.Variant", "std.meta.Attr", "std.meta.AttrArg", "std.meta.AttrValue", "std.meta.Repr", "std.meta.Layout", "std.meta.define", "std.meta.emit*", "std.meta.EMITTED_DEF_BIT", "std.meta.MAX_ATTR_TEXT_BYTES", "std.meta.def_attrs", "std.meta.items", "std.meta.layout", "std.meta.quote_*", "std.meta.has_attr", "std.meta.attr*", "std.meta.call_or_override", "std.meta.fn_call", "std.meta.declared_use", "std.meta.derive_*"]},
-        {"path": "meta-build", "title": "Building code", "description": "The functions a derive writes expressions, patterns and types with.", "names": ["std.meta.Builder", "std.meta"], "files": ["std/meta/builder.blood", "std/meta/read.blood", "std/meta/walk.blood"]},
-        {"path": "meta-nodes", "title": "Code as data", "description": "Expressions, patterns, types and items as a derive sees them.", "names": ["std.meta"]},
-        {"path": "hot", "title": "Hot reload", "description": "Values that outlive a reload.", "names": ["std.hot"]}
-      ] }
-    ] },
-    { "title": "Packages", "groups": [
-      { "title": "http", "folder": "http", "icon": "globe", "topics": [
-        {"path": "requests", "title": "Requests and responses", "description": "What a handler is given, and what it answers with.", "names": ["http.Request", "http.Response", "http.Status", "http.HeaderBuf", "http.Body", "http.BodyIO", "http.BodyMode", "http.BodyReader", "http.JsonBodyProblem"]},
-        {"path": "routes", "title": "Routes and handlers", "description": "Endpoints, what they read from a request, and serving them.", "names": ["http"], "files": ["pkg/http/app/api.blood", "pkg/http/app/app.blood", "pkg/http/app/route.blood", "pkg/http/app/routes.blood", "pkg/http/app/with.blood", "pkg/http/app/derive_api.blood", "pkg/http/app/derive_query.blood"], "skip": ["http.internal", "http.derive", "http.derive_*"]},
-        {"path": "router", "title": "Routers", "description": "Matching paths and hosts to endpoints.", "names": ["http"], "files": ["pkg/http/app/router.blood", "pkg/http/app/host_router.blood"]},
-        {"path": "responses", "title": "Errors, middleware and HTML", "description": "Problem documents, CORS, and markup that is escaped.", "names": ["http"], "files": ["pkg/http/app/error_response.blood", "pkg/http/app/problem.blood", "pkg/http/app/middleware.blood", "pkg/http/html.blood"]},
-        {"path": "forms", "title": "Forms and cookies", "description": "What a browser sends.", "names": ["http"], "files": ["pkg/http/form.blood", "pkg/http/multipart"]},
-        {"path": "server", "title": "Server", "description": "Listening, exchanges, and shutting down.", "names": ["http"], "files": ["pkg/http/server/server.blood", "pkg/http/server/app_service.blood", "pkg/http/server/exchange.blood", "pkg/http/server/ticker.blood"], "skip": ["http.TestServer"]},
-        {"path": "client", "title": "Client", "description": "Requests, their answers, and what can go wrong.", "names": ["http.Client", "http.Client.Live", "http.Client.Host", "http.ClientRequest", "http.ClientResponse", "http.ClientError", "http"], "files": ["pkg/http/client/call.blood", "pkg/http/client/client.blood", "pkg/http/client/error.blood", "pkg/http/client/headers.blood", "pkg/http/client/live.blood", "pkg/http/client/request.blood", "pkg/http/client/service.blood", "pkg/http/fetch.blood"], "skip": ["http.internal", "http.client_batch_*", "http.BatchBodyBudget", "http.BodyMintCap", "http.invalid_body_handle_error"]},
-        {"path": "client-layers", "title": "Client layers", "description": "Retries, redirects, cookies and cached addresses, put around a client.", "names": ["http"], "files": ["pkg/http/client/cookie_jar.blood", "pkg/http/client/layers.blood", "pkg/http/client/redirect.blood", "pkg/http/client/retry", "pkg/http/host_lookup_cached.blood"], "skip": ["http.internal"]},
-        {"path": "client-stream", "title": "Streaming client", "description": "Reading an answer as it arrives.", "names": ["http"], "files": ["pkg/http/h1/stream_client.blood"]},
-        {"path": "testing", "title": "Testing", "description": "Calling an app without a socket, and answering for a server.", "names": ["http"], "files": ["pkg/http/app/testkit.blood", "pkg/http/client/stub.blood", "pkg/http/server/exchange.blood"]},
-        {"path": "sse", "title": "Server-sent events", "description": "A stream of events to the browser.", "names": ["http"], "files": ["pkg/http/sse.blood", "pkg/http/sse_writer.blood", "pkg/http/server/sse_hub.blood"]},
-        {"path": "websocket", "title": "WebSockets", "description": "Messages in both directions.", "names": ["http"], "files": ["pkg/http/client/ws_client.blood", "pkg/http/websocket.blood", "pkg/http/server/duplex.blood"]},
-        {"path": "workers", "title": "Workers and offloading", "description": "Work that would hold up the server: threads for it, limits, and pipelines.", "names": ["http"], "files": ["pkg/http/server/offload.blood", "pkg/http/server/worker.blood", "pkg/http/server/pipe.blood"]},
-        {"path": "connections", "title": "HTTP/1 connections", "description": "HTTP/1 under the server and the client: sockets, pools and chunks.", "about": "Most programs want the server and the client. These are the parts under them, for a program that runs its own loop.", "names": ["http"], "files": ["pkg/http/h1/conn.blood", "pkg/http/h1/chunked.blood", "pkg/http/h1/pool.blood", "pkg/http/h1/socket.blood"], "skip": ["http.internal"]},
-        {"path": "http2", "title": "HTTP/2 connections", "description": "HTTP/2 under the server: frames, streams and flow control.", "about": "Most programs want the server and the client. These are the parts under them, for a program that runs its own loop.", "names": ["http"], "files": ["pkg/http/h2/h2.blood", "pkg/http/h2/socket.blood", "pkg/http/h2/fields.blood"], "skip": ["http.internal", "http.h2", "http.H2_GK_*"]},
-        {"path": "reactors", "title": "Reactors", "description": "Many connections on one thread, each woken when it can go on.", "about": "Most programs want the server and the client. These are the parts under them, for a program that runs its own loop.", "names": ["http"], "files": ["pkg/http/h1/outbound_reactor.blood", "pkg/http/h1/egress_reactor.blood", "pkg/http/server/reactor"], "skip": ["http.internal", "http.poll"]},
-        {"path": "messages", "title": "Messages", "description": "Methods, heads, dates and chunks, as bytes.", "names": ["http"], "files": ["pkg/http/http.blood", "pkg/http/algebra.blood", "pkg/http/date.blood", "pkg/http/encode.blood", "pkg/http/h1/response.blood", "pkg/http/tls_service.blood"], "skip": ["http.internal", "http.HDR_*"]}
-      ] },
-      { "title": "sql", "folder": "sql", "icon": "database", "topics": [
-        {"path": "query", "title": "Queries", "description": "Writing SQL with values kept apart.", "names": ["sql"], "files": ["pkg/sql/query.blood", "pkg/sql/clause.blood", "pkg/sql/params.blood"], "skip": ["sql.internal", "sql.derive_params"]},
-        {"path": "db", "title": "Database", "description": "Running queries, transactions and batches.", "names": ["sql"], "files": ["pkg/sql/db.blood", "pkg/sql/tx.blood", "pkg/sql/retry.blood", "pkg/sql/batch.blood", "pkg/sql/bulk.blood", "pkg/sql/middleware.blood", "pkg/sql/recorder.blood", "pkg/sql/error.blood", "pkg/sql/migrate.blood"], "skip": ["sql.internal"]},
-        {"path": "rows", "title": "Rows and tables", "description": "Types read from rows and written to tables.", "names": ["sql"], "files": ["pkg/sql/row.blood", "pkg/sql/table.blood", "pkg/sql/value.blood", "pkg/sql/update.blood", "pkg/sql/patch.blood", "pkg/sql/lex.blood"], "skip": ["sql.internal"]}
-      ] },
-      { "title": "ui", "folder": "ui", "icon": "window", "topics": [
-        {"path": "view", "title": "View", "description": "Drawing an interface: every element and its options.", "names": ["ui.View", "ui.Group", "ui.Button", "ui.FieldSpec", "ui.Reply", "ui.InputEvent", "ui.InputKind", "ui.DragEvent", "ui.DragKind", "ui.VList", "ui.ListAt", "ui.Anchor", "ui.Sticky", "ui.PointerCursor", "ui.CHECKED", "ui.DISABLED", "ui.EXPANDED", "ui.READ_ONLY", "ui.SELECTABLE", "ui.SELECTED", "ui.focus_button", "ui.on_pan", "ui.on_wheel"]},
-        {"path": "kit", "title": "ui.kit", "description": "Buttons, menus, dialogs, tabs and the other ready-made parts.", "names": ["ui.kit"]},
-        {"path": "app", "title": "App and window", "description": "The loop: state, messages and effects.", "names": ["ui.App", "ui.Cmds", "ui.Effect", "ui.StepCtx", "ui.run", "ui.Window", "ui.WindowInfo", "ui.WindowHost", "ui.WindowLevel", "ui.SurfaceMode", "ui.Session", "ui.Wakeup", "ui.FdWake", "ui.Time", "ui.Input", "ui.KeyIn", "ui.Mods", "ui.ScrollPhase", "ui.PanelFocus", "ui.WINDOW_*", "ui.QUIT_APP", "ui.MAX_WINDOWS"]},
-        {"path": "host", "title": "Host", "description": "What the machine and its screen can do, and iOS.", "names": ["ui.HostCap", "ui.CapState", "ui.Capabilities", "ui.DisplayMetrics", "ui.PixelSize", "ui.BackingScale", "ui.ios"]},
-        {"path": "style", "title": "Style", "description": "Colors, sizes, fonts and what a style can state.", "names": ["ui.Style", "ui.StyleId", "ui.Theme", "ui.Color", "ui.Box", "ui.Font", "ui.Size", "ui.Sizing", "ui.Align", "ui.Justify", "ui.Insets", "ui.CornerRadii", "ui.CornerShape", "ui.Gradient", "ui.TextAlign", "ui.TextTrim", "ui.Glass", "ui.GlassStyle", "ui.GlassKnobs", "ui.GlassRim", "ui.GlassAppearance", "ui.IconKind", "ui.IconSpec", "ui.IconTint", "ui.GridTrack", "ui.OpacityWindow", "ui.Transition", "ui.Axis", "ui.Rect", "ui.Id", "ui.key"]},
-        {"path": "themes", "title": "Style sets and fonts", "description": "Styles by state and by token, themes inside themes, and registered fonts.", "names": ["ui.StyleSet", "ui.StyleState", "ui.StyleToken", "ui.ResolvedStyle", "ui.StyleSetId", "ui.StyleSetTable", "ui.ThemeScope", "ui.ThemeScopeStack", "ui.FontMetrics", "ui.FontRegistry", "ui.FACE_*"]},
-        {"path": "motion", "title": "Motion", "description": "Springs, curves and values that move.", "names": ["ui.motion", "ui.MotionPref", "ui.Prop"]},
-        {"path": "canvas", "title": "Canvas", "description": "Shapes drawn by hand.", "names": ["ui.canvas", "ui.canvas_begin", "ui.canvas_begin_styled", "ui.canvas_finish", "ui.PaintRect", "ui.PaintText", "ui.Pin", "ui.ImageId", "ui.ExternalSlot", "ui.ExternalSource"]},
-        {"path": "interaction", "title": "Keys, focus and dragging", "description": "Shortcuts, focus, layers and lists.", "names": ["ui"], "files": ["pkg/ui/interaction.blood", "pkg/ui/layers.blood", "pkg/ui/choice.blood"], "skip": ["ui.engine", "ui.derive_choice"]},
-        {"path": "text-field", "title": "Text fields", "description": "What a field holds and how it is edited.", "names": ["ui"], "files": ["pkg/ui/field/field.blood", "pkg/ui/field/input.blood", "pkg/ui/editor.blood", "pkg/ui/text/edit_core.blood"], "skip": ["ui.engine"]},
-        {"path": "scene", "title": "Scene", "description": "An interface without its window: stepping it, sending it input, and asking what is on screen.", "names": ["ui.Scene", "ui.dispatch", "ui.dispatch_with", "ui.tab_focus"]},
-        {"path": "testing", "title": "Testing", "description": "Checking contrast, layout and frames without a window.", "names": ["ui"], "files": ["pkg/ui/inspect"], "skip": ["ui.engine"]}
-      ] },
-      { "title": "tui", "folder": "tui", "icon": "terminal", "topics": [
-        {"path": "view", "title": "View", "description": "Drawing in the terminal: every element and its options.", "names": ["tui.View", "tui.Group", "tui.RichGroup", "tui.IdScope", "tui.VList", "tui.VisibleRange", "tui.Seek", "tui.Id", "tui.NO_ID", "tui.ROOT_ID", "tui.canvas_*", "tui.paint_canvas", "tui.paint_each_canvas", "tui.node_visible_rect"]},
-        {"path": "app", "title": "Running an app", "description": "The loop, keys and commands, and tests without a terminal.", "names": ["tui"], "files": ["pkg/tui/runtime.blood", "pkg/tui/engine/settle.blood", "pkg/tui/engine/host.blood", "pkg/tui/harness.blood", "pkg/tui/commands.blood"], "skip": ["tui.engine"]},
-        {"path": "style", "title": "Style and input", "description": "Colors, borders, sizes and text input.", "names": ["tui"], "files": ["pkg/tui/style.blood", "pkg/tui/theme.blood", "pkg/tui/color.blood", "pkg/tui/input.blood"], "skip": ["tui.engine"]},
-        {"path": "kit", "title": "tui.kit", "description": "Tables, tabs, dialogs and hints.", "names": ["tui.kit"]}
-      ] },
-      { "title": "Text formats", "topics": [
-        {"path": "md", "title": "md", "description": "Markdown to events, HTML and terminal text.", "names": ["md"]},
-        {"path": "syntax", "title": "syntax", "description": "Coloring code, line by line.", "names": ["syntax"]},
-        {"path": "regex", "title": "regex", "description": "Patterns checked and compiled at build time.", "doc": "pkg/regex/match.blood", "names": ["regex.pattern", "regex.Matcher", "regex.find", "regex.find_all", "regex.find_at", "regex.is_match", "regex.captures", "regex.Captures", "regex.expand_template", "regex.scanner", "regex.Scanner", "regex.Compiled", "regex"], "skip": ["regex.ucd", "regex.fast_*", "regex.Fast*", "regex.FAST_*", "regex.pike_*", "regex.PikeWork", "regex.*tables*", "regex.BYTE_FREQ", "regex.parse_*", "regex.analyze*", "regex.Chars", "regex.BudgetMode", "regex.PcreBreaks", "regex.pcre_*", "regex.Edge", "regex.Table", "regex.Cut", "regex.ByteMask", "regex.Prefilter", "regex.ReqByte", "regex.reader_tables_valid", "regex.RequiredLiteral", "regex.matches_empty_at"]},
-        {"path": "toml", "title": "toml", "description": "TOML to types and values, and edits that keep the comments.", "names": ["toml.parse", "toml.parse_with", "toml.parse_bytes", "toml.parse_bytes_with", "toml.check", "toml.check_with", "toml.check_bytes", "toml.check_bytes_with", "toml.Value", "toml.Entry", "toml.Error", "toml.Spec", "toml.DateKind", "toml.parse_path", "toml.parse_path_with", "toml.parse_segments", "toml.parse_segments_with", "toml.PathSeg", "toml.resolve_array_index", "toml.edit", "toml.edit_with", "toml.edit_bytes_with", "toml.set_*", "toml.delete_*", "toml.EditOp", "toml.EditError", "toml.split_assignment_with", "toml.format", "toml.format_with", "toml.format_bytes_with", "toml.FmtOptions", "toml.format_toml_string", "toml.is_valid_bare_key", "toml.parse_doc", "toml.read_doc", "toml.read_values", "toml.Doc", "toml.select_*", "toml.SelectResult", "toml.Selected", "toml.json_into", "toml.json_into_with", "toml.encode_json", "toml.encode_json_into", "toml.JsonCursor"], "skip": ["toml.select_value_seek", "toml.select_closed", "toml.select_child"]},
-        {"path": "yaml", "title": "yaml", "description": "YAML documents and how to write them.", "names": ["yaml"]}
-      ] }
-    ] },
-    { "title": "API", "folder": "bloodydocs", "place": "framework/reference/api", "origin": "bloodydocs", "description": "Every public type and function of Bloodydocs and its packages.", "about": "A docs site is a Blood program, and this is what it calls. The guides show how; [the site's settings](/docs/framework/reference/site) and [the command line](/docs/framework/reference/cli) have pages of their own.", "groups": [
-      { "title": "The framework", "topics": [
-        {"path": "site", "title": "Site", "description": "What a docs program states: its settings, links, languages and routes.", "names": ["bloodydocs.Site", "bloodydocs.Link", "bloodydocs.LinkPlace", "bloodydocs.Route", "bloodydocs.redirect", "bloodydocs.File", "bloodydocs.Locale", "bloodydocs.Labels", "bloodydocs.Error", "bloodydocs.Facts"]},
-        {"path": "run", "title": "Building and serving", "description": "The command line, the static build, and the server.", "names": ["bloodydocs.run", "bloodydocs.System", "bloodydocs.build", "bloodydocs.Built", "bloodydocs.preview", "bloodydocs.serve", "bloodydocs.Listen", "bloodydocs.Server", "bloodydocs.Reply", "bloodydocs.respond_built", "bloodydocs.content_type", "bloodydocs.PageLinks", "bloodydocs.links_of"]},
-        {"path": "components", "title": "Component and Props", "description": "What a component is given, and what helps it answer.", "names": ["bloodydocs.Component", "bloodydocs.Props", "bloodydocs.Part", "bloodydocs.Attr", "bloodydocs.problem", "bloodydocs.icon", "bloodydocs.ICONS", "bloodydocs.LiveView", "bloodydocs.html", "bloodydocs.highlight"]},
-        {"path": "view", "title": "Theme and View", "description": "What a theme is, and what it is given for each page.", "names": ["bloodydocs.Theme", "bloodydocs.View", "bloodydocs.RELOAD_SCRIPT"]},
-        {"path": "content", "title": "Pages and folders", "description": "The content as a program sees it: pages, the tree, frontmatter.", "names": ["bloodydocs.Source", "bloodydocs.Page", "bloodydocs.Node", "bloodydocs.Root", "bloodydocs.Tab", "bloodydocs.Alternate", "bloodydocs.Frontmatter", "bloodydocs.Document", "bloodydocs"], "skip": ["bloodydocs.markdown", "bloodydocs.search", "bloodydocs.components", "bloodydocs.theme", "bloodydocs.reference", "bloodydocs.cli"]},
-        {"path": "markdown", "title": "Markdown", "description": "From Markdown to HTML, and back to plain Markdown.", "names": ["bloodydocs.markdown"], "skip": ["bloodydocs.markdown.bench_*"]},
-        {"path": "search", "title": "Search", "description": "The index the browser searches.", "names": ["bloodydocs.search"]}
-      ] },
-      { "title": "Its packages", "topics": [
-        {"path": "theme", "title": "bloodydocs.theme", "description": "The standard theme and its options.", "names": ["bloodydocs.theme.standard", "bloodydocs.theme.with", "bloodydocs.theme.Options", "bloodydocs.theme.Face", "bloodydocs.theme.Layout", "bloodydocs.theme.Contents", "bloodydocs.theme.Radius", "bloodydocs.theme"]},
-        {"path": "library", "title": "bloodydocs.components", "description": "The component library, for calling a component from Blood.", "names": ["bloodydocs.components"]},
-        {"path": "reference", "title": "bloodydocs.reference", "description": "Reference pages made from Blood code.", "names": ["bloodydocs.reference.load", "bloodydocs.reference.Reference", "bloodydocs.reference.Plan", "bloodydocs.reference.Section", "bloodydocs.reference.Group", "bloodydocs.reference.Topic", "bloodydocs.reference.Origin", "bloodydocs.reference"], "skip": ["bloodydocs.reference.tool"]},
-        {"path": "cli", "title": "bloodydocs.cli", "description": "The program that starts a new site.", "names": ["bloodydocs.cli"], "skip": ["bloodydocs.cli.main"]}
-      ] }
-    ] }
-  ]
+ "title": "API reference",
+ "description": "Every public type and function of Bloodydocs and its packages, with what it needs and how it can fail.",
+ "icon": "code",
+ "about": "A docs site is a Blood program, and this is what it calls. The guides show how; [the site's settings](/docs/reference/site) and [the command line](/docs/reference/cli) have pages of their own. A function shows what it takes and answers, and opens to its whole signature, its comment and its line in the source.\n\nTwo things in a signature say what calling it involves. **Needs** lists the services it uses, such as the clock or the file system: `main` gets the real ones, and a test provides its own. **Fails** lists the errors it can end with, which the caller handles or passes on with `?`.",
+ "origins": [
+  {
+   "name": "bloodydocs",
+   "here": true,
+   "packages": [
+    "bloodydocs",
+    "bloodydocs.components",
+    "bloodydocs.theme",
+    "bloodydocs.reference",
+    "bloodydocs.cli"
+   ]
+  }
+ ],
+ "sections": [
+  {
+   "title": "The framework",
+   "origin": "bloodydocs",
+   "groups": [
+    {
+     "title": "The framework",
+     "topics": [
+      {
+       "path": "site",
+       "title": "Site",
+       "description": "What a docs program states: its settings, links, languages and routes.",
+       "names": [
+        "bloodydocs.Site",
+        "bloodydocs.Link",
+        "bloodydocs.LinkPlace",
+        "bloodydocs.Route",
+        "bloodydocs.redirect",
+        "bloodydocs.File",
+        "bloodydocs.Locale",
+        "bloodydocs.Labels",
+        "bloodydocs.Error",
+        "bloodydocs.Facts"
+       ]
+      },
+      {
+       "path": "run",
+       "title": "Building and serving",
+       "description": "The command line, the static build, and the server.",
+       "names": [
+        "bloodydocs.run",
+        "bloodydocs.System",
+        "bloodydocs.build",
+        "bloodydocs.Built",
+        "bloodydocs.preview",
+        "bloodydocs.serve",
+        "bloodydocs.Listen",
+        "bloodydocs.Server",
+        "bloodydocs.Reply",
+        "bloodydocs.respond_built",
+        "bloodydocs.content_type",
+        "bloodydocs.PageLinks",
+        "bloodydocs.links_of"
+       ]
+      },
+      {
+       "path": "components",
+       "title": "Component and Props",
+       "description": "What a component is given, and what helps it answer.",
+       "names": [
+        "bloodydocs.Component",
+        "bloodydocs.Props",
+        "bloodydocs.Part",
+        "bloodydocs.Attr",
+        "bloodydocs.problem",
+        "bloodydocs.icon",
+        "bloodydocs.ICONS",
+        "bloodydocs.LiveView",
+        "bloodydocs.html",
+        "bloodydocs.highlight"
+       ]
+      },
+      {
+       "path": "view",
+       "title": "Theme and View",
+       "description": "What a theme is, and what it is given for each page.",
+       "names": [
+        "bloodydocs.Theme",
+        "bloodydocs.View",
+        "bloodydocs.RELOAD_SCRIPT"
+       ]
+      },
+      {
+       "path": "content",
+       "title": "Pages and folders",
+       "description": "The content as a program sees it: pages, the tree, frontmatter.",
+       "names": [
+        "bloodydocs.Source",
+        "bloodydocs.Page",
+        "bloodydocs.Node",
+        "bloodydocs.Root",
+        "bloodydocs.Tab",
+        "bloodydocs.Alternate",
+        "bloodydocs.Frontmatter",
+        "bloodydocs.Document",
+        "bloodydocs"
+       ],
+       "skip": [
+        "bloodydocs.markdown",
+        "bloodydocs.search",
+        "bloodydocs.components",
+        "bloodydocs.theme",
+        "bloodydocs.reference",
+        "bloodydocs.cli"
+       ]
+      },
+      {
+       "path": "markdown",
+       "title": "Markdown",
+       "description": "From Markdown to HTML, and back to plain Markdown.",
+       "names": [
+        "bloodydocs.markdown"
+       ],
+       "skip": [
+        "bloodydocs.markdown.bench_*"
+       ]
+      },
+      {
+       "path": "search",
+       "title": "Search",
+       "description": "The index the browser searches.",
+       "names": [
+        "bloodydocs.search"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "title": "Its packages",
+   "origin": "bloodydocs",
+   "groups": [
+    {
+     "title": "Its packages",
+     "topics": [
+      {
+       "path": "theme",
+       "title": "bloodydocs.theme",
+       "description": "The standard theme and its options.",
+       "names": [
+        "bloodydocs.theme.standard",
+        "bloodydocs.theme.with",
+        "bloodydocs.theme.Options",
+        "bloodydocs.theme.Face",
+        "bloodydocs.theme.Layout",
+        "bloodydocs.theme.Contents",
+        "bloodydocs.theme.Radius",
+        "bloodydocs.theme"
+       ]
+      },
+      {
+       "path": "library",
+       "title": "bloodydocs.components",
+       "description": "The component library, for calling a component from Blood.",
+       "names": [
+        "bloodydocs.components"
+       ]
+      },
+      {
+       "path": "reference",
+       "title": "bloodydocs.reference",
+       "description": "Reference pages made from Blood code.",
+       "names": [
+        "bloodydocs.reference.load",
+        "bloodydocs.reference.Reference",
+        "bloodydocs.reference.Plan",
+        "bloodydocs.reference.Section",
+        "bloodydocs.reference.Group",
+        "bloodydocs.reference.Topic",
+        "bloodydocs.reference.Origin",
+        "bloodydocs.reference"
+       ],
+       "skip": [
+        "bloodydocs.reference.tool"
+       ]
+      },
+      {
+       "path": "cli",
+       "title": "bloodydocs.cli",
+       "description": "The program that starts a new site.",
+       "names": [
+        "bloodydocs.cli"
+       ],
+       "skip": [
+        "bloodydocs.cli.main"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
 }
