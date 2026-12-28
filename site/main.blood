@@ -3,15 +3,28 @@
 namespace site
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
+    let reference = try { bloodydocs.reference.load("reference", "/docs/reference")? } catch {
+        bloodydocs.Error { path, message } => {
+            std.sys.Stdio.eprintln("site: $path: $message")
+            return 1
+        }
+    }
+    let theme = bloodydocs.theme.standard()
+    theme.script.push(bloodydocs.reference.SCRIPT)
+    let components = site.components()
+    for component in reference.components() { components.push(component.clone()) }
+    let style = site.STYLE.clone()
+    style.push(bloodydocs.reference.STYLE)
     bloodydocs.run(bloodydocs.Site {
         title: "Bloodydocs",
-        theme: bloodydocs.theme.standard(),
+        theme,
         description: "A docs framework for Blood.",
         links: [
             bloodydocs.Link { text: "Blood", url: "https://github.com/anomalyco/blood" },
         ],
         footer: "Built with Bloodydocs.",
-        components: site.components(),
-        style: site.STYLE,
+        components,
+        files: reference.files("reference"),
+        style,
     })
 }

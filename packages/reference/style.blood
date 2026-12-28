@@ -1,0 +1,149 @@
+/// The look of a reference, and the little it does in the browser.
+namespace bloodydocs.reference
+
+/// Add it to `Site.style`. It draws with the theme's own tokens.
+pub const STYLE: str = r#"
+/* Reference: a declaration's name and where it is from */
+.bd-prose .bd-api-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.35rem 0.6rem; margin: 2.75rem 0 0.75rem; }
+.bd-prose .bd-api-head h3 { margin: 0; font-size: 1.25rem; font-weight: 500; letter-spacing: -0.015em; }
+.bd-prose h2 + .bd-api-head { margin-top: 1rem; }
+.bd-api-owner { color: var(--bd-muted); }
+.bd-api-kind { font-size: 0.8125rem; color: var(--bd-muted); }
+.bd-api-kind + .bd-api-kind { padding: 0 0.4rem; border-radius: 5px; background: var(--bd-raised); }
+.bd-prose .bd-api-src { font-family: var(--bd-font-mono); font-size: 0.75rem; color: var(--bd-faint); text-decoration: none; overflow-wrap: anywhere; }
+.bd-prose a.bd-api-src:hover { color: var(--bd-ink); text-decoration: underline; }
+.bd-api-head .bd-api-src { margin-left: auto; }
+
+/* Signatures: raised strips. A name that leads somewhere has a quiet line under it */
+.bd-prose .bd-api-code { margin: 0 0 1rem; padding: 0.7rem 0.9rem; overflow-x: auto; border: 0; border-radius: 10px; background: var(--bd-raised); font-family: var(--bd-font-mono); font-size: 0.8125rem; line-height: 1.65; tab-size: 4; scrollbar-width: thin; }
+.bd-api-code code { font: inherit; }
+.bd-prose .bd-api-code a, .bd-prose .bd-api-rows code a, .bd-prose .bd-api-facts a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 32%, transparent); text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
+.bd-prose .bd-api-code a:hover, .bd-prose .bd-api-rows code a:hover, .bd-prose .bd-api-facts a:hover { text-decoration-color: var(--bd-accent); }
+
+.bd-prose .bd-api-label { margin: 1.5rem 0 0.5rem; font-size: 0.8125rem; font-weight: 500; line-height: 1.4; letter-spacing: 0; color: var(--bd-muted); }
+.bd-prose .bd-api-label code { padding: 0; border: 0; background: none; font-size: 1em; }
+.bd-prose .bd-api-traits { margin: 0 0 1rem; font-size: 0.8125rem; line-height: 1.5; }
+.bd-api-traits span { color: var(--bd-muted); }
+
+/* Rows: fields, variants, functions and constants */
+.bd-api-rows { display: grid; gap: 1px; margin: 0 0 1.5rem; border-radius: 10px; overflow: hidden; font-size: 0.875rem; line-height: 1.5; }
+.bd-api-row, .bd-api-entry { min-width: 0; background: var(--bd-raised); }
+.bd-api-row { content-visibility: auto; contain-intrinsic-size: auto 3.6rem; }
+.bd-api-row > summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 0.875rem; align-items: center; gap: 0.1rem 0.5rem; padding: 0.55rem 0.8rem; cursor: pointer; list-style: none; }
+.bd-api-row > summary::-webkit-details-marker { display: none; }
+.bd-api-row > summary:hover { background: var(--bd-active); }
+.bd-api-row > summary:focus-visible { outline-offset: -2px; border-radius: 10px; }
+.bd-prose .bd-api-rows h5, .bd-api-name { margin: 0; font-family: var(--bd-font-mono); font-size: 0.8125rem; font-weight: 600; line-height: 1.5; letter-spacing: 0; color: var(--bd-ink); overflow-wrap: anywhere; }
+.bd-api-rows .bd-api-owner { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bd-api-rows .bd-anchor { display: none; }
+.bd-api-sig { min-width: 0; margin-left: -0.5rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--bd-font-mono); font-size: 0.8125rem; color: var(--bd-muted); }
+.bd-api-row[open] > summary .bd-api-sig { visibility: hidden; }
+.bd-api-row > summary > svg { width: 0.875rem; height: 0.875rem; color: var(--bd-faint); transition: transform 120ms; }
+.bd-api-row[open] > summary > svg { transform: rotate(90deg); }
+.bd-api-brief { grid-column: 1 / -2; color: var(--bd-muted); }
+.bd-api-row[open] > summary .bd-api-brief { color: var(--bd-ink); }
+.bd-api-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem; }
+.bd-api-chip { padding: 0 0.4rem; border-radius: 5px; background: var(--bd-active); color: var(--bd-ink); font-size: 0.75rem; line-height: 1.25rem; white-space: nowrap; }
+.bd-api-chip > span { color: var(--bd-muted); }
+.bd-api-fails { background: none; box-shadow: inset 0 0 0 1px var(--bd-line-strong, var(--bd-active)); }
+.bd-api-row > summary:hover .bd-api-needs { background: var(--bd-panel); }
+.bd-api-open { padding: 0.15rem 0.8rem 0.8rem; }
+.bd-prose .bd-api-open .bd-api-code { margin-bottom: 0.75rem; background: var(--bd-inset, var(--bd-panel)); border-radius: 7px; padding: 0.6rem 0.75rem; }
+.bd-api-open > p, .bd-api-open > ul, .bd-api-open > ol, .bd-api-doc > p, .bd-api-doc > ul { max-width: 42rem; }
+.bd-api-rows .bd-api-open p, .bd-api-rows .bd-api-doc p, .bd-api-rows .bd-api-open ul { margin: 0 0 0.6rem; }
+.bd-prose .bd-api-facts { display: grid; gap: 0.2rem; margin: 0 0 0.75rem; font-size: 0.8125rem; }
+.bd-api-facts > div { display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 0.5rem; align-items: baseline; }
+.bd-api-facts dt { color: var(--bd-muted); }
+.bd-api-facts dd { margin: 0; overflow-wrap: anywhere; }
+.bd-prose .bd-api-facts code, .bd-prose .bd-api-entry > .bd-api-line code, .bd-prose .bd-api-value code { padding: 0; border: 0; background: none; font-size: 0.8125rem; }
+.bd-api-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1rem; }
+
+.bd-api-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.1rem 1rem; padding: 0.55rem 0.8rem; }
+.bd-api-entry:target { box-shadow: inset 2px 0 0 var(--bd-accent); }
+.bd-api-entry > .bd-api-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.65rem; min-width: 0; }
+.bd-prose .bd-api-entry > .bd-api-line code { color: var(--bd-muted); overflow-wrap: anywhere; }
+.bd-api-value { max-width: 22rem; font-size: 0.8125rem; color: var(--bd-faint); text-align: right; overflow-wrap: anywhere; }
+.bd-api-doc { grid-column: 1 / -1; color: var(--bd-muted); }
+.bd-prose .bd-api-doc > :last-child, .bd-prose .bd-api-open > :last-child { margin-bottom: 0; }
+
+/* The field that filters a long run of rows. It needs the script, so it is there only with it */
+.bd-api-filter { display: none; }
+.bd-api-js .bd-api-filter { position: relative; display: block; margin: 0 0 0.5rem; }
+.bd-api-filter svg { position: absolute; left: 0.65rem; top: 50%; width: 0.875rem; height: 0.875rem; transform: translateY(-50%); color: var(--bd-faint); pointer-events: none; }
+.bd-api-filter input { width: 100%; height: 2rem; padding: 0 0.7rem 0 2rem; border: 1px solid var(--bd-line); border-radius: 7px; background: var(--bd-inset, var(--bd-panel)); color: var(--bd-ink); font: inherit; font-size: 0.8125rem; -webkit-appearance: none; appearance: none; }
+.bd-api-filter input::placeholder { color: var(--bd-faint); opacity: 1; }
+.bd-api-none { margin: 0; padding: 0.6rem 0.8rem; background: var(--bd-raised); color: var(--bd-muted); }
+
+/* The first page: what there is */
+.bd-prose .bd-api-index ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 1px; margin: 0 0 1.5rem; padding: 0; border-radius: 10px; overflow: hidden; list-style: none; font-size: 0.875rem; line-height: 1.45; }
+.bd-prose .bd-api-index li { position: relative; margin: 0; padding: 0.55rem 0.8rem; background: var(--bd-raised); color: var(--bd-muted); }
+.bd-prose .bd-api-index li:hover { background: var(--bd-active); }
+.bd-prose .bd-api-index a { display: block; color: var(--bd-ink); font-weight: 500; text-decoration: none; }
+.bd-prose .bd-api-index a::after { content: ""; position: absolute; inset: 0; }
+
+@media (max-width: 800px) {
+  .bd-api-row > summary { grid-template-columns: minmax(0, 1fr) 0.875rem; min-height: 2.5rem; }
+  .bd-api-row > summary > * { grid-column: 1; }
+  .bd-api-row > summary > svg { grid-column: 2; grid-row: 1; }
+  .bd-api-sig { margin-left: 0; }
+  .bd-api-row[open] > summary .bd-api-sig { display: none; }
+  .bd-api-chips { justify-content: flex-start; margin-top: 0.2rem; }
+  .bd-api-chips:empty { display: none; }
+  .bd-api-brief { order: 0; }
+  .bd-api-entry { grid-template-columns: minmax(0, 1fr); }
+  .bd-api-value { text-align: left; }
+  .bd-api-head .bd-api-src { margin-left: 0; flex-basis: 100%; }
+  .bd-api-filter input { height: 2.5rem; font-size: 1rem; }
+}
+@media print {
+  .bd-api-filter { display: none !important; }
+  .bd-api-rows { overflow: visible; }
+}
+"#
+
+/// Add it to the theme's `script`. It opens the row an address points at, and filters long runs.
+/// Without it every row still opens and closes.
+pub const SCRIPT: str = r#"
+(function () {
+  'use strict';
+  var doc = document;
+  if (!doc.querySelector('.bd-api-rows')) return;
+  doc.documentElement.classList.add('bd-api-js');
+
+  function reveal() {
+    var id = '';
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) { return; }
+    var target = id && doc.getElementById(id);
+    var row = target && target.closest('details.bd-api-row');
+    if (!row) return;
+    row.hidden = false;
+    row.open = true;
+    row.scrollIntoView({ block: 'start' });
+  }
+  window.addEventListener('hashchange', reveal);
+  reveal();
+
+  doc.addEventListener('input', function (e) {
+    var field = e.target.closest && e.target.closest('.bd-api-filter input');
+    if (!field) return;
+    var rows = field.closest('.bd-api-group').querySelector('.bd-api-rows');
+    var want = field.value.trim().toLowerCase(), shown = 0;
+    Array.prototype.forEach.call(rows.children, function (row) {
+      if (row.classList.contains('bd-api-none')) return;
+      var name = row.querySelector('h5');
+      var hit = !want || (name && name.textContent.toLowerCase().indexOf(want) >= 0);
+      row.hidden = !hit;
+      if (hit) shown++;
+    });
+    var none = rows.querySelector('.bd-api-none');
+    if (!none) {
+      none = doc.createElement('p');
+      none.className = 'bd-api-none';
+      none.setAttribute('role', 'status');
+      rows.appendChild(none);
+    }
+    none.textContent = shown ? '' : 'No name here contains “' + field.value.trim() + '”.';
+    none.hidden = shown > 0;
+  });
+})();
+"#

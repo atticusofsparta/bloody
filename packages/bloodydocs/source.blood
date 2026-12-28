@@ -179,10 +179,20 @@ priv fn join_path(dir: str, name: str) -> str {
     "$dir/$name"
 }
 
-priv fn read_meta(path: str) -> Meta needs { std.sys.Fs } fails { Error } {
+/// The text of the virtual file `rel`, or nothing.
+priv fn virtual_text(files: Vec<File>, rel: str) -> Option<str> {
+    for f in files {
+        if f.path == rel { return .Some(f.text.clone()) }
+    }
+    .None
+}
+
+priv fn read_meta(path: str, given: Option<str>) -> Meta needs { std.sys.Fs } fails { Error } {
     let meta = Meta { title: "", icon: "", open: false, listed: false, pages: [] }
-    if !file_exists(path) { return meta }
-    let text = read_text(path)?
+    let text = if given is .Some(t) { t.clone() } else {
+        if !file_exists(path) { return meta }
+        read_text(path)?
+    }
     let value = try {
         std.json.Value.parse(text)?
     } catch {
@@ -207,13 +217,20 @@ priv fn url_of(base_url: str, rel: str) -> str {
         if base.len() == 0 { return "/" }
         return base
     }
-    "$base/$rel"
+    let url = base
+    let parts = rel.split("/")
+    for part in parts {
+        if part.starts_with("(") && part.ends_with(")") { continue }
+        url.push("/")
+        url.push(part)
+    }
+    url
 }
 
 /// Loads the file `rel.md` under `root` as a page, or nothing when it is a draft.
-priv fn load_page(root: str, rel: str, url: str, name: str) -> Option<Page> needs { std.sys.Fs } fails { Error } {
+priv fn load_page(root: str, files: Vec<File>, rel: str, url: str, name: str) -> Option<Page> needs { std.sys.Fs } fails { Error } {
     let file = "$rel.md"
-    let text = read_text(join_path(root, file))?
+    let text = if virtual_text(files, file) is .Some(t) { t } else { read_text(join_path(root, file))? }
     let (fm, body) = split_frontmatter(text)
     if fm.draft { return .None }
     let (heading, rest) = split_heading(body)
@@ -244,13 +261,24 @@ priv fn contains_name(names: Vec<str>, name: str) -> bool {
 }
 
 /// Loads the folder `rel` (empty for the root) under `root`, appending its pages to `pages`.
-priv fn load_dir(root: str, rel: str, base_url: str, mut pages: Vec<Page>) -> Loaded needs { std.sys.Fs } fails { Error } {
+priv fn load_dir(root: str, extra: Vec<File>, rel: str, base_url: str, mut pages: Vec<Page>) -> Loaded needs { std.sys.Fs } fails { Error } {
     let dir = join_path(root, rel)
     let is_root = rel.len() == 0
-    let meta = read_meta(join_path(dir, "meta.json"))?
+    let meta = read_meta(join_path(dir, "meta.json"), virtual_text(extra, join_path(rel, "meta.json")))?
     let files: Vec<str> = []
     let dirs: Vec<str> = []
-    for entry in list_dir(dir)? {
+    for f in extra {
+        let inside = if rel.len() == 0 { f.path.clone() } else if f.path.starts_with("$rel/") { f.path[rel.len() + 1..].clone() } else { continue }
+        let cut = bloodydocs.html.find_or_end(inside, "/", 0)
+        if cut < inside.len() {
+            let name = inside[0..cut].clone()
+            if !contains_name(dirs, name) { dirs.push(name) }
+        } else if inside.ends_with(".md") {
+            files.push(inside[0..inside.len() - 3].clone())
+        }
+    }
+    let on_disk: Vec<std.sys.DirEntry> = if extra.len() == 0 || file_exists(dir) { list_dir(dir)? } else { [] }
+    for entry in on_disk {
         if entry.name.starts_with(".") || entry.name.starts_with("_") { continue }
         if entry.kind is .Dir {
             dirs.push(entry.name.clone())
@@ -297,7 +325,7 @@ priv fn load_dir(root: str, rel: str, base_url: str, mut pages: Vec<Page>) -> Lo
     // A folder's `index.md` is the folder's own page unless `meta.json` lists it among the others.
     if !is_root && !index_listed && contains_name(files, "index") {
         let url = url_of(base_url, rel)
-        if load_page(root, join_path(rel, "index"), url, rel)? is .Some(page) {
+        if load_page(root, extra, join_path(rel, "index"), url, rel)? is .Some(page) {
             if out.title.len() == 0 { out.title = page.title.clone() }
             if out.icon.len() == 0 { out.icon = page.icon.clone() }
             out.index_url = url
@@ -325,7 +353,7 @@ priv fn load_dir(root: str, rel: str, base_url: str, mut pages: Vec<Page>) -> Lo
             if !contains_name(dirs, name) {
                 fail Error { path: join_path(dir, "meta.json"), message: "lists `$spec`, but there is no folder `$name`" }
             }
-            let sub = load_dir(root, join_path(rel, name), base_url, mut pages)?
+            let sub = load_dir(root, extra, join_path(rel, name), base_url, mut pages)?
             if sub.index_url.len() > 0 {
                 let label = if sub.title.len() > 0 { sub.title.clone() } else { bloodydocs.html.title_case(name) }
                 out.nodes.push(Node.Page { name: label, url: sub.index_url.clone(), icon: sub.icon.clone(), external: false })
@@ -334,12 +362,12 @@ priv fn load_dir(root: str, rel: str, base_url: str, mut pages: Vec<Page>) -> Lo
         } else if contains_name(files, spec) {
             let child = join_path(rel, spec)
             let url = if spec == "index" { url_of(base_url, rel) } else { url_of(base_url, child) }
-            if load_page(root, child, url, spec)? is .Some(page) {
+            if load_page(root, extra, child, url, spec)? is .Some(page) {
                 out.nodes.push(Node.Page { name: page.title.clone(), url, icon: page.icon.clone(), external: false })
                 pages.push(page)
             }
         } else if contains_name(dirs, spec) {
-            let sub = load_dir(root, join_path(rel, spec), base_url, mut pages)?
+            let sub = load_dir(root, extra, join_path(rel, spec), base_url, mut pages)?
             let name = if sub.title.len() > 0 { sub.title.clone() } else { bloodydocs.html.title_case(spec) }
             if sub.nodes.len() > 0 || sub.index_url.len() > 0 {
                 out.nodes.push(Node.Folder { name, url: sub.index_url, icon: sub.icon, open: sub.open, children: sub.nodes })
@@ -353,8 +381,13 @@ priv fn load_dir(root: str, rel: str, base_url: str, mut pages: Vec<Page>) -> Lo
 
 /// Loads every page under the content directory `dir`, to be served under `base_url`.
 pub fn Source.load(dir: str, base_url: str) -> Source needs { std.sys.Fs } fails { Error } {
+    let none: Vec<File> = []
+    Source.load_with(dir, none, base_url)?
+}
+
+pub fn Source.load_with(dir: str, files: Vec<File>, base_url: str) -> Source needs { std.sys.Fs } fails { Error } {
     let pages: Vec<Page> = []
-    let loaded = load_dir(dir, "", base_url, mut pages)?
+    let loaded = load_dir(dir, files, "", base_url, mut pages)?
     Source { base_url: base_url.clone(), pages, tree: loaded.nodes }
 }
 
