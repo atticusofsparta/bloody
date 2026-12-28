@@ -47,8 +47,20 @@ for name in $names; do
     done
     mapfile -t packages < <("$work/tool" packages "$plan" "$name")
     echo "reference: listing ${packages[*]} in $where" >&2
-    (cd "$where" && "$blood" map "${packages[@]}" --sig --docs --json --limit 1000000) > "$work/$name.json"
-    specs+=("$name=$work/$name.json=$where")
+    # Asked for several packages with dots in their names, `blood map` lists next to nothing. Those
+    # go one at a time, and the rest together, which is faster.
+    lists=""
+    list() {
+        local file="$work/$name-$1.json"
+        (cd "$where" && "$blood" map "$@" --sig --docs --json --limit 1000000) > "$file"
+        lists+="${lists:+,}$file"
+    }
+    plain=()
+    for package in "${packages[@]}"; do
+        if [[ "$package" == *.* ]]; then list "$package"; else plain+=("$package"); fi
+    done
+    if (( ${#plain[@]} )); then list "${plain[@]}"; fi
+    specs+=("$name=$lists=$where")
 done
 
 # Written aside first, so a capture that fails leaves the files as they were. A page that left the

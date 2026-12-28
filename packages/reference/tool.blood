@@ -7,9 +7,9 @@ priv const USAGE: str = "usage: reference-tool origins PLAN
 
 origins prints the names of the origins in PLAN.
 packages prints the packages ORIGIN names in PLAN, for `blood map`.
-capture reads what `blood map --sig --docs --json` printed for each origin (LISTING) and the source
-files under ROOT, and writes one JSON file for each page of PLAN into OUT. --left prints the public
-names that are on no page."
+capture reads what `blood map --sig --docs --json` printed for the packages of each origin (LISTING:
+files with commas between them) and the source files under ROOT, and writes one JSON file for each
+page of PLAN into OUT. --left prints the public names that are on no page."
 
 priv fn write(path: str, text: str) needs { std.sys.Fs } fails { bloodydocs.Error } {
     let slash = path.rfind("/") ?? 0
@@ -24,11 +24,20 @@ priv fn write(path: str, text: str) needs { std.sys.Fs } fails { bloodydocs.Erro
 priv fn read_code(spec: str) -> bloodydocs.reference.Code needs { std.sys.Fs } fails { bloodydocs.Error } {
     let parts = spec.split("=")
     if parts.len() != 3 { fail bloodydocs.Error { path: spec.clone(), message: "is not ORIGIN=LISTING=ROOT" } }
-    let text = bloodydocs.read_text(parts[1])?
-    let known = try {
-        bloodydocs.reference.read_listing(text)?
-    } catch {
-        std.json.Bad { at, .. } => fail bloodydocs.Error { path: parts[1].clone(), message: "is not what `blood map --sig --docs --json` prints (byte $at)" },
+    let known: Vec<bloodydocs.reference.Known> = []
+    let listed: Map<str, bool> = Map.new()
+    for path in parts[1].split(",") {
+        let text = bloodydocs.read_text(path)?
+        let some = try {
+            bloodydocs.reference.read_listing(text)?
+        } catch {
+            std.json.Bad { at, .. } => fail bloodydocs.Error { path: path.clone(), message: "is not what `blood map --sig --docs --json` prints (byte $at)" },
+        }
+        for one in some {
+            if listed.contains(one.name) { continue }
+            listed.insert(one.name.clone(), true)
+            known.push(one.clone())
+        }
     }
     let files: Vec<str> = []
     let seen: Map<str, bool> = Map.new()
