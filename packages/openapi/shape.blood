@@ -76,21 +76,21 @@ priv struct Shape {
 priv fn gather(t: Tree, at: u64, mut s: Shape) {
     if s.parts.contains(at) || s.parts.len() > 40 { return }
     s.parts.push(at)
-    let ref = t.ref_at(at)
+    let ref = ref_at(t, at)
     let to = at
     if ref.len() > 0 {
-        to = t.follow(at)
+        to = follow(t, at)
         if to == 0 || s.parts.contains(to) { return }
         s.parts.push(to)
         s.named.push(to)
         if s.name.len() == 0 { s.name = ref_name(ref) }
     }
-    for part in t.list(to, "allOf") { gather(t, part, mut s) }
+    for part in list_at(t, to, "allOf") { gather(t, part, mut s) }
 }
 
 /// Whether the schema at `at` allows `null` and nothing else.
 priv fn is_null_form(t: Tree, at: u64) -> bool {
-    t.text(at, "type") == "null" || (t.get(at, "const") > 0 && t.nodes[t.get(at, "const")].kind == .Nothing)
+    text_at(t, at, "type") == "null" || (child(t, at, "const") > 0 && t.nodes[child(t, at, "const")].kind == .Nothing)
 }
 
 /// Everything that is said about the schema at `at`.
@@ -99,12 +99,12 @@ priv fn shape_of(t: Tree, at: u64) -> Shape {
     if at == 0 { return s }
     // `allOf: [$ref]` with a comment beside it is how OpenAPI 3.0 says something about a `$ref`.
     gather(t, at, mut s)
-    let only = t.list(at, "allOf").len() < 2 && t.get(at, "properties") == 0
-    if t.ref_at(at).len() == 0 && !only { s.name = "" }
-    if s.name.len() == 0 { s.name = t.text(at, "title") }
+    let only = list_at(t, at, "allOf").len() < 2 && child(t, at, "properties") == 0
+    if ref_at(t, at).len() == 0 && !only { s.name = "" }
+    if s.name.len() == 0 { s.name = text_at(t, at, "title") }
     // A form or nothing: `anyOf: [Pet, null]` is a Pet that can be missing.
     for key in ["anyOf", "oneOf"] {
-        let forms = t.list(first_part(t, s, key), key)
+        let forms = list_at(t, first_part(t, s, key), key)
         let real: Vec<u64> = []
         for form in forms {
             if is_null_form(t, form) { s.nullable = true } else { real.push(form) }
@@ -117,14 +117,14 @@ priv fn shape_of(t: Tree, at: u64) -> Shape {
 /// The nearest part that says something about `key`, or `0`.
 priv fn first_part(t: Tree, s: Shape, key: str) -> u64 {
     for part in s.parts {
-        if t.get(part, key) > 0 { return part }
+        if child(t, part, key) > 0 { return part }
     }
     0
 }
 
 /// What the nearest part says about `key`.
 priv fn said(t: Tree, s: Shape, key: str) -> u64 {
-    t.get(first_part(t, s, key), key)
+    child(t, first_part(t, s, key), key)
 }
 
 priv fn said_text(t: Tree, s: Shape, key: str) -> str {
@@ -132,14 +132,14 @@ priv fn said_text(t: Tree, s: Shape, key: str) -> str {
 }
 
 priv fn said_flag(t: Tree, s: Shape, key: str) -> bool {
-    t.flag(first_part(t, s, key), key)
+    flag_at(t, first_part(t, s, key), key)
 }
 
 /// The forms of the schema, without `null`, when there are several.
 priv fn forms_of(t: Tree, s: Shape) -> Vec<u64> {
     for key in ["oneOf", "anyOf"] {
         let real: Vec<u64> = []
-        for form in t.list(first_part(t, s, key), key) {
+        for form in list_at(t, first_part(t, s, key), key) {
             if !is_null_form(t, form) { real.push(form) }
         }
         if real.len() > 1 { return real }
@@ -152,7 +152,7 @@ priv fn properties_of(t: Tree, s: Shape) -> Vec<u64> {
     let found: Vec<u64> = []
     let names: Vec<str> = []
     for part in s.parts {
-        for property in t.items(t.get(part, "properties")) {
+        for property in items_in(t, child(t, part, "properties")) {
             let name = t.nodes[property].key
             if names.contains(name) { continue }
             names.push(name.clone())
@@ -164,7 +164,7 @@ priv fn properties_of(t: Tree, s: Shape) -> Vec<u64> {
 
 priv fn is_required(t: Tree, s: Shape, name: str) -> bool {
     for part in s.parts {
-        for item in t.list(part, "required") {
+        for item in list_at(t, part, "required") {
             if t.nodes[item].text == name { return true }
         }
     }
@@ -176,14 +176,14 @@ priv fn types_of(t: Tree, s: Shape) -> Vec<str> {
     let types: Vec<str> = []
     let at = said(t, s, "type")
     if t.nodes[at].kind == .Text { types.push(t.nodes[at].text.clone()) }
-    for item in t.items(at) { types.push(t.nodes[item].text.clone()) }
+    for item in items_in(t, at) { types.push(t.nodes[item].text.clone()) }
     if types.len() == 0 {
         if first_part(t, s, "properties") > 0 || first_part(t, s, "additionalProperties") > 0 || first_part(t, s, "patternProperties") > 0 {
             types.push("object")
         } else if first_part(t, s, "items") > 0 || first_part(t, s, "prefixItems") > 0 {
             types.push("array")
         } else {
-            let values = t.items(said(t, s, "enum"))
+            let values = items_in(t, said(t, s, "enum"))
             let one = if values.len() > 0 { values[0] } else { said(t, s, "const") }
             match t.nodes[one].kind {
                 .Text => types.push("string")
@@ -202,10 +202,10 @@ priv fn types_of(t: Tree, s: Shape) -> Vec<str> {
 
 priv fn can_be_null(t: Tree, s: Shape) -> bool {
     if s.nullable || said_flag(t, s, "nullable") { return true }
-    for item in t.items(said(t, s, "type")) {
+    for item in items_in(t, said(t, s, "type")) {
         if t.nodes[item].text == "null" { return true }
     }
-    for item in t.items(said(t, s, "enum")) {
+    for item in items_in(t, said(t, s, "enum")) {
         if t.nodes[item].kind == .Nothing { return true }
     }
     false
@@ -321,7 +321,7 @@ priv fn value_text(t: Tree, at: u64) -> str {
             bloodydocs.html.push_json(mut out, t.nodes[at].text)
             out.to_str() ?? ""
         }
-        .List | .Object => bloodydocs.html.squash(t.json(at))
+        .List | .Object => bloodydocs.html.squash(json_at(t, at))
         .Nothing => "null"
         _ => t.nodes[at].text.clone()
     }
@@ -335,13 +335,13 @@ priv fn choices_of(t: Tree, s: Shape) -> Vec<Choice> {
     for key in ["x-enumDescriptions", "x-enum-descriptions"] {
         if docs == 0 { docs = said(t, s, key) }
     }
-    let told = t.items(docs)
+    let told = items_in(t, docs)
     let found: Vec<Choice> = []
-    let values = t.items(said(t, s, "enum"))
+    let values = items_in(t, said(t, s, "enum"))
     for i in 0..values.len() {
         let at = values[i]
         if t.nodes[at].kind == .Nothing { continue }
-        let doc = if t.nodes[docs].kind == .Object { t.text(docs, t.nodes[at].text) } else if i < told.len() { t.nodes[told[i]].text.clone() } else { "" }
+        let doc = if t.nodes[docs].kind == .Object { text_at(t, docs, t.nodes[at].text) } else if i < told.len() { t.nodes[told[i]].text.clone() } else { "" }
         found.push(Choice { value: value_text(t, at), doc })
     }
     found
@@ -350,10 +350,10 @@ priv fn choices_of(t: Tree, s: Shape) -> Vec<Choice> {
 /// What `discriminator` says the form at `form` is marked with: "`kind` is `cat`".
 priv fn marked_with(t: Tree, s: Shape, form: u64) -> (str, str) {
     let mark = said(t, s, "discriminator")
-    let property = t.text(mark, "propertyName")
+    let property = text_at(t, mark, "propertyName")
     if property.len() == 0 { return ("", "") }
-    let ref = t.ref_at(form)
-    for entry in t.items(t.get(mark, "mapping")) {
+    let ref = ref_at(t, form)
+    for entry in items_in(t, child(t, mark, "mapping")) {
         let to = t.nodes[entry].text
         if ref.len() > 0 && (to == ref || ref_name(to) == ref_name(ref) || to == ref_name(ref)) { return (property, t.nodes[entry].key.clone()) }
     }
@@ -404,7 +404,7 @@ priv fn rows_in(t: Tree, s: Shape, mut w: Walk) -> Vec<Row> {
     if worth {
         for row in ways { rows.push(row.clone()) }
     }
-    let places = t.items(said(t, s, "prefixItems"))
+    let places = items_in(t, said(t, s, "prefixItems"))
     for i in 0..places.len() {
         let row = describe(t, shape_of(t, places[i]), fill(w.labels.item, "${i + 1}"), mut w)
         row.role = "place"
@@ -414,7 +414,7 @@ priv fn rows_in(t: Tree, s: Shape, mut w: Walk) -> Vec<Row> {
     if items > 0 {
         for row in enter(t, shape_of(t, items), mut w) { rows.push(row.clone()) }
     }
-    for entry in t.items(said(t, s, "patternProperties")) {
+    for entry in items_in(t, said(t, s, "patternProperties")) {
         let row = describe(t, shape_of(t, entry), t.nodes[entry].key, mut w)
         row.role = "others"
         rows.push(row)
@@ -467,7 +467,7 @@ priv fn describe(t: Tree, s: Shape, name: str, mut w: Walk) -> Row {
     row.default = value_text(t, said(t, s, "default"))
     let example = said(t, s, "example")
     if example == 0 {
-        let several = t.items(said(t, s, "examples"))
+        let several = items_in(t, said(t, s, "examples"))
         if several.len() > 0 { example = several[0] }
     }
     if t.nodes[example].kind != .Object && t.nodes[example].kind != .List { row.example = value_text(t, example) }

@@ -42,7 +42,7 @@ work="$root/.bloodydocs/reference"
 [[ -f "$plan" ]] || { echo "reference: there is no $plan" >&2; exit 1; }
 mkdir -p "$work"
 
-(cd "$root" && "$blood" build bloodydocs.reference.tool.main -o "$work/tool" >/dev/null)
+(cd "$root" && "$blood" build bloodydocs.reference.main -o "$work/tool" >/dev/null)
 
 "$work/tool" origins "$plan" > "$work/origins"
 for one in ${given[@]+"${given[@]}"}; do

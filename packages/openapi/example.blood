@@ -3,9 +3,9 @@ namespace bloodydocs.openapi
 
 /// Copies the value at `at` to `out`.
 priv fn copy_value(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, at: u64) -> u64 {
-    let to = out.add(parent, last, t.nodes[at].kind, key, t.nodes[at].text)
+    let to = add_node(mut out, parent, last, t.nodes[at].kind, key, t.nodes[at].text)
     let before: u64 = 0
-    for item in t.items(at) { before = copy_value(mut out, to, before, t.nodes[item].key, t, item) }
+    for item in items_in(t, at) { before = copy_value(mut out, to, before, t.nodes[item].key, t, item) }
     to
 }
 
@@ -55,13 +55,13 @@ priv fn add_example(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, at
     if loops(s, w) || w.trail.len() > DEEPEST || out.nodes.len() > 4000 { return 0 }
     let given = said(t, s, "example")
     if given == 0 {
-        let several = t.items(said(t, s, "examples"))
+        let several = items_in(t, said(t, s, "examples"))
         if several.len() > 0 { given = several[0] }
     }
     if given == 0 { given = said(t, s, "const") }
     if given == 0 { given = said(t, s, "default") }
     if given == 0 {
-        let values = t.items(said(t, s, "enum"))
+        let values = items_in(t, said(t, s, "enum"))
         if values.len() > 0 { given = values[0] }
     }
     if given > 0 { return copy_value(mut out, parent, last, key, t, given) }
@@ -80,7 +80,7 @@ priv fn add_example(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, at
             if to > 0 { mark_form(mut out, to, t, s, form) }
         }
     } else if types.len() == 0 && properties_of(t, s).len() == 0 {
-        to = out.add(parent, last, .Nothing, key, "")
+        to = add_node(mut out, parent, last, .Nothing, key, "")
     } else {
         let kind = if types.len() > 0 { types[0].clone() } else { "object" }
         to = add_kind(mut out, parent, last, key, t, s, kind, mut w)
@@ -92,13 +92,13 @@ priv fn add_example(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, at
 
 /// Adds the properties of the first form to the object `to`, which has those beside `oneOf`.
 priv fn add_form(mut out: Tree, to: u64, t: Tree, s: Shape, form: u64, mut w: Walk) {
-    let part = Tree.new()
+    let part = new_tree()
     if add_example(mut part, 0, 0, "", t, form, mut w) == 0 { return }
     let last: u64 = 0
-    for item in out.items(to) { last = item }
-    for item in part.items(1) {
+    for item in items_in(out, to) { last = item }
+    for item in items_in(part, 1) {
         let name = part.nodes[item].key.clone()
-        if out.get(to, name) == 0 { last = copy_value(mut out, to, last, name, part, item) }
+        if child(out, to, name) == 0 { last = copy_value(mut out, to, last, name, part, item) }
     }
     mark_form(mut out, to, t, s, form)
 }
@@ -106,7 +106,7 @@ priv fn add_form(mut out: Tree, to: u64, t: Tree, s: Shape, form: u64, mut w: Wa
 /// Sets the property that tells the forms apart to the value of `form`.
 priv fn mark_form(mut out: Tree, to: u64, t: Tree, s: Shape, form: u64) {
     let (property, value) = marked_with(t, s, form)
-    let at = out.get(to, property)
+    let at = child(out, to, property)
     if property.len() == 0 || value.len() == 0 || at == 0 { return }
     // A form that states the value itself knows better than the name of its schema.
     for own in properties_of(t, shape_of(t, form)) {
@@ -120,20 +120,20 @@ priv fn mark_form(mut out: Tree, to: u64, t: Tree, s: Shape, form: u64) {
 }
 
 priv fn add_kind(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, s: Shape, kind: str, mut w: Walk) -> u64 {
-    if kind == "boolean" { return out.add(parent, last, .Flag, key, "true") }
-    if kind == "integer" || kind == "number" { return out.add(parent, last, .Number, key, number_like(t, s)) }
+    if kind == "boolean" { return add_node(mut out, parent, last, .Flag, key, "true") }
+    if kind == "integer" || kind == "number" { return add_node(mut out, parent, last, .Number, key, number_like(t, s)) }
     if kind == "string" {
         let text = text_like(said_text(t, s, "format"))
         let most = std.num.parse_u64(said_text(t, s, "maxLength")) ?? 0
         if most > 0 && most < text.len() { text = text[0..most].clone() }
         let least = std.num.parse_u64(said_text(t, s, "minLength")) ?? 0
         while text.len() < least && text.len() < 64 { text.push("x") }
-        return out.add(parent, last, .Text, key, text)
+        return add_node(mut out, parent, last, .Text, key, text)
     }
     if kind == "array" {
-        let to = out.add(parent, last, .List, key, "")
+        let to = add_node(mut out, parent, last, .List, key, "")
         let before: u64 = 0
-        for place in t.items(said(t, s, "prefixItems")) {
+        for place in items_in(t, said(t, s, "prefixItems")) {
             let added = add_example(mut out, to, before, "", t, place, mut w)
             if added > 0 { before = added }
         }
@@ -141,8 +141,8 @@ priv fn add_kind(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, s: Sh
         if items > 0 && before == 0 && t.nodes[items].kind == .Object { let _ = add_example(mut out, to, 0, "", t, items, mut w) }
         return to
     }
-    if kind != "object" { return out.add(parent, last, .Nothing, key, "") }
-    let to = out.add(parent, last, .Object, key, "")
+    if kind != "object" { return add_node(mut out, parent, last, .Nothing, key, "") }
+    let to = add_node(mut out, parent, last, .Object, key, "")
     let before: u64 = 0
     for property in properties_of(t, s) {
         let inner = shape_of(t, property)
@@ -160,8 +160,8 @@ priv fn add_kind(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, s: Sh
 
 /// An example of the schema at `at`: a tree whose first value it is.
 priv fn example_of(t: Tree, at: u64, way: Way) -> Tree {
-    let out = Tree.new()
+    let out = new_tree()
     let w = Walk { way }
-    if add_example(mut out, 0, 0, "", t, at, mut w) == 0 { let _ = out.add(0, 0, .Nothing, "", "") }
+    if add_example(mut out, 0, 0, "", t, at, mut w) == 0 { let _ = add_node(mut out, 0, 0, .Nothing, "", "") }
     out
 }

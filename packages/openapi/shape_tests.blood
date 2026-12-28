@@ -2,8 +2,8 @@ namespace bloodydocs.openapi
 
 /// A `$ref` to the schema `name`, which is how an operation has it.
 priv fn to_schema(mut t: Tree, name: str) -> u64 {
-    let at = t.add(0, 0, .Object, "", "")
-    let _ = t.add(at, 0, .Text, "$$ref", "#/components/schemas/$name")
+    let at = add_node(mut t, 0, 0, .Object, "", "")
+    let _ = add_node(mut t, at, 0, .Text, "$$ref", "#/components/schemas/$name")
     at
 }
 
@@ -11,7 +11,7 @@ priv fn to_schema(mut t: Tree, name: str) -> u64 {
 priv fn told(text: str, name: str, way: Way) -> str {
     let t = read_tree(text) catch { bloodydocs.Error { message, .. } => return message.clone() }
     let problems: Vec<str> = []
-    t.link(mut problems)
+    link_refs(mut t, mut problems)
     let at = to_schema(mut t, name)
     let w = Walk { way }
     let row = describe(t, shape_of(t, at), "", mut w)
@@ -37,9 +37,9 @@ priv fn push_told(mut out: str, row: Row, depth: u64) {
 priv fn made(text: str, name: str, way: Way) -> str {
     let t = read_tree(text) catch { bloodydocs.Error { message, .. } => return message.clone() }
     let problems: Vec<str> = []
-    t.link(mut problems)
+    link_refs(mut t, mut problems)
     let example = example_of(t, to_schema(mut t, name), way)
-    bloodydocs.html.squash(example.json(1))
+    bloodydocs.html.squash(json_at(example, 1))
 }
 
 priv const AWKWARD: str = r##"

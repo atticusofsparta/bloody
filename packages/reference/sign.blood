@@ -3,27 +3,27 @@
 namespace bloodydocs.reference
 
 /// One clause after a function's answer, such as `needs { std.sys.Fs }`.
-pub struct Clause {
+priv struct Clause {
     /// `needs`, `fails`, `from`, `requires` or `ensures`.
-    pub word: str
+    word: str
     /// What follows the word, braces included.
-    pub text: str
+    text: str
 }
 
 /// A head taken apart.
-pub struct Sign {
+priv struct Sign {
     /// Up to the parameters: `fn std.Vec.push<T>`.
-    pub start: str
-    pub params: Vec<str> = []
+    start: str
+    params: Vec<str> = []
     /// Whether it has a parameter list, which can be empty.
-    pub has_params: bool = false
+    has_params: bool = false
     /// Between the parameters and the first clause: `-> Option<T>`, or `: std.sys.Fs` for a layer.
-    pub answer: str = ""
-    pub clauses: Vec<Clause> = []
+    answer: str = ""
+    clauses: Vec<Clause> = []
 }
 
 /// The pieces of `text` between its commas, leaving those inside brackets and type arguments.
-pub fn split_list(text: str) -> Vec<str> {
+priv fn split_list(text: str) -> Vec<str> {
     let parts: Vec<str> = []
     let from: u64 = 0
     let i: u64 = 0
@@ -55,7 +55,7 @@ priv fn starts_clause(word: str) -> bool {
 }
 
 /// Takes the head of a declaration apart.
-pub fn Sign.read(head: str) -> Sign {
+priv fn read_sign(head: str) -> Sign {
     let sign = Sign { start: "" }
     let i: u64 = 0
     // Up to the parameters, past the name's type arguments.
@@ -115,7 +115,7 @@ priv fn push_clause(mut sign: Sign, word: str, text: str) {
 }
 
 /// What the `word` clause lists: `["std.sys.Fs", "std.sys.Clock"]` for `needs`.
-pub fn Sign.list(sign: Sign, word: str) -> Vec<str> {
+priv fn words_after(sign: Sign, word: str) -> Vec<str> {
     for clause in sign.clauses {
         if clause.word != word { continue }
         let text = clause.text.trim()
@@ -126,7 +126,7 @@ pub fn Sign.list(sign: Sign, word: str) -> Vec<str> {
 }
 
 /// The contract or the lender a clause states, without the braces around it, or empty.
-pub fn Sign.clause(sign: Sign, word: str) -> str {
+priv fn clause_of(sign: Sign, word: str) -> str {
     for clause in sign.clauses {
         if clause.word != word { continue }
         let text = clause.text.trim()
@@ -138,7 +138,7 @@ pub fn Sign.clause(sign: Sign, word: str) -> str {
 
 /// The head on one line when it fits in `width`, or broken the way Blood code is written: each
 /// clause on a line of its own, and each parameter too when they do not fit on one.
-pub fn Sign.broken(sign: Sign, width: u64) -> str {
+priv fn broken_sign(sign: Sign, width: u64) -> str {
     let line = sign.start.clone()
     if sign.has_params {
         line.push("(")
@@ -188,7 +188,7 @@ priv fn push_text(mut line: str, clause: Clause) {
 
 /// The name of a type without its type arguments, or what stands in front of it: `view Vec<T>`
 /// gives `Vec`. Empty for a tuple, a slice or a function.
-pub fn base_type(text: str) -> str {
+priv fn base_type(text: str) -> str {
     let rest = text.trim()
     let i: u64 = 0
     while bloodydocs.html.starts_at(rest, i, "view ") || bloodydocs.html.starts_at(rest, i, "dyn ") {
@@ -200,7 +200,7 @@ pub fn base_type(text: str) -> str {
 }
 
 /// The type of the first parameter, or empty: what decides whether a function is a method.
-pub fn Sign.receiver(sign: Sign) -> str {
+priv fn receiver_of(sign: Sign) -> str {
     if sign.params.len() == 0 { return "" }
     let first = sign.params[0]
     let colon = bloodydocs.html.find_or_end(first, ":", 0)
