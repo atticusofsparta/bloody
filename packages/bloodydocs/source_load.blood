@@ -24,6 +24,8 @@ pub struct Content {
     pub media: Vec<str> = []
     /// The files the pages include.
     pub included: Vec<str> = []
+    /// The files that look like pages and are not read.
+    pub notes: Vec<Error> = []
 }
 
 /// The pages and folders directly inside one folder.
@@ -52,6 +54,8 @@ priv struct Loader {
     by_url: Map<str, u64>
     by_path: Map<str, u64>
     roots: Vec<Root>
+    notes: Vec<Error> = []
+    icons: Vec<Attr> = []
 }
 
 /// A page whose frontmatter has been read and whose place in the tree is not decided.
@@ -158,17 +162,31 @@ priv fn read_folder(root: str, rel: str, aside: bool, mut out: Content) needs { 
             // Only a page has lines that include.
             if entry.name.ends_with(".md") { text = bloodydocs.markdown.expand_noting(text, path, mut out.included) }
             out.files.push(Found { file, path: "", lang: "", text })
+        } else if unread_page(entry.name) is .Some(why) {
+            if !aside { out.notes.push(Error { path: join_path(root, file), message: why }) }
         } else if !entry.name.ends_with(".md") {
             out.media.push(file)
         }
     }
 }
 
+/// What to say of a file that somebody may take for a page, and that is not read as one.
+priv fn unread_page(name: str) -> Option<str> {
+    if name.starts_with("_") { return .None }
+    if name.ends_with(".mdx") { return .Some("is not read, because pages are `.md` files: rename it, and write its components the way Bloodydocs does, such as `:::tip`") }
+    if name.ends_with(".markdown") { return .Some("is not read, because pages are `.md` files: rename it") }
+    .None
+}
+
 /// The site's content: the content folder and `site.files`, with what pages include put in.
 pub fn Site.read_content(site: Site) -> Content needs { std.sys.Fs } fails { Error } {
     let content = Content {}
     // A site may be made of its own files alone.
-    if site.files.len() == 0 || file_exists(site.content) { read_folder(site.content, "", false, mut content)? }
+    if file_exists(site.content) {
+        read_folder(site.content, "", false, mut content)?
+    } else if site.files.len() == 0 && site.routes.len() == 0 {
+        fail nothing_yet(site, "is not there, so the site has no pages.")
+    }
     let files = content.files.clone()
     let seen: Map<str, bool> = Map.new()
     for f in files { seen.insert(f.file.clone(), true) }
@@ -177,7 +195,11 @@ pub fn Site.read_content(site: Site) -> Content needs { std.sys.Fs } fails { Err
         for part in f.path.split("/") {
             if part.starts_with(".") || part.starts_with("_") || part.len() == 0 { hidden = true }
         }
-        if hidden || !is_content(leaf_of(f.path)) { continue }
+        if hidden { continue }
+        if !is_content(leaf_of(f.path)) {
+            if unread_page(leaf_of(f.path)) is .Some(why) { content.notes.push(Error { path: "Site.files: ${f.path}", message: why }) }
+            continue
+        }
         if seen.contains(f.path) {
             fail Error { path: join_path(site.content, f.path), message: "is written twice: in the content folder and by the program, or twice by the program" }
         }
@@ -228,6 +250,7 @@ pub fn Site.load_all(site: Site) -> Vec<Source> needs { std.sys.Fs } fails { Err
     let out: Vec<Source> = []
     if site.locales.len() == 0 {
         let src = load_language(site, content)?
+        if src.pages.len() == 0 && site.routes.len() == 0 { fail nothing_yet(site, "holds no pages yet.") }
         src.views = views
         src.sizes = read_sizes(site, src)
         out.push(src)
@@ -235,11 +258,18 @@ pub fn Site.load_all(site: Site) -> Vec<Source> needs { std.sys.Fs } fails { Err
     }
     for locale in site.locales {
         let src = load_language(site.in_language(locale.code), content)?
+        if src.pages.len() == 0 && site.routes.len() == 0 { fail nothing_yet(site, "holds no pages yet.") }
         src.views = views.clone()
         src.sizes = read_sizes(site, src)
         out.push(src)
     }
     out
+}
+
+/// The error for a site with nothing to show, which says how to start.
+priv fn nothing_yet(site: Site, why: str) -> Error {
+    let first = join_path(site.content, "index.md")
+    Error { path: site.content.clone(), message: "$why Write the first one in `$first`: `# Welcome` on a line of its own, and some text under it" }
 }
 
 /// Loads every page under the content directory `dir`, to be served under `base_url`.
@@ -288,6 +318,7 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         by_url: Map.new(),
         by_path: Map.new(),
         roots: [],
+        notes: held.notes.clone(),
     }
     ld.listing_at.insert("", 0)
 
@@ -299,10 +330,17 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
             if f.lang != default || taken { continue }
         }
         if f.path.ends_with(".json") {
-            if leaf_of(f.path) != "meta.json" { continue }
+            if leaf_of(f.path) != "meta.json" {
+                ld.notes.push(Error { path: join_path(content, f.file), message: "is not read: the site has no such language, or it should be called `meta.json`" })
+                continue
+            }
             let folder = parent_of(f.path)
             let _ = add_folder(mut ld, folder)
             let meta = parse_meta(join_path(content, f.file), f.text)?
+            for key in meta.unknown {
+                ld.notes.push(Error { path: meta.file.clone(), message: "sets `$key`, which is not a setting and does nothing" })
+            }
+            for name in meta_icons(meta) { ld.icons.push(Attr { name: name.clone(), value: meta.file.clone() }) }
             ld.metas.insert(folder, meta)
             continue
         }
@@ -313,6 +351,8 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         if languages.lookup(f.path) is .Some(all) { doc.page.languages = all }
         let folder = add_folder(mut ld, parent_of(path))
         ld.listings[folder].pages.push(leaf_of(path))
+        if doc.page.icon.len() > 0 { ld.icons.push(Attr { name: doc.page.icon.clone(), value: join_path(content, f.file) }) }
+        doc.page.image = picture_url(site, ld.base_url, f.file, doc.page.image)
         ld.parsed_at.insert(path, ld.parsed.len())
         ld.parsed.push(doc)
     }
@@ -350,7 +390,17 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         languages: all,
         by_url: ld.by_url,
         by_path: ld.by_path,
+        notes: ld.notes,
+        icons: ld.icons,
     }
+}
+
+/// Where the picture that the page `file` names `image` is served: beside the page, or from the
+/// public folder when the name starts with `/`.
+priv fn picture_url(site: Site, base_url: str, file: str, image: str) -> str {
+    if image.len() == 0 || is_external(image) { return image.clone() }
+    if image.starts_with("/") { return site.in_root(image) }
+    address_of(base_url, from_folder(parent_of(file), image))
 }
 
 /// Reads the page `f`, whose path without its language and `.md` is `path`.
@@ -392,6 +442,7 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
             tags: fm.tags.clone(),
             keywords: fm.keywords.clone(),
             image: fm.image.clone(),
+            date: fm.date.clone(),
             index: fm.index,
             extra: fm.extra.clone(),
             path: path.clone(),
@@ -628,7 +679,9 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
     let entries: Vec<Entry> = if meta.listed { meta.pages.clone() } else { [Entry.Rest(false)] }
     for entry in entries {
         match entry {
-            Entry.Except(_) => ()
+            Entry.Except { path } => {
+                if named(ld, rel, path, false).len() == 0 { fail missing(ld, rel, path, "pages") }
+            }
             Entry.Rule { label, icon } => out.nodes.push(Node.Separator { name: label.clone(), icon: icon.clone() })
             Entry.Link { text, url, icon, external } => out.nodes.push(Node.Page { name: text.clone(), url: url.clone(), icon: icon.clone(), external })
             Entry.Rest { reversed } => {
@@ -665,6 +718,14 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
         }
     }
 
+    if meta.listed {
+        let all = false
+        for entry in meta.pages {
+            if entry is Entry.Rest { .. } { all = true }
+        }
+        if !all { note_unlisted(mut ld, listing, mentioned, index_path) }
+    }
+
     if meta.root && !top {
         let nodes: Vec<Node> = []
         if out.url.len() > 0 && !is_external(out.url) {
@@ -679,6 +740,41 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
         ld.roots[root_index].nodes = nodes
     }
     out
+}
+
+/// Says which pages and folders in the folder `listing` its `meta.json` leaves out without a word.
+/// `mentioned` has those it names, and `index` is the folder's own page.
+priv fn note_unlisted(mut ld: Loader, listing: Listing, mentioned: Map<str, bool>, index: str) {
+    let keys: Vec<str> = []
+    for page in listing.pages { keys.push(join_path(listing.path, page)) }
+    for folder in listing.folders { keys.push("${join_path(listing.path, folder)}/") }
+    for key in keys {
+        if key == index || mentioned.contains(key) || !shows_pages(ld, key) { continue }
+        let name = leaf_of(if key.ends_with("/") { key[0..key.len() - 1].clone() } else { key.clone() })
+        ld.notes.push(Error {
+            path: join_path(ld.content, if key.ends_with("/") { key.clone() } else { "$key.md" }),
+            message: "is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `$name` there, or `!$name` to say that it is meant",
+        })
+    }
+}
+
+/// Whether `key`, a page or a folder with a final `/`, has a page to show that no other `meta.json`
+/// has placed.
+priv fn shows_pages(ld: Loader, key: str) -> bool {
+    if ld.claimed.contains(key) { return false }
+    if !key.ends_with("/") {
+        let .Some(at) = ld.parsed_at.lookup(key) else { return false }
+        return !ld.parsed[at].draft
+    }
+    let folder = key[0..key.len() - 1].clone()
+    let .Some(at) = ld.listing_at.lookup(folder) else { return false }
+    for page in ld.listings[at].pages {
+        if shows_pages(ld, join_path(folder, page)) { return true }
+    }
+    for inner in ld.listings[at].folders {
+        if shows_pages(ld, "${join_path(folder, inner)}/") { return true }
+    }
+    false
 }
 
 /// The address of the first page in `nodes`, or empty.

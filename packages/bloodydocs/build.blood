@@ -13,6 +13,8 @@ pub struct Built {
     pub out: str
     /// Files of an earlier build that this one no longer has, and removed.
     pub removed: u64 = 0
+    /// What is worth saying about the content and did not stop the build: see `Site.notes`.
+    pub notes: Vec<Error> = []
 }
 
 /// Where a build notes the files it wrote, so that the next one can remove those it no longer
@@ -275,6 +277,7 @@ priv fn put_media(mut out: Output, site: Site, src: Source, bodies: Vec<bloodydo
     let done: Map<str, bool> = Map.new()
     for i in 0..bodies.len() {
         let found = links_in(bodies[i])
+        if src.pages[i].image.len() > 0 { found.media.push(src.pages[i].image.clone()) }
         for list in [found.media.clone(), found.links.clone()] {
             for href in list {
                 if is_external(href) || href.starts_with("#") { continue }
@@ -339,12 +342,11 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
         let prefix = lang_prefix(here)
         put(mut out, "$prefix/llms.txt", here.llms(src, false))?
         put(mut out, "$prefix/llms-full.txt", here.llms(src, true))?
-        // Without a home page of its own, each language starts at its docs.
-        let docs = here.docs_url()
-        let home = here.route_url("/")
-        if docs != home && here.local_path(docs).len() > 0 && here.find_route(home) is .None {
-            put(mut out, "$prefix/index.html", redirect(docs))?
+        for feed in here.feeds {
+            put(mut out, "$prefix${feed.path}.xml", here.atom(src, feed))?
+            put(mut out, "$prefix${feed.path}.json", here.json_feed(src, feed))?
         }
+        for file in starts(here, src) { put(mut out, file, redirect(src.start()))? }
     }
     let here = known.in_language(known.default_lang())
     put(mut out, "assets/graph.json", graph_json(sources[0], rendered[0]))?
@@ -355,7 +357,20 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
     if file_exists(site.ui_built) { copy_tree(mut out, site.ui_built, "assets/ui")? }
     if file_exists(site.public_dir) { copy_tree(mut out, site.public_dir, "")? }
     let removed = sweep(mut out)?
-    Built { pages, records, out: out.dir, removed }
+    Built { pages, records, out: out.dir, removed, notes: known.notes(sources) }
+}
+
+/// The files that send the reader on to the first page: at the top of the site when it has no home
+/// page, and at the address of the docs when no page is there.
+priv fn starts(site: Site, src: Source) -> Vec<str> {
+    let out: Vec<str> = []
+    if src.start().len() == 0 { return out }
+    for url in [site.route_url("/"), site.docs_url()] {
+        let local = site.local_path(url)
+        let file = if local.len() <= 1 { "index.html" } else { "${local[1..]}/index.html" }
+        if src.find(if url.len() == 0 { "/" } else { url }) is .None && site.find_route(url) is .None && !out.contains(file) { out.push(file) }
+    }
+    out
 }
 
 /// All of `problems` as one error: each after the first is a line of its own.

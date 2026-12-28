@@ -269,3 +269,117 @@ test "a Markdown twin has its variables filled in and its links whole" {
         assert full.contains("Version 1.2.") && full.contains("Said in two places.")
     }
 }
+
+test "the head has the site's own tags, its icons, and the picture and days of the page" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Home\nimage: ./shot.png\ndate: 2026-01-02\nupdated: 2026-02-03\n---\n" },
+            File { path: "far.md", text: "---\nimage: https://cdn.example.com/far.png\n---\n" },
+            File { path: "plain.md", text: "Text.\n" },
+            File { path: "quiet.md", text: "---\nnoindex: true\n---\n" },
+        ])?
+        std.sys.write_text("/work/content/docs/shot.png", "png")?
+        std.sys.Fs.make_dir_all("/work/public")?
+        for name in ["card.png", "favicon.ico", "icon.svg", "apple-icon.png"] { std.sys.write_text("/work/public/$name", "x")? }
+        site.origin = "https://example.com"
+        site.image = "/card.png"
+        site.head = "<script src=\"/count.js\"></script>\n"
+        site.favicon = ["/favicon.ico", "/icon.svg", "/apple-icon.png"]
+        let _ = build(site)?
+        let home = std.sys.Fs.read_text("/work/out/docs/index.html")?
+        for tag in [
+            "<link rel=\"icon\" sizes=\"32x32\" href=\"/favicon.ico\">", "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/icon.svg\">",
+            "<link rel=\"apple-touch-icon\" href=\"/apple-icon.png\">", "<script src=\"/count.js\"></script>",
+            "<meta property=\"og:image\" content=\"https://example.com/docs/shot.png\">",
+            "<meta property=\"article:published_time\" content=\"2026-01-02\">", "<meta property=\"article:modified_time\" content=\"2026-02-03\">",
+        ] { assert home.contains(tag) }
+        // The page's own picture is published with it.
+        assert std.sys.Fs.exists("/work/out/docs/shot.png")?
+        assert std.sys.Fs.read_text("/work/out/docs/far/index.html")?.contains("og:image\" content=\"https://cdn.example.com/far.png\"")
+        assert std.sys.Fs.read_text("/work/out/docs/plain/index.html")?.contains("og:image\" content=\"https://example.com/card.png\"")
+        assert std.sys.Fs.read_text("/work/out/docs/quiet/index.html")?.contains("<meta name=\"robots\" content=\"noindex\">")
+        assert !std.sys.Fs.read_text("/work/out/sitemap.xml")?.contains("quiet")
+
+        site.favicon = ["/gone.svg"]
+        site.image = "/lost.png"
+        let why = build_error(site)
+        assert why.contains("Site.favicon: shows `/gone.svg`") && why.contains("Site.image: shows `/lost.png`")
+    }
+}
+
+test "feeds are built, served and may be linked to" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "---\ntitle: Hi\ndate: 2026-01-02\n---\n\n[feed](/feed.xml)\n" }])?
+        site.origin = "https://example.com"
+        site.feeds = [Feed {}]
+        let built = build(site)?
+        assert built.notes.len() == 0
+        let feed = std.sys.Fs.read_text("/work/out/feed.xml")?
+        assert feed.contains("<title>Hi</title>") && std.sys.Fs.exists("/work/out/feed.json")?
+        let reply = site.respond("/feed.xml")
+        assert reply.status == 200 && reply.kind.starts_with("application/atom+xml")
+        assert (std.text.from_utf8(reply.body) ?? "") == feed
+        site.feeds[0].folder = "blog"
+        let empty = build(site)?
+        assert empty.notes.len() == 1 && empty.notes[0].message.contains("no page in `blog` has a `date`")
+        site.origin = ""
+        assert build_error(site).contains("needs `Site.origin`")
+    }
+}
+
+test "a site with no home page and no first page starts at the page there is" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "meta.json", text: "{\"pages\": [\"start\", \"...\"]}" }, File { path: "about.md", text: "A\n" }, File { path: "start.md", text: "[docs](/docs)\n" }])?
+        let _ = build(site)?
+        for file in ["index.html", "docs/index.html"] { assert std.sys.Fs.read_text("/work/out/$file")?.contains("url=/docs/start") }
+        for url in ["/", "/docs"] {
+            let reply = site.respond(url)
+            assert reply.status == 302 && reply.location == "/docs/start"
+        }
+    }
+}
+
+test "a site with nothing in it says how to start" {
+    provide { std.sys.MemFs } {
+        let site = Site { theme: Theme.plain(), content: "/work/content/docs", out: "/work/out" }
+        assert build_error(site).contains("/work/content/docs: is not there") && build_error(site).contains("`/work/content/docs/index.md`")
+        std.sys.Fs.make_dir_all("/work/content/docs")?
+        assert build_error(site).contains("holds no pages yet")
+    }
+}
+
+test "files that nobody would miss are named, and do not stop the build" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "meta.json", text: "{\"pages\": [\"index\", \"!quiet\", \"guide\"], \"$$schema\": \"x\", \"colour\": \"red\"}" },
+            File { path: "index.md", text: "Hi.\n" }, File { path: "quiet.md", text: "Left out on purpose.\n" }, File { path: "lost.md", text: "Left out.\n" },
+            File { path: "draft.md", text: "---\ndraft: true\n---\n" }, File { path: "old.mdx", text: "x" }, File { path: "older.markdown", text: "x" },
+            File { path: "attic/a.md", text: "A\n" }, File { path: "guide/a.md", text: "A\n" }, File { path: "_parts/b.mdx", text: "x" },
+        ])?
+        let said = ""
+        for note in build(site)?.notes { said.push("${note.path}: ${note.message}\n") }
+        assert said.contains("/work/content/docs/old.mdx: is not read") && said.contains("docs/older.markdown: is not read")
+        assert said.contains("docs/lost.md: is not in `pages`") && said.contains("`!lost`") && said.contains("docs/attic/: is not in `pages`")
+        assert said.contains("docs/meta.json: sets `colour`")
+        assert said.trim().split("\n").len() == 5
+        std.sys.write_text("/work/content/docs/meta.json", "{\"pages\": [\"...\", \"!qiet\"]}")?
+        assert build_error(site).contains("did you mean `quiet`?")
+    }
+}
+
+test "an icon that does not exist is reported, wherever it is named" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "meta.json", text: "{\"pages\": [\"---[bok]Books---\", \"...\", \"[rokcet][Out](https://example.com)\"]}" },
+            File { path: "index.md", text: "---\nicon: bok\n---\n" }, File { path: "own.md", text: "---\nicon: mine\n---\n" },
+        ])?
+        site.theme.icons = ["mine"]
+        site.links = [Link { text: "Go", url: "https://example.com", icon: "nothing-like-it" }]
+        let why = build_error(site)
+        assert why.contains("docs/meta.json: there is no icon `bok`; did you mean `book`?")
+        assert why.contains("docs/meta.json: there is no icon `rokcet`; did you mean `rocket`?")
+        assert why.contains("docs/index.md: there is no icon `bok`")
+        assert why.contains("Site.links: `Go`: there is no icon `nothing-like-it`; `bloodydocs.ICONS` names them all")
+        assert !why.contains("mine")
+    }
+}

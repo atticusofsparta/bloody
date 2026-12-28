@@ -263,6 +263,9 @@ pub fn Server.wrong(s: Server) -> Vec<Error> {
     s.problems.clone()
 }
 
+/// What is worth saying about the content and is not wrong: see `Site.notes`.
+pub fn Server.notes(s: Server) -> Vec<Error> { s.known.notes(s.sources) }
+
 /// The state the pages ask for: a number that changes with the content, and the error to show.
 priv fn state_json(s: Server) -> str {
     let out = std.bytes.Bytes.with_capacity(128)
@@ -343,11 +346,14 @@ pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } 
         if s.sources[which].find(twin) is .Some(index) { return text_reply(200, "text/markdown; charset=utf-8", here.page_markdown(s.sources[which], index)) }
     }
     if here.find_route(url) is .Some(index) { return text_reply(200, HTML, here.draw_route(s.sources[which], index, true)) }
-    let docs = here.docs_url()
-    if (url == "/" || url == home || url == here.root) && docs != url {
-        let reply = text_reply(302, HTML, redirect(docs))
-        reply.location = docs
+    let start = s.sources[which].start()
+    if (url == "/" || url == home || url == here.root || url == here.docs_url()) && start != url && start.len() > 0 {
+        let reply = text_reply(302, HTML, redirect(start))
+        reply.location = start
         return reply
+    }
+    if feed_at(here, s.sources[which], path) is .Some(text) {
+        return text_reply(200, if path.ends_with(".json") { "application/feed+json" } else { "application/atom+xml; charset=utf-8" }, text)
     }
 
     // A file beside the pages.

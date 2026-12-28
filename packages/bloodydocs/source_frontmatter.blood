@@ -20,6 +20,9 @@ pub struct Frontmatter {
     pub keywords: Vec<str> = []
     /// The day the page last changed, as `2026-12-28`.
     pub updated: str = ""
+    /// The day the page was published, as `2026-12-28`: for a post of a blog or a changelog. The
+    /// pages with one are what a `Feed` holds.
+    pub date: str = ""
     /// Whether the page shows its table of contents.
     pub toc: bool = true
     /// Whether search, the sitemap, feeds, `llms.txt` and search engines see the page. `noindex: true`
@@ -55,10 +58,10 @@ priv enum Setting {
     List(Vec<str>)
 }
 
-priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image"
+priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image date"
 
-/// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter, or
-/// with one that never closes, is all Markdown.
+/// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter is all
+/// Markdown.
 pub fn split_frontmatter(text: str) -> Document fails { BadFrontmatter } {
     let start: u64 = if text.starts_with("\u{FEFF}") { 3 } else { 0 }
     let all = Document { frontmatter: Frontmatter {}, body: text[start..].clone(), line: 1 }
@@ -77,7 +80,18 @@ pub fn split_frontmatter(text: str) -> Document fails { BadFrontmatter } {
         lines.push(line.trim_end().clone())
         at = nl + 1
     }
-    all
+    // `---` can also be a line across the page: it opens settings when one follows it.
+    if lines.len() == 0 || !is_setting(lines[0]) { return all }
+    let end: u64 = 1
+    while end < lines.len() && (is_setting(lines[end]) || is_continued(lines, end) || is_item(lines[end])) { end += 1 }
+    fail BadFrontmatter { line: end + 2, message: "comes after the settings, which never end: write `---` on a line of its own here" }
+}
+
+/// Whether `line` is `name: value`, with a name of one word.
+priv fn is_setting(line: str) -> bool {
+    let colon = setting_colon(line)
+    if colon == 0 || colon >= line.len() || !is_letter(line.byte(0)) { return false }
+    !line[0..colon].contains(" ")
 }
 
 priv fn read_settings(lines: Vec<str>) -> Frontmatter fails { BadFrontmatter } {
@@ -362,7 +376,9 @@ priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fa
     } else if key == "index" {
         fm.index = setting_flag(key, setting, line)?
     } else if key == "updated" {
-        fm.updated = setting_day(setting_text(key, setting, line)?, line)?
+        fm.updated = setting_day(key, setting_text(key, setting, line)?, line)?
+    } else if key == "date" {
+        fm.date = setting_day(key, setting_text(key, setting, line)?, line)?
     } else if key == "noindex" {
         fm.index = !setting_flag(key, setting, line)?
     } else if key == "image" {
@@ -383,8 +399,8 @@ priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fa
 }
 
 /// The day `text` starts with, which may go on with a time.
-priv fn setting_day(text: str, line: u64) -> str fails { BadFrontmatter } {
-    let wrong = "`updated` should be a day such as `2026-12-28`, not `$text`"
+priv fn setting_day(key: str, text: str, line: u64) -> str fails { BadFrontmatter } {
+    let wrong = "`$key` should be a day such as `2026-12-28`, not `$text`"
     if text.len() < 10 || (text.len() > 10 && text.byte(10) != 'T' && text.byte(10) != ' ') {
         fail BadFrontmatter { line, message: wrong }
     }
