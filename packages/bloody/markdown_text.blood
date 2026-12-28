@@ -44,9 +44,10 @@ priv struct Plain {
     code: std.bytes.Bytes
     /// Whether an equation is open.
     in_math: bool
-    /// The page's notes, and whether the last is being read.
+    /// The page's notes, whether the last is being read, and whether this is a note itself.
     notes: Vec<Note>
     in_note: bool
+    noted: bool
 }
 
 /// The page `src` as plain Markdown, for language models and other programs. Callouts become
@@ -54,6 +55,11 @@ priv struct Plain {
 /// the block a `diff`, and links are the addresses of pages. A component with a `markdown`
 /// function is what that answers, and any other is its content.
 pub fn to_markdown(src: str, opts: Options) -> str {
+    plain_page(src, opts, false)
+}
+
+/// `to_markdown` of a page, or of a note, which holds no notes of its own.
+priv fn plain_page(src: str, opts: Options, noted: bool) -> str {
     let st = Plain {
         frames: [new_frame(bloody.Props {}, opts.components.len())],
         place: new_place(),
@@ -69,6 +75,7 @@ pub fn to_markdown(src: str, opts: Options) -> str {
         in_math: false,
         notes: [],
         in_note: false,
+        noted,
     }
     let lines = src.split("\n")
     for i in 0..lines.len() {
@@ -94,7 +101,7 @@ pub fn to_markdown(src: str, opts: Options) -> str {
 /// Appends the note as it is written in Markdown.
 priv fn push_note(mut page: str, note: Note, opts: Options) {
     page.push("[^${note.name}]: ")
-    let text = to_markdown(std.text.join(note.lines, "\n"), opts)
+    let text = plain_page(std.text.join(note.lines, "\n"), opts, true)
     let lines = text.trim_end().split("\n")
     for i in 0..lines.len() {
         if i > 0 && lines[i].len() > 0 { page.push("    ") }
@@ -286,7 +293,7 @@ priv fn read_words(mut st: Plain, opts: Options, line: str, known: u64) {
             return
         }
     }
-    if count == frame_depth(st) && note_start(start) > 0 {
+    if !st.noted && count == frame_depth(st) && note_start(start) > 0 {
         let from = note_start(start)
         st.notes.push(Note { name: start[2..from - 2].clone(), lines: [start[from..].trim().clone()] })
         st.in_note = true
