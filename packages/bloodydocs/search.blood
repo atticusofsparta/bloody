@@ -18,6 +18,9 @@ pub const FOLD: str = "aaaaaaaceeeeiiiidnooooo ouuuuytsaaaaaaaceeeeiiiidnooooo o
 priv enum Field {
     Title
     Heading
+    /// The page's description. As it says in a sentence what the page is about, its words count
+    /// like those of a heading.
+    Lead
     Text
 }
 
@@ -108,7 +111,7 @@ pub fn Index.new_brief() -> Index {
 /// searches, after the first one has answered.
 pub const ASIDE: str = "reference"
 
-priv const ASIDE_WEIGHT: str = "0.4"
+priv const ASIDE_WEIGHT: str = "0.25"
 
 /// How much of the text under a heading a brief index holds at most, in bytes.
 priv const BRIEF: u64 = 120
@@ -143,12 +146,14 @@ pub fn Index.add_tag(mut ix: Index, tag: str, title: str, parent: str) {
 /// then one for each heading and the text under it.
 pub fn Index.add(mut ix: Index, page: bloodydocs.Page, body: bloodydocs.markdown.Rendered) {
     let lead = page.description.clone()
+    let opening = ""
     let sections: u64 = 0
     for section in body.sections {
         if section.heading.len() == 0 {
             if ix.brief && lead.len() > 0 { continue }
+            opening = if ix.brief { first_sentence(section.text) } else { section.text.clone() }
             if lead.len() > 0 { lead.push(" ") }
-            lead.push(if ix.brief { first_sentence(section.text) } else { section.text.clone() })
+            lead.push(opening)
         } else {
             sections += 1
         }
@@ -171,10 +176,16 @@ pub fn Index.add(mut ix: Index, page: bloodydocs.Page, body: bloodydocs.markdown
     ix.page_count += 1
 
     add_words(mut ix, page.title, Field.Title)
+    for word in page.keywords {
+        add_words(mut ix, word, Field.Title)
+    }
     for tag in page.tags {
         add_words(mut ix, tag, Field.Heading)
     }
-    add_words(mut ix, lead, Field.Text)
+    // The address was chosen to say what the page is about.
+    add_words(mut ix, last_part(page.path), Field.Heading)
+    add_words(mut ix, page.description, Field.Lead)
+    add_words(mut ix, opening, Field.Text)
     finish_document(mut ix, lead)
     for section in body.sections {
         if section.heading.len() == 0 { continue }
@@ -188,6 +199,17 @@ pub fn Index.add(mut ix: Index, page: bloodydocs.Page, body: bloodydocs.markdown
         add_words(mut ix, text, Field.Text)
         finish_document(mut ix, text)
     }
+}
+
+/// The last part of `path`, or the one before it when that is `index`.
+priv fn last_part(path: str) -> str {
+    let parts = path.split("/")
+    let at = parts.len() - 1
+    if parts[at] == "index" {
+        if at == 0 { return "" }
+        at -= 1
+    }
+    parts[at].clone()
 }
 
 /// `text` up to the end of its first sentence, and `BRIEF` bytes at most.
@@ -266,7 +288,7 @@ priv fn push_number(mut out: std.bytes.Bytes, n: u64) {
 priv fn use_word(mut ix: Index, field: Field) {
     let n = ix.word.len()
     if n == 0 || n > 64 { return }
-    if field is Field.Text {
+    if field is Field.Text || field is Field.Lead {
         ix.length += 1
         if n == 1 || ix.common.contains_bytes(ix.word.view_of()) { return }
     }
@@ -285,6 +307,10 @@ priv fn use_word(mut ix: Index, field: Field) {
     match field {
         Field.Title => ix.uses[id].title = true
         Field.Heading => ix.uses[id].heading = true
+        Field.Lead => {
+            ix.uses[id].heading = true
+            ix.uses[id].text += 1
+        }
         Field.Text => ix.uses[id].text += 1
     }
 }

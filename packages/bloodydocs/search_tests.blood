@@ -15,7 +15,7 @@ priv const INDEX: str = r#"{"version":1,"text":"search-text.json","docs":14,"tag
 "#
 
 // The index of `reference()`, which the browser loads after the first.
-priv const MORE: str = r#"{"version":1,"weight":0.4,"docs":4,"tags":[["std","Standard library",-1]],"trails":[["Library"]],"pages":[
+priv const MORE: str = r#"{"version":1,"weight":0.25,"docs":4,"tags":[["std","Standard library",-1]],"trails":[["Library"]],"pages":[
 ["/docs/api/sort","std.sort",0,0,2],
 ["/docs/api/install","std.install",0,0,0]],
 "heads":["std.sort.by","sort.by","order","Order"],
@@ -135,4 +135,20 @@ test "common words are left out of the text and kept in headings" {
     let words = ix.terms.keys()
     words.sort()
     assert std.text.join(words, " ") == "the way"
+}
+
+priv fn uses_of(ix: Index, word: str) -> Uses { ix.uses[ix.terms.lookup(word) ?? 0] }
+
+test "a page is found by its description, its file's name and its keywords" {
+    let ix = Index.new()
+    let (made, body) = page("/docs/races-and-timeouts", "Races", "", [], "Opening words.", [])
+    made.path = "tasks/races-and-timeouts"
+    made.description = "Take the first of several answers."
+    made.keywords = ["deadline"]
+    ix.add(made, body)
+    assert uses_of(ix, "timeouts").heading && !uses_of(ix, "timeouts").title && uses_of(ix, "timeouts").text == 0
+    assert uses_of(ix, "answers").heading && uses_of(ix, "answers").text == 1
+    assert uses_of(ix, "deadline").title
+    assert !uses_of(ix, "opening").heading && uses_of(ix, "opening").text == 1
+    assert last_part("guide/index") == "guide" && last_part("index") == "" && last_part("a/b") == "b"
 }

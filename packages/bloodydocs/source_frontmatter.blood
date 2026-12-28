@@ -13,14 +13,21 @@ pub struct Frontmatter {
     /// Whether the page is not ready: it is left out of the site, in `dev` too. Left out, the page is
     /// published.
     pub draft: bool = false
-    /// Words the page is also found by.
+    /// Words the page is also found by, which count like those of a heading.
     pub tags: Vec<str> = []
+    /// What readers call the subject of the page when they search and the page does not, such as
+    /// `regex` for one about regular expressions. They count like the title.
+    pub keywords: Vec<str> = []
     /// The day the page last changed, as `2026-12-28`.
     pub updated: str = ""
     /// Whether the page shows its table of contents.
     pub toc: bool = true
-    /// Whether search, the sitemap, `llms.txt` and search engines see the page.
+    /// Whether search, the sitemap, feeds, `llms.txt` and search engines see the page. `noindex: true`
+    /// is the same as `index: false`.
     pub index: bool = true
+    /// The picture social cards show for the page, in place of the site's: an address, or a file
+    /// beside the page or in the public folder.
+    pub image: str = ""
     /// Every other setting, as it was written, for a theme of your own.
     pub extra: Vec<Attr> = []
 }
@@ -48,7 +55,7 @@ priv enum Setting {
     List(Vec<str>)
 }
 
-priv const SETTINGS: str = "title description icon full draft tags updated toc index"
+priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image"
 
 /// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter, or
 /// with one that never closes, is all Markdown.
@@ -325,6 +332,20 @@ priv fn setting_flag(key: str, setting: Setting, line: u64) -> bool fails { BadF
     fail BadFrontmatter { line, message: "`$key` should be `true` or `false`, not `$text`" }
 }
 
+/// A list, or text with commas between its items.
+priv fn setting_list(setting: Setting) -> Vec<str> {
+    match setting {
+        Setting.List(items) => items.clone()
+        Setting.Text(text) => {
+            let out: Vec<str> = []
+            for item in text.split(",") {
+                if item.trim().len() > 0 { out.push(item.trim().clone()) }
+            }
+            out
+        }
+    }
+}
+
 priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fails { BadFrontmatter } {
     if key == "title" {
         fm.title = setting_text(key, setting, line)?
@@ -342,17 +363,14 @@ priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fa
         fm.index = setting_flag(key, setting, line)?
     } else if key == "updated" {
         fm.updated = setting_day(setting_text(key, setting, line)?, line)?
+    } else if key == "noindex" {
+        fm.index = !setting_flag(key, setting, line)?
+    } else if key == "image" {
+        fm.image = setting_text(key, setting, line)?
     } else if key == "tags" {
-        match setting {
-            Setting.List(items) => {
-                for item in items { fm.tags.push(item.clone()) }
-            }
-            Setting.Text(text) => {
-                for item in text.split(",") {
-                    if item.trim().len() > 0 { fm.tags.push(item.trim().clone()) }
-                }
-            }
-        }
+        fm.tags = setting_list(setting)
+    } else if key == "keywords" {
+        fm.keywords = setting_list(setting)
     } else {
         let meant = nearest(key, SETTINGS.split(" "))
         if meant.len() > 0 { fail BadFrontmatter { line, message: "`$key` is not a setting; did you mean `$meant`?" } }

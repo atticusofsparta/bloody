@@ -3,6 +3,8 @@
 //   node scripts/search-test.mjs                  the sample in search_tests.blood
 //   node scripts/search-test.mjs site/out         sizes and times for a built site
 //   node scripts/search-test.mjs site/out "text"  what a query finds there
+//   node scripts/search-test.mjs site/out --queries  whether the questions of search-queries.txt
+//                                                 find the page a reader looks for
 //
 // `blood test` checks that Blood still writes the sample's index byte for byte, so together the
 // two show that both halves divide text into words in the same way.
@@ -34,7 +36,8 @@ async function open(files, url, asked = []) {
 }
 
 const [folder, text] = process.argv.slice(2)
-if (folder) await measure(folder, text)
+if (text === '--queries') await questions(folder)
+else if (folder) await measure(folder, text)
 else await sample()
 
 async function sample() {
@@ -63,6 +66,11 @@ async function sample() {
   test('and not marked', search.query('handling the error').some((h) => /<mark>the/i.test(h.html)), false)
   test('but found when they are all there is', pages('the').includes('errors'), true)
   test('a title counts for more than text', pages('error').split(' ')[0], 'errors')
+  test('a question finds what it is about', [pages("How do I install the compiler?").split(' ')[0], pages("what's an error").split(' ')[0]], ['install', 'errors'])
+  test('and marks nothing of how it is asked', search.query('how do I handle errors').some((h) => /<mark>how/i.test(h.html)), false)
+  test('other forms of a word count', [pages('handled').split(' ')[0], pages('growing').split(' ')[0]], ['errors', 'std/vec'])
+  test('and are marked whole', first('list of handles', 'page'), 'Error <mark>handling</mark>')
+  test('words that are close together count for more', search.query('version compiler')[1].url, '/docs/install#install-the-compiler')
   test('accents may be left out', first('cafe', 'text').includes('<mark>café</mark>'), true)
   test('text is escaped', first('cafe', 'text').includes('&lt;b&gt;no&lt;/b&gt; &amp; left'), true)
   test('Japanese is found without spaces', [pages('検索'), pages('東京')], ['ja', 'ja'])
@@ -151,4 +159,36 @@ async function measure(folder, text) {
   }).sort((a, b) => a[0] - b[0])
   const at = (p) => times[Math.min(times.length - 1, Math.floor(times.length * p))][0].toFixed(2)
   console.log(`${times.length} queries: median ${at(0.5)} ms, 95% ${at(0.95)} ms, slowest ${at(1)} ms (${times.at(-1)[1]})`)
+}
+
+/// Asks every question of search-queries.txt, and fails when fewer find their page than did when
+/// the ranking was last worked on.
+async function questions(folder) {
+  const files = {}
+  for (const name of ['search.json', 'search-text.json', 'search-more.json'])
+    if (fs.existsSync(path.join(folder, 'assets', name))) files[`/assets/${name}`] = fs.readFileSync(path.join(folder, 'assets', name), 'utf8')
+  const search = await open(files, '/assets/search.json')
+  await search.load()
+  search.query('a')
+  await search.full
+  const lines = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'search-queries.txt'), 'utf8').split(/\r?\n/)
+  let group = 0
+  const notes = [[], []], counts = [{ first: 0, three: 0, all: 0 }, { first: 0, three: 0, all: 0 }]
+  for (const line of lines) {
+    if (line === '---') group = 1
+    if (!line.includes('|') || line.startsWith('#')) continue
+    const [query, wanted] = line.split('|').map((part) => part.trim())
+    const pages = search.query(query, { limit: 100 }).filter((hit) => hit.kind === 'page').map((hit) => hit.url.replace(/^\/docs\/?/, ''))
+    for (const page of wanted.split(' ')) assert(files['/assets/search.json'].includes(`"/docs/${page}"`) || files['/assets/search-more.json']?.includes(`"/docs/${page}"`), `there is no page ${page}`)
+    const at = pages.findIndex((page) => wanted.split(' ').includes(page)) + 1
+    counts[group].all++
+    if (at === 1) counts[group].first++
+    if (at && at < 4) counts[group].three++
+    if (at !== 1 && process.argv[4] !== 'count') notes[group].push(`${String(at || '-').padStart(3)}  ${query}  (${pages.slice(0, 3).join(', ')})`)
+  }
+  if (process.argv[4] === 'first') counts.pop()
+  // The least each group found when the ranking was last worked on, less a little for pages that change.
+  const least = [{ first: 22, three: 28 }, { first: 13, three: 15 }]
+  for (const [i, { first, three, all }] of counts.entries()) console.log(notes[i].map((note) => note + '\n').join('') + `group ${i + 1}: ${first} of ${all} first, ${three} among the first three`)
+  counts.forEach(({ first, three }, i) => assert(first >= least[i].first && three >= least[i].three, `group ${i + 1} found less than it did`))
 }

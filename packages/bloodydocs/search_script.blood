@@ -22,6 +22,9 @@ pub const SCRIPT: str = r#"(function () {
   var DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
   var COMMON = {};
   'a an and are as at be by for from has have if in into is it its of on or so that the their then there these this to was when which will with you your'.split(' ').forEach(function (w) { COMMON[w] = 1; });
+  // What a question is asked with, which says nothing of what it is about.
+  var ASKING = {};
+  'about am are can could did do does doesn don how i is isn me my need our please should tell us want was we what where who whose why won would'.split(' ').forEach(function (w) { ASKING[w] = 1; });
   var FOLD = 'aaaaaaaceeeeiiiidnooooo ouuuuytsaaaaaaaceeeeiiiidnooooo ouuuuytyaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs';
   var VALUES = {};
   for (var d = 0; d < 64; d++) VALUES[DIGITS.charCodeAt(d)] = d;
@@ -113,6 +116,13 @@ pub const SCRIPT: str = r#"(function () {
     return same(i + 1, i + 1) || same(i + 1, i) || same(i, i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && same(i + 2, i + 2));
   }
 
+  // The part of an English word that its other forms share: `handl` for handle, handles, handling.
+  function stem(w) {
+    var m = /^(.{3,}?)(?:ations?|ings?|ed|ers?|es|ly|e)$/.exec(w), root = m && m[1];
+    if (!root || !/[aeiouy]/.test(root)) return w.length > 3 && /[^s]s$/.test(w) ? w.slice(0, -1) : w;
+    return /([^aeioulsz])\1$/.test(root) ? root.slice(0, -1) : root;
+  }
+
   function prepare(raw) {
     var ix = { weight: raw.weight || 1, pages: raw.pages, trails: raw.trails, tags: raw.tags, docs: raw.docs, text: null };
     ix.read = [];
@@ -201,38 +211,32 @@ pub const SCRIPT: str = r#"(function () {
     return a;
   }
 
-  // The words of the index that `unit` can stand for, each with how much it counts.
+  // The words of the index that `unit` can stand for, each with how much it counts. Those that do
+  // not start with it are noted in `seen`, with the word they stand for.
   function candidates(ix, unit, seen) {
-    var w = unit.word, out = [], exact = false, terms = ix.terms, i;
-    function range(stem, weigh) {
-      for (var j = lower(ix, stem); j < terms.length && terms[j].startsWith(stem); j++) {
-        var t = terms[j];
-        // A name in parts is found by its parts.
-        if (t !== w && !unit.name && /[._]/.test(t)) continue;
-        var weight = weigh(t);
-        if (weight) out.push([j, weight]);
-      }
+    var w = unit.word, out = [], exact = false, terms = ix.terms, root = unit.name ? w : stem(w), i;
+    for (i = lower(ix, root); i < terms.length && terms[i].startsWith(root); i++) {
+      var t = terms[i], open = t.startsWith(w), weight = 0;
+      if (t === w) { exact = true; weight = 1; }
+      // A name in parts is found by its parts.
+      else if (!unit.name && /[._]/.test(t)) continue;
+      else if (!unit.name && stem(t) === root) weight = 0.9;
+      // While a word is being typed it can still become a longer one, unless it is one already.
+      else if (open && unit.last && !exact) weight = 0.5 + 0.35 * w.length / t.length;
+      else if (open && w.length > 2) weight = 0.15 + 0.35 * w.length / t.length;
+      if (!weight) continue;
+      if (!open) seen[t] = w;
+      out.push([i, weight]);
     }
-    range(w, function (t) {
-      if (t === w) { exact = true; return 1; }
-      if (unit.last) return 0.5 + 0.35 * w.length / t.length;
-      return w.length > 2 ? 0.15 + 0.35 * w.length / t.length : 0;
-    });
     if (unit.name) return { list: out, exact: exact };
-    if (/[^s]s$/.test(w) && w.length > 3) {
-      i = lower(ix, w.slice(0, -1));
-      if (terms[i] === w.slice(0, -1)) { out.push([i, 0.7]); seen[terms[i]] = 1; }
-    }
-    var stem = w.replace(/(ations?|ings?|ed|ers?|es|ly)$/, '');
-    if (!exact && stem !== w && stem.length > 3) range(stem, function (t) { seen[t] = 1; return 0.5 * stem.length / t.length; });
     if (!out.length && w.length > 3) {
       for (i = 0; i < terms.length; i++) {
-        var t = terms[i];
+        t = terms[i];
         if (t.length < w.length - 1 || (!unit.last && t.length > w.length + 1) || /[._]/.test(t)) continue;
         if (t.length <= w.length + 1 && slip(w, t, false)) out.push([i, t[0] === w[0] ? 0.6 : 0.4]);
         else if (unit.last && t[0] === w[0] && slip(w, t, true)) out.push([i, 0.4 * w.length / t.length]);
         else continue;
-        seen[t] = 1;
+        seen[t] = w;
       }
     }
     if (out.length > 400) {
@@ -242,22 +246,31 @@ pub const SCRIPT: str = r#"(function () {
     return { list: out, exact: exact };
   }
 
-  // The pages of one index that hold the most of what `text` asks for.
-  function rank(ix, text, options) {
-    var units = [], names = [], had = {}, seen = {};
+  // The words asked for. `needed` has a bit for each that a page has to hold.
+  function read(text) {
+    var units = [], names = [], had = {}, needed = 0;
     words(text, function (from, to, word, level) {
-      var unit = { word: word, last: to === text.length, name: level > 0 };
       if (had[level + word]) return;
       had[level + word] = 1;
-      if (level) names.push(unit); else if (units.length < 12) units.push(unit);
+      var unit = { word: word, last: to === text.length, name: level > 0, from: from, common: COMMON[word] };
+      if (level) names.push(unit); else units.push(unit);
     });
-    if (!units.length) return null;
-    var needed = 0;
+    var about = units.filter(function (u) { return !ASKING[u.word] && !u.common; });
+    // What is asked begins after `how do I`. `for loop` begins with `for`.
+    var start = units.length && ASKING[units[0].word] && about.length ? about[0].from : 0;
+    if (about.length) units = units.filter(function (u) { return !ASKING[u.word]; });
+    units = units.slice(0, 12);
     units.forEach(function (u, k) {
-      if (!(COMMON[u.word] || (u.word.length === 1 && u.word < '\x7f' && !u.last))) needed |= 1 << k;
+      if (!about.length || !(u.common || (u.word.length === 1 && u.word < '\x7f' && !u.last))) needed |= 1 << k;
     });
     if (!needed) needed = (1 << units.length) - 1;
+    return { units: units, names: names, needed: needed, phrase: foldAll(text.slice(start).trim().replace(/\s+/g, ' ').replace(/::/g, '.')) };
+  }
 
+  // The pages of one index that hold the most of what is asked for.
+  function rank(ix, ask, options) {
+    var units = ask.units, names = ask.names, needed = ask.needed, seen = {};
+    if (!units.length) return null;
     var allowed = null;
     if (options.tag && options.tag.length) {
       var wanted = [].concat(options.tag);
@@ -267,20 +280,21 @@ pub const SCRIPT: str = r#"(function () {
       });
     }
 
-    var score = new Float32Array(ix.docs), mask = new Int32Array(ix.docs);
+    var score = new Float32Array(ix.docs), mask = new Int32Array(ix.docs), headMask = new Int32Array(ix.docs);
     var title = new Float32Array(ix.pages.length), titleMask = new Int32Array(ix.pages.length), found = new Int32Array(ix.pages.length);
     var unit = ix.unit;
     units.concat(names).forEach(function (u, k) {
       var c = candidates(ix, u, seen), bit = u.name ? 0 : 1 << k, touched = [], best = {}, count = 0;
-      c.list.forEach(function (it) { if (!c.exact || ix.terms[it[0]] === u.word) count += placesOf(ix, it[0]).docs.length; });
+      c.list.forEach(function (it) { if (!c.exact || it[1] >= 0.9) count += placesOf(ix, it[0]).docs.length; });
       count = Math.min(count, ix.docs);
-      var rare = Math.log(1 + (ix.docs - count + 0.5) / (count + 0.5)) * (u.name ? 1.5 : 1);
+      var rare = Math.log(1 + (ix.docs - count + 0.5) / (count + 0.5)) * (u.name ? 1.5 : u.common && !(needed & bit) ? 0.25 : 1);
       c.list.forEach(function (it) {
         var places = placesOf(ix, it[0]), weight = it[1] * rare;
         for (var i = 0; i < places.docs.length; i++) {
           var doc = places.docs[i], p = ix.page[doc], use = places.uses[i], tf = use >> 2;
           if (allowed && !allowed[ix.pages[p][3]]) continue;
           if (use & 1 && !(best[p] >= weight * 5)) best[p] = weight * 5;
+          if (use & 2) headMask[doc] |= bit;
           var s = weight * ((tf ? tf * 2.2 / (tf + ix.damp[doc]) : 0) + (use & 2 ? 3 : 0));
           if (s > unit[doc]) { if (!unit[doc]) touched.push(doc); unit[doc] = s; }
         }
@@ -294,55 +308,105 @@ pub const SCRIPT: str = r#"(function () {
     if (!most) return null;
     var list = [], all = bits(needed);
     for (p = 0; p < found.length; p++) {
-      if (!found[p] || bits(found[p] & needed) < most) continue;
-      var top = 0, rest = 0, end = ix.first[p] + ix.pages[p][4], docs = [];
+      if (!found[p]) continue;
+      var end = ix.first[p] + ix.pages[p][4], lacks = most - bits(found[p] & needed);
+      // A page may lack one of the words when it is about the others.
+      if (lacks > 1 || (lacks && (most < 2 || bits((titleMask[p] | headMask[ix.first[p]]) & needed) < most - 1))) continue;
+      var top = 0, rest = 0, docs = [];
       for (var doc = ix.first[p]; doc <= end; doc++) {
         if (!score[doc]) continue;
-        var part = bits((mask[doc] | titleMask[p]) & needed) / all, s = score[doc] * part * part;
+        var part = bits((mask[doc] | titleMask[p]) & needed) / all, said = bits((headMask[doc] | titleMask[p]) & needed) / all;
+        var s = score[doc] * part * part * (1 + 0.6 * said * said);
         docs.push([doc, s]);
         rest += s;
         top = Math.max(top, s);
       }
-      list.push({ ix: ix, page: p, docs: docs, score: title[p] + top + 0.15 * Math.min(rest - top, top) });
+      list.push({ ix: ix, page: p, docs: docs, score: (title[p] + top + 0.2 * Math.min(rest - top, 2 * top)) * (lacks ? 0.6 : 1) });
     }
     list.sort(function (a, b) { return b.score - a.score || a.page - b.page; });
 
-    // What was typed, found as it was typed, counts for more. Only the best pages are looked at.
-    var phrase = foldAll(text.trim().replace(/\s+/g, ' ').replace(/::/g, '.')), long = units.length > 1;
+    // A closer look at the best pages: whether what was typed is there as it was typed, how much
+    // of a title or a heading was asked for, and how close to each other the words are.
+    var phrase = ask.phrase, long = all > 1, shown = units.filter(function (u, k) { return needed >> k & 1; });
     list = list.slice(0, 80);
     list.forEach(function (it) {
-      var name = foldAll(ix.pages[it.page][1]), gain = 1, best = 0;
+      var name = foldAll(ix.pages[it.page][1]), gain = 1, best = 0, whole;
       if (name === phrase) gain = 2.5;
       else if (name.endsWith('.' + phrase) || name.endsWith(' ' + phrase)) gain = 1.6;
       else if (name.startsWith(phrase)) gain = 1.5;
       else if (name.indexOf(phrase) >= 0) gain = 1.25;
-      // Of two titles with the word, the shorter one is more about it.
-      if (title[it.page]) gain *= 1 + 0.3 * Math.min(1, phrase.length / Math.max(1, name.length));
-      it.docs.forEach(function (d) {
+      whole = gain >= 1.6;
+      gain *= 1 + 0.6 * share(ix.pages[it.page][1], shown, seen);
+      it.docs.sort(function (a, b) { return b[1] - a[1] || a[0] - b[0]; });
+      it.docs.forEach(function (d, i) {
         var head = ix.heads[d[0]], more = 1;
         if (head) {
-          head = foldAll(head[1]);
-          if (head === phrase || phrase.endsWith('.' + head)) more = 2;
-          else if (head.endsWith('.' + phrase)) more = 1.8;
-          else if (head.indexOf(phrase) >= 0) more = 1.3;
+          var last = foldAll(head[1]);
+          if (last === phrase || phrase.endsWith('.' + last)) more = 2;
+          else if (last.endsWith('.' + phrase)) more = 1.8;
+          else if (last.indexOf(phrase) >= 0) more = 1.3;
+          best = Math.max(best, more);
+          if (more < 1.8) more *= 1 + 0.4 * share(head[1], units, seen);
         }
-        if (long && more === 1 && ix.text && foldAll(ix.text[d[0]]).indexOf(phrase) >= 0) more = 1.4;
+        if (long && more < 1.8 && i < 4 && ix.text) more *= 1 + 0.5 * near(ix, d[0], phrase, shown);
         d[1] *= more;
-        best = Math.max(best, more);
+        d[2] = more;
       });
+      var most = it.docs.reduce(function (n, d) { return Math.max(n, d[2]); }, 1);
       // Who types a whole name, such as `std.vec.push`, looks for the very page that a lighter
       // index holds.
-      it.score *= gain * Math.max(1, best) * (names.length && (gain >= 1.6 || best >= 1.8) ? 1 : ix.weight);
+      it.score *= gain * most * (names.length && (whole || best >= 1.8) ? 1 : ix.weight);
       it.docs.sort(function (a, b) { return b[1] - a[1] || a[0] - b[0]; });
     });
     // Only what a page has to hold is marked: not each `the`.
-    return { most: most, list: list, units: units.filter(function (u, k) { return needed >> k & 1; }), seen: seen };
+    return { most: most, list: list, units: shown, seen: seen };
+  }
+
+  // How much of a title or a heading was asked for, from 0 to 1: of `Errors` more than of `Reading
+  // ownership errors`. Of what was asked for, all of it has to be there to count in full.
+  function share(text, units, seen) {
+    var count = 0, held = 0, which = 0;
+    words(text, function (from, to, word, level) {
+      if (level) return;
+      var k = unitOf(word, units, seen);
+      if (k < 0 && COMMON[word]) return;
+      count++;
+      if (k >= 0) { held++; which |= 1 << k; }
+    });
+    return held ? held / count * bits(which) / units.length : 0;
+  }
+
+  // How close to each other the words asked for are in the text of a document, from 0 to 1.
+  function near(ix, doc, phrase, units) {
+    ix.folded = ix.folded || [];
+    var text = ix.folded[doc] || (ix.folded[doc] = foldAll(ix.text[doc])), places = [];
+    if (text.indexOf(phrase) >= 0) return 1;
+    for (var k = 0; k < units.length; k++) {
+      var root = stem(units[k].word), n = 0;
+      for (var at = text.indexOf(root); at >= 0 && n < 40; at = text.indexOf(root, at + 1)) {
+        if (at && kind(text.charCodeAt(at - 1)) % 5) continue;
+        places.push([at, k]);
+        n++;
+      }
+      if (!n) return 0;
+    }
+    places.sort(function (a, b) { return a[0] - b[0]; });
+    // The shortest stretch with all of them.
+    var least = 1e9, held = units.map(function () { return 0; }), kinds = 0;
+    for (var i = 0, j = 0; j < places.length; j++) {
+      if (!held[places[j][1]]++) kinds++;
+      for (; kinds === units.length; i++) {
+        least = Math.min(least, places[j][0] - places[i][0]);
+        if (!--held[places[i][1]]) kinds--;
+      }
+    }
+    return Math.max(0, 0.8 - least / 200);
   }
 
   function search(indexes, text, options) {
-    var parts = [], most = 0, list = [], seen = {};
+    var parts = [], most = 0, list = [], seen = {}, ask = read(text);
     indexes.forEach(function (ix) {
-      var part = rank(ix, text, options);
+      var part = rank(ix, ask, options);
       if (part) { parts.push(part); most = Math.max(most, part.most); }
     });
     parts.forEach(function (part) {
@@ -355,17 +419,20 @@ pub const SCRIPT: str = r#"(function () {
     return show(list, parts[0].units, seen, options.limit || 24);
   }
 
+  // Which of `units` the word stands for, or -1.
+  function unitOf(word, units, seen) {
+    for (var k = 0; k < units.length; k++) {
+      var w = units[k].word;
+      if (word === w || seen[word] === w || ((units[k].last || w.length > 2) && word.startsWith(w))) return k;
+    }
+    return -1;
+  }
   // The parts of `text` that match, as [from, to, unit], in order.
   function marks(text, units, seen) {
     var out = [];
     words(text, function (from, to, word, level) {
-      if (level === 2) return;
-      for (var k = 0; k < units.length; k++) {
-        var w = units[k].word;
-        if (word === w) { out.push([from, to, k]); return; }
-        if ((units[k].last || w.length > 2) && word.startsWith(w)) { out.push([from, Math.min(to, from + w.length), k]); return; }
-      }
-      if (seen[word]) out.push([from, to, 0]);
+      var k = level === 2 ? -1 : unitOf(word, units, seen), w = k < 0 ? '' : units[k].word;
+      if (w) out.push([from, word.startsWith(w) ? Math.min(to, from + w.length) : to, k]);
     });
     return out.sort(function (a, b) { return a[0] - b[0] || b[1] - a[1]; });
   }
@@ -458,6 +525,8 @@ pub const SCRIPT: str = r#"(function () {
         return loading;
       },
       query: function (text, options) {
+        // `What's` asks no more than `what`.
+        text = String(text || '').replace(/['\u2019](?:s|t|m|d|re|ve|ll)(?![a-z])/gi, ' ').replace(/[\s?!]+$/, '');
         if (!indexes.length || !text) return [];
         ask();
         return search(indexes, text, options || {});
