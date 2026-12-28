@@ -1,0 +1,75 @@
+/// The sites inside this one: the documentation of an invented program, built once for each
+/// layout, which the pages about the UI show in frames. They are whole sites, search included.
+namespace site
+
+/// The addresses the samples are served under. They go where the build and the dev server look
+/// for compiled views, so that both serve them.
+pub const SAMPLES: str = "/assets/ui/samples"
+
+/// What a sample remembers is kept apart from what this site does, but for the light or dark theme,
+/// in which it follows the page around it.
+priv const TIDY_HEAD: str = r#"<meta name="robots" content="noindex">
+<script>(function(){var p=Storage.prototype;['getItem','setItem','removeItem'].forEach(function(n){var f=p[n];p[n]=function(k,v){k=k==='bd-theme'?k:'sample:'+k;return arguments.length>1?f.call(this,k,v):f.call(this,k)}})})()</script>
+"#
+
+/// The typefaces of this site, by addresses that hold in a sample too.
+priv const TIDY_STYLE: str = r#"@font-face { font-family: Geist; font-weight: 100 900; font-display: swap; src: url("/fonts/Geist.woff2") format("woff2"); }
+@font-face { font-family: "Geist Mono"; font-weight: 100 900; font-display: swap; src: url("/fonts/GeistMono.woff2") format("woff2"); }
+:root { --bd-font-sans: Geist, system-ui, sans-serif; --bd-font-mono: "Geist Mono", ui-monospace, monospace; }
+.tidy-home { display: grid; justify-items: center; gap: 1.25rem; padding: 6rem 1.5rem; text-align: center; }
+.tidy-home h1 { max-width: 14ch; margin: 0; font-size: clamp(2.25rem, 6vw, 3.5rem); font-weight: 500; line-height: 1.05; letter-spacing: -0.04em; text-wrap: balance; }
+.tidy-home p { max-width: 32rem; margin: 0; color: var(--bd-muted); font-size: 1.125rem; line-height: 1.6; }
+"#
+
+priv const TIDY_LOGO: str = r#"<svg width="16" height="16" viewBox="0 0 8 8" fill="var(--bd-accent)" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h8v2H0zM0 3h5v2H0zM0 6h7v2H0z"/></svg>"#
+
+priv fn tidy_home(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
+    let docs = bloodydocs.html.escape(site.docs_url())
+    "<div class=\"tidy-home\"><h1>Every file where it belongs</h1><p>Tidy sorts a folder by rules you write once, and can take back every move.</p><a class=\"bd-button\" href=\"$docs/guide\"><span>Read the guide</span></a></div>\n"
+}
+
+/// The documentation of Tidy with `options`, served under `name`.
+priv fn sample(name: str, options: bloodydocs.theme.Options) -> bloodydocs.Site {
+    bloodydocs.Site {
+        title: "Tidy",
+        theme: bloodydocs.theme.with(options),
+        description: "Sorts the files of a folder by rules you write once.",
+        content: "samples/tidy",
+        public_dir: "samples/public",
+        ui: "samples/ui",
+        ui_built: "samples/ui",
+        root: "$SAMPLES/$name",
+        out: ".bloodydocs/ui/samples/$name",
+        origin: "https://bloodydocs.com",
+        logo: TIDY_LOGO.clone(),
+        github: "https://github.com/example/tidy",
+        edit_url: "https://github.com/example/tidy/edit/main/docs/",
+        feedback: .Issue { label: "docs" },
+        banner: "Tidy 2 is out",
+        footer: "An example for bloodydocs.com. Tidy does not exist.",
+        links: [
+            bloodydocs.Link { text: "Guide", url: "$SAMPLES/$name/docs/guide", on: .Home },
+            bloodydocs.Link { text: "Reference", url: "$SAMPLES/$name/docs/reference", on: .Home },
+        ],
+        locales: [bloodydocs.Locale.of("en"), bloodydocs.Locale.of("de")],
+        head: TIDY_HEAD.clone(),
+        style: TIDY_STYLE.clone(),
+        components: bloodydocs.components.all(),
+        routes: [bloodydocs.Route { url: "/", title: "Tidy", render: site.tidy_home }],
+    }
+}
+
+/// Every sample.
+pub fn samples() -> Vec<bloodydocs.Site> {
+    [
+        sample("window", bloodydocs.theme.Options { banner: .Dithered }),
+        sample("notebook", bloodydocs.theme.Options.notebook()),
+    ]
+}
+
+/// Builds the samples into the folder that is served under `SAMPLES`.
+pub fn build_samples() needs { std.sys.Fs } fails { bloodydocs.Error } {
+    for one in samples() {
+        let _ = bloodydocs.build(one)?
+    }
+}
