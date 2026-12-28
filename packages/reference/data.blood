@@ -147,23 +147,28 @@ priv fn join_address(folder: str, name: str) -> str {
 
 priv fn join_file(folder: str, name: str) -> str {
     if folder.len() == 0 { return name.clone() }
+    if name.len() == 0 { return folder.clone() }
     "$folder/$name"
+}
+
+/// The address the source files of `origin` are linked under. No name means the first origin.
+priv fn Plan.url_of(plan: Plan, origin: str) -> str {
+    for from in plan.origins {
+        if from.name == origin || origin.len() == 0 { return from.url.clone() }
+    }
+    ""
 }
 
 /// Every page `plan` describes, in reading order, with nothing on it yet.
 pub fn Plan.sheets(plan: Plan) -> Vec<Sheet> {
     let sheets: Vec<Sheet> = []
     for section in plan.sections {
-        let url = ""
-        for i in 0..plan.origins.len() {
-            if plan.origins[i].name == section.origin || (i == 0 && section.origin.len() == 0) { url = plan.origins[i].url.clone() }
-        }
         for group in section.groups {
-            let folder = if group.folder.len() == 0 { section.folder.clone() } else { join_file(section.folder, group.folder) }
+            let folder = join_file(section.folder, group.folder)
             for topic in group.topics {
                 let path = join_address(folder, topic.path)
                 let file = join_file(folder, topic.path)
-                sheets.push(Sheet { path, file: "$file.md", topic: topic.clone(), source_url: url.clone() })
+                sheets.push(Sheet { path, file: "$file.md", topic: topic.clone(), source_url: plan.url_of(section.origin) })
             }
         }
     }
@@ -287,7 +292,7 @@ pub fn load_quietly(dir: str, base: str) -> Reference needs { std.sys.Fs } {
         let full = sheet.clone()
         full.doc = captured.doc.clone()
         full.items = captured.items.clone()
-        sheets.push(full.clone())
+        sheets.push(full)
     }
     if bad.len() > 0 {
         let count = bad.len()
@@ -352,10 +357,10 @@ pub fn Reference.resolve(r: Reference, name: str, scope: str) -> str {
         at = owner_of(at)
     }
     if r.places.contains(name) { return name.clone() }
-    if r.prelude.get_cloned(name) is .Some(full) { return full }
+    if r.prelude.get_view(name) is .Some(full) { return full.to_owned() }
     let dot = bloodydocs.html.find_or_end(name, ".", 0)
     if dot < name.len() {
-        if r.prelude.get_cloned(name[0..dot]) is .Some(owner) {
+        if r.prelude.get_view(name[0..dot]) is .Some(owner) {
             let rest = name[dot..]
             let full = "$owner$rest"
             if r.places.contains(full) { return full }
