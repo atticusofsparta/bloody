@@ -35,6 +35,6 @@ Write the name beside it where there is room. Two letters rarely say who someone
 
 ## Keyboard
 
-An avatar takes no focus by itself. The view makes each one a control by calling `v.on_click` after it.
+An avatar takes no focus by itself. The view puts a button with the person's name under each one, so Tab reaches them and a screen reader says who they are.
 
 `avatar_image` does not show in the browser: the browser host of Blood 0.0.19 does not draw images.

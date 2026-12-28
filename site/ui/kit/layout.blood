@@ -19,7 +19,7 @@ const HEIGHTS: [f32; 3] = [28.0, 56.0, 40.0]
 /// Draws the row, and below it the controls that change it.
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let t = if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
-    let stage = v.style(ui.Style { bg: .Some(t.surface), radius: 7.0, pad: ui.Insets.all(12.0) })
+    let stage = v.style(ui.Style { border: .Some(t.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(12.0) })
     let tile = v.style(ui.Style { bg: .Some(t.border), radius: 5.0, animate: true })
     let first = v.style(ui.Style { bg: .Some(t.accent), radius: 5.0, animate: true })
     v.col("root", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
@@ -29,16 +29,27 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
                 v.stack_ix(i, ui.Box { w, h: .Fixed(HEIGHTS[i]), style: if i == 0 { first } else { tile } }) { mut _v => }
             }
         }
-        ui.kit.segments(mut v, "justify", ["Start", "Center", "End", "Between"], s.justify, 360.0, s.theme, |i| Msg.Justify(i))
-        v.row("align", ui.Box.row(16.0)) { mut v =>
-            ui.kit.segments(mut v, "align", ["Top", "Middle", "Bottom"], s.align, 260.0, s.theme, |i| Msg.Align(i))
-            ui.kit.checkbox(mut v, "grow", "First one fills", if s.grow { .Checked } else { .Unchecked }, Msg.Grow, s.theme)
+        ui.kit.card(mut v, "controls", 12.0, 10.0, 8.0, s.theme) { mut v =>
+            line(mut v, "Justify") { mut v =>
+                ui.kit.segments(mut v, "justify", ["Start", "Center", "End", "Between"], s.justify, 360.0, s.theme, |i| Msg.Justify(i))
+            }
+            line(mut v, "Align") { mut v =>
+                ui.kit.segments(mut v, "align", ["Top", "Middle", "Bottom"], s.align, 270.0, s.theme, |i| Msg.Align(i))
+                ui.kit.checkbox(mut v, "grow", "First one fills", if s.grow { .Checked } else { .Unchecked }, Msg.Grow, s.theme)
+            }
+            line(mut v, "Gap") { mut v =>
+                ui.kit.slider(mut v, "gap", "Gap", s.gap, ui.kit.SliderSpec { min: 0.0, max: 40.0, step: 4.0 }, s.theme, |to| Msg.Gap(to))
+                v.label("${s.gap.to_u32()} points")
+            }
         }
-        v.row("gap", ui.Box.row(12.0)) { mut v =>
-            v.label("Gap")
-            ui.kit.slider(mut v, "slider", "Gap", s.gap, ui.kit.SliderSpec { min: 0.0, max: 40.0, step: 4.0 }, s.theme, |to| Msg.Gap(to))
-            v.label("${s.gap.to_u32()} points")
-        }
+    }
+}
+
+/// A name, and beside it the controls that `body` draws.
+fn line(mut v: ui.View<Msg>, name: str, body: |mut ui.View<Msg>| -> ()) {
+    v.row(name, ui.Box.row(16.0)) { mut v =>
+        v.col("name", ui.Box { w: .Fixed(52.0) }) { mut v => v.label(name) }
+        body(mut v)
     }
 }
 

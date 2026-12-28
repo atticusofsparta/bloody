@@ -19,11 +19,12 @@ Worth a look:
 
 ## A table with a filter
 
-::ui[packages]{height=380 title="A table of packages" source}
+::ui[packages]{height=386 title="A table of packages" source}
 
-Eight packages with their size. Type to filter them by name, or pick a kind. Press **Name** or **Size** to sort by it, and again to turn the order round. Press a row to mark it.
+Eight packages with made-up sizes. Type to filter them by name, or pick a kind. Press **Name** or **Size** to sort by it, and again to turn the order round. Press a row to mark it.
 
 Worth a look:
 
 - `found` works out the rows from the model on every draw. There is no second list to keep in step.
+- A row is one button that fills it, with the size and the badge laid over it. `v.on_click` after a row would only reach the last thing drawn in it.
 - A row is keyed by its place in `PACKAGES` and not in the result, so it moves to its new place when the order changes.

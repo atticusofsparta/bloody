@@ -17,6 +17,7 @@ const SIZES: [f32; 4] = [20.0, 28.0, 36.0, 48.0]
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let t = if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
     let white = ui.Color.from_rgb(0xffffff, 1.0)
+    let round = v.style(ui.Style { corners: .Circle, color: .Some(ui.Color.clear()) })
     v.col("root", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }) { mut v =>
         v.row("sizes", ui.Box.row(10.0)) { mut v =>
             for i in 0..4u64 {
@@ -28,12 +29,16 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         }
         v.row("people", ui.Box.row(10.0)) { mut v =>
             for i in 0..3u64 {
-                v.stack_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                    let on = s.picked == i
-                    ui.kit.avatar_initials(mut v, "face", INITIALS[i], 36.0, if on { t.accent } else { t.border }, if on { white } else { t.text }, .Circle)
+                let on = s.picked == i
+                v.stack_ix(i, ui.Box { w: .Fixed(36.0), h: .Fixed(36.0) }) { mut v =>
+                    // A button that is named after the person and cannot be seen, and the avatar over it.
+                    v.button_box("pick", NAMES[i], .Fill, .Fill, round, Msg.Pick(i))
+                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    v.stack("face", ui.Box.fill()) { mut v =>
+                        v.decorative()
+                        ui.kit.avatar_initials(mut v, "initials", INITIALS[i], 36.0, if on { t.accent } else { t.border }, if on { white } else { t.text }, .Circle)
+                    }
                 }
-                v.on_click(Msg.Pick(i))
-                v.describe(if s.picked == i { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, NAMES[i])
             }
             v.label(NAMES[s.picked])
         }

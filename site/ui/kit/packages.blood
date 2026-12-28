@@ -48,8 +48,10 @@ fn found(s: Model) -> Vec<u64> {
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let t = if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
     let rows = found(s)
+    let moves = v.style(ui.Style { animate: true, transition: .Curve(ui.motion.REFLOW.enter) })
     v.col("root", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
         v.row("filter", ui.Box.row(12.0)) { mut v =>
+            v.label("Find")
             ui.kit.field(mut v, "search", "Search packages", s.search, s.theme, |move change| Msg.Search(move change))
             ui.kit.segments_of(mut v, "kind", s.kind, 240.0, s.theme, |k| Msg.Kind(k))
         }
@@ -61,17 +63,22 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
         v.scroll("rows", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
             for i in rows {
                 let picked = s.picked is .Some(p) && p == i
-                let row = v.style(ui.Style {
+                let press = v.style(ui.Style {
                     bg: .Some(if picked { t.border } else { t.surface }), hover_bg: .Some(t.border)
-                    radius: 6.0, animate: true, transition: .Curve(ui.motion.REFLOW.enter)
+                    radius: 6.0, pad: ui.Insets.xy(12.0, 0.0)
                 })
-                v.row_ix(i, ui.Box { h: .Fixed(32.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: row }) { mut v =>
-                    v.label(PACKAGES[i].name)
-                    if PACKAGES[i].kind is .Tool { ui.kit.badge(mut v, "tool", "Tool", .Neutral, s.theme) }
-                    v.space()
-                    v.label("${PACKAGES[i].kilobytes} KB")
+                v.stack_ix(i, ui.Box { h: .Fixed(32.0), style: moves }) { mut v =>
+                    // The whole row is one button. The size lies over it, and a screen reader hears both.
+                    let size = "${PACKAGES[i].kilobytes} KB"
+                    v.button_box("press", PACKAGES[i].name, .Fill, .Fill, press, Msg.Pick(i))
+                    v.describe(if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size)
+                    v.row("size", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                        v.decorative()
+                        v.space()
+                        if PACKAGES[i].kind is .Tool { ui.kit.badge(mut v, "tool", "Tool", .Neutral, s.theme) }
+                        v.label(size)
+                    }
                 }
-                v.on_click(Msg.Pick(i))
             }
             if rows.is_empty() { ui.kit.empty_state(mut v, "none", "", "Nothing found", "No package has \"${s.search.value}\" in its name.", "", s.theme, .None) }
         }
@@ -81,7 +88,7 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
 /// The name of a column, which sorts the table when it is pressed.
 fn head(s: Model, mut v: ui.View<Msg>, key: str, name: str, column: Column) {
     let sorted = s.column == column
-    let mark = if !sorted { "" } else if s.down { ", down" } else { ", up" }
+    let mark = if !sorted { "" } else if s.down { " ↓" } else { " ↑" }
     ui.kit.button(mut v, key, "$name$mark", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, s.theme, Msg.Sort(column))
 }
 
