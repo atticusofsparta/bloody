@@ -108,7 +108,7 @@ pub fn wall_time(zone: str, moment: std.time.Timestamp) -> str
 }
 
 test "winter and summer differ" {
-    provide { std.sys.Fs.Live } {
+    provide { std.sys.SystemFs } {
         assert wall_time("America/New_York", std.time.parse_rfc3339("2026-12-28T17:00:00Z")?)? == "Mon 12:00"
         assert wall_time("America/New_York", std.time.parse_rfc3339("2026-07-28T17:00:00Z")?)? == "Tue 13:00"
     }

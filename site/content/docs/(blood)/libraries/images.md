@@ -21,8 +21,8 @@ pub fn thumbnail(bytes: [u8], side: u32) -> Vec<u8> fails { image.Error } {
     let source = image.decode(bytes, image.Caps.default())?
     let longest = if source.w > source.h { source.w } else { source.h }
     if longest <= side { return image.png_encode(source)? }
-    let width = std.u32.max(source.w * side / longest, 1)
-    let height = std.u32.max(source.h * side / longest, 1)
+    let width = std.num.max<u32>(source.w * side / longest, 1)
+    let height = std.num.max<u32>(source.h * side / longest, 1)
     image.png_encode(image.resample(source, width, height, .Lanczos)?)?
 }
 
