@@ -97,7 +97,7 @@ On a tint of the accent.
 | `.bd-banner-close` | The button |
 
 It draws with `--bd-raised`, `--bd-accent` and `--bd-radius-card`. The banner across the site is
-`.bd-site-banner`.
+`.bd-news`.
 
 ## Replace it
 
