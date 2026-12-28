@@ -20,7 +20,7 @@ fn invite(email: str, team: str) needs { Mailer } fails { MailError } {
 }
 ```
 
-You call an operation through the service's name, `Mailer.send(...)`. There is no object to pass
+You call an operation through the service's name, `Mailer.send(...)`. Nobody passes an object
 around.
 
 ## Supplying one

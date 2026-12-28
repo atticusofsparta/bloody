@@ -1,6 +1,6 @@
 ---
 title: Strings and bytes
-description: Build text, look inside it, and move between text and raw bytes.
+description: Build text, look inside it, and get to its bytes.
 ---
 
 ## Text

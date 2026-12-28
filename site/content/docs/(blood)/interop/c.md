@@ -1,10 +1,10 @@
 ---
 title: Calling C
-description: Use a C library from Blood, with its functions typed and its access written down.
+description: Use a C library from Blood, with its functions typed.
 ---
 
-Say which C functions you use, declare them as a service, and call them. There is no glue code to
-write in C.
+Say which C functions you use, declare them as a service, and call them. You write no glue code in
+C.
 
 :::steps
 ### Name the functions in the manifest

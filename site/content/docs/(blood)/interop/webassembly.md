@@ -1,6 +1,6 @@
 ---
 title: WebAssembly
-description: Run Blood in a browser, and call back and forth between it and JavaScript.
+description: Run Blood in a browser and let it talk to JavaScript.
 ---
 
 You need `wasm-ld`, which is part of LLVM's `lld` package.
@@ -111,15 +111,23 @@ memory = instance.exports.memory;
 instance.exports.start(); // the title is now "Hello, Ada"
 ```
 
-That flag suits only packages for the web, so give them a package of their own.
+Ask the page for the time and for random numbers in the same way.
+
+:::warning[The flag hides mistakes]
+Without `--allow-undefined`, a module that reads a file or asks the system for random numbers does not
+build. With it, the module builds, and the browser refuses to load it, because nobody supplies `open`
+or `getentropy`. `WebAssembly.Module.imports(module)` lists what a module expects.
+
+Give code for the web a package of its own, so that the flag affects nothing else.
+:::
 
 ## Whole programs and user interfaces
 
 You do not have to write this for an app. The [native UI library](../../ui/index.md) also runs in the
 browser, and brings its own JavaScript.
 
-## What does not work
+## What a browser cannot do
 
-There are no files, sockets or processes in a browser. A module that needs them builds, and fails when
-it calls them. `wasm32-wasip1` is accepted as a target, and links only code that makes no system
-calls: not even printing works there yet.
+Code that uses files, random numbers, other programs or connections does not build. The clock always
+reads 0, and printing fails when it is called.
+[Know the limits](../tools/webassembly.md#know-the-limits) has the list, with what you see in each case.

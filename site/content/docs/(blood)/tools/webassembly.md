@@ -81,9 +81,12 @@ them.
 ## Know the limits
 
 - Code that uses files or random numbers does not link. The build ends with `undefined symbol` and the name
-  of the missing function. `std.sys.MemFs` does not build either.
-- The clock builds, but always reads 0. Printing builds, but nothing appears, and `dbg` prints nothing in a
-  release build.
+  of the missing function.
+- Code that starts a program or connects to a server does not build either. The message is `rejected emit`
+  and names a function such as `pthread_self`. The same goes for `std.sys.MemFs`.
+- The clock builds, but always reads 0.
+- Printing builds, but fails with an `IoError`, and nothing appears. A `main` that passes the error on with
+  `?` ends in a `RuntimeError`. `dbg` prints nothing in a release build.
 - A trap, such as a division by zero, arrives as a `RuntimeError`. Throw the instance away and make a new
   one.
 - `wasm32-wasip1` exists, but links only code that makes no system calls. Even printing fails.

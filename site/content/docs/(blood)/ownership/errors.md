@@ -1,6 +1,6 @@
 ---
 title: Reading ownership errors
-description: Recognize each ownership message, see the kind of code that causes it, and pick the right fix.
+description: Every ownership message, the kind of code that causes it, and the fix.
 ---
 
 An ownership error names the rule, the line that breaks it, and often the line that caused it. Here

@@ -1,11 +1,11 @@
 ---
 title: Values and types
-description: Declare values, pick a number type, convert between them, and know what happens when a number does not fit.
+description: The built-in types, how to convert between numbers, and what happens when one does not fit.
 ---
 
 ## Declaring values
 
-`let` declares a value. You can change it later; there is no separate keyword for that.
+`let` declares a value. You can change it later, without a separate keyword.
 
 ```blood
 let count: u64 = 1
@@ -54,7 +54,7 @@ assert input == "42"
 | `[T]` | A slice: a borrowed run of values owned by something else |
 | `()` | Nothing. What a function without a result returns |
 
-Lengths and indexes are `u64`. There is no pointer-sized integer.
+Lengths and indexes are `u64`, on every computer.
 
 `Vec<T>`, `Map<K, V>`, `Option<T>` and `Result<T, E>` come from the standard library and need no
 import. [Collections](./collections.md) and [Matching](./matching.md) cover them.
@@ -86,7 +86,7 @@ let large: u64 = 2
 let sum = small + large // [!code error]
 ```
 
-Every number type has `to_u8()`, `to_i64()`, `to_f64()` and so on. There is no `as`.
+Every number type has `to_u8()`, `to_i64()`, `to_f64()` and so on. They take the place of `as`.
 
 ```blood
 let small: u32 = 1
