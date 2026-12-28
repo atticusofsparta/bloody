@@ -3,7 +3,7 @@ title: Sidebar
 description: The site's title, a menu of its parts, search, and the pages of this part as a tree.
 ---
 
-:::frame[Sidebar]{site=window page="/docs/guide/install" part=".bd-sidebar" height=620 ground}
+:::frame[Sidebar]{site=window page="/docs/guide/install" part=".bd-sidebar" height=620 ground size=264x584}
 ```blood nocheck
 bloody.ui.sidebar(site, src, view.spot(src))
 ```
