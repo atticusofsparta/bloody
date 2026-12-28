@@ -38,7 +38,8 @@ The `log` package has the places to send events to. A layer in `main` turns them
 
 ```blood title="orders.blood" cont
 pub fn main() {
-    provide { std.sys.Host, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Auto }) } {
+    let config = log.Stderr.Config { format: .Auto }
+    provide { std.sys.Host, std.Log.Null, log.Stderr(config) } {
         ship(17, 3)
         ship(18, 0)
     }
@@ -69,7 +70,9 @@ test "only the database is noisy" {
     let seen = log.Ring.Buffer.new(100)
     defer seen.close()
     let rules = log.Filter.Spec.parse("warn,db=debug")
-    provide { std.sys.Clock.Fixed, std.Log.Null, log.Ring(seen), log.Filter.By(move rules) } { run() }
+    provide {
+        std.sys.Clock.Fixed, std.Log.Null, log.Ring(seen), log.Filter.By(move rules),
+    } { run() }
     assert [r.msg.clone() for r in seen.snapshot()] == ["query took 3 ms"]
 }
 ```
@@ -92,12 +95,19 @@ It is useful in a running service as well: keep the last thousand events, and sh
 
 ```blood title="file.blood" deps=log
 pub fn log_settings(path: str) -> log.File.Config {
-    log.File.Config { path: path.clone(), max_bytes: 10_000_000, keep: 5, create_parent_dir: true }
+    log.File.Config {
+        path: path.clone(),
+        max_bytes: 10_000_000,
+        keep: 5,
+        create_parent_dir: true,
+    }
 }
 
 test "events end up in the file" {
     provide { std.sys.MemFs, std.sys.Clock.Fixed } {
-        provide { std.Log.Null, log.File(log_settings("/logs/app.log")) } { std.Log.info("started") }
+        provide { std.Log.Null, log.File(log_settings("/logs/app.log")) } {
+            std.Log.info("started")
+        }
         assert std.sys.Fs.read_text("/logs/app.log")?.contains("\"started\"")
     }
 }

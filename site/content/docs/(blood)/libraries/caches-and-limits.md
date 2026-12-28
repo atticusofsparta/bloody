@@ -1,7 +1,7 @@
 ---
 title: Caches and rate limits
 description: Keep results for a while without filling the memory, and refuse callers who ask too often.
-icon: gauge
+icon: clock
 ---
 
 After this page you can remember expensive answers within a fixed size, and limit how often each caller may
@@ -27,12 +27,16 @@ pub service Rates {
     fn euro_in(currency: str) -> u64 fails { NoRate }
 }
 
-priv fn empty(config: cache.Config) -> std.sync.Mutex<cache.Cache<str, u64>> fails { cache.Error } {
+priv fn empty(config: cache.Config) -> std.sync.Mutex<cache.Cache<str, u64>>
+    fails { cache.Error }
+{
     std.sync.Mutex.new(cache.Cache.new<str, u64>(config)?)
 }
 
 /// Asks the layer below at most once in the lifetime of an entry.
-pub layer RememberRates(config: cache.Config): Rates needs { Rates, std.sys.Clock } fails { cache.Error } {
+pub layer RememberRates(config: cache.Config): Rates
+    needs { Rates, std.sys.Clock } fails { cache.Error }
+{
     let saved: std.sync.Mutex<cache.Cache<str, u64>> = empty(config)?
 
     fn euro_in(currency: str) -> u64 fails { NoRate } {

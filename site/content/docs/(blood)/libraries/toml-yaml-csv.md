@@ -87,7 +87,8 @@ pub fn jobs_on(text: str, system: str) -> Vec<str> fails { yaml.Error } {
 }
 
 test "read a list of jobs" {
-    let text = "jobs:\n  - name: test\n    runs-on: linux\n  - name: sign\n    runs-on: macos\n"
+    let text = "jobs:\n  - name: test\n    runs-on: linux\n"
+    text.push("  - name: sign\n    runs-on: macos\n")
     assert jobs_on(text, "macos")? == ["sign"]
 }
 ```

@@ -24,6 +24,11 @@ blood build app.main --target aarch64-unknown-linux-gnu -o app-arm64
 For iPhone and other Apple devices, build a library with `--emit staticlib` and a target such as
 `ios-arm64`. Xcode links it into an app.
 
+:::note
+We built for Linux and WebAssembly to write this page. What it says about Apple and Windows comes from Blood's
+own documentation.
+:::
+
 ## Bring the system libraries
 
 Blood can write code for every target, but a program also needs the C library of the system it runs on.

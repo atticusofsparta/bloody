@@ -54,7 +54,11 @@ Read it, and copy the lines you agree with into `package.blood`:
 Package {
     name: "app"
     deps: [
-        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep {
+            name: "http"
+            source: .Blood
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+        }
     ]
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] }

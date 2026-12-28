@@ -54,8 +54,10 @@ pub fn export_report(report: str, rows: str) -> Vec<u8> fails { zip.Error } {
 
 test "the files are inside" {
     let archive = zip.Archive.from_bytes(export_report("# May", "a,b\n1,2\n")?)?
-    assert [entry.path.clone() for entry in archive.entries()] == ["report.md", "data/rows.csv"]
-    assert std.text.from_utf8(archive.bytes("report.md", zip.Options.default())?)? == "# May"
+    let names = [entry.path.clone() for entry in archive.entries()]
+    assert names == ["report.md", "data/rows.csv"]
+    let report = archive.bytes("report.md", zip.Options.default())?
+    assert std.text.from_utf8(report)? == "# May"
 }
 ```
 

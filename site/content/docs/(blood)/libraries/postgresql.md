@@ -31,7 +31,7 @@ pub fn customers() -> i64 needs { sql.Db } fails { sql.Error } {
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let .Some(url) = std.sys.Env.var("DATABASE_URL") else {
-        std.sys.Stdio.eprintln("set DATABASE_URL, such as postgres://user:password@localhost/app")
+        std.sys.Stdio.eprintln("set DATABASE_URL, such as postgres://localhost/app")
         return 2
     }
     try {

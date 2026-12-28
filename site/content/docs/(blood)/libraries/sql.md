@@ -34,7 +34,11 @@ pub fn migrations() -> Vec<sql.Migration> {
                 due TEXT
             )
             """ },
-        sql.Migration { version: 2, name: "find by date", up: "CREATE INDEX task_due ON task (due)" },
+        sql.Migration {
+            version: 2,
+            name: "find by date",
+            up: "CREATE INDEX task_due ON task (due)",
+        },
     ]
 }
 ```
@@ -51,7 +55,9 @@ Derive `sql.Row` on a struct with one field for each column. A column that may b
 pub struct Task { id: i64, title: str, done: bool, due: Option<str> }
 
 pub fn open_tasks(before: str) -> Vec<Task> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, title, done, due FROM task WHERE done = 0 AND due < $before ORDER BY due".query_as<Task>()?
+    let query = sql"SELECT id, title, done, due FROM task
+        WHERE done = 0 AND due < $before ORDER BY due"
+    query.query_as<Task>()?
 }
 
 pub fn task(id: i64) -> Option<Task> needs { sql.Db } fails { sql.Error } {
@@ -75,7 +81,9 @@ number of rows it changed:
 
 ```blood title="tasks.blood" cont
 pub fn add(title: str, due: Option<str>) -> Task needs { sql.Db } fails { sql.Error } {
-    sql"INSERT INTO task (title, due) VALUES ($title, $due) RETURNING id, title, done, due".returning_one<Task>()?
+    let query = sql"INSERT INTO task (title, due) VALUES ($title, $due)
+        RETURNING id, title, done, due"
+    query.returning_one<Task>()?
 }
 
 pub fn finish(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
@@ -92,7 +100,8 @@ back. Use the `tx` you get, not the database around it:
 /// Replaces one task with several smaller ones.
 pub fn split(id: i64, titles: [str]) needs { sql.Db } fails { sql.Error } {
     sql.tx_write { tx =>
-        let due = tx.query_one<Task>(sql"SELECT id, title, done, due FROM task WHERE id = $id")?.due
+        let query = sql"SELECT id, title, done, due FROM task WHERE id = $id"
+        let due = tx.query_one<Task>(query)?.due
         for title in titles {
             let _ = tx.exec(sql"INSERT INTO task (title, due) VALUES ($title, $due)")?
         }
@@ -113,7 +122,8 @@ test "a task is split" {
         let big = add("Move house", .Some("2027-03-01"))?
         split(big.id, ["Pack", "Rent a van"])?
 
-        assert [task.title.clone() for task in open_tasks("2028-01-01")?] == ["Pack", "Rent a van"]
+        let titles = [task.title.clone() for task in open_tasks("2028-01-01")?]
+        assert titles == ["Pack", "Rent a van"]
         assert task(big.id)? is .None
     }
 }
@@ -132,14 +142,18 @@ test "a failure changes nothing" {
 A query inside a query becomes part of it, with its parameters. Helpers put optional parts together:
 
 ```blood title="tasks.blood" cont
-pub fn search(words: Option<str>, ids: Vec<i64>) -> Vec<Task> needs { sql.Db } fails { sql.Error } {
+pub fn search(words: Option<str>, ids: Vec<i64>) -> Vec<Task>
+    needs { sql.Db } fails { sql.Error }
+{
     let conditions: Vec<sql.Query> = [sql"done = 0"]
     if words is .Some(text) {
         let pattern = "%$text%"
         conditions.push(sql"title LIKE $pattern")
     }
     if ids.len() > 0 { conditions.push(sql"id IN ${sql.list(ids)}") }
-    sql"SELECT id, title, done, due FROM task ${sql.where_all(conditions)} ORDER BY id".query_as<Task>()?
+    let query = sql"SELECT id, title, done, due FROM task
+        ${sql.where_all(conditions)} ORDER BY id"
+    query.query_as<Task>()?
 }
 
 test "optional conditions" {

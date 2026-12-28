@@ -31,7 +31,9 @@ pub fn patiently(seed: u64, attempt: u64 -> Result<str, str>) -> Result<str, str
 
 test "the third attempt succeeds" {
     provide { std.sys.Clock.Test } {
-        let result = patiently(1) { attempt => if attempt < 2 { .Err("busy") } else { .Ok("done") } }?
+        let result = patiently(1) { attempt =>
+            if attempt < 2 { .Err("busy") } else { .Ok("done") }
+        }?
         assert result == .Ok("done")
         assert std.sys.Clock.now() >= 150 * MS
     }
@@ -62,14 +64,18 @@ it twice is harmless.
 
 ```blood title="cron.blood" deps=schedule
 /// The next `count` moments a job is due.
-pub fn next_runs(line: str, after: std.time.Timestamp, count: u64) -> Vec<str> fails { schedule.CronError } {
+pub fn next_runs(line: str, after: std.time.Timestamp, count: u64) -> Vec<str>
+    fails { schedule.CronError }
+{
     let job = schedule.CronSchedule.parse(line)?
-    [std.time.format_rfc3339(std.time.Timestamp { ns }) for ns in job.upcoming(after.ns, 0, count)]
+    let times = job.upcoming(after.ns, 0, count)
+    [std.time.format_rfc3339(std.time.Timestamp { ns }) for ns in times]
 }
 
 test "weekdays at nine" {
     let friday = std.time.parse_rfc3339("2027-01-01T12:00:00Z")?
-    assert next_runs("0 9 * * MON-FRI", friday, 2)? == ["2027-01-04T09:00:00Z", "2027-01-05T09:00:00Z"]
+    let runs = next_runs("0 9 * * MON-FRI", friday, 2)?
+    assert runs == ["2027-01-04T09:00:00Z", "2027-01-05T09:00:00Z"]
 }
 ```
 
@@ -81,7 +87,9 @@ yours to write:
 
 ```blood title="cron.blood" cont
 /// Runs `job` each time `line` is due, `times` times.
-pub fn run_on(line: str, times: u64, job: || -> ()) needs { std.sys.Clock } fails { schedule.CronError } {
+pub fn run_on(line: str, times: u64, job: || -> ())
+    needs { std.sys.Clock } fails { schedule.CronError }
+{
     let due = schedule.CronSchedule.parse(line)?
     for _ in 0..times {
         let now = std.sys.Clock.wall()
@@ -96,7 +104,7 @@ test "a day passes in an instant" {
         let runs: u64 = 0
         run_on("@hourly", 24) { runs += 1 }?
         assert runs == 24
-        assert std.sys.Clock.wall() == std.time.Timestamp { ns: std.time.seconds(24 * 3600).ns }
+        assert std.sys.Clock.wall().ns == std.time.seconds(24 * 3600).ns
     }
 }
 ```

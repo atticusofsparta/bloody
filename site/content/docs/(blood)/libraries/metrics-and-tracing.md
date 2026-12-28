@@ -25,9 +25,13 @@ pub struct Stats {
 pub fn Stats.new() -> Stats fails { metrics.Error } {
     let registry = metrics.Registry.with_prefix("shop")?
     errdefer registry.close()
-    let requests = registry.counter_vec("requests_total", "Requests answered.", ["route", "status"])?
+    let requests = registry.counter_vec(
+        "requests_total", "Requests answered.", ["route", "status"],
+    )?
     errdefer requests.close()
-    let seconds = registry.histogram("request_seconds", "Time to answer.", [0.01, 0.1, 1.0])?
+    let seconds = registry.histogram(
+        "request_seconds", "Time to answer.", [0.01, 0.1, 1.0],
+    )?
     Stats { registry: move registry, requests: move requests, seconds: move seconds }
 }
 
@@ -79,7 +83,11 @@ A trace is a tree of spans, one for each step of a request. The `otel` package r
 them to anything that accepts OpenTelemetry over HTTP:
 
 ```blood title="trace.blood" deps=otel
-pub fn handle(mut tracer: otel.Tracer, mut done: otel.BatchProcessor, parent: otel.SpanContext) needs { std.sys.Clock } {
+pub fn handle(
+    mut tracer: otel.Tracer,
+    mut done: otel.BatchProcessor,
+    parent: otel.SpanContext,
+) needs { std.sys.Clock } {
     let span = tracer.start_now("GET /cart", .Server, parent)
     span.set_int("http.response.status_code", 200)
     std.sys.Clock.sleep(std.time.millis(30))
@@ -87,10 +95,15 @@ pub fn handle(mut tracer: otel.Tracer, mut done: otel.BatchProcessor, parent: ot
 }
 
 test "a request leaves one span" {
-    let config = otel.TracerConfig { scope: otel.Scope.new("shop"), sampler: otel.Sampler.always_on() }
+    let config = otel.TracerConfig {
+        scope: otel.Scope.new("shop"),
+        sampler: otel.Sampler.always_on(),
+    }
     let tracer = otel.Tracer.seeded(config, 1)
     let done = otel.BatchProcessor.new(otel.Resource.with_service_name("shop"))
-    provide { std.sys.Clock.Test } { handle(mut tracer, mut done, otel.SpanContext.invalid()) }
+    provide { std.sys.Clock.Test } {
+        handle(mut tracer, mut done, otel.SpanContext.invalid())
+    }
     let spans = done.drain_all()
     assert spans.len() == 1
     assert spans[0].name == "GET /cart" && spans[0].duration_ns() == 30_000_000

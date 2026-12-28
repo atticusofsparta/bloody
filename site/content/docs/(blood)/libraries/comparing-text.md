@@ -74,7 +74,8 @@ fuzzy
 /// The best matches for `typed`, best first.
 pub fn pick(typed: str, choices: [str]) -> Vec<str> {
     let matcher = fuzzy.Matcher.new(.Smart)
-    [choices[hit.index].clone() for hit in matcher.rank_lines(typed, choices, 10, .Fuzzy)]
+    let hits = matcher.rank_lines(typed, choices, 10, .Fuzzy)
+    [choices[hit.index].clone() for hit in hits]
 }
 
 test "letters may be apart" {

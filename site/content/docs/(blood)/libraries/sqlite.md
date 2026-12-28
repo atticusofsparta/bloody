@@ -23,7 +23,11 @@ sql.sqlite
 namespace visits
 
 pub fn migrations() -> Vec<sql.Migration> {
-    [sql.Migration { version: 1, name: "visits", up: "CREATE TABLE visit (id INTEGER PRIMARY KEY, name TEXT NOT NULL)" }]
+    [sql.Migration {
+        version: 1,
+        name: "visits",
+        up: "CREATE TABLE visit (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+    }]
 }
 
 /// Records a visit and returns how many there have been.
@@ -98,8 +102,13 @@ test "read and set a pragma" {
 
 ```blood title="setup.blood" deps=sql,sql.sqlite
 test "start with tables" {
-    let first = sql.Migration { version: 1, name: "visits", up: "CREATE TABLE visit (name TEXT)" }
-    provide { sql.sqlite.MemoryWith(sql.sqlite.MemoryOptions { migrations: [first] }) } {
+    let first = sql.Migration {
+        version: 1,
+        name: "visits",
+        up: "CREATE TABLE visit (name TEXT)",
+    }
+    let options = sql.sqlite.MemoryOptions { migrations: [first] }
+    provide { sql.sqlite.MemoryWith(options) } {
         assert sql"SELECT count(*) FROM visit".scalar<i64>()? == 0
     }
 }
