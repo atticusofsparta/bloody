@@ -225,6 +225,23 @@ pub fn Reference.make(move plan: Plan, move sheets: Vec<Sheet>, base: str) -> Re
             if item.marks.contains("prelude") { prelude.insert(last_of(item.name), item.name.clone()) }
         }
     }
+    // Fields, variants and a service's functions have anchors too. A declaration of the same name
+    // was placed above and stays.
+    for sheet in sheets {
+        for item in sheet.items {
+            if !item.code.contains("\n") { continue }
+            let anchor = anchor_of(item.name)
+            let page = sheet.path
+            let owner = item.name
+            let found = scan(item.code)
+            if found.decls.len() == 0 { continue }
+            for m in found.decls[0].members {
+                let name = m.name
+                let full = "$owner.$name"
+                if !places.contains(full) { places.insert(full, "$page#$anchor.$name") }
+            }
+        }
+    }
     let trimmed = if base.ends_with("/") { base[0..base.len() - 1].clone() } else { base.clone() }
     Reference { plan, sheets, base: trimmed, places, prelude }
 }
