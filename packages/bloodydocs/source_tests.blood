@@ -1,0 +1,90 @@
+namespace bloodydocs
+
+priv fn seed_docs() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/site/guide/deep")?
+    std.sys.write_text("/site/index.md", "---\ntitle: Welcome\ndescription: \"Start here\"\n---\n\nHello.\n")?
+    std.sys.write_text("/site/zebra.md", "# Zebra page\n\nStripes.\n")?
+    std.sys.write_text("/site/apple.md", "No heading here.\n")?
+    std.sys.write_text("/site/hidden.md", "---\ndraft: true\n---\nNot yet.\n")?
+    std.sys.write_text("/site/guide/index.md", "---\ntitle: Guide\nicon: book\n---\nOverview.\n")?
+    std.sys.write_text("/site/guide/install.md", "---\ntitle: Install\n---\nSteps.\n")?
+    std.sys.write_text("/site/guide/usage.md", "---\ntitle: Usage\n---\nUse it.\n")?
+    std.sys.write_text("/site/guide/meta.json", "{\"pages\": [\"usage\", \"---More---\", \"...\", \"[GitHub](https://github.com)\"], \"defaultOpen\": true}")?
+    std.sys.write_text("/site/guide/deep/one.md", "---\ntitle: One\n---\n1\n")?
+}
+
+test "frontmatter is split from the body" {
+    let (fm, body) = split_frontmatter("---\ntitle: 'Hi there'\nfull: true\n---\nBody *text*\n")
+    assert fm.title == "Hi there"
+    assert fm.full
+    assert body == "Body *text*\n"
+    let (none, all) = split_frontmatter("Just text\n")
+    assert none.title == ""
+    assert all == "Just text\n"
+}
+
+test "pages load in reading order with their addresses" {
+    provide { std.sys.MemFs } {
+        seed_docs()?
+        let src = Source.load("/site", "/docs")?
+        let urls: Vec<str> = []
+        for p in src.pages { urls.push(p.url.clone()) }
+        assert std.text.join(urls, " ") == "/docs /docs/apple /docs/zebra /docs/guide /docs/guide/usage /docs/guide/install /docs/guide/deep/one"
+        assert src.pages[0].title == "Welcome"
+        assert src.pages[0].description == "Start here"
+        assert src.pages[1].title == "Apple"
+        assert src.pages[2].title == "Zebra page"
+        assert src.pages[2].body == "\nStripes.\n"
+    }
+}
+
+test "the tree follows meta.json" {
+    provide { std.sys.MemFs } {
+        seed_docs()?
+        let src = Source.load("/site", "/docs")?
+        assert src.tree.len() == 4
+        let ok = match src.tree[3] {
+            Node.Folder { name, url, icon, open, children } => {
+                name == "Guide" && url == "/docs/guide" && icon == "book" && open && children.len() == 5
+            }
+            _ => false
+        }
+        assert ok
+        assert std.text.join(src.trail("/docs/guide/deep/one"), " > ") == "Guide > Deep"
+        assert src.trail("/docs/apple").len() == 0
+        assert src.find("/docs/guide/install") is .Some(_)
+        assert src.find("/docs/nope") is .None
+    }
+}
+
+test "a missing page named in meta.json is reported" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bad")?
+        std.sys.write_text("/bad/meta.json", "{\"pages\": [\"ghost\"]}")?
+        let message = try {
+            let _ = Source.load("/bad", "/docs")?
+            ""
+        } catch {
+            Error { path: _, message } => message,
+        }
+        assert message.contains("ghost")
+    }
+}
+
+test "a folder named with ... is shown in place" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/flat/api")?
+        std.sys.write_text("/flat/intro.md", "---\ntitle: Intro\n---\nHi.\n")?
+        std.sys.write_text("/flat/api/a.md", "---\ntitle: A\n---\na\n")?
+        std.sys.write_text("/flat/api/b.md", "---\ntitle: B\n---\nb\n")?
+        std.sys.write_text("/flat/meta.json", "{\"pages\": [\"intro\", \"---API---\", \"...api\", \"...\"]}")?
+        let src = Source.load("/flat", "/docs")?
+        assert src.tree.len() == 4
+        let flat = match src.tree[3] {
+            Node.Page { name, url, icon: _, external: _ } => name == "B" && url == "/docs/api/b",
+            _ => false
+        }
+        assert flat
+        assert src.trail("/docs/api/a").len() == 0
+    }
+}

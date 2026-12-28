@@ -1,0 +1,379 @@
+/// The content source: Markdown files with frontmatter, ordered by each folder's `meta.json`,
+/// loaded into a flat list of pages and the page tree a sidebar shows.
+namespace bloodydocs
+
+/// Why content could not be loaded or a site could not be written: the path and what went wrong.
+@derive(Eq, Show)
+pub struct Error {
+    pub path: str
+    pub message: str
+}
+
+/// What a page states about itself between the `---` lines at its top.
+pub struct Frontmatter {
+    pub title: str = ""
+    pub description: str = ""
+    pub icon: str = ""
+    pub full: bool = false
+    pub draft: bool = false
+}
+
+/// One Markdown file.
+pub struct Page {
+    /// Where the page is served, such as `/docs/guide/install`.
+    pub url: str
+    /// The file, relative to the content directory, such as `guide/install.md`.
+    pub file: str
+    pub title: str
+    pub description: str
+    pub icon: str
+    /// Whether the page asked for the full width, without a table of contents.
+    pub full: bool
+    /// The Markdown after the frontmatter.
+    pub body: str
+}
+
+/// One entry of the page tree.
+pub enum Node {
+    /// A link to a page, or to another site when `external` is set.
+    Page { name: str, url: str, icon: str, external: bool }
+    /// A folder. `url` is its index page, or empty when it has none.
+    Folder { name: str, url: str, icon: str, open: bool, children: Vec<Node> }
+    /// A label between groups of entries.
+    Separator { name: str }
+}
+
+/// Every page under a content directory, in reading order, and the tree that orders them.
+pub struct Source {
+    pub base_url: str
+    pub pages: Vec<Page>
+    pub tree: Vec<Node>
+    /// The site's live views. `Site.load` fills it in.
+    pub views: Vec<LiveView> = []
+}
+
+/// A folder's `meta.json`.
+priv struct Meta {
+    title: str
+    icon: str
+    open: bool
+    listed: bool
+    pages: Vec<str>
+}
+
+/// What loading one folder gives its parent.
+priv struct Loaded {
+    nodes: Vec<Node>
+    title: str
+    icon: str
+    open: bool
+    index_url: str
+}
+
+/// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter, or
+/// with one that never closes, is all Markdown.
+pub fn split_frontmatter(text: str) -> (Frontmatter, str) {
+    let fm = Frontmatter {}
+    if !text.starts_with("---") { return (fm, text.clone()) }
+    let first = bloodydocs.html.find_or_end(text, "\n", 0)
+    if text[0..first].trim() != "---" { return (fm, text.clone()) }
+    let at = first + 1
+    while at < text.len() {
+        let nl = bloodydocs.html.find_or_end(text, "\n", at)
+        let line = text[at..nl].trim()
+        if line == "---" {
+            let rest = if nl < text.len() { nl + 1 } else { nl }
+            return (fm, text[rest..].clone())
+        }
+        set_field(mut fm, line)
+        at = nl + 1
+    }
+    (Frontmatter {}, text.clone())
+}
+
+priv fn set_field(mut fm: Frontmatter, line: str) {
+    let colon = bloodydocs.html.find_or_end(line, ":", 0)
+    if colon >= line.len() { return }
+    let key = line[0..colon].trim()
+    let value = unquote(line[colon + 1..].trim())
+    if key == "title" {
+        fm.title = value
+    } else if key == "description" {
+        fm.description = value
+    } else if key == "icon" {
+        fm.icon = value
+    } else if key == "full" {
+        fm.full = value == "true"
+    } else if key == "draft" {
+        fm.draft = value == "true"
+    }
+}
+
+priv fn unquote(s: str) -> str {
+    let n = s.len()
+    if n >= 2 {
+        let a = s.byte(0)
+        let b = s.byte(n - 1)
+        if (a == '"' && b == '"') || (a == '\'' && b == '\'') { return s[1..n - 1].clone() }
+    }
+    s.clone()
+}
+
+/// Takes a leading `# Title` line off `body`, answering the title and the rest.
+priv fn split_heading(body: str) -> (str, str) {
+    let text = body.trim_start()
+    if !text.starts_with("# ") { return ("", body.clone()) }
+    let nl = bloodydocs.html.find_or_end(text, "\n", 0)
+    let title = text[2..nl].trim().clone()
+    let rest = if nl < text.len() { text[nl + 1..].clone() } else { "" }
+    (title, rest)
+}
+
+priv fn io_message(kind: std.sys.IoKind) -> str {
+    match kind {
+        .NotFound => "not found"
+        .Denied => "permission denied"
+        .NotDir => "not a directory"
+        .IsDir => "is a directory"
+        _ => "could not be read"
+    }
+}
+
+/// Reads the file at `path` as text.
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail Error { path: path.clone(), message: io_message(kind) },
+        std.Malformed { at: _ } => fail Error { path: path.clone(), message: "is not valid UTF-8" },
+    }
+}
+
+priv fn list_dir(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail Error { path: dir.clone(), message: io_message(kind) },
+    }
+}
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn join_path(dir: str, name: str) -> str {
+    if dir.len() == 0 { return name.clone() }
+    if dir.ends_with("/") { return "$dir$name" }
+    "$dir/$name"
+}
+
+priv fn read_meta(path: str) -> Meta needs { std.sys.Fs } fails { Error } {
+    let meta = Meta { title: "", icon: "", open: false, listed: false, pages: [] }
+    if !file_exists(path) { return meta }
+    let text = read_text(path)?
+    let value = try {
+        std.json.Value.parse(text)?
+    } catch {
+        std.json.Bad { at, .. } => fail Error { path: path.clone(), message: "is not valid JSON (byte $at)" },
+    }
+    if value.get_view("title") is .Some(v) { meta.title = v.as_str() ?? "" }
+    if value.get_view("icon") is .Some(v) { meta.icon = v.as_str() ?? "" }
+    if value.get_view("defaultOpen") is .Some(v) { meta.open = v.as_bool() ?? false }
+    if value.get_view("pages") is .Some(list) {
+        meta.listed = true
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) { meta.pages.push(item.as_str() ?? "") }
+        }
+    }
+    meta
+}
+
+/// The address of the page at `rel` (`guide/install`, or empty for the root) under `base_url`.
+priv fn url_of(base_url: str, rel: str) -> str {
+    let base = if base_url.ends_with("/") { base_url[0..base_url.len() - 1].clone() } else { base_url.clone() }
+    if rel.len() == 0 {
+        if base.len() == 0 { return "/" }
+        return base
+    }
+    "$base/$rel"
+}
+
+/// Loads the file `rel.md` under `root` as a page, or nothing when it is a draft.
+priv fn load_page(root: str, rel: str, url: str, name: str) -> Option<Page> needs { std.sys.Fs } fails { Error } {
+    let file = "$rel.md"
+    let text = read_text(join_path(root, file))?
+    let (fm, body) = split_frontmatter(text)
+    if fm.draft { return .None }
+    let (heading, rest) = split_heading(body)
+    let title = if fm.title.len() > 0 {
+        fm.title.clone()
+    } else if heading.len() > 0 {
+        heading.clone()
+    } else {
+        bloodydocs.html.title_case(name)
+    }
+    let text_body = if fm.title.len() == 0 && heading.len() > 0 { rest } else { body }
+    .Some(Page {
+        url: url.clone(),
+        file,
+        title,
+        description: fm.description.clone(),
+        icon: fm.icon.clone(),
+        full: fm.full,
+        body: text_body,
+    })
+}
+
+priv fn contains_name(names: Vec<str>, name: str) -> bool {
+    for n in names {
+        if n == name { return true }
+    }
+    false
+}
+
+/// Loads the folder `rel` (empty for the root) under `root`, appending its pages to `pages`.
+priv fn load_dir(root: str, rel: str, base_url: str, mut pages: Vec<Page>) -> Loaded needs { std.sys.Fs } fails { Error } {
+    let dir = join_path(root, rel)
+    let is_root = rel.len() == 0
+    let meta = read_meta(join_path(dir, "meta.json"))?
+    let files: Vec<str> = []
+    let dirs: Vec<str> = []
+    for entry in list_dir(dir)? {
+        if entry.name.starts_with(".") || entry.name.starts_with("_") { continue }
+        if entry.kind is .Dir {
+            dirs.push(entry.name.clone())
+        } else if entry.name.ends_with(".md") {
+            files.push(entry.name[0..entry.name.len() - 3].clone())
+        }
+    }
+
+    files.sort()
+    dirs.sort()
+
+    // What the folder shows, in order: the names `meta.json` lists, or everything by name.
+    let order: Vec<str> = []
+    let index_listed = contains_name(meta.pages, "index")
+    if meta.listed {
+        for spec in meta.pages {
+            if spec == "..." {
+                for name in files {
+                    if name != "index" && !contains_name(meta.pages, name) && !contains_name(meta.pages, "!$name") {
+                        order.push(name.clone())
+                    }
+                }
+                for name in dirs {
+                    if !contains_name(meta.pages, name) && !contains_name(meta.pages, "!$name") && !contains_name(meta.pages, "...$name") {
+                        order.push(name.clone())
+                    }
+                }
+            } else if !spec.starts_with("!") {
+                order.push(spec.clone())
+            }
+        }
+    } else {
+        if is_root && contains_name(files, "index") { order.push("index") }
+        for name in files {
+            if name != "index" { order.push(name.clone()) }
+        }
+        for name in dirs {
+            order.push(name.clone())
+        }
+    }
+
+    let out = Loaded { nodes: [], title: meta.title.clone(), icon: meta.icon.clone(), open: meta.open, index_url: "" }
+
+    // A folder's `index.md` is the folder's own page unless `meta.json` lists it among the others.
+    if !is_root && !index_listed && contains_name(files, "index") {
+        let url = url_of(base_url, rel)
+        if load_page(root, join_path(rel, "index"), url, rel)? is .Some(page) {
+            if out.title.len() == 0 { out.title = page.title.clone() }
+            if out.icon.len() == 0 { out.icon = page.icon.clone() }
+            out.index_url = url
+            pages.push(page)
+        }
+    }
+
+    for spec in order {
+        if spec.starts_with("---") {
+            let spaced = spec.replace("-", " ")
+            out.nodes.push(Node.Separator(spaced.trim().clone()))
+        } else if spec.starts_with("[") {
+            let close = bloodydocs.html.find_or_end(spec, "](", 0)
+            if close < spec.len() && spec.ends_with(")") {
+                out.nodes.push(Node.Page {
+                    name: spec[1..close].clone(),
+                    url: spec[close + 2..spec.len() - 1].clone(),
+                    icon: "",
+                    external: true,
+                })
+            }
+        } else if spec.starts_with("...") {
+            // `...name` shows a folder's pages in place, without the folder around them.
+            let name = spec[3..].clone()
+            if !contains_name(dirs, name) {
+                fail Error { path: join_path(dir, "meta.json"), message: "lists `$spec`, but there is no folder `$name`" }
+            }
+            let sub = load_dir(root, join_path(rel, name), base_url, mut pages)?
+            if sub.index_url.len() > 0 {
+                let label = if sub.title.len() > 0 { sub.title.clone() } else { bloodydocs.html.title_case(name) }
+                out.nodes.push(Node.Page { name: label, url: sub.index_url.clone(), icon: sub.icon.clone(), external: false })
+            }
+            for node in sub.nodes { out.nodes.push(node.clone()) }
+        } else if contains_name(files, spec) {
+            let child = join_path(rel, spec)
+            let url = if spec == "index" { url_of(base_url, rel) } else { url_of(base_url, child) }
+            if load_page(root, child, url, spec)? is .Some(page) {
+                out.nodes.push(Node.Page { name: page.title.clone(), url, icon: page.icon.clone(), external: false })
+                pages.push(page)
+            }
+        } else if contains_name(dirs, spec) {
+            let sub = load_dir(root, join_path(rel, spec), base_url, mut pages)?
+            let name = if sub.title.len() > 0 { sub.title.clone() } else { bloodydocs.html.title_case(spec) }
+            if sub.nodes.len() > 0 || sub.index_url.len() > 0 {
+                out.nodes.push(Node.Folder { name, url: sub.index_url, icon: sub.icon, open: sub.open, children: sub.nodes })
+            }
+        } else {
+            fail Error { path: join_path(dir, "meta.json"), message: "lists `$spec`, but there is no such page or folder" }
+        }
+    }
+    out
+}
+
+/// Loads every page under the content directory `dir`, to be served under `base_url`.
+pub fn Source.load(dir: str, base_url: str) -> Source needs { std.sys.Fs } fails { Error } {
+    let pages: Vec<Page> = []
+    let loaded = load_dir(dir, "", base_url, mut pages)?
+    Source { base_url: base_url.clone(), pages, tree: loaded.nodes }
+}
+
+/// The position in `pages` of the page served at `url`.
+pub fn Source.find(s: Source, url: str) -> Option<u64> {
+    for i in 0..s.pages.len() {
+        if s.pages[i].url == url { return .Some(i) }
+    }
+    .None
+}
+
+priv fn trail_in(nodes: Vec<Node>, url: str, mut trail: Vec<str>) -> bool {
+    for node in nodes {
+        match node {
+            Node.Page { name: _, url: page_url, icon: _, external } => {
+                if !external && page_url == url { return true }
+            }
+            Node.Folder { name, url: index_url, icon: _, open: _, children } => {
+                trail.push(name.clone())
+                if index_url == url || trail_in(children, url, mut trail) { return true }
+                trail.truncate(trail.len() - 1)
+            }
+            Node.Separator(_) => ()
+        }
+    }
+    false
+}
+
+/// The names of the folders that hold the page at `url`, outermost first.
+pub fn Source.trail(s: Source, url: str) -> Vec<str> {
+    let trail: Vec<str> = []
+    if trail_in(s.tree, url, mut trail) { return trail }
+    []
+}

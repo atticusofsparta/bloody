@@ -1,15 +1,15 @@
-# Hemadocs
+# Bloodydocs
 
 A docs framework for [Blood](https://github.com/anomalyco/blood), in the spirit of Fumadocs:
 a library you compose, not a generator you configure from outside. Your docs site is a small
-Blood program that builds a `Site` value and hands it to `hemadocs.run`. The same program
+Blood program that builds a `Site` value and hands it to `bloodydocs.run`. The same program
 serves the site while you write and builds the static files you deploy.
 
 ```blood
 namespace docs
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
-    hemadocs.run(hemadocs.Site { title: "My project" })
+    bloodydocs.run(bloodydocs.Site { title: "My project" })
 }
 ```
 
@@ -38,32 +38,32 @@ A component is a function from what the page wrote to HTML. A site adds its own 
 
 ```blood
 /// `:pkg[md]`: the name of one of Blood's packages, linked to its source.
-pub fn pkg(p: hemadocs.Props) -> str {
-    let name = hemadocs.html.escape(p.label)
+pub fn pkg(p: bloodydocs.Props) -> str {
+    let name = bloodydocs.html.escape(p.label)
     "<a href=\"https://github.com/anomalyco/blood/tree/v0.0.19/pkg/$name\"><code>$name</code></a>"
 }
 ```
 
 ```blood
-hemadocs.Site {
+bloodydocs.Site {
     title: "My project",
-    components: [hemadocs.Component { name: "pkg", render: docs.pkg, inline: true }],
+    components: [bloodydocs.Component { name: "pkg", render: docs.pkg, inline: true }],
 }
 ```
 
 `Props` holds the label, the address, the settings in braces, the content rendered to HTML,
 the content as written, and the content divided into parts. A page that calls a component
 wrongly shows the problem in the dev server and stops `build`. The built-in ones are in
-`hemadocs/components.blood`; the docs site's own are in `docs/components.blood`.
+`bloodydocs/components.blood`; the docs site's own are in `docs/components.blood`.
 
 ## Layout
 
 | Path | What it is |
 |---|---|
-| `hemadocs/` | The library |
-| `hemadocs/components.blood` | The built-in components |
-| `hemadocs/ui/` | The default theme: layout, stylesheet, script |
-| `docs/` | The documentation site for Hemadocs, built with Hemadocs |
+| `bloodydocs/` | The library |
+| `bloodydocs/components.blood` | The built-in components |
+| `bloodydocs/ui/` | The default theme: layout, stylesheet, script |
+| `docs/` | The documentation site for Bloodydocs, built with Bloodydocs |
 | `docs/components.blood` | The docs site's own components, `demo` and `pkg` |
 | `docs/content/docs/` | Its pages. Start with `quick-start.md` |
 | `docs/ui/` | The docs site's live views, one Blood file each |
@@ -99,7 +99,7 @@ blood run docs.main -- build
 
 Blood's package cache needs Unix file permissions, which a Windows drive mounted in WSL
 (`/mnt/c/...`) cannot give, so Blood fails if it is run on the project where it sits.
-`scripts/wsl.sh` copies the project to `~/.cache/hemadocs/` inside WSL, runs the command
+`scripts/wsl.sh` copies the project to `~/.cache/bloodydocs/` inside WSL, runs the command
 there, and copies `package.lock` back. It needs `rsync` and Blood installed in the WSL
 distribution. From PowerShell, in this folder:
 
@@ -108,7 +108,7 @@ wsl -d Ubuntu -- bash scripts/wsl.sh blood test
 ```
 
 ```powershell
-wsl -d Ubuntu -- env HEMADOCS_CD=docs bash scripts/wsl.sh blood run docs.main -- dev
+wsl -d Ubuntu -- env BLOODYDOCS_CD=docs bash scripts/wsl.sh blood run docs.main -- dev
 ```
 
 The dev server serves the copy, so it reloads when the copy changes: run the script again to
@@ -149,7 +149,7 @@ warnings.
   writing, not for hosting.
 - Search is substring matching over an index loaded whole in the browser: fine for hundreds
   of pages, not for tens of thousands.
-- Using Hemadocs from another project means copying the `hemadocs` folder into that
+- Using Bloodydocs from another project means copying the `bloodydocs` folder into that
   project's workspace. It is not published as a package.
 - A live view is drawn on a canvas, so its words cannot be selected or searched, and it does
   not follow the site's light and dark switch. The views are compiled by a script, not by

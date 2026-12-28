@@ -1,0 +1,50 @@
+namespace bloodydocs.markdown
+
+priv fn html_of(src: str) -> str {
+    render(src, Options { base_url: "/docs", file: "guide/install.md" }).html
+}
+
+test "headings get anchors and fill the table of contents" {
+    let page = render("Intro text.\n\n## First *step*\n\nBody one.\n\n### Deeper\n\nBody two.\n", Options {})
+    assert page.toc.len() == 2
+    assert page.toc[0].depth == 2 && page.toc[0].id == "first-step" && page.toc[0].text == "First step"
+    assert page.toc[1].depth == 3 && page.toc[1].id == "deeper"
+    assert page.html.contains("<h2 id=\"first-step\">First <em>step</em><a class=\"bd-anchor\" href=\"#first-step\"")
+    assert page.sections.len() == 3
+    assert page.sections[0].heading == "" && page.sections[0].text == "Intro text."
+    assert page.sections[1].id == "first-step" && page.sections[1].text == "Body one."
+    assert page.sections[2].heading == "Deeper" && page.sections[2].text == "Body two."
+}
+
+test "fenced code is highlighted and keeps its title" {
+    let html = html_of("```blood title=\"main.blood\"\nlet x = 1\n```\n")
+    assert html.contains("<figure class=\"bd-code\" data-lang=\"blood\">")
+    assert html.contains("<figcaption class=\"bd-code-title\">main.blood</figcaption>")
+    assert html.contains("<span class=\"tk-k\">let</span>")
+    assert !html.contains("bdcode-")
+}
+
+test "code text stays out of the search sections" {
+    let page = render("Before.\n\n```sh\nsecret-command\n```\n\nAfter.\n", Options {})
+    assert page.sections.len() == 1
+    assert page.sections[0].text == "Before. After."
+}
+
+test "a directive inside a code fence is left alone" {
+    let html = html_of("```md\n:::note\nhi\n:::\n```\n")
+    assert html.contains(":::note")
+    assert !html.contains("bd-callout")
+}
+
+test "links to markdown files become page addresses" {
+    assert resolve_link("./usage.md", "guide/install.md", "/docs") == "/docs/guide/usage"
+    assert resolve_link("../index.md#top", "guide/install.md", "/docs") == "/docs#top"
+    assert resolve_link("deep/index.md", "guide/install.md", "/docs") == "/docs/guide/deep"
+    assert resolve_link("other.md", "index.md", "") == "/other"
+    assert resolve_link("https://example.com/a.md", "index.md", "/docs") == "https://example.com/a.md"
+    assert resolve_link("/img/a.png", "index.md", "/docs") == "/img/a.png"
+    let html = html_of("[Next](usage.md) and [out](https://example.com)\n\n| a |\n|---|\n| 1 |\n")
+    assert html.contains("<a href=\"/docs/guide/usage\">Next</a>")
+    assert html.contains("<a href=\"https://example.com\" target=\"_blank\" rel=\"noreferrer noopener\">out</a>")
+    assert html.contains("<div class=\"bd-table\"><table>") && html.contains("</table></div>")
+}

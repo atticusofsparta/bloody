@@ -1,0 +1,201 @@
+/// The static build: every page as `index.html` in its own folder, the theme's assets, the
+/// search index, `llms.txt`, the compiled live views, and whatever the public folder holds.
+namespace bloodydocs
+
+/// What a build wrote.
+pub struct Built {
+    pub pages: u64
+    pub records: u64
+    pub out: str
+}
+
+/// The folder `path` is in, or empty.
+priv fn parent_of(path: str) -> str {
+    let at = path.rfind("/") ?? path.len()
+    if at >= path.len() { return "" }
+    path[0..at].clone()
+}
+
+priv fn io_error(e_path: str, kind: std.sys.IoKind, what: str) -> Error {
+    let why = match kind {
+        .NotFound => "not found"
+        .Denied => "permission denied"
+        .Exists => "something else is in the way"
+        .NotDir => "not a directory"
+        .IsDir => "is a directory"
+        _ => "I/O error"
+    }
+    Error { path: e_path.clone(), message: "$what: $why" }
+}
+
+priv fn make_dir(dir: str) needs { std.sys.Fs } fails { Error } {
+    if dir.len() == 0 { return }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail io_error(dir, kind, "could not make the folder"),
+    }
+}
+
+/// Writes `text` to `path`, making the folders above it.
+priv fn write_file(path: str, text: str) needs { std.sys.Fs } fails { Error } {
+    make_dir(parent_of(path))?
+    try {
+        std.sys.write_text(path, text)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail io_error(path, kind, "could not write the file"),
+    }
+}
+
+/// Copies everything under `from` into `to`. Answers how many files it copied.
+priv fn copy_tree(from: str, to: str) -> u64 needs { std.sys.Fs } fails { Error } {
+    let entries = try {
+        std.sys.Fs.list(from)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail io_error(from, kind, "could not list the folder"),
+    }
+    make_dir(to)?
+    let copied: u64 = 0
+    for entry in entries {
+        let source = join_path(from, entry.name)
+        let target = join_path(to, entry.name)
+        if entry.kind is .Dir {
+            copied += copy_tree(source, target)?
+        } else if entry.kind is .File {
+            try {
+                let bytes = std.sys.Fs.read(source)?
+                std.sys.Fs.write(target, bytes)?
+            } catch {
+                std.sys.IoError { kind, path: _ } => fail io_error(source, kind, "could not copy the file"),
+            }
+            copied += 1
+        }
+    }
+    copied
+}
+
+/// The site's stylesheet: the theme's, then the site's own.
+pub fn Site.stylesheet(site: Site) -> str {
+    let css = site.theme.style.clone()
+    if site.style.len() > 0 {
+        css.push("\n")
+        css.push(site.style)
+        css.push("\n")
+    }
+    css
+}
+
+/// Renders the Markdown of the page at `index`.
+pub fn Site.render(site: Site, src: Source, index: u64) -> bloodydocs.markdown.Rendered {
+    let page = src.pages[index]
+    bloodydocs.markdown.render(page.body, bloodydocs.markdown.Options {
+        base_url: src.base_url.clone(),
+        file: page.file.clone(),
+        components: site.all_components(),
+        views: src.views.clone(),
+    })
+}
+
+/// The whole document of the route at `index`.
+pub fn Site.draw_route(site: Site, src: Source, index: u64, dev: bool) -> str {
+    let render = site.routes[index].render
+    let body = render(site, src)
+    let draw = site.theme.route
+    let html = draw(site, src, site.routes[index], body, dev)
+    html.clone()
+}
+
+/// The search index for every page of `src`.
+pub fn Site.search_index(site: Site, src: Source) -> str {
+    let ix = bloodydocs.search.Index.new()
+    for i in 0..src.pages.len() {
+        ix.add(src.pages[i], site.render(src, i))
+    }
+    ix.finish()
+}
+
+/// `llms.txt`: the site's pages as a list a language model can read. With `full`, every page's
+/// Markdown follows.
+pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("# ")
+    out.push_str(site.title)
+    out.push_str("\n\n")
+    if site.description.len() > 0 {
+        out.push_str("> ")
+        out.push_str(site.description)
+        out.push_str("\n\n")
+    }
+    if full {
+        for page in src.pages {
+            out.push_str("# ")
+            out.push_str(page.title)
+            out.push_str(" (")
+            out.push_str(page.url)
+            out.push_str(")\n\n")
+            if page.description.len() > 0 {
+                out.push_str(page.description)
+                out.push_str("\n\n")
+            }
+            out.push_str(page.body.trim())
+            out.push_str("\n\n")
+        }
+    } else {
+        out.push_str("## Pages\n\n")
+        for page in src.pages {
+            out.push_str("- [")
+            out.push_str(page.title)
+            out.push_str("](")
+            out.push_str(page.url)
+            out.push_byte(')')
+            if page.description.len() > 0 {
+                out.push_str(": ")
+                out.push_str(page.description)
+            }
+            out.push_byte('\n')
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Builds the whole site into `site.out`.
+pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
+    let src = site.load()?
+    let out = site.out.clone()
+    let ix = bloodydocs.search.Index.new()
+    for i in 0..src.pages.len() {
+        let body = site.render(src, i)
+        if body.problems.len() > 0 {
+            fail Error { path: join_path(site.content, src.pages[i].file), message: body.problems[0].clone() }
+        }
+        ix.add(src.pages[i], body)
+        let draw = site.theme.page
+        let html = draw(site, src, View { index: i, body })
+        let local = site.local_path(src.pages[i].url)
+        write_file("$out$local/index.html", html)?
+    }
+    let records = ix.len()
+    write_file("$out/assets/bloodydocs.css", site.stylesheet())?
+    write_file("$out/assets/bloodydocs.js", site.theme.script)?
+    write_file("$out/assets/search.json", ix.finish())?
+    let missing = site.theme.not_found
+    write_file("$out/404.html", missing(site, src, false))?
+    for i in 0..site.routes.len() {
+        let at = site.routes[i].url
+        let file = if at == "/" { "$out/index.html" } else { "$out$at/index.html" }
+        write_file(file, site.draw_route(src, i, false))?
+    }
+    write_file("$out/llms.txt", site.llms(src, false))?
+    write_file("$out/llms-full.txt", site.llms(src, true))?
+    let docs = site.docs_url()
+    if site.local_path(docs) != "/" && site.local_path(docs).len() > 0 && site.find_route(site.route_url("/")) is .None {
+        write_file("$out/index.html", redirect(docs))?
+    }
+    if file_exists(site.public_dir) {
+        let _ = copy_tree(site.public_dir, out)?
+    }
+    if file_exists(site.ui_built) {
+        let _ = copy_tree(site.ui_built, "$out/assets/ui")?
+    }
+    Built { pages: src.pages.len(), records, out }
+}

@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # Compiles a site's live views for the browser.
 #
-#   scripts/ui-views.sh [site folder]        the folder defaults to docs
+#   scripts/ui-views.sh [site folder]        the folder defaults to site
 #
 # Every Blood file in <site>/ui is one view: a `Model`, a `Msg`, and the functions `draw` and
 # `on`, in `namespace preview`. Each is compiled to WebAssembly on its own, together with
-# scripts/wasm/frame.blood, and written to <site>/.hemadocs/ui/<name>/. The browser host that
-# runs them comes from Blood's `ui.web` package and goes to <site>/.hemadocs/ui/host/.
+# scripts/wasm/frame.blood, and written to <site>/.bloodydocs/ui/<name>/. The browser host that
+# runs them comes from Blood's `ui.web` package and goes to <site>/.bloodydocs/ui/host/.
 #
 # Needs Blood, and Clang and wasm-ld 19 or newer. The first run fetches Blood's `ui` packages.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
-site="$root/${1:-docs}"
+site="$root/${1:-site}"
 views="$site/ui"
-out="$site/.hemadocs/ui"
+out="$site/.bloodydocs/ui"
 # Blood refuses a project that sits inside another project's .blood folder, so the staging
 # project goes beside it.
-stage="$root/.hemadocs/ui-stage"
+stage="$root/.bloodydocs/ui-stage"
 blood="${BLOOD:-blood}"
 
 shopt -s nullglob
@@ -32,7 +32,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
     exit 0
 fi
 if [[ ! -f "$views/package.blood" ]]; then
-    echo "ui-views: $views/package.blood is missing; copy it from docs/ui/package.blood" >&2
+    echo "ui-views: $views/package.blood is missing; copy it from site/ui/package.blood" >&2
     exit 1
 fi
 

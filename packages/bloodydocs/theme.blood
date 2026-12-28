@@ -1,0 +1,79 @@
+/// What draws a site. The framework loads, renders, indexes, builds and serves; a theme turns
+/// each page into an HTML document and brings the stylesheet, the script and the components that
+/// go with it. `bloodydocs.theme.standard()`, in the package `bloodydocs.theme`, is the usual one.
+namespace bloodydocs
+
+/// One page being drawn: the site it belongs to is passed beside it.
+pub struct View {
+    /// Its place in `Source.pages`.
+    pub index: u64
+    /// Its rendered Markdown.
+    pub body: bloodydocs.markdown.Rendered
+    /// Set by the dev server: the document should include `RELOAD_SCRIPT`.
+    pub dev: bool = false
+}
+
+/// An address that is not a Markdown page, such as a home page: Blood code writes its HTML, and
+/// the theme puts the site's header and footer around it.
+pub struct Route {
+    /// Where it is served, such as `/`.
+    pub url: str
+    pub title: str = ""
+    pub description: str = ""
+    /// The HTML of the page, without the document around it.
+    pub render: fn(Site, Source) -> str
+    /// Leaves out the theme's header and footer.
+    pub bare: bool = false
+}
+
+/// How a site looks. The functions borrow what they are given and answer whole HTML documents.
+pub struct Theme {
+    /// A documentation page.
+    pub page: fn(Site, Source, View) -> str
+    /// The document around a `Route`, whose HTML is the last text; the flag is `View.dev`.
+    pub route: fn(Site, Source, Route, str, bool) -> str
+    /// What an address that matches nothing shows; the flag is `View.dev`.
+    pub not_found: fn(Site, Source, bool) -> str
+    /// Served as `assets/bloodydocs.css`, with `Site.style` after it.
+    pub style: str = ""
+    /// Served as `assets/bloodydocs.js`.
+    pub script: str = ""
+    /// The components every page can call. A site's own come first.
+    pub components: Vec<Component> = []
+}
+
+/// Added to pages by the dev server: reloads the page when the content changes.
+pub const RELOAD_SCRIPT: str = r#"(function(){var rev=null;setInterval(function(){fetch('/__bloodydocs/rev',{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){if(rev===null){rev=t}else if(rev!==t){location.reload()}}).catch(function(){})},700)})()"#
+
+/// A document that sends the reader on to `url`.
+pub fn redirect(url: str) -> str {
+    let to = bloodydocs.html.escape(url)
+    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=$to\"><link rel=\"canonical\" href=\"$to\"><title>Redirecting</title></head><body><a href=\"$to\">Continue to the docs</a></body></html>\n"
+}
+
+priv fn plain_document(site: Site, title: str, body: str, dev: bool) -> str {
+    let name = bloodydocs.html.escape(title)
+    let css = bloodydocs.html.escape(site.asset_url("bloodydocs.css"))
+    let js = bloodydocs.html.escape(site.asset_url("bloodydocs.js"))
+    let reload = if dev { "<script>$RELOAD_SCRIPT</script>" } else { "" }
+    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>$name</title><link rel=\"stylesheet\" href=\"$css\"></head><body><main><h1>$name</h1>$body</main><script src=\"$js\" defer></script>$reload</body></html>\n"
+}
+
+priv fn plain_page(site: Site, src: Source, view: View) -> str {
+    let title = src.pages[view.index].title
+    let site_title = site.title
+    plain_document(site, "$title - $site_title", view.body.html, view.dev)
+}
+
+priv fn plain_route(site: Site, _src: Source, route: Route, body: str, dev: bool) -> str {
+    plain_document(site, route.title, body, dev)
+}
+
+priv fn plain_not_found(site: Site, _src: Source, dev: bool) -> str {
+    plain_document(site, "Page not found", "", dev)
+}
+
+/// A theme of bare HTML with no styles and no components: for tests, and to start one from.
+pub fn Theme.plain() -> Theme {
+    Theme { page: bloodydocs.plain_page, route: bloodydocs.plain_route, not_found: bloodydocs.plain_not_found }
+}

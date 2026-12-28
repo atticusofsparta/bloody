@@ -1,0 +1,15 @@
+namespace bloodydocs
+
+test "a site needs no theme package to build" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/content/docs")?
+        std.sys.write_text("/work/content/docs/index.md", "---\ntitle: Welcome\n---\n\nHello.\n")?
+        let site = Site { title: "Plain", theme: Theme.plain(), content: "/work/content/docs", public_dir: "/work/public", out: "/work/out" }
+        let built = build(site)?
+        assert built.pages == 1
+        let page = std.sys.Fs.read_text("/work/out/docs/index.html")?
+        assert page.contains("<h1>Welcome - Plain</h1><p>Hello.</p>")
+        assert std.sys.Fs.read_text("/work/out/404.html")?.contains("Page not found")
+        assert site.respond("/docs").status == 200
+    }
+}

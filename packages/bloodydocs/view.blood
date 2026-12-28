@@ -1,0 +1,36 @@
+/// Live views: Blood `ui` programs that run in a page. A view is one Blood file in the site's
+/// `ui` folder, and `scripts/ui-views.sh` compiles each of them for the browser.
+namespace bloodydocs
+
+/// One of the site's live views.
+pub struct LiveView {
+    /// The name pages call it by: its file's name without `.blood`.
+    pub name: str
+    /// Its Blood source.
+    pub source: str = ""
+    /// Whether it has been compiled for the browser.
+    pub built: bool = true
+}
+
+/// The site's live views: every Blood file in `site.ui`, in name order. `package.blood` and
+/// test files are not views. A site with no such folder has none.
+pub fn Site.views(site: Site) -> Vec<LiveView> needs { std.sys.Fs } fails { Error } {
+    if !file_exists(site.ui) { return [] }
+    let entries = list_dir(site.ui)?
+    let names: Vec<str> = []
+    for entry in entries {
+        if !(entry.kind is .File) { continue }
+        let file = entry.name
+        if !file.ends_with(".blood") || file == "package.blood" || file.ends_with("_tests.blood") { continue }
+        let name = file[0..file.len() - 6].clone()
+        names.push(name)
+    }
+    names.sort()
+    let views: Vec<LiveView> = []
+    for name in names {
+        let source = read_text(join_path(site.ui, "$name.blood"))?
+        let built = file_exists(join_path(site.ui_built, "$name/surface.wasm"))
+        views.push(LiveView { name: name.clone(), source, built })
+    }
+    views
+}

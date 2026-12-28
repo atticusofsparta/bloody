@@ -1,0 +1,102 @@
+/// The site: what a docs program states about itself before it builds or serves.
+namespace bloodydocs
+
+/// A link shown at the foot of the sidebar.
+pub struct Link {
+    pub text: str
+    pub url: str
+}
+
+/// A docs site: where its content is and how its pages are presented. Every field has a
+/// default but `theme`, so `Site { title: "My project", theme: bloodydocs.theme.standard() }` is
+/// a whole site.
+pub struct Site {
+    pub title: str = "Docs"
+    /// How the site looks: `bloodydocs.theme.standard()`, or a theme of your own.
+    pub theme: Theme
+    pub description: str = ""
+    /// The language of the content, for the page's `lang` attribute.
+    pub lang: str = "en"
+    /// The folder of Markdown files, relative to where the program runs.
+    pub content: str = "content/docs"
+    /// The address the content is served under.
+    pub base_url: str = "/docs"
+    /// A prefix for every address, for a site that is not at the root of its host, such as
+    /// `/my-project`. The built files do not include it.
+    pub root: str = ""
+    /// A folder copied into the built site as it is.
+    pub public_dir: str = "public"
+    /// Where `build` writes the site.
+    pub out: str = "out"
+    /// Links shown at the foot of the sidebar.
+    pub links: Vec<Link> = []
+    /// Where pages are edited. The page's file is appended; empty leaves the link out.
+    pub edit_url: str = ""
+    /// Text at the foot of every page.
+    pub footer: str = ""
+    /// CSS added after the theme's own, such as `:root { --bd-accent: #0a7; }`.
+    pub style: str = ""
+    /// The site's own components, on top of the theme's. One with the same name as a theme's
+    /// replaces it.
+    pub components: Vec<Component> = []
+    /// Addresses drawn by Blood code and not by a Markdown page, such as the home page.
+    pub routes: Vec<Route> = []
+    /// The folder of live views, one Blood file each.
+    pub ui: str = "ui"
+    /// Where the compiled views are. `scripts/ui-views.sh` writes it.
+    pub ui_built: str = ".bloodydocs/ui"
+}
+
+/// The address the site's pages are served under: `root` then `base_url`.
+pub fn Site.docs_url(site: Site) -> str {
+    let url = site.root.clone()
+    url.push(site.base_url)
+    if url.len() > 1 && url.ends_with("/") { return url[0..url.len() - 1].clone() }
+    if url.len() == 0 { return "/" }
+    url
+}
+
+/// The address of the theme asset `name`, such as `bloodydocs.css`.
+pub fn Site.asset_url(site: Site, name: str) -> str {
+    let root = site.root
+    "$root/assets/$name"
+}
+
+/// Every component a page can call: the site's own, then the theme's.
+pub fn Site.all_components(site: Site) -> Vec<Component> {
+    let all = site.components.clone()
+    for i in 0..site.theme.components.len() {
+        all.push(site.theme.components[i].clone())
+    }
+    all
+}
+
+/// Where the route `url` is served: `root` then the address.
+pub fn Site.route_url(site: Site, url: str) -> str {
+    if site.root.len() == 0 { return url.clone() }
+    let root = site.root
+    if url == "/" { return root.clone() }
+    "$root$url"
+}
+
+/// The place in `site.routes` of the one served at `url`.
+pub fn Site.find_route(site: Site, url: str) -> Option<u64> {
+    for i in 0..site.routes.len() {
+        if site.route_url(site.routes[i].url) == url { return .Some(i) }
+    }
+    .None
+}
+
+/// Loads the site's content and its live views.
+pub fn Site.load(site: Site) -> Source needs { std.sys.Fs } fails { Error } {
+    let base = site.docs_url()
+    let src = Source.load(site.content, if base == "/" { "" } else { base })?
+    src.views = site.views()?
+    src
+}
+
+/// `url` without the site's `root` prefix: where the page's file goes in the built site.
+pub fn Site.local_path(site: Site, url: str) -> str {
+    if site.root.len() > 0 && url.starts_with(site.root) { return url[site.root.len()..].clone() }
+    url.clone()
+}
