@@ -1,6 +1,7 @@
 ---
 title: Code tabs
 description: Versions of one code block behind tabs, written as fences that follow each other.
+keywords: [same code in several programming languages, code group, package manager]
 ---
 
 :::demo

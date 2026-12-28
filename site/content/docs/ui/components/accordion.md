@@ -1,6 +1,7 @@
 ---
 title: Accordion
 description: Questions in a row, each of which opens to its answer.
+keywords: [collapsible section, collapse, faq]
 ---
 
 :::demo

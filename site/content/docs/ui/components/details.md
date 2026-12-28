@@ -1,6 +1,7 @@
 ---
 title: Details
 description: A row that opens in place, for what most readers can skip.
+keywords: [collapsible section, collapse, expand, toggle, spoiler]
 ---
 
 :::demo
