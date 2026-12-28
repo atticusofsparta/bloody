@@ -26,19 +26,19 @@ Markdown and writes HTML files, and pages cannot run code.
 | `meta.json`, with `...`, `z...a`, `!item`, `...folder` and `---Label---` | [The same](./writing/navigation.md) |
 | `"root": true`, `"root": "version"` | The same |
 | `(group)` folders | The same |
-| `<Callout type="warn">` | [`:::warning`](./writing/components.md#callouts), or `> [!WARNING]` |
-| `<Cards>`, `<Card>` | [`:::cards`, `::card`](./writing/components.md#cards) |
-| `<Tabs>`, `<Tab>` | [`:::tabs`, `::tab`](./writing/components.md#tabs) |
-| `<Steps>`, `[step]` headings | [`:::steps`](./writing/components.md#steps), and `[step]` too |
-| `<Accordions>`, `<Accordion>` | [`:::accordion`, `::item`](./writing/components.md#accordions) |
-| `<Files>`, `<Folder>`, `<File>` | [`:::files`](./writing/components.md#file-trees), as an indented list |
-| `<TypeTable>` | [`:::fields`](./writing/components.md#struct-fields) |
+| `<Callout type="warn">` | [`:::warning`](../ui/components/callout.md), or `> [!WARNING]` |
+| `<Cards>`, `<Card>` | [`:::cards`, `::card`](../ui/components/cards.md) |
+| `<Tabs>`, `<Tab>` | [`:::tabs`, `::tab`](../ui/components/tabs.md) |
+| `<Steps>`, `[step]` headings | [`:::steps`](../ui/components/steps.md), and `[step]` too |
+| `<Accordions>`, `<Accordion>` | [`:::accordion`, `::item`](../ui/components/accordion.md) |
+| `<Files>`, `<Folder>`, `<File>` | [`:::files`](../ui/components/files.md), as an indented list |
+| `<TypeTable>` | [`:::fields`](../ui/components/fields.md) |
 | `<AutoTypeTable>` | [`::type`](./blood-code.md#a-type-on-any-page), for Blood types |
-| `<InlineTOC>` | [`::contents`](./writing/components.md#contents) |
-| `<ImageZoom>` | [Any picture](./writing/components.md#pictures) |
-| `<GraphView>` | [`::graph`](./writing/components.md#the-graph-of-pages) |
-| `<GithubInfo>` | [`::github`](./writing/components.md#github) |
-| `<Banner>` | [`Site.banner`](./reference/site.md) for the whole site, or [`:::banner`](./writing/components.md#banners) |
+| `<InlineTOC>` | [`::contents`](../ui/components/inline-contents.md) |
+| `<ImageZoom>` | [Any picture](../ui/components/image.md) |
+| `<GraphView>` | [`::graph`](../ui/components/graph.md) |
+| `<GithubInfo>` | [`::github`](../ui/components/github.md) |
+| `<Banner>` | [`Site.banner`](./reference/site.md) for the whole site, or [`:::banner`](../ui/components/banner.md) |
 | `<include>` | [`::include`](./writing/includes.md) |
 | `<Show>`, `{props.name}` | [`:::show`, `:var`](./writing/includes.md#variables) |
 | `package-install` code blocks | [`add` code blocks](./writing/code.md#adding-a-blood-package), for Blood packages |
@@ -51,8 +51,10 @@ Markdown and writes HTML files, and pages cannot run code.
 | Orama search | [Built in](./writing/search.md) |
 | The feedback component | [`Site.feedback`](./writing/pages.md#ask-for-feedback) |
 | `llms.txt` routes | [Always written](./language-models.md) |
-| `DocsLayout`, `NotebookLayout` | [`layout: .Window`, `layout: .Notebook`](../ui/theme/index.md#layout) |
-| Slots of a layout | [`header`, `sidebar_top`, `article_end` and three more](../ui/theme/options.md), functions in the theme's options |
+| `DocsLayout`, `NotebookLayout` | [`layout: .Window`, `layout: .Notebook`](../ui/theme/options.md#layout) |
+| The Glass and Flux layouts | The nearest are `layout: .Floating` and `layout: .Dock` |
+| `tabs` of a layout | [`Site.tabs`](./writing/navigation.md#sections-that-are-not-folders), or root folders |
+| Slots of a layout | [`header`, `sidebar_top`, `article_end` and five more](../ui/theme/options.md), functions in the theme's options |
 | Components of a layout, such as the sidebar | [Functions](/docs/api/theme), such as `bloodydocs.theme.page_tree` |
 | `HomeLayout` | [A route](./customize/pages.md) |
 | MDX components | [Components written in Blood](./customize/components.md) |
@@ -112,11 +114,11 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |
 | Type hovers in code (Twoslash) | No |
 | Math | No |
-| All kinds of Mermaid diagram | [Five](./writing/components.md#diagrams): flowcharts, sequences, states, classes and entities |
+| All kinds of Mermaid diagram | [Five](../ui/components/mermaid.md): flowcharts, sequences, states, classes and entities |
 | Footnotes, addresses that become links by themselves | No. Write `<https://example.com>` |
 | Resized and converted pictures | No. Pictures are copied as they are |
 | Pictures for link previews drawn from the title | No. A page or the site names a picture you made |
-| The Flux, Glass and Spacious layouts | No |
+| The Spacious layout | No |
 | Installing one component's source with a command | No. The packages are in your project already |
 | Export as an e-book | No |
 

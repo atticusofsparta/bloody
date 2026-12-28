@@ -1,0 +1,42 @@
+---
+title: Page actions
+description: Copies the page as Markdown, and opens it as text, in an assistant or in the editor.
+---
+
+:::frame[Page actions]{site=window page="/docs/guide/install" part=".bd-split" open=".bd-split .bd-menu" height=520}
+```blood nocheck
+bloodydocs.theme.page_actions(site, src, view.spot(src))
+```
+:::
+
+Every page is also served as Markdown, at its address with `.md` after it. The button copies that text, components
+included in a form that reads well without them.
+
+## Settings
+
+| Setting | What it does |
+|---|---|
+| `Options.actions: false` | Leaves out the button and the menu |
+| `Options.assistants: false` | Leaves out Claude and ChatGPT |
+| `Site.origin` | The address of the site, which those two need |
+| `Site.edit_url` | Adds the link to edit the page |
+
+The links to assistants hand over a question with the page's address in it. Nothing is sent before a reader follows one.
+
+## Keyboard and screen readers
+
+:kbd[Tab] goes to the button and then to the menu, where :kbd[Down] and :kbd[Up] go through the rows and :kbd[Esc] closes it. The
+button says when the text was copied, or that it could not be.
+
+## Restyle it
+
+| Class | What it is |
+|---|---|
+| `.bd-split` | The two buttons |
+| `.bd-copy-page` | The one that copies. `data-state` is `done` or `failed` for a moment |
+| `.bd-split .bd-menu` | The menu |
+
+## Replace it
+
+Switch it off with `actions: false`, and put your own beside the title in `Options.article_top`. `site.markdown_url(page.url)` is the address of the
+page's Markdown.

@@ -28,7 +28,7 @@ Put a `meta.json` in the folder. Its `pages` set the order of the sidebar, and t
 |---|---|
 | `title` | The folder's name. Without it, the title of its `index.md`, or the folder's own name |
 | `description` | A sentence about it, shown where [parts of the site](#parts-of-a-site) are listed |
-| `icon` | An [icon](./components.md#icons) before the name |
+| `icon` | An [icon](../../ui/components/icon.md) before the name |
 | `pages` | What it shows, in order |
 | `pagesIndex` | The page or link its name leads to, in place of `index.md` |
 | `defaultOpen` | `true` starts it open |
@@ -114,6 +114,24 @@ content/docs/
 The menu leads to the same page of the other version, when it has one: from `v2/install` to `v1/install`. The
 kinds can be nested, versions inside a part of the site for example.
 
+### Sections that are not folders
+
+When the parts of your site do not match its folders, state them in `Site.tabs`. The reader gets the same menu:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    tabs: [
+        bloodydocs.Tab { title: "Start", url: "/docs" },
+        bloodydocs.Tab { title: "Guides", url: "/docs/guides", icon: "book" },
+    ],
+}
+```
+
+A section holds the page at its address and every page under it, and `check` looks at the addresses. The sidebar is not divided by them: it
+shows the same tree in each.
+
 ## Links around the docs
 
 `Site.links` are the links of the header and, on a docs page, above the tree of the sidebar.
@@ -150,4 +168,4 @@ let site = bloodydocs.Site {
 ```
 
 A reader can close it, and it stays closed until the text changes. For news on a single page, there is
-[a component](./components.md#banners).
+[a component](../../ui/components/banner.md).

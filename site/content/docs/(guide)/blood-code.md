@@ -114,6 +114,26 @@ pub fn main() -> u8 needs { bloodydocs.System } {
 with the second. Name the folder in `meta.json`, or leave it to `"..."`.
 :::
 
+### In another language
+
+Your comments are shown as they are. The headings and marks around them are in `Labels`. Set those before the calls of `files` and
+`components`, which use them:
+
+```blood title="docs/main.blood" deps=bloodydocs
+namespace docs
+
+pub fn main() -> u8 needs { bloodydocs.System } {
+    let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.theme.standard(), lang: "de" }
+    let reference = bloodydocs.reference.load("reference", "/docs/reference")
+    reference.labels = bloodydocs.reference.Labels { types: "Typen", functions: "Funktionen", fields: "Felder" }
+    site.files = reference.files("reference")
+    site.components = reference.components()
+    site.theme.script.push(bloodydocs.reference.SCRIPT)
+    site.style.push(bloodydocs.reference.STYLE)
+    bloodydocs.run(site)
+}
+```
+
 ### Keep them up to date
 
 Run the script again when the code changes. `--check` writes nothing, and fails when the saved files do not match the code, which
@@ -150,7 +170,7 @@ in the plan.
 | `skip="items"` | Shows all but these |
 | `doc` | Adds the comment of the type itself |
 
-[`:::fields`](./writing/components.md#struct-fields) looks similar, and takes the fields from the page's own text. Use it for what is
+[`:::fields`](../ui/components/fields.md) looks similar, and takes the fields from the page's own text. Use it for what is
 not a Blood type.
 
 ## Examples that keep working

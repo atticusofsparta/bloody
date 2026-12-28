@@ -112,4 +112,13 @@ hides the switch:
 ## The logo and the icon
 
 `Site.logo` is an inline SVG, drawn beside the title. Use `currentColor` or a `--bd-` property in it, and it follows the
-theme. For the icon in the browser's tab, put a `favicon.ico` in `public`.
+theme. 
+`Site.favicon` names the icons for browser tabs and bookmarks, from `public`. With several, a browser takes the one that suits it:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    favicon: ["/favicon.svg", "/apple-icon.png"],
+}
+```

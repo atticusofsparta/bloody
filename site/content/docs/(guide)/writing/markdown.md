@@ -23,7 +23,7 @@ Some *slanted* and **strong** text, `code`, and ~~a mistake~~.
 Four things of GitHub's differ:
 
 - An address in running text is a link when it is written as `<https://example.com>`. A bare one is plain text.
-- There are no footnotes. A [term](./components.md#terms) explains a word where it stands.
+- There are no footnotes. A [term](../../ui/components/term.md) explains a word where it stands.
 - There is no typesetting of math.
 - HTML is passed through as you wrote it. Markdown inside an HTML block needs a blank line before and after it.
 
@@ -57,7 +57,7 @@ It is 4 MB.
 Any folder will do.
 :::
 
-[`:::steps`](./components.md#steps) numbers a run of headings without marking each one.
+[`:::steps`](../../ui/components/steps.md) numbers a run of headings without marking each one.
 
 ## Links
 
@@ -87,7 +87,7 @@ picture with a title, alone on its line, becomes a figure with a caption.
 | `zoom=off` | A click does not enlarge it |
 | `.name` `#id` | A class and an id, for your own style and for links |
 
-[Galleries](./components.md#pictures) and [comparisons](./components.md#comparisons) are components.
+[Galleries](../../ui/components/gallery.md) and [comparisons](../../ui/components/compare.md) are components.
 
 ## Code in a sentence
 

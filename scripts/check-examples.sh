@@ -72,8 +72,8 @@ if [ $# -gt 0 ]; then
     find "$@" -name '*.md' -not -path '*/_*' | sort > "$pages"
     find "$@" -path '*/_examples/*.blood.txt' | sort > "$work/hidden.txt"
 else
-    # The pages of components and live views show code that is there to be looked at.
-    find "$root/site/content/docs" -name '*.md' -not -path '*/_*' -not -path '*/ui/components/*' \
+    # The guides to components and live views show code that is there to be looked at.
+    find "$root/site/content/docs" -name '*.md' -not -path '*/_*' \
         -not -path '*/writing/components.md' -not -path '*/writing/live-views.md' | sort > "$pages"
     find "$root/site/content/docs" -path '*/_examples/*.blood.txt' | sort > "$work/hidden.txt"
 fi
@@ -278,7 +278,7 @@ export framework root
 # Makes this folder a workspace with the packages of this repository in it, which its package may use.
 add_framework() {
     local d file lines=""
-    for d in bloodydocs components reference theme; do
+    for d in bloodydocs components openapi reference theme; do
         (cd "$root/packages" && find "$d" -name '*.blood' -not -name '*_tests.blood') | while read -r file; do
             mkdir -p "framework/$(dirname "$file")"; cp "$root/packages/$file" "framework/$file"
         done
