@@ -40,7 +40,7 @@ Functions that read or write files need `std.sys.Fs` and fail with `bloodydocs.E
 ## bloodydocs.components
 
 The built-in components, each a `fn(Props) -> str`: `callout`, `tabs`, `cards`, `steps`,
-`details`, `accordion`, `files`, `fields`, `badge`, `kbd` and `ui`. `all()` lists them by the names
+`details`, `accordion`, `gallery`, `files`, `fields`, `badge`, `kbd` and `ui`. `all()` lists them by the names
 pages call them by.
 
 ## bloodydocs.highlight
