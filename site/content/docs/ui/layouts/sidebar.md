@@ -5,7 +5,7 @@ description: The site's title, a menu of its parts, search, and the pages of thi
 
 :::frame[Sidebar]{site=window page="/docs/guide/install" part=".bd-sidebar" height=620 ground}
 ```blood nocheck
-bloodydocs.theme.sidebar(site, src, view.spot(src))
+bloodydocs.ui.sidebar(site, src, view.spot(src))
 ```
 :::
 
@@ -66,13 +66,13 @@ namespace docs
 
 /// Search first, and under it the parts of the site.
 pub fn top(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    let search = bloodydocs.theme.search_button(site, src, at)
-    let parts = bloodydocs.theme.section_switcher(site, src, at)
+    let search = bloodydocs.ui.search_button(site, src, at)
+    let parts = bloodydocs.ui.section_switcher(site, src, at)
     "$search$parts"
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { sidebar_top: .Some(docs.top) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_top: .Some(docs.top) })
 }
 ```
 
@@ -88,7 +88,7 @@ pub fn notice(_site: bloodydocs.Site, _src: bloodydocs.Source, _at: bloodydocs.S
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { sidebar_notice: .Some(docs.notice) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_notice: .Some(docs.notice) })
 }
 ```
 
@@ -104,7 +104,7 @@ namespace docs
 
 /// The usual row, with a mark for links that leave the site.
 pub fn row(site: bloodydocs.Site, src: bloodydocs.Source, node: bloodydocs.Node) -> str {
-    let usual = bloodydocs.theme.sidebar_row(site, src, node)
+    let usual = bloodydocs.ui.sidebar_row(site, src, node)
     match node {
         bloodydocs.Node.Page { external: true, .. } => "$usual${bloodydocs.icon("external")}"
         _ => usual
@@ -112,7 +112,7 @@ pub fn row(site: bloodydocs.Site, src: bloodydocs.Source, node: bloodydocs.Node)
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { sidebar_row: .Some(docs.row) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_row: .Some(docs.row) })
 }
 ```
 

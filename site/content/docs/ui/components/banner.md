@@ -9,7 +9,7 @@ Version 2 is out. [Read what changed](../index.md).
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.banner(bloodydocs.Props {
+let html = bloodydocs.ui.banner(bloodydocs.Props {
     attrs: [
         bloodydocs.Attr { name: "id", value: "version-2" },
         bloodydocs.Attr { name: "icon", value: "rocket" },
@@ -55,7 +55,7 @@ The theme draws it, plain or dithered.
 let site = bloodydocs.Site {
     title: "Tidy",
     banner: "Version 2 is out. <a href=\"/docs/changes\">See what is new</a>",
-    theme: bloodydocs.theme.with(bloodydocs.theme.Options { banner: .Dithered }),
+    theme: bloodydocs.ui.with(bloodydocs.ui.Options { banner: .Dithered }),
 }
 ```
 

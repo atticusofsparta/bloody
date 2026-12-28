@@ -29,7 +29,7 @@ namespace docs
 pub fn site() -> bloodydocs.Site {
     bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.theme.standard(),
+        theme: bloodydocs.ui.theme(),
         components: [
             bloodydocs.Component { name: "pkg", render: docs.pkg, inline: true },
         ],
@@ -237,7 +237,7 @@ properties](../../ui/theme/index.md#your-own-css), it follows light and dark:
 A component that needs a script can add one to the theme's, which runs on every page:
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.standard()
+let theme = bloodydocs.ui.theme()
 theme.script.push("\ndocument.querySelectorAll('.frame').forEach(function (el) { el.tabIndex = 0; });\n")
 ```
 

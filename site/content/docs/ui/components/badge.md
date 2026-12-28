@@ -8,7 +8,7 @@ Search :badge[New]{tone=tip} works offline :badge[Beta]{tone=warning},
 and the old index :badge[Removed]{tone=danger icon=x} is gone. :badge[v2.1]
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.badge(bloodydocs.Props {
+let html = bloodydocs.ui.badge(bloodydocs.Props {
     label: "Beta",
     attrs: [bloodydocs.Attr { name: "tone", value: "warning" }],
 })

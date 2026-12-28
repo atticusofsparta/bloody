@@ -17,7 +17,7 @@ greet(user.name)
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.compare(bloodydocs.Props {
+let html = bloodydocs.ui.compare(bloodydocs.Props {
     parts: [
         bloodydocs.Part {
             label: "Avoid",

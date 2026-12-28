@@ -43,7 +43,7 @@ test "a component of your own" {
 }
 ```
 
-[Your own components](../(guide)/customize/components.md) explains all that they can do. `bloodydocs.components.all()` is the list
+[Your own components](../(guide)/customize/components.md) explains all that they can do. `bloodydocs.ui.components()` is the list
 of [the built-in ones](../(guide)/writing/components.md).
 
 ## Code
@@ -57,7 +57,7 @@ test "code is highlighted" {
 }
 ```
 
-Color these classes in your stylesheet, or add `bloodydocs.components.CODE_STYLE`, which also styles titles, tabs and marked
+Color these classes in your stylesheet, or add `bloodydocs.ui.CODE_STYLE`, which also styles titles, tabs and marked
 lines:
 
 | Class | What it is on |

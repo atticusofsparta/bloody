@@ -11,7 +11,7 @@ namespace docs
 pub fn main() -> u8 needs { bloodydocs.System } {
     bloodydocs.run(bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.theme.standard(),
+        theme: bloodydocs.ui.theme(),
         github: "https://github.com/you/tidy",
     })
 }
@@ -41,7 +41,7 @@ any host. This site is made the same way.
 - **The docs UI** draws the pages. It has the layouts, the search dialog, and the components that pages call, such as tabs and
   callouts. [The UI](../ui/index.md) has a section of its own.
 
-`bloodydocs.theme.standard()` is our UI. Take it as it is, change its options, or [bring your own](../headless/own-ui.md) in under ninety
+`bloodydocs.ui.theme()` is our UI. Take it as it is, change its options, or [bring your own](../headless/own-ui.md) in under ninety
 lines.
 
 ## Where to look
@@ -82,8 +82,8 @@ off.
 | Package | What it is |
 |---|---|
 | `bloodydocs` | Loads the content, renders Markdown, builds the search index, serves and builds the site |
-| `bloodydocs.theme` | The usual theme: layouts, stylesheet and browser script |
-| `bloodydocs.components` | The [components](./writing/components.md) pages call by name |
+| `bloodydocs.ui` | The usual theme: layouts, stylesheet and browser script |
+| `bloodydocs.ui` | The [components](./writing/components.md) pages call by name |
 | `bloodydocs.reference` | [API pages](./blood-code.md) made from Blood code |
 | `bloodydocs.openapi` | [API pages](./openapi/index.md) made from an OpenAPI file |
 | `bloodydocs.cli` | The program that [starts a new site](./quick-start.md) |

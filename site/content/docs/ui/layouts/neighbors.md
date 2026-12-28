@@ -5,7 +5,7 @@ description: What stands under the text, from the day it changed to the pages be
 
 :::frame[Previous and next]{site=window page="/docs/guide/install" part=".bd-pager" height=1800 phone}
 ```blood nocheck
-bloodydocs.theme.neighbors(site, src, view.spot(src))
+bloodydocs.ui.neighbors(site, src, view.spot(src))
 ```
 :::
 
@@ -15,8 +15,8 @@ The order is the sidebar's, inside one part of the site.
 
 :::frame[Last updated and edit link]{site=window page="/docs/guide/install" part=".bd-meta" height=1800 phone}
 ```blood nocheck
-bloodydocs.theme.last_updated(site, src, view.spot(src))
-bloodydocs.theme.edit_link(site, src, view.spot(src))
+bloodydocs.ui.last_updated(site, src, view.spot(src))
+bloodydocs.ui.edit_link(site, src, view.spot(src))
 ```
 :::
 
@@ -47,10 +47,10 @@ the way of the page's language.
 namespace docs
 
 pub fn article_end(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    bloodydocs.theme.neighbors(site, src, at)
+    bloodydocs.ui.neighbors(site, src, at)
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { article_end: .Some(docs.article_end) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { article_end: .Some(docs.article_end) })
 }
 ```

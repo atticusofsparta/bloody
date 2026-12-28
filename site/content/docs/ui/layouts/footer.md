@@ -5,7 +5,7 @@ description: The foot of the pages outside the docs, with the parts of the site 
 
 :::frame[Footer]{site=window part=".bd-footer" width=900 height=700 ground phone}
 ```blood nocheck
-bloodydocs.theme.footer(site, src, bloodydocs.Spot { url: "/", docs: false })
+bloodydocs.ui.footer(site, src, bloodydocs.Spot { url: "/", docs: false })
 ```
 :::
 
@@ -36,6 +36,6 @@ pub fn footer(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { footer: .Some(docs.footer) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { footer: .Some(docs.footer) })
 }
 ```

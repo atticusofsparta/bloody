@@ -21,7 +21,7 @@ Removing the folder removes the built site.
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.callout(bloodydocs.Props {
+let html = bloodydocs.ui.callout(bloodydocs.Props {
     name: "tip",
     label: "Keep it short",
     body: "<p>A callout holds any HTML.</p>",

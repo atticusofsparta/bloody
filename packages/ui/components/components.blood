@@ -1,0 +1,177 @@
+/// The components every site has. Each is an ordinary component: a function from `Props` to
+/// HTML, listed by name in `all`. A site's own component with the same name replaces one.
+namespace bloodydocs.ui
+
+/// Every built-in component.
+pub fn all() -> Vec<bloodydocs.Component> {
+    [
+        bloodydocs.Component { name: "callout", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "note", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "info", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "tip", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "success", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "important", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "warning", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "warn", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "danger", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "error", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "caution", render: bloodydocs.ui.callout },
+        bloodydocs.Component { name: "tabs", render: bloodydocs.ui.tabs, part: "tab" },
+        bloodydocs.Component { name: "cards", render: bloodydocs.ui.cards, part: "card" },
+        bloodydocs.Component { name: "steps", render: bloodydocs.ui.steps },
+        bloodydocs.Component { name: "details", render: bloodydocs.ui.details },
+        bloodydocs.Component { name: "accordion", render: bloodydocs.ui.accordion, part: "item" },
+        bloodydocs.Component { name: "files", render: bloodydocs.ui.files, raw: true },
+        bloodydocs.Component { name: "fields", render: bloodydocs.ui.fields, raw: true },
+        bloodydocs.Component { name: "compare", render: bloodydocs.ui.compare, part: "side" },
+        bloodydocs.Component { name: "banner", render: bloodydocs.ui.banner },
+        bloodydocs.Component { name: "toc", render: bloodydocs.ui.toc, contents: true },
+        bloodydocs.Component { name: "gallery", render: bloodydocs.ui.gallery },
+        bloodydocs.Component { name: "github", render: bloodydocs.ui.github },
+        bloodydocs.Component { name: "graph", render: bloodydocs.ui.graph },
+        bloodydocs.Component { name: "mermaid", render: bloodydocs.ui.diagram, raw: true, fence: true },
+        bloodydocs.Component { name: "ui", render: bloodydocs.ui.ui, view: true },
+        bloodydocs.Component { name: "badge", render: bloodydocs.ui.badge, inline: true },
+        bloodydocs.Component { name: "kbd", render: bloodydocs.ui.kbd, inline: true },
+        bloodydocs.Component { name: "icon", render: bloodydocs.ui.icon, inline: true },
+        bloodydocs.Component { name: "term", render: bloodydocs.ui.term, inline: true },
+    ]
+}
+
+/// Appends `s`, escaped for HTML text and double-quoted attribute values.
+priv fn esc(mut out: std.bytes.Bytes, s: str) {
+    bloodydocs.html.push_escaped(mut out, s)
+}
+
+/// Appends a label: escaped text, with what stands between a pair of backticks as code.
+priv fn say(mut out: std.bytes.Bytes, label: str) {
+    let pieces = label.split("`")
+    for i in 0..pieces.len() {
+        if i % 2 == 1 && i + 1 < pieces.len() {
+            out.push_str("<code>")
+            esc(mut out, pieces[i])
+            out.push_str("</code>")
+        } else {
+            if i % 2 == 1 { out.push_byte('`') }
+            esc(mut out, pieces[i])
+        }
+    }
+}
+
+/// Appends the title of a component as the page renders it, or `label` when it has none.
+priv fn show(mut out: std.bytes.Bytes, title: str, label: str) {
+    if title.len() > 0 { out.push_str(title) } else { say(mut out, label) }
+}
+
+/// `title` for a place that is a link or a button already: without links of its own.
+priv fn unlinked(title: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(title.len())
+    let at: u64 = 0
+    while at < title.len() {
+        let open = bloodydocs.html.find_or_end(title, "<a ", at)
+        let close = bloodydocs.html.find_or_end(title, "</a>", at)
+        let next = std.num.min(open, close)
+        out.push_str(title[at..next])
+        at = bloodydocs.html.find_or_end(title, ">", next) + 1
+    }
+    out.to_str() ?? ""
+}
+
+/// `title` for an attribute: its words alone. `label` stands in for one that is empty.
+priv fn words_of(title: str, label: str) -> str {
+    if title.len() > 0 { bloodydocs.html.strip_tags(title) } else { label.clone() }
+}
+
+/// Appends ` name="value"`, or nothing when the value is empty.
+priv fn put(mut out: std.bytes.Bytes, name: str, value: str) {
+    if value.len() == 0 { return }
+    out.push_byte(' ')
+    out.push_str(name)
+    out.push_str("=\"")
+    esc(mut out, value)
+    out.push_byte('"')
+}
+
+/// `text` as part of an id: lower case, with a hyphen for each run of anything but letters,
+/// digits and `_`.
+priv fn slug(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let gap = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let upper = b >= 'A' && b <= 'Z'
+        if upper || (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' || b >= 128 {
+            if gap && out.len() > 0 { out.push_byte('-') }
+            gap = false
+            out.push_byte(if upper { b + 32 } else { b })
+        } else {
+            gap = true
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The whole number written in `text`, when it is one from `low` to `high`.
+priv fn whole(text: str, low: u64, high: u64) -> Option<u64> {
+    if text.len() == 0 { return .None }
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return .None }
+    }
+    let n = std.num.parse_u64(text) ?? high + 1
+    if n < low || n > high { return .None }
+    .Some(n)
+}
+
+/// The report that the site has no icon called `name`, closest ones named when there are any.
+priv fn no_icon(name: str) -> str {
+    let near = ""
+    for known in bloodydocs.ICONS {
+        if name.len() > 1 && (known.contains(name) || name.contains(known)) {
+            if near.len() > 0 { near.push(", ") }
+            near.push("`$known`")
+        }
+    }
+    if near.len() > 0 { return bloodydocs.problem("There is no icon named `$name`. Close to it: $near.") }
+    bloodydocs.problem("There is no icon named `$name`. `bloodydocs.ICONS` lists them all.")
+}
+
+/// Whether `name` can be drawn: an icon's name, or empty for no icon.
+priv fn icon_fits(name: str) -> bool {
+    name.len() == 0 || bloodydocs.icon(name).len() > 0
+}
+
+/// Reports the first setting in `attrs` that is not in `known`, a list in which spaces divide
+/// the names. `on` is how the page calls what the settings are written on. Empty when all fit.
+priv fn unknown_setting(attrs: Vec<bloodydocs.Attr>, known: str, on: str) -> str {
+    let names = known.split(" ")
+    for a in attrs {
+        if a.name == "class" || a.name == "id" { continue }
+        let found = false
+        for n in names {
+            if n == a.name { found = true }
+        }
+        if !found {
+            let name = a.name
+            if known.len() == 0 { return bloodydocs.problem("`$on` has no setting `$name`. It takes none.") }
+            let listed = "`${known.replace(" ", "`, `")}`"
+            return bloodydocs.problem("`$on` has no setting `$name`. It takes $listed.")
+        }
+    }
+    ""
+}
+
+/// The tone a name stands for: one of `note`, `tip`, `important`, `warning`, `danger`, or empty.
+priv fn tone_of(name: str) -> str {
+    match name {
+        "note" | "info" => "note"
+        "tip" | "success" => "tip"
+        "important" => "important"
+        "warning" | "warn" => "warning"
+        "danger" | "error" | "caution" => "danger"
+        _ => ""
+    }
+}
+
+priv fn no_tone(on: str, tone: str) -> str {
+    bloodydocs.problem("`$on` has no tone `$tone`. The tones are `note`, `tip`, `important`, `warning` and `danger`.")
+}

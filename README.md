@@ -14,7 +14,7 @@ namespace docs
 pub fn main() -> u8 needs { bloodydocs.System } {
     bloodydocs.run(bloodydocs.Site {
         title: "My project",
-        theme: bloodydocs.theme.standard(),
+        theme: bloodydocs.ui.theme(),
     })
 }
 ```
@@ -74,8 +74,8 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 | Path | What it is |
 |---|---|
 | `packages/bloodydocs` | The headless core: content, Markdown, search, the dev server, the build |
-| `packages/components` | The components that pages call |
-| `packages/theme` | The standard theme |
+| `packages/ui` | The components that pages call |
+| `packages/ui` | The standard theme |
 | `packages/reference` | API pages from Blood code |
 | `packages/openapi` | API pages from an OpenAPI file |
 | `packages/cli` | `bloodydocs new`, and the files it writes |

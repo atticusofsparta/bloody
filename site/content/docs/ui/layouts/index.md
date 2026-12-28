@@ -41,7 +41,7 @@ the pages of this section you can click in it.
 `Options.layout` chooses among the first four. The other two are there in every site.
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options { layout: .Notebook })
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options { layout: .Notebook })
 ```
 
 ## The parts
@@ -72,7 +72,7 @@ string. A page of the docs is drawn with a `View`, which knows its `Spot`.
 
 ```blood deps=bloodydocs with=parts
 fn way_here(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.breadcrumb(site, src, view.spot(src))
+    bloodydocs.ui.breadcrumb(site, src, view.spot(src))
 }
 ```
 
@@ -99,12 +99,12 @@ namespace docs
 
 /// A line over the usual foot of the sidebar.
 pub fn sidebar_end(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    let usual = bloodydocs.theme.sidebar_end(site, src, at)
+    let usual = bloodydocs.ui.sidebar_end(site, src, at)
     "<p class=\"ask\">Questions? <a href=\"/chat\">Ask us</a></p>$usual"
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { sidebar_end: .Some(docs.sidebar_end) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_end: .Some(docs.sidebar_end) })
 }
 ```
 
@@ -120,17 +120,17 @@ namespace docs
 
 /// The pages of the book have a dock, and the others the usual sidebar.
 pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let usual = bloodydocs.theme.docs_page(site, src, view)
+    let usual = bloodydocs.ui.docs_page(site, src, view)
     let at = view.spot(src)
-    if at.url.starts_with("/docs/book") { return bloodydocs.theme.dock_layout(site, src, at, usual) }
-    bloodydocs.theme.docs_layout(site, src, at, usual)
+    if at.url.starts_with("/docs/book") { return bloodydocs.ui.dock_layout(site, src, at, usual) }
+    bloodydocs.ui.docs_layout(site, src, at, usual)
 }
 
 pub fn site() -> bloodydocs.Site {
     bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.Theme { page: docs.page, ..bloodydocs.theme.standard() },
-        style: bloodydocs.theme.layout_style(.Dock),
+        theme: bloodydocs.Theme { page: docs.page, ..bloodydocs.ui.theme() },
+        style: bloodydocs.ui.layout_style(.Dock),
     }
 }
 ```
@@ -148,12 +148,12 @@ namespace docs
 
 /// The usual page, with a column of news beside the article.
 pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.theme.docs_page(site, src, view)
-    bloodydocs.theme.docs_layout(site, src, view.spot(src), "$panel<aside class=\"news\">Version 2 is out.</aside>")
+    let panel = bloodydocs.ui.docs_page(site, src, view)
+    bloodydocs.ui.docs_layout(site, src, view.spot(src), "$panel<aside class=\"news\">Version 2 is out.</aside>")
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: docs.page, ..bloodydocs.theme.standard() }
+    bloodydocs.Theme { page: docs.page, ..bloodydocs.ui.theme() }
 }
 ```
 
@@ -181,7 +181,7 @@ pub fn bare_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: docs.bare_page, ..bloodydocs.theme.standard() }
+    bloodydocs.Theme { page: docs.bare_page, ..bloodydocs.ui.theme() }
 }
 ```
 

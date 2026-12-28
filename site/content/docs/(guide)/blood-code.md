@@ -99,7 +99,7 @@ namespace docs
 pub fn main() -> u8 needs { bloodydocs.System } {
     let site = bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.theme.standard(),
+        theme: bloodydocs.ui.theme(),
     }
     let reference = bloodydocs.reference.load("reference", "/docs/reference")
     site.files = reference.files("reference")
@@ -123,7 +123,7 @@ Your comments are shown as they are. The headings and marks around them are in `
 namespace docs
 
 pub fn main() -> u8 needs { bloodydocs.System } {
-    let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.theme.standard(), lang: "de" }
+    let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.ui.theme(), lang: "de" }
     let reference = bloodydocs.reference.load("reference", "/docs/reference")
     reference.labels = bloodydocs.reference.Labels { types: "Typen", functions: "Funktionen", fields: "Felder" }
     site.files = reference.files("reference")

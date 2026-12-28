@@ -1,0 +1,370 @@
+/// State diagrams: what a thing can be, and what makes it change.
+namespace bloodydocs.ui
+
+@derive(Copy, Eq, Show)
+priv enum StateShape {
+    Plain
+    Start
+    Stop
+    Choice
+    /// The bar where one path becomes several, or several become one.
+    Bar
+    Note
+}
+
+priv struct StateBox {
+    /// How lines name it. A start or an end is named after where it is.
+    key: str
+    lines: Vec<str>
+    shape: StateShape = .Plain
+    group: Option<u64> = .None
+    /// Whether a description has taken the place of its name.
+    described: bool = false
+    /// Whether it turned out to be a group of states.
+    replaced: bool = false
+}
+
+priv struct StateGroup {
+    key: str
+    title: str
+    parent: Option<u64> = .None
+    dir: Option<mermaid.Dir> = .None
+    /// Whether it is one of several parts of a state that are active together.
+    part: bool = false
+}
+
+priv struct StateLine {
+    from: str
+    to: str
+    label: str = ""
+    /// Whether it only ties a note to its state.
+    tie: bool = false
+}
+
+priv struct StateDiagram {
+    dir: mermaid.Dir = .Down
+    boxes: Vec<StateBox> = []
+    groups: Vec<StateGroup> = []
+    lines: Vec<StateLine> = []
+}
+
+priv fn find_state(d: StateDiagram, key: str) -> Option<u64> {
+    for i in 0..d.boxes.len() {
+        if d.boxes[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+priv fn find_group(d: StateDiagram, key: str) -> Option<u64> {
+    for i in 0..d.groups.len() {
+        if d.groups[i].key == key { return .Some(i) }
+    }
+    .None
+}
+
+/// The place of the state `key`, which is added in `group` when it is new.
+priv fn state_at(mut d: StateDiagram, key: str, group: Option<u64>) -> u64 {
+    if find_state(d, key) is .Some(at) { return at }
+    d.boxes.push(StateBox { key: key.clone(), lines: [key.clone()], group })
+    d.boxes.len() - 1
+}
+
+/// Reads one end of a line. `[*]` is the start of the group it is in before the arrow, and its
+/// end after it.
+priv fn read_state_end(mut d: StateDiagram, written: str, group: Option<u64>, line: u64, starts: bool) -> str fails { Misread } {
+    let text = written.trim()
+    text = text[0..bloodydocs.html.find_or_end(text, ":::", 0)].trim()
+    if text == "[*]" {
+        let place = if group is .Some(g) { "$g" } else { "" }
+        let key = if starts { "[*]>$place" } else { "[*]<$place" }
+        let at = state_at(mut d, key, group)
+        d.boxes[at].shape = if starts { .Start } else { .Stop }
+        return key
+    }
+    if text.len() == 0 || id_end(text, 0) != text.len() {
+        let plain = text.replace("\"", "")
+        fail Misread { line, message: "`$text` is not the name of a state; write `state \"$plain\" as short` first and use `short`" }
+    }
+    if find_group(d, text) is .None { let _ = state_at(mut d, text, group) }
+    text
+}
+
+/// Lets the description `text` take the place of a state's name. A second one goes under it.
+priv fn describe_state(mut d: StateDiagram, at: u64, text: str) {
+    let lines = wrap_words(label_text(text), TEXT_SIZE, 200.0)
+    if d.boxes[at].described {
+        for l in lines { d.boxes[at].lines.push(l.clone()) }
+    } else {
+        d.boxes[at].lines = lines
+        d.boxes[at].described = true
+    }
+}
+
+priv fn add_note(mut d: StateDiagram, state: str, before: bool, text: str, group: Option<u64>) {
+    let key = "note ${d.boxes.len()}"
+    d.boxes.push(StateBox { key: key.clone(), lines: wrap_words(label_text(text), NOTE_SIZE, 180.0), shape: .Note, group })
+    d.lines.push(if before {
+        StateLine { from: key, to: state.clone(), tie: true }
+    } else {
+        StateLine { from: state.clone(), to: key, tie: true }
+    })
+}
+
+priv fn read_states(text: DiagramText) -> StateDiagram fails { Misread } {
+    let d = StateDiagram {}
+    // The groups around the line that is read, the innermost last.
+    let open: Vec<u64> = []
+    let opened: Vec<u64> = []
+    // The note that is being read: the state it is about, the side it is on, and its text.
+    let noted = ""
+    let before = false
+    let note = ""
+    for l in text.lines {
+        let t = l.text.clone()
+        let group: Option<u64> = if open.len() > 0 { .Some(open[open.len() - 1]) } else { .None }
+        if noted.len() > 0 {
+            if t == "end note" {
+                add_note(mut d, noted, before, note, group)
+                noted = ""
+                note = ""
+            } else {
+                if note.len() > 0 { note.push("\n") }
+                note.push(t)
+            }
+            continue
+        }
+        if is_left_out(t, ["classDef", "class", "style", "click", "hide", "scale", "skinparam"]) { continue }
+        if has_word(t, "direction") {
+            let dir = read_dir(t[9..])
+            if group is .Some(g) { d.groups[g].dir = .Some(dir) } else { d.dir = dir }
+            continue
+        }
+        if t == "}" {
+            if opened.len() == 0 { fail Misread { line: l.line, message: "`}` closes nothing" } }
+            let depth = opened.pop() ?? 0
+            open.truncate(depth)
+            continue
+        }
+        if t == "--" {
+            split_group(mut d, mut open, opened, l.line)?
+            continue
+        }
+        if t.starts_with("note ") {
+            let about = t[5..].trim()
+            let left = about.starts_with("left of ")
+            if !left && !about.starts_with("right of ") {
+                fail Misread { line: l.line, message: "a note starts with `note right of` or `note left of` and the name of a state" }
+            }
+            let rest = about[if left { 8 } else { 9 }..].trim()
+            let colon = bloodydocs.html.find_or_end(rest, ":", 0)
+            let key = read_state_end(mut d, rest[0..colon], group, l.line, true)?
+            if colon < rest.len() {
+                add_note(mut d, key, left, rest[colon + 1..], group)
+            } else {
+                noted = key
+                before = left
+            }
+            continue
+        }
+        if has_word(t, "state") {
+            read_state(mut d, t[5..], l.line, mut open, mut opened)?
+            continue
+        }
+        let arrow = bloodydocs.html.find_or_end(t, "-->", 0)
+        if arrow < t.len() {
+            let rest = t[arrow + 3..].clone()
+            // The colons of `:::name`, which gives a state a look, are not the one before a label.
+            let colon = bloodydocs.html.find_or_end(rest, ":", 0)
+            while bloodydocs.html.starts_at(rest, colon, ":::") {
+                colon = bloodydocs.html.find_or_end(rest, ":", colon + 3)
+            }
+            let from = read_state_end(mut d, t[0..arrow], group, l.line, true)?
+            let to = read_state_end(mut d, rest[0..colon], group, l.line, false)?
+            let label = if colon < rest.len() { label_text(rest[colon + 1..]) } else { "" }
+            d.lines.push(StateLine { from, to, label })
+            continue
+        }
+        let colon = bloodydocs.html.find_or_end(t, ":", 0)
+        let key = read_state_end(mut d, t[0..colon], group, l.line, true)?
+        if colon < t.len() && !bloodydocs.html.starts_at(t, colon, ":::") {
+            if find_state(d, key) is .Some(at) { describe_state(mut d, at, t[colon + 1..]) }
+        }
+    }
+    if opened.len() > 0 { fail Misread { line: text.lines[text.lines.len() - 1].line, message: "a state is still open; close it with `}`" } }
+    if noted.len() > 0 { fail Misread { line: text.lines[text.lines.len() - 1].line, message: "a note is still open; close it with `end note`" } }
+    d
+}
+
+/// Reads what follows the word `state`: a name, a description with a name after `as`, a shape
+/// between `<<` and `>>`, or a brace that opens a group.
+priv fn read_state(mut d: StateDiagram, written: str, line: u64, mut open: Vec<u64>, mut opened: Vec<u64>) fails { Misread } {
+    let group: Option<u64> = if open.len() > 0 { .Some(open[open.len() - 1]) } else { .None }
+    let rest = written.trim()
+    let opens = rest.ends_with("{")
+    if opens { rest = rest[0..rest.len() - 1].trim() }
+    let title = ""
+    if rest.starts_with("\"") {
+        let close = bloodydocs.html.find_or_end(rest, "\"", 1)
+        title = label_text(rest[1..close])
+        let after = if close < rest.len() { rest[close + 1..].trim() } else { "" }
+        if !after.starts_with("as ") { fail Misread { line, message: "a state with a description needs a name after it: `state \"$title\" as short`" } }
+        rest = after[3..].trim()
+    }
+    let end = id_end(rest, 0)
+    if end == 0 { fail Misread { line, message: "`state` needs a name, such as `state Waiting`" } }
+    let key = rest[0..end].clone()
+    let after = rest[end..].trim()
+    if opens {
+        let parent = group
+        // A line may have named the group already, and then it stands as a state.
+        if find_state(d, key) is .Some(at) {
+            d.boxes[at].replaced = true
+            if d.boxes[at].described && title.len() == 0 { title = std.text.join(d.boxes[at].lines, " ") }
+            parent = d.boxes[at].group
+        }
+        d.groups.push(StateGroup { key: key.clone(), title: if title.len() > 0 { title.clone() } else { key.clone() }, parent })
+        opened.push(open.len())
+        open.push(d.groups.len() - 1)
+        return
+    }
+    let at = state_at(mut d, key, group)
+    if title.len() > 0 { describe_state(mut d, at, title) }
+    if after.starts_with("<<") || after.starts_with("[[") {
+        d.boxes[at].shape = match after[2..].trim() {
+            "choice>>" | "choice]]" => .Choice,
+            "fork>>" | "join>>" | "fork]]" | "join]]" => .Bar,
+            _ => fail Misread { line, message: "`$after` is not a shape for a state; use `<<choice>>`, `<<fork>>` or `<<join>>`" },
+        }
+    } else if after.starts_with(":") && !after.starts_with(":::") {
+        describe_state(mut d, at, after[1..])
+    }
+}
+
+/// Starts the next of the parts of a state that are active together. The first `--` also makes a
+/// part of what stands before it.
+priv fn split_group(mut d: StateDiagram, mut open: Vec<u64>, opened: Vec<u64>, line: u64) fails { Misread } {
+    if open.len() == 0 { fail Misread { line, message: "`--` divides a state, so it goes between the braces of `state Name { }`" } }
+    let outer = open[opened[opened.len() - 1]]
+    if d.groups[open[open.len() - 1]].part {
+        open.truncate(open.len() - 1)
+    } else {
+        d.groups.push(StateGroup { key: "part ${d.groups.len()}", title: "", parent: .Some(outer), part: true })
+        let first = d.groups.len() - 1
+        for b in mut d.boxes {
+            if b.group is .Some(g) && g == outer { b.group = .Some(first) }
+        }
+        for i in 0..first {
+            if d.groups[i].parent is .Some(g) && g == outer { d.groups[i].parent = .Some(first) }
+        }
+    }
+    d.groups.push(StateGroup { key: "part ${d.groups.len()}", title: "", parent: .Some(outer), part: true })
+    open.push(d.groups.len() - 1)
+}
+
+/// Where the line's end `key` is: a group, or a box by its place among those that are drawn.
+priv fn state_point(d: StateDiagram, key: str, drawn: Vec<u64>) -> GraphPoint {
+    if find_group(d, key) is .Some(g) { return .Group(g) }
+    let at = find_state(d, key) ?? 0
+    for i in 0..drawn.len() {
+        if drawn[i] == at { return .Box(i) }
+    }
+    .Box(0)
+}
+
+/// How a state is called out loud.
+priv fn state_name(d: StateDiagram, key: str, words: bloodydocs.DiagramLabels) -> str {
+    if key.starts_with("[*]>") { return words.start.clone() }
+    if key.starts_with("[*]<") { return words.end.clone() }
+    if find_group(d, key) is .Some(g) { return d.groups[g].title.clone() }
+    if find_state(d, key) is .Some(at) { return std.text.join(d.boxes[at].lines, " ") }
+    key.clone()
+}
+
+priv fn draw_states(text: DiagramText, mut said: Said) -> str fails { Misread, mermaid.Error } {
+    let d = read_states(text)?
+    let flat = d.dir is .Right || d.dir is .Left
+    let graph = Graph { dir: d.dir, along: if flat { 64.0 } else { 52.0 } }
+    // The states that are drawn as boxes, by their place in `d.boxes`.
+    let drawn: Vec<u64> = []
+    for i in 0..d.boxes.len() {
+        let b = d.boxes[i]
+        if b.replaced { continue }
+        drawn.push(i)
+        let count = b.lines.len().to_f32()
+        graph.boxes.push(match b.shape {
+            .Plain => GraphBox { w: std.f32.max(56.0, widest(b.lines, TEXT_SIZE) + 28.0), h: count * TEXT_LINE + 18.0, group: b.group },
+            .Start => GraphBox { w: 14.0, h: 14.0, group: b.group },
+            .Stop => GraphBox { w: 18.0, h: 18.0, group: b.group },
+            .Choice => GraphBox { w: 0.0, h: 24.0, group: b.group, choice: true },
+            .Bar => if flat { GraphBox { w: 8.0, h: 64.0, group: b.group } } else { GraphBox { w: 72.0, h: 8.0, group: b.group } },
+            .Note => GraphBox { w: widest(b.lines, NOTE_SIZE) + 24.0, h: count * NOTE_LINE + 14.0, group: b.group },
+        })
+    }
+    if drawn.len() == 0 && d.groups.len() == 0 { fail mermaid.Error.Empty }
+    for g in d.groups { graph.groups.push(GraphGroup { title: g.title.clone(), parent: g.parent, dir: g.dir }) }
+    for l in d.lines {
+        graph.lines.push(GraphLine {
+            from: state_point(d, l.from, drawn), to: state_point(d, l.to, drawn),
+            label: std.text.join(wrap_words(l.label, NOTE_SIZE, 180.0), "\n"),
+        })
+        if l.tie {
+            // Whichever end is the note, its text is what there is to say.
+            let note = if l.from.starts_with("note ") { l.from.clone() } else { l.to.clone() }
+            let about = if l.from.starts_with("note ") { l.to.clone() } else { l.from.clone() }
+            let line = bloodydocs.fill_in(said.words.note, state_name(d, about, said.words), state_name(d, note, said.words))
+            say_out(mut said, "$line.")
+        } else {
+            let line = bloodydocs.fill_in(said.words.to, state_name(d, l.from, said.words), state_name(d, l.to, said.words))
+            say_out(mut said, "$line${said_after(l.label)}.")
+        }
+    }
+    let scene = place(graph)?
+    let out = std.bytes.Bytes.new()
+    for i in 0..scene.subgraphs.len() { draw_group(mut out, scene.subgraphs[i], d.groups[i].part) }
+    for i in 0..scene.edges.len() {
+        let tie = d.lines[i].tie
+        draw_edge(mut out, scene.edges[i], .None, if tie { .None } else { .Arrow }, tie)
+    }
+    for e in scene.edges { draw_edge_label(mut out, e) }
+    for i in 0..scene.nodes.len() {
+        let b = d.boxes[drawn[i]]
+        let r = scene.nodes[i].rect
+        let middle = mermaid.Pt.new(r.x + r.w / 2.0, r.y + r.h / 2.0)
+        let solid = Paint { fill: DRAW_INK }
+        match b.shape {
+            .Plain => {
+                draw_box(mut out, r, 8.0, Paint { fill: DRAW_BOX, stroke: DRAW_BORDER })
+                draw_lines(mut out, middle.x, middle.y - b.lines.len().to_f32() * TEXT_LINE / 2.0, TEXT_LINE, b.lines, Type {})
+            }
+            .Start => draw_circle(mut out, middle, r.h / 2.0, solid),
+            .Stop => {
+                draw_circle(mut out, middle, r.h / 2.0 - 0.6, Paint { fill: DRAW_SURFACE, stroke: DRAW_INK })
+                draw_circle(mut out, middle, r.h / 2.0 - 5.0, solid)
+            }
+            .Choice => draw_points(mut out, [
+                mermaid.Pt.new(middle.x, r.y), mermaid.Pt.new(r.x + r.w, middle.y),
+                mermaid.Pt.new(middle.x, r.y + r.h), mermaid.Pt.new(r.x, middle.y),
+            ], true, Paint { fill: DRAW_BOX, stroke: DRAW_BORDER }),
+            .Bar => draw_box(mut out, r, 3.0, solid),
+            .Note => draw_note(mut out, r, b.lines),
+        }
+    }
+    picture(Canvas { left: 0.0, top: 0.0, right: scene.width, bottom: scene.height }, out)
+}
+
+/// Draws a remark: quieter than a box, and with smaller text.
+priv fn draw_note(mut out: std.bytes.Bytes, r: mermaid.Rect, lines: Vec<str>) {
+    draw_box(mut out, r, 5.0, Paint { fill: DRAW_WELL, stroke: DRAW_HAIR })
+    draw_lines(mut out, r.x + 12.0, r.y + (r.h - lines.len().to_f32() * NOTE_LINE) / 2.0, NOTE_LINE, lines, Type { size: NOTE_SIZE, color: DRAW_SOFT, anchor: "start" })
+}
+
+/// Adds `sentence` to what a diagram says out loud, up to a length that is still of use.
+priv fn say_out(mut said: Said, sentence: str) {
+    if said.text.len() > 4000 { return }
+    if said.text.len() > 0 { said.text.push(" ") }
+    said.text.push(sentence.replace("\n", " "))
+}
+
+priv fn said_after(label: str) -> str {
+    if label.len() > 0 { ": $label" } else { "" }
+}
