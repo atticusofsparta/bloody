@@ -326,6 +326,9 @@ priv fn own_layout(site: bloody.Site) -> str {
 /// `Layout`.
 priv fn docs_document(site: bloody.Site, src: bloody.Source, f: Frame, titles: Titles, layout: str, inside: str) -> str {
     let out = std.bytes.Bytes.with_capacity(inside.len() + 32768)
+    let f = f.clone()
+    // A panel of one's own may well come without the page's actions.
+    f.repo_shown = inside.contains("class=\"bd-repo\"")
     push_open(mut out, site, f, layout, titles.title, titles.description)
     if layout == "notebook" { push_own(mut out, site, src, f, .Header) }
     if layout == "dock" { push_dock(mut out, site, src, f) } else { push_topbar(mut out, site, f) }
@@ -376,7 +379,6 @@ pub fn docs_page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> st
 pub fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let at = view.spot(src)
     let f = frame_for(site, src, at)
-    f.repo_shown = wants(site, "actions")
     let out = std.bytes.Bytes.with_capacity(view.body.html.len() + 16384)
     push_panel(mut out, site, src, view.index, view.body.html, f)
     docs_document(site, src, f, titles_of(site, src, at), own_layout(site), out.to_str() ?? "")
