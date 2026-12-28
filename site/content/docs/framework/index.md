@@ -1,60 +1,66 @@
 ---
 title: Bloodydocs
-description: A docs framework for Blood. Write Markdown, describe your site in a few lines of Blood, and get a fast static site with navigation, search and highlighted code.
+description: A docs framework for Blood. Write Markdown, state what your site is in a few lines of Blood, and publish a folder of static files.
 ---
 
-Bloodydocs is a library, not a site generator you configure from the outside. Your docs site is a
-small Blood program: it builds a `Site` value and hands it to `bloodydocs.run`. The same program
-serves the site while you write and builds the static files you deploy.
+Bloodydocs is a library. Your docs site is a small Blood program that describes the site and hands it
+to `bloodydocs.run`. The same program serves the pages while you write, checks them, and builds the
+files you publish.
 
-```blood title="main.blood"
+```blood title="docs/main.blood" deps=bloodydocs
 namespace docs
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
-    bloodydocs.run(bloodydocs.Site { title: "My project" })
+pub fn main() -> u8 needs { bloodydocs.System } {
+    bloodydocs.run(bloodydocs.Site {
+        title: "Tidy",
+        theme: bloodydocs.theme.standard(),
+    })
 }
 ```
 
-This site is built with it. Its source is the `docs` folder next to the library.
+That is a whole site, with a sidebar, search, light and dark, and highlighted code. The site you are
+reading is made the same way.
 
-## What you get
+## Where to look
 
-:::cards
-::card[Content from folders](./writing/pages.md)
-Pages are Markdown files. Folders become sections, and a `meta.json` orders them.
-
-::card[Components in Markdown](./writing/components.md)
-Callouts, tabs, cards, steps, file trees and more, called by name with `:::` lines.
-
-::card[Components written in Blood](./customize/components.md)
-A component is a function from what the page wrote to HTML. Add your own in a few lines.
-
-::card[Live views](./writing/live-views.md)
-Blood's own `ui` components, running in the page: buttons, tabs and switches that work.
-
-::card[Highlighted code](./writing/markdown.md#code)
-Blood, Rust, TypeScript, Python, shell, JSON, C, SQL and diffs, lexed by Blood's own `syntax` package.
-
-::card[Search](./writing/search.md)
-An index is built with the site and searched in the browser. No service to run.
-
-::card[A theme you can restyle](./customize/theme.md)
-Light and dark, set through CSS custom properties.
-
-::card[Your own layouts](./customize/layouts.md)
-The source, the renderer and the index are plain functions. Write the HTML yourself if you want to.
+:::cards{cols=2}
+::card[Quick start](./quick-start.md){icon=rocket}
+From nothing to a site on your machine.
+::card[Pages](./writing/pages.md){icon=file-text}
+Files, addresses, titles and drafts.
+::card[Navigation](./writing/navigation.md){icon=list}
+Order the sidebar, and divide a big site.
+::card[Components](./writing/components.md){icon=box}
+Tabs, callouts, steps, diagrams and more.
+::card[Theme](./customize/theme.md){icon=sliders}
+Your colors, typefaces and layout.
+::card[Deploying](./deploy.md){icon=globe}
+Build it, check it, put it on a host.
+::card[Coming from Fumadocs](./coming-from-fumadocs.md){icon=arrow-right wide}
+What is called what, and what there is not.
 :::
 
-## How it fits together
+## What you need
 
-| Part | What it does |
+Blood 0.0.19 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL. Node.js is not needed: the
+framework, the theme and the search index are Blood and plain browser code.
+
+Your readers need a browser. A built site is static files, and its pages can be read with JavaScript
+off.
+
+## The packages
+
+| Package | What it is |
 |---|---|
-| `bloodydocs.Source` | Loads Markdown files into pages and the page tree |
-| `bloodydocs.markdown` | Renders a page to HTML, with its table of contents and search text |
-| `bloodydocs.components` | The built-in components. Yours go in `Site.components` |
-| `bloodydocs.search` | Builds the search index |
-| `bloodydocs.theme` | The default theme: layout, stylesheet and scripts |
-| `bloodydocs.build`, `bloodydocs.serve` | Write the static site, or serve it while you edit |
-| `bloodydocs.run` | The command line that ties those together |
+| `bloodydocs` | Loads the content, renders Markdown, builds the search index, serves and builds the site |
+| `bloodydocs.theme` | The usual theme: layouts, stylesheet and browser script |
+| `bloodydocs.components` | The [components](./writing/components.md) pages call by name |
+| `bloodydocs.reference` | [API reference pages](./customize/api-reference.md) made from Blood code |
+| `bloodydocs.cli` | The program that [starts a new site](./quick-start.md) |
 
-Start with the [quick start](./quick-start.md).
+## Before you build on it
+
+- Bloodydocs is at version 0.1.0, and names may still change.
+- Blood has no package registry, so a site carries a copy of the framework or
+  [points to its Git repository](./quick-start.md#in-a-project-you-have).
+- The repository does not state a license yet. Ask its owner before you ship the code as part of yours.

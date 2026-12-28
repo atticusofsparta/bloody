@@ -1,59 +1,151 @@
 ---
 title: Pages
-description: A page is a Markdown file. Its address comes from where it sits in the content folder.
+description: A page is a Markdown file. Its place in the content folder is its address, and the lines at its top name it.
+icon: file-text
 ---
 
 ## Files and addresses
 
-Every `.md` file under the content folder is a page. With the default `base_url` of `/docs`:
+Every `.md` file under `content/docs` is a page.
 
 | File | Address |
 |---|---|
 | `content/docs/index.md` | `/docs` |
-| `content/docs/quick-start.md` | `/docs/quick-start` |
-| `content/docs/writing/index.md` | `/docs/writing` |
-| `content/docs/writing/pages.md` | `/docs/writing/pages` |
+| `content/docs/install.md` | `/docs/install` |
+| `content/docs/guides/index.md` | `/docs/guides` |
+| `content/docs/guides/first.md` | `/docs/guides/first` |
+| `content/docs/(start)/install.md` | `/docs/install` |
 
-Files and folders whose names start with `.` or `_` are skipped.
+A folder in parentheses groups files, and is in no address. Two files that would have the same address
+stop the build.
 
-## Frontmatter
+Files and folders whose names start with `_` or `.` are left out: use them for notes, and for
+[pieces that other pages include](./includes.md).
 
-A page can open with a block of `key: value` lines between two `---` lines.
+`/docs` is the site's [`base_url`](../deploy.md#docs-at-the-root).
 
-```md
+## The lines at the top
+
+A page opens with settings between two `---` lines, its frontmatter.
+
+```md title="content/docs/install.md"
 ---
-title: Pages
-description: A page is a Markdown file.
-full: true
+title: Install
+description: Get Tidy onto your computer.
+icon: download
 ---
+
+Download it, then run it.
 ```
 
-| Key | Meaning |
+| Key | What it does |
 |---|---|
-| `title` | The page's title, shown as its heading and in the sidebar |
-| `description` | A sentence under the title, also used by search and `llms.txt` |
-| `icon` | A name your own layout can use. The default theme does not show icons |
-| `full` | `true` gives the page the full width and drops the contents rail |
+| `title` | The page's name: its heading, its row in the sidebar, the browser tab |
+| `description` | One sentence. It is shown under the title, to search engines and in `llms.txt` |
+| `icon` | An [icon](./components.md#icons) beside the name in the sidebar and in menus |
+| `tags` | Words that search finds the page by, though it does not say them: `[setup, brew]` |
+| `updated` | The day it last changed, as `2026-12-28`. [Git knows it](#when-a-page-changed) already |
+| `toc` | `false` hides the list of headings beside the page |
+| `full` | `true` gives the page the whole width, without that list |
 | `draft` | `true` leaves the page out of the site |
+| `index` | `false` keeps it out of search, the sitemap, `llms.txt` and search engines. It is still there for those with the link |
+
+The settings are the plain part of YAML: text with or without quotes, `true` and `false`, a list as `[a, b]` or
+one `- item` per line, and `|` or `>` for text over several lines. Put quotes around text that has `: ` in it.
+
+A key that is close to one of these stops the build, because it is likely a typo:
+
+```console
+$ ./docs check
+bloodydocs: content/docs/install.md:3: `descripton` is not a setting; did you mean `description`?
+```
+
+Any other key is kept, for [a layout of your own](../customize/layouts.md) to read from `Page.extra`.
 
 ## Titles
 
-A page without a `title` takes it from a first-line heading, and that heading is not repeated
-in the body:
+Without a `title`, a page is named by its first heading, which then is not repeated in the text:
 
 ```md
 # Release notes
 
-The body starts here.
+What changed in each version.
 ```
 
-A page with neither is named after its file: `getting-started.md` becomes "Getting Started".
+A page with neither is named after its file: `release-notes.md` is "Release Notes".
 
-## Links between pages
+The title is the page's only `h1`. Start the text's own headings at `##`.
 
-Link to another page by its file, relative to the page you are writing. Bloodydocs turns the
-link into the page's address, so the same link works on GitHub and on the site.
+## Links
+
+Link to another page by its file, seen from the page you are writing. The link works on GitHub too, and
+becomes an address on the site.
 
 ```md
-See [navigation](./navigation.md) or the [quick start](../quick-start.md#run-it).
+See [navigation](./navigation.md), or [run it](../quick-start.md#run-it).
 ```
+
+An address such as `/docs/quick-start` works as well. Both kinds are checked: a link to a page, a heading or a
+file that is not there stops `build`, and `dev` prints it in the terminal.
+
+```console
+$ ./docs check
+bloodydocs: content/docs/index.md:11: links to `/docs/writting`, but there is no page or file at `/docs/writting`; did you mean `/docs/writing`?
+```
+
+Links to other sites are not checked. They open in a new tab.
+
+## Pictures and other files
+
+Put a picture beside the page that shows it, or in `public`:
+
+```md
+![The main window](./window.png)
+
+![The logo](/logo.svg)
+```
+
+A file beside the pages is published when a page shows or links to it. Everything in `public` is published
+as it is: `public/logo.svg` is at `/logo.svg`. [Pictures](./markdown.md#pictures) have captions and sizes.
+
+## When a page changed
+
+In a Git repository, each page says when it was last committed, and so does the sitemap. `updated` in
+the frontmatter takes precedence.
+
+A checkout without its history, which is what many build servers make, cannot know. `build` warns, and leaves the
+days out. On GitHub Actions, ask `actions/checkout` for `fetch-depth: 0`.
+
+## An "Edit this page" link
+
+State where the content folder is on the web, and every page links to its own source:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    edit_url: "https://github.com/you/tidy/edit/main/docs/content/docs",
+}
+```
+
+## Pages without a file
+
+`Site.files` adds pages that your program writes. Each has a path, as if it were a file in the content folder, and
+its text:
+
+```blood deps=bloodydocs
+/// A page for each command of the program.
+fn command_pages() -> Vec<bloodydocs.File> {
+    let files: Vec<bloodydocs.File> = []
+    for name in ["sort", "undo"] {
+        files.push(bloodydocs.File {
+            path: "commands/$name.md",
+            text: "---\ntitle: tidy $name\n---\n\nRun `tidy $name --help`.\n",
+        })
+    }
+    files
+}
+```
+
+They go through everything a file does: components, search, links and the check. A `meta.json` can be made in
+the same way. The [API reference](../customize/api-reference.md) of this site works like that.

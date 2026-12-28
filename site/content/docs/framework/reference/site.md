@@ -1,58 +1,56 @@
 ---
 title: Site
-description: Every field of bloodydocs.Site. All of them have defaults.
+description: Every setting of a site, with its default.
+icon: file-code
 ---
 
-```blood
-bloodydocs.Site {
-    title: "My project",
-    description: "What it is, in a sentence.",
-}
+A `Site` needs a `theme`. Everything else has a default.
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.theme.standard() }
 ```
 
-:::fields
-/// The site's name, shown in the sidebar and in every page's title.
-pub title: str = "Docs"
-/// A sentence about the site, used in `llms.txt`.
-pub description: str = ""
-/// The language of the content.
-pub lang: str = "en"
-/// The folder of Markdown files, relative to where the program runs.
-pub content: str = "content/docs"
-/// The address the content is served under.
-pub base_url: str = "/docs"
-/// A prefix for every address, for a site [served from a subpath](../deploy.md#serving-from-a-subpath).
-pub root: str = ""
-/// A folder copied into the built site as it is.
-pub public_dir: str = "public"
-/// Where `build` writes the site.
-pub out: str = "out"
-/// Links at the foot of the sidebar, each a `bloodydocs.Link { text, url }`.
-pub links: Vec<Link> = []
-/// Where pages are edited; adds an "Edit this page" link.
-pub edit_url: str = ""
-/// Text at the foot of every page.
-pub footer: str = ""
-/// CSS added after [the theme's own](../customize/theme.md).
-pub style: str = ""
-/// [Your own components](../customize/components.md), on top of the built-in ones.
-pub components: Vec<Component> = []
-/// The folder of [live views](../writing/live-views.md), one Blood file each.
-pub ui: str = "ui"
-/// Where the compiled views are. `scripts/ui-views.sh` writes it.
-pub ui_built: str = ".bloodydocs/ui"
-:::
+::type[bloodydocs.Site]{skip="history, facts, versions"}
 
-## Methods
+`history`, `facts` and `versions` are filled in by `run` and `build`, for the theme.
 
-| Method | Gives you |
-|---|---|
-| `site.load()` | The content, as a `bloodydocs.Source` |
-| `site.render(source, index)` | One page's rendered Markdown |
-| `site.docs_url()` | The address of the first page |
-| `site.asset_url(name)` | The address of a theme asset |
-| `site.stylesheet()` | The theme's CSS followed by `style` |
-| `site.search_index(source)` | The search index as JSON |
-| `site.llms(source, full)` | The text of `llms.txt` or `llms-full.txt` |
-| `site.revision()` | A number that changes when the content does |
-| `site.respond(target)` | The dev server's answer to a request |
+## Links [#link]
+
+`links` holds these, and so does `items` in one of them.
+
+::type[bloodydocs.Link]
+
+## Pages drawn by Blood [#route]
+
+[How to write one](../customize/layouts.md#a-page-drawn-by-blood).
+
+::type[bloodydocs.Route]
+
+## Files made by the program [#file]
+
+::type[bloodydocs.File]
+
+## Languages [#locale]
+
+::type[bloodydocs.Locale]
+
+## Words
+
+The texts that the theme writes itself.
+
+::type[bloodydocs.Labels]
+
+## Frontmatter
+
+What a page can state at its top. [Pages](../writing/pages.md#the-lines-at-the-top) explains the keys.
+
+::type[bloodydocs.Frontmatter]{skip="extra"}
+
+## A theme [#theme]
+
+`bloodydocs.theme.standard()` and `bloodydocs.theme.with` make one. [Its options](./theme-options.md) are on the next page, and [your own
+layouts](../customize/layouts.md#your-own-layout-for-the-docs) replace its functions.
+
+::type[bloodydocs.Theme]
+
+The functions that can be called on a `Site` are listed in [the API](/docs/framework/reference/api/site).

@@ -1,60 +1,152 @@
 ---
 title: Deploying
-description: A build is a folder of static files. Put it on any host that serves files.
+description: Check the site, build it, and put a folder of files on any host.
+icon: globe
 ---
 
-## Build
+## Before you publish
 
-```sh
-./site build
-```
+Tell the site where it will be. The sitemap, the addresses given to search engines and the pictures of link previews
+have to be whole addresses, and are left out without it.
 
-:::files
-out/
-  index.html          Sends the reader on to /docs
-  404.html
-  docs/
-    index.html
-    quick-start/
-      index.html
-  assets/
-    bloodydocs.css
-    bloodydocs.js
-    search.json
-  llms.txt
-  llms-full.txt
-:::
-
-Everything in the `public` folder is copied into `out` as it is. Reference those files from
-the root: `public/logo.png` is `/logo.png`.
-
-`--out DIR` writes somewhere else for one build. `Site.out` changes it for good.
-
-## Serving from a subpath
-
-A site that is not at the root of its host, such as `https://you.github.io/project/`, sets
-`root`. Every address the site writes gets the prefix; the files in `out` stay where they are.
-
-```blood
-bloodydocs.Site {
-    title: "My project",
-    root: "/project",
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    description: "Sorts folders.",
+    origin: "https://tidy.example.com",
+    image: "/card.png",
 }
 ```
 
+`image` is the picture shown for a link, 1200 by 630 pixels, from `public`. One picture serves the whole site.
+
+## Check it
+
+```console
+$ ./docs check
+bloodydocs: 4 pages, and nothing wrong with them, in 0 ms
+```
+
+`check` renders everything and writes nothing. It finds:
+
+- links to pages, headings and files that are not there, in pages, routes, `meta.json` and `Site.links`
+- pictures that are not there
+- components that do not exist, or are used wrongly
+- settings in frontmatter and `meta.json` that are likely typos
+- two pages with one address
+- includes and variables that lead to nothing
+
+Links to other sites are not tried.
+
+## Build it
+
+```console
+$ ./docs build
+bloodydocs: wrote 4 pages and 8 search records to out/ in 2 ms
+```
+
+A build makes the same checks first. With a problem, it prints each with its file, writes nothing and answers with status 1.
+
+:::files
+out/
+  index.html              Your home page, or a way on to the docs
+  docs/
+    index.html
+    install/
+      index.html          The page at /docs/install
+    install.md            The same page as Markdown
+  assets/                 Stylesheet, script and search index
+  404.html
+  sitemap.xml
+  robots.txt
+  llms.txt                See Pages for language models
+  llms-full.txt
+:::
+
+Everything in `public` is copied to the top of `out`. A file there with the name of one above takes its place, such as your own
+`robots.txt`.
+
+A build removes the files of the one before that it no longer writes, and nothing else in the folder. `./docs preview` serves the
+result on your machine, as a host would.
+
+## Put it on a host
+
+Any host that serves files will do. Two things to look for:
+
+- `/docs/install` has to be answered with `docs/install/index.html`. GitHub Pages, Cloudflare Pages, Netlify and nginx with
+  `try_files $uri $uri/index.html` do.
+- `404.html` should be shown for addresses that lead nowhere.
+
+The addresses of the stylesheet, the script and the search index end with a hash of their contents, so a host may let browsers keep
+`/assets` for good.
+
+### GitHub Pages
+
+Blood's own action installs [the version that `workspace.blood` names](../(blood)/tools/toolchains.md#pin-a-project), and the machine has
+Clang. Save this as `.github/workflows/docs.yml`, choose "GitHub Actions" under Settings, Pages, and push.
+
+```yaml title=".github/workflows/docs.yml"
+name: Docs
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # for the days pages changed
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.19
+      - name: Build the site
+        run: |
+          blood build docs.main -o docs/docs
+          cd docs
+          ./docs build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/out
+      - uses: actions/deploy-pages@v4
+```
+
+We have not run this workflow on GitHub yet. Its commands are those above, and the rest follows GitHub's documentation.
+
+A site with [live views](./writing/live-views.md) needs `scripts/ui-views.sh docs` before the build, and `wasm-ld` for that.
+
+## In a folder of a host
+
+A project's site on GitHub Pages is at `https://you.github.io/tidy/`, not at the top of its host. Set `root`:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    origin: "https://you.github.io",
+    root: "/tidy",
+}
+```
+
+The addresses that the site makes start with it. Those you write yourself have to state it: `/tidy/docs` in `Site.links`, for
+example. In pages, link to files, as `./install.md`, and there is nothing to change. `check` finds what you missed. The folder `out`
+stays as it was.
+
 ## Docs at the root
 
-To serve the docs at `/` and not `/docs`, clear `base_url`:
+To serve the docs at `/` and not at `/docs`, empty `base_url`:
 
-```blood
-bloodydocs.Site {
-    title: "My project",
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
     base_url: "",
 }
 ```
 
-## Hosts
-
-Any static host works: upload `out`. The host should serve `404.html` for addresses that
-match nothing, and `docs/quick-start/index.html` for `/docs/quick-start`. GitHub Pages,
-Cloudflare Pages and Netlify do both without configuration.
+`content/docs/install.md` is then at `/install`, and `index.md` is the home page. Take the link to `/docs`, which
+`bloodydocs new` wrote, out of `Site.links`.

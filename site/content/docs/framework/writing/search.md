@@ -1,37 +1,63 @@
 ---
 title: Search
-description: The index is built with the site and searched in the reader's browser.
+description: Search is built with the site and runs in the reader's browser, with nothing to set up or to host.
+icon: search
 ---
 
-## How it works
+:kbd[Mod+K] or :kbd[/] opens it. With nothing typed, it lists what the reader searched for before and the
+[parts of the site](./navigation.md#parts-of-a-site).
 
-Every build writes `assets/search.json`. It holds one record for each page and one for each
-heading, with the text under it. Code blocks are left out, so a search for a word finds
-prose, not every listing that happens to contain it.
+## What it finds
 
-The search box loads the index the first time it is opened, then filters it as you type.
-Every word you type has to match; a match in a heading counts for more than one in the text.
+- Titles, headings and the text under them. A match in a title or a heading counts for more than one in the text.
+- The beginning of a word: `inst` finds "install". When nothing fits, a word one letter off does too, so `isntall` still
+  gets there.
+- Pages that hold every word asked for. When none does, those that hold most of them.
+- Letters without their accents, and names in code style: `readText` and `read text` find each other.
 
-Open it with <kbd>Ctrl K</kbd>, <kbd>⌘ K</kbd> or <kbd>/</kbd>. Arrow keys move through the
-results and <kbd>Enter</kbd> opens one.
+Under each page are its best sections, and a link leads right to the heading. In a site with several parts, the
+reader can keep to one.
 
-## The index in your own code
+Code blocks are left out, so that a word finds the page about it and not every listing it is in. Inline code
+is in.
 
-`Site.search_index` gives you the same JSON, and `bloodydocs.search.Index` builds one record
-set at a time:
+## Help it along
 
-```blood
-let index = bloodydocs.search.Index.new()
-for i in 0..source.pages.len() {
-    index.add(source.pages[i], site.render(source, i))
+| In the frontmatter | What it does |
+|---|---|
+| `tags: [setup, brew]` | Finds the page by words it does not say |
+| `index: false` | Leaves the page out, and out of search engines too |
+| `tags: [reference]` | Puts the page in a second index: see below |
+
+Clear headings help the most, since that is what readers look at in a list of results.
+
+## Large sites
+
+A page with the tag `reference` is one that people look up and do not read, such as a page of an API. These have an
+index of their own, with their headings and the first sentence under each. The browser fetches it after the first search has
+answered, and their matches rank below the guides, unless someone types a whole name such as `std.vec.push`.
+
+The [API pages](../customize/api-reference.md) that Bloodydocs makes have the tag already.
+
+A build writes the index to `assets/search.json`, and the text for the excerpts to
+`assets/search-text.json`, which arrives after it. The browser fetches both when the reader first opens search, and keeps them.
+
+## Search of your own
+
+`window.bloodydocsSearch` is the engine without the dialog. Any script on the site can ask it:
+
+```js
+const search = bloodydocsSearch('/assets/search.json')
+await search.load()
+for (const hit of search.query('install', { limit: 5 })) {
+  console.log(hit.page, hit.url)
 }
-let json = index.finish()
 ```
 
-Each record has the address (`u`), the page's title (`p`), the heading (`h`, empty for the
-page itself) and the text (`t`).
+A hit has the `url`, the `page`, the `heading`, the `kind` (`page`, `heading` or `text`), and `html`, the text with what
+matched in `<mark>`. The text arrives a little after the rest: `await search.full` waits for it.
 
-## For language models
+To leave out the dialog and its button, set `search: false` in [the theme's options](../customize/theme.md).
 
-A build also writes `llms.txt`, a list of every page with its description, and
-`llms-full.txt`, the Markdown of the whole site in reading order.
+There is no server for search and no connection to a hosted service. For one of those, build your own dialog, and give the
+service the site's pages: each is there [as Markdown](../language-models.md).

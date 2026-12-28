@@ -1,34 +1,42 @@
 ---
 title: Your own components
 description: A component is a Blood function from what the page wrote to HTML. Write one, name it, and every page can call it.
+icon: box
 ---
 
-The [built-in components](../writing/components.md) are ordinary ones: each is a function in
-`bloodydocs.components`, listed by name. Yours work the same way.
+The [built-in components](../writing/components.md) are ordinary ones, and yours work the same way.
 
 ## Write one
 
-A component takes a `bloodydocs.Props` and returns HTML.
+A component takes a `bloodydocs.Props` and answers HTML.
 
-```blood title="docs/components.blood"
+```blood title="docs/components.blood" deps=bloodydocs
 namespace docs
 
 /// `:pkg[md]`: the name of one of Blood's packages, linked to its source.
 pub fn pkg(p: bloodydocs.Props) -> str {
     let name = bloodydocs.html.escape(p.label)
-    "<a href=\"https://github.com/anomalyco/blood/tree/v0.0.19/pkg/$name\"><code>$name</code></a>"
+    let root = "https://github.com/anomalyco/blood/tree/v0.0.19/pkg"
+    "<a href=\"$root/$name\"><code>$name</code></a>"
 }
 ```
 
 Give it a name in the site:
 
-```blood title="docs/main.blood"
-bloodydocs.run(bloodydocs.Site {
-    title: "My project",
-    components: [
-        bloodydocs.Component { name: "pkg", render: docs.pkg, inline: true },
-    ],
-})
+```blood title="docs/main.blood" cont
+namespace docs
+
+pub fn site() -> bloodydocs.Site {
+    bloodydocs.Site {
+        title: "Tidy",
+        theme: bloodydocs.theme.standard(),
+        components: [
+            bloodydocs.Component { name: "pkg", render: docs.pkg, inline: true },
+        ],
+    }
+}
+
+pub fn main() -> u8 needs { bloodydocs.System } { bloodydocs.run(docs.site()) }
 ```
 
 Now every page can call it. This site does:
@@ -37,123 +45,138 @@ Now every page can call it. This site does:
 Pages are parsed by :pkg[md], and code is colored by :pkg[syntax].
 :::
 
-`render` is the function itself, named by its full path. It has to be a named function: Blood
-does not let a closure be stored in a field.
+`render` has to be a function with a name: Blood does not store a closure in a field.
 
-## What a component is given
+## What it is given
 
-:::fields
-/// The name the component was called by. One function can serve several names.
-pub name: str
-/// The text in brackets.
-pub label: str
-/// The address in parentheses.
-pub target: str
-/// What was written in braces. Read it with `p.attr("key")` and `p.has("flag")`.
-pub attrs: Vec<Attr>
-/// The content, already rendered to HTML.
-pub body: str
-/// The content as it was written.
-pub source: str
-/// The content divided at the part lines. Each part has its own `label`, `target`, `attrs` and `body`.
-pub parts: Vec<Part>
-:::
+| Field | Holds |
+|---|---|
+| `p.label` | The text in brackets: `[Label]` |
+| `p.target` | The address in parentheses: `(address)` |
+| `p.attr("tone")` | The value of `tone` in the braces, or empty |
+| `p.has("open")` | Whether `open` is in the braces, with a value or without |
+| `p.body` | The content as HTML |
+| `p.source` | The content as the page wrote it |
+| `p.parts` | The content divided into [parts](#parts), each with a `label`, a `target`, a `body`, and `attr` and `has` |
+| `p.name` | The name it was called by, for one function with several names |
 
-`p.attr("tone")` is the value written for `tone`, or empty. `p.has("open")` is true when
-`open` was written, with a value or without. In the braces, `.wide` adds to the `class`
-attribute and `#top` sets `id`.
+`label`, `target` and the settings are text. Pass them through `bloodydocs.html.escape` on their way into HTML.
+`body` is HTML already.
 
-`label`, `target` and the attributes are the page's own text: pass them through
-`bloodydocs.html.escape` on the way into HTML. `body` is HTML already.
+What a component answers is finished like the rest of the page: a `<pre><code class="language-blood">` block gets
+its colors, headings get addresses, and a link to a `.md` file becomes the page's address.
 
-## How a component is declared
+## Kinds of component
 
-:::fields
-/// The name pages call it by.
-pub name: str
-/// The function that renders it.
-pub render: fn(Props) -> str
-/// The name of the `::` lines that divide the content into parts.
-pub part: str = ""
-/// Hands the content over as it was written and does not render it.
-pub raw: bool = false
-/// Is written inside a line of text, as `:name[Label]`, and not as a block.
-pub inline: bool = false
-/// Its label names one of the site's live views, whose Blood source arrives in `source`.
-pub view: bool = false
-:::
+`Component` has a few settings besides `name` and `render`:
+
+| Setting | What it makes |
+|---|---|
+| none | A block, `:::name`, or a line, `::name` |
+| `inline: true` | One that is written inside a line: `:name[Label]` |
+| `part: "tab"` | A block whose content is divided at `::tab[Label]` lines |
+| `raw: true` | One that reads its content itself, from `p.source` |
+| `fence: true` | One that is also called by [a code block](#code-blocks) in the language of its name |
+| `contents: true` | One that is given the page's headings, in `p.headings` |
+| `view: true` | One that shows a [live view](../writing/live-views.md): `p.source` is the view's code |
+| `markdown: ...` | What it is [in plain Markdown](#in-plain-markdown) |
+
+[The reference](/docs/framework/reference/api/components) has the whole list.
 
 ### A block with content
 
-With nothing else set, a component is a block. `p.body` is its content as HTML and `p.source`
-is the same content as the page wrote it. The `demo` component on these pages uses both:
+This one puts its content in a frame, with the label over it:
 
-```blood
-/// `:::demo`: shows its content twice, as it is written and as it renders.
-pub fn demo(p: bloodydocs.Props) -> str {
-    let source = bloodydocs.html.escape(p.source.trim())
-    "<div class=\"demo\">\n<pre><code class=\"language-md\">$source</code></pre>\n<div class=\"demo-result\">\n${p.body}\n</div>\n</div>\n"
+```blood title="docs/components.blood" deps=bloodydocs
+namespace docs
+
+/// `:::frame[Title]`: its content in a box.
+pub fn frame(p: bloodydocs.Props) -> str {
+    let title = bloodydocs.html.escape(p.label)
+    "<section class=\"frame\"><p class=\"frame-title\">$title</p>\n${p.body}</section>\n"
 }
 ```
-
-What a component returns is finished like the rest of the page. A
-`<pre><code class="language-blood">` block is highlighted, headings get their anchors, and an
-`<a href="...">` to a `.md` file becomes that page's address.
 
 ### Parts
 
-`part: "tab"` makes each `::tab[Label]` line inside the block start a new part. The built-in
-`tabs` is this function, declared with `part: "tab"`:
+Each `::part[Label]` line in the block starts a part. What comes before the first one is in `p.body`.
 
-```blood
-pub fn tabs(p: bloodydocs.Props) -> str {
+```blood title="docs/components.blood" deps=bloodydocs
+namespace docs
+
+/// `:::timeline` with `::on[2026-12-28]` lines: what happened, day by day.
+pub fn timeline(p: bloodydocs.Props) -> str {
     let out = std.bytes.Bytes.new()
-    out.push_str("<div class=\"bd-tabs\">\n")
+    out.push_str("<dl class=\"timeline\">\n")
     for part in p.parts {
-        out.push_str("<div class=\"bd-tab\" data-label=\"")
+        out.push_str("<dt>")
         bloodydocs.html.push_escaped(mut out, part.label)
-        out.push_str("\">\n")
+        out.push_str("</dt><dd>")
         out.push_str(part.body)
-        out.push_str("\n</div>\n")
+        out.push_str("</dd>\n")
     }
-    out.push_str("</div>\n")
+    out.push_str("</dl>\n")
     out.to_str() ?? ""
+}
+
+pub fn components() -> Vec<bloodydocs.Component> {
+    [bloodydocs.Component { name: "timeline", render: docs.timeline, part: "on" }]
 }
 ```
 
-Content before the first part line stays in `p.body`.
+`Bytes` with `push_escaped` makes one string in place of many, which is how the built-in components are written.
 
-### Raw content
+### Code blocks
 
-`raw: true` is for a component that reads its content itself, like `files` and `fields`.
-Nothing inside it is treated as Markdown or as a component; the text arrives in `p.source`.
-To render some of it as Markdown, call `bloodydocs.markdown.to_html`.
+With `raw` and `fence`, a component takes over a language. The code is in `p.source`, and what follows the language is in the
+settings. `mermaid` is one of these: a drawing in place of the code.
 
-### Inline
+```blood title="docs/components.blood" deps=bloodydocs
+namespace docs
 
-`inline: true` makes the component one that is written inside a line: `:name[Label]`. It gets
-a `label`, a `target` and `attrs`, and no content.
+/// A block of `keys` code: one shortcut in each line, as `Ctrl+K  Search`.
+pub fn keys(p: bloodydocs.Props) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("<ul class=\"keys\">\n")
+    for line in p.source.trim().split("\n") {
+        let gap = line.find("  ") ?? line.len()
+        out.push_str("<li><kbd>")
+        bloodydocs.html.push_escaped(mut out, line[..gap].clone())
+        out.push_str("</kbd>")
+        bloodydocs.html.push_escaped(mut out, line[gap..].trim())
+        out.push_str("</li>\n")
+    }
+    out.push_str("</ul>\n")
+    out.to_str() ?? ""
+}
 
-### A live view
+pub fn components() -> Vec<bloodydocs.Component> {
+    [bloodydocs.Component { name: "keys", render: docs.keys, raw: true, fence: true }]
+}
+```
 
-`view: true` is for a component that shows one of the site's [live views](../writing/live-views.md),
-like the built-in `ui`. Its label is the view's name and `p.source` is the view's Blood
-source. A page that names a view the site lacks is reported before the component is called.
+## Replace a built-in one
 
-## Replace a built-in
+A component of yours with the name of a built-in one is used in its place, on every page:
 
-A component of yours with a built-in's name is used in its place. To change how every note on
-the site looks, name your own function `note`:
+```blood title="docs/components.blood" deps=bloodydocs
+namespace docs
 
-```blood
-bloodydocs.Component { name: "note", render: docs.my_note }
+pub fn note(p: bloodydocs.Props) -> str { "<aside>${p.body}</aside>" }
+
+pub fn components() -> Vec<bloodydocs.Component> {
+    [bloodydocs.Component { name: "note", render: docs.note }]
+}
 ```
 
 ## Report a mistake
 
-When a page calls a component wrongly, return `bloodydocs.problem` in place of the HTML.
+When a page calls a component in a way that cannot work, answer `bloodydocs.problem` in place of the HTML.
 
-```blood
+```blood title="docs/components.blood" deps=bloodydocs
+namespace docs
+
+/// `::video[Title](/clip.mp4)`
 pub fn video(p: bloodydocs.Props) -> str {
     if p.target.len() == 0 {
         return bloodydocs.problem("`::video` needs an address: `::video[Title](/clip.mp4)`.")
@@ -162,37 +185,68 @@ pub fn video(p: bloodydocs.Props) -> str {
     let title = bloodydocs.html.escape(p.label)
     "<video controls src=\"$src\" title=\"$title\"></video>"
 }
+
+test "a video without an address is a problem" {
+    let page = bloodydocs.markdown.render("::video[Intro]\n", bloodydocs.markdown.Options {
+        components: [bloodydocs.Component { name: "video", render: docs.video }],
+    })
+    assert page.problems.len() == 1
+}
 ```
 
-The dev server shows the message in the page, where the component is. `build` stops and
-prints the page's file and the message, so a mistake cannot reach the built site.
+`dev` shows the message in the page, where the component is. `build` stops and names the file, so the mistake
+does not reach your readers.
+
+## In plain Markdown
+
+Pages are also published [as Markdown](../language-models.md) for programs. There a component of yours is replaced by its
+content, or by what its `markdown` function answers. That one is given the content and the parts as Markdown, and not
+as HTML:
+
+```blood title="docs/components.blood" deps=bloodydocs
+namespace docs
+
+pub fn frame(p: bloodydocs.Props) -> str { "<section>${p.body}</section>" }
+
+pub fn frame_markdown(p: bloodydocs.Props) -> str { "**${p.label}**\n\n${p.body}" }
+
+pub fn components() -> Vec<bloodydocs.Component> {
+    [bloodydocs.Component {
+        name: "frame",
+        render: docs.frame,
+        markdown: .Some(docs.frame_markdown),
+    }]
+}
+```
 
 ## Style it
 
-Give the component's HTML class names of your own and put the CSS in `Site.style`. The
-[theme's properties](./theme.md#the-properties) keep it in step with light and dark.
+Use class names of your own, and put their CSS in `Site.style`. With [the theme's
+properties](./theme.md#your-own-css), it follows light and dark:
 
-```blood
-style: ".demo { border: 1px solid var(--bd-line); border-radius: 4px; }",
+```css
+.frame { border: 1px solid var(--bd-line); border-radius: var(--bd-radius-card); padding: 1rem; }
+.frame-title { color: var(--bd-muted); }
+```
+
+A component that needs a script can add one to the theme's, which runs on every page:
+
+```blood deps=bloodydocs
+let theme = bloodydocs.theme.standard()
+theme.script.push("\ndocument.querySelectorAll('.frame').forEach(function (el) { el.tabIndex = 0; });\n")
 ```
 
 ## Test it
 
-A component is a function, so a test can call it with a `Props` it makes itself.
+A component is a function, so a test can call it:
 
-```blood
-test "pkg links to the package's source" {
-    let html = pkg(bloodydocs.Props { label: "md" })
-    assert html.contains("/pkg/md\"")
+```blood title="docs/components_tests.blood" deps=bloodydocs
+namespace docs
+
+fn frame(p: bloodydocs.Props) -> str { "<section>${p.body}</section>" }
+
+test "a frame holds its content" {
+    let html = frame(bloodydocs.Props { label: "Note", body: "<p>Hi</p>" })
+    assert html == "<section><p>Hi</p></section>"
 }
-```
-
-To test it through a page, render Markdown with the component listed. `problems` holds what
-any component reported.
-
-```blood
-let page = bloodydocs.markdown.render("See :pkg[syntax].\n", bloodydocs.markdown.Options {
-    components: docs.components(),
-})
-assert page.problems.len() == 0
 ```
