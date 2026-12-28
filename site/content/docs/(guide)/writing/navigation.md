@@ -172,7 +172,7 @@ let site = bloody.Site {
 ```
 
 A link with `items` opens a menu. `button` draws it as the site's main button, and `icon_only` as its icon alone.
-`github` is the repository, shown as an icon.
+`github` is the repository: a button beside "Copy page" on a docs page, and an icon among the links elsewhere.
 
 ### An announcement
 
