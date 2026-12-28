@@ -63,6 +63,13 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, kin
     }
     out.push_str("</title>\n")
     out.push_str(site.head_tags(title, description, f.url))
+    let font = setting(site, "font")
+    if font.len() > 0 {
+        out.push_str("<link rel=\"preload\" as=\"font\" type=\"font/woff2\" crossorigin href=\"")
+        if font.starts_with("/") && !font.starts_with("//") { esc(mut out, site.root) }
+        esc(mut out, font)
+        out.push_str("\">\n")
+    }
     out.push_str("<link rel=\"stylesheet\" href=\"")
     esc(mut out, site.asset_url("bloodydocs.css"))
     out.push_str("\">\n<script>")
@@ -75,11 +82,11 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, kin
     esc(mut out, words.skip)
     out.push_str("</a>\n")
     if site.banner.len() > 0 {
-        out.push_str("<div class=\"bd-banner\" role=\"region\" aria-label=\"")
+        out.push_str("<div class=\"bd-news\" role=\"region\" aria-label=\"")
         esc(mut out, bloodydocs.html.squash(bloodydocs.html.strip_tags(site.banner)))
-        out.push_str("\"><div class=\"bd-banner-text\">")
+        out.push_str("\"><div class=\"bd-news-text\">")
         out.push_str(site.banner)
-        out.push_str("</div><button type=\"button\" class=\"bd-tool bd-banner-close bd-js\" aria-label=\"")
+        out.push_str("</div><button type=\"button\" class=\"bd-tap bd-news-close bd-js\" aria-label=\"")
         esc(mut out, words.close)
         out.push_str("\">")
         out.push_str(glyph("x"))
@@ -118,7 +125,7 @@ priv const SEARCH_KEYS: str = r#"<span class="bd-keys-hint" aria-hidden="true"><
 /// The field that opens the search dialog.
 priv fn push_search_field(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
     if !wants(site, "search") { return }
-    out.push_str("<button type=\"button\" class=\"bd-field bd-search-open bd-js\" aria-haspopup=\"dialog\" aria-keyshortcuts=\"Control+K Meta+K /\">")
+    out.push_str("<button type=\"button\" class=\"bd-well bd-search-open bd-js\" aria-haspopup=\"dialog\" aria-keyshortcuts=\"Control+K Meta+K /\">")
     out.push_str(glyph("search"))
     out.push_str("<span>")
     esc(mut out, f.words.search)
@@ -130,7 +137,7 @@ priv fn push_search_field(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Fr
 /// A square button with an icon and no text.
 priv fn push_tool(mut out: std.bytes.Bytes, class: str, label: str, icon: str, more: str) {
     let name = bloodydocs.html.escape(label)
-    out.push_str("<button type=\"button\" class=\"bd-tool $class\" aria-label=\"$name\" title=\"$name\"$more>")
+    out.push_str("<button type=\"button\" class=\"bd-tap $class\" aria-label=\"$name\" title=\"$name\"$more>")
     out.push_str(glyph(icon))
     out.push_str("</button>")
 }
@@ -174,14 +181,14 @@ priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Fram
     for link in site.links {
         if !link.icon_only || link.items.len() > 0 { continue }
         let name = bloodydocs.html.escape(link.text)
-        out.push_str("<a class=\"bd-tool\" aria-label=\"$name\" title=\"$name\"")
+        out.push_str("<a class=\"bd-tap\" aria-label=\"$name\" title=\"$name\"")
         push_href(mut out, link.url, f.url)
         out.push_byte('>')
         out.push_str(glyph(link.icon))
         out.push_str("</a>")
     }
     if site.github.len() > 0 {
-        out.push_str("<a class=\"bd-tool\" aria-label=\"GitHub\" title=\"GitHub\"")
+        out.push_str("<a class=\"bd-tap\" aria-label=\"GitHub\" title=\"GitHub\"")
         push_href(mut out, site.github, f.url)
         out.push_byte('>')
         out.push_str(glyph("github"))
@@ -217,9 +224,9 @@ priv fn push_two_lines(mut out: std.bytes.Bytes, title: str, description: str) {
 priv fn push_languages(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
     if site.locales.len() < 2 { return }
     let label = bloodydocs.html.escape(f.words.language)
-    out.push_str("<details class=\"bd-menu bd-languages\"><summary class=\"bd-tool\" aria-label=\"$label\" title=\"$label\">")
+    out.push_str("<details class=\"bd-menu bd-languages\"><summary class=\"bd-tap\" aria-label=\"$label\" title=\"$label\">")
     out.push_str(glyph("globe"))
-    out.push_str("</summary><div class=\"bd-pop\">")
+    out.push_str("</summary><div class=\"bd-sheet\">")
     for i in 0..site.locales.len() {
         let code = bloodydocs.html.escape(site.locales[i].code)
         let here = site.locales[i].code == f.lang
