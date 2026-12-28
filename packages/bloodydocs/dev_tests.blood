@@ -82,6 +82,29 @@ test "the dev server finds broken links while it is idle" {
     }
 }
 
+test "an edit to an included file or a picture shows" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        std.sys.write_text("/dev/docs/one.md", "::include(../shared.md)\n\n![x](./x.svg)\n")?
+        std.sys.write_text("/dev/docs/x.svg", "<svg width=\"10\" height=\"20\"></svg>")?
+        let server = Server.new(site)
+        let _ = server.refresh()
+        assert text_of(server.respond("/docs/one")).contains("cannot be read")
+        // The file it names appears, changes, and is one that no folder of the site holds.
+        std.sys.write_text("/dev/shared.md", "Shared.\n")?
+        assert server.refresh() && !server.refresh()
+        assert text_of(server.respond("/docs/one")).contains("Shared.")
+        std.sys.write_text("/dev/shared.md", "Shared and changed.\n")?
+        assert server.refresh() && !server.refresh()
+        assert text_of(server.respond("/docs/one")).contains("Shared and changed.")
+        assert text_of(server.respond("/docs/one")).contains("width=\"10\" height=\"20\"")
+        std.sys.write_text("/dev/docs/x.svg", "<svg width=\"100\" height=\"20\"></svg>")?
+        assert server.refresh()
+        assert text_of(server.respond("/docs/one")).contains("width=\"100\" height=\"20\"")
+        assert text_of(server.respond("/docs/x.svg")).contains("100")
+    }
+}
+
 test "preview serves the built files as a static host does" {
     provide { std.sys.MemFs } {
         let site = dev_site()?

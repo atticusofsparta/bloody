@@ -73,6 +73,32 @@ async function sample() {
   for (const odd of ['<script>', '"', '\\', '((', '[a-z]+', 'a'.repeat(500), '\u{1F600}', '日', 'std.', '.std', '::', '_', 'a_b__c'])
     test(`no trouble with ${odd.slice(0, 10)}`, Array.isArray(search.query(odd)), true)
 
+  // The same, with a second index of pages that are looked up.
+  const both = {
+    '/assets/search.json': files['/assets/search.json'].replace('"docs"', '"more":"search-more.json?v=2","docs"'),
+    '/assets/search-text.json': files['/assets/search-text.json'],
+    '/assets/search-more.json': constant('search_tests.blood', 'MORE'),
+    '/assets/search-more-text.json': constant('search_tests.blood', 'MORE_TEXT'),
+  }
+  const wide = await open(both, '/assets/search.json?v=1')
+  await wide.load()
+  const early = wide.query('sort')
+  await wide.full
+  const order = (q) => wide.query(q).filter((h) => h.kind === 'page').map((h) => h.url.replace('/docs/', '')).join(' ')
+  test('the first index answers alone at first', early, [])
+  test('the second one is there with `full`', order('sort'), 'api/sort')
+  test('guides come before reference pages', order('installs').split(' ')[0], 'install')
+  test('and both are found', order('install').split(' ').sort().join(' '), 'api/install install')
+  test('a whole name finds its reference page first', order('std.install').split(' ')[0], 'api/install')
+  test('what only one index has in full comes alone', order('sort order'), 'api/sort')
+  test('an excerpt from the second index', wide.query('order less gives').some((h) => h.html.includes('<mark>less</mark> <mark>gives</mark>')), true)
+  test('the second index goes by parts of the site too', [wide.query('sort', { tag: 'std' }).length > 0, wide.query('sort', { tag: 'none' })], [true, []])
+  delete both['/assets/search-more.json']
+  const half = await open(both, '/assets/search.json')
+  await half.load()
+  await half.full
+  test('without the second index the first still works', half.query('compiler').length > 0, true)
+
   const partial = await open({ '/assets/search.json': files['/assets/search.json'] }, '/assets/search.json')
   await partial.load()
   await partial.full
@@ -85,10 +111,11 @@ async function sample() {
 
 async function measure(folder, text) {
   const files = {}
-  for (const name of ['search.json', 'search-text.json']) {
+  for (const name of ['search.json', 'search-text.json', 'search-more.json', 'search-more-text.json']) {
+    if (!fs.existsSync(path.join(folder, 'assets', name))) continue
     const bytes = fs.readFileSync(path.join(folder, 'assets', name))
     files[`/assets/${name}`] = bytes.toString()
-    console.log(`${name.padEnd(17)} ${(bytes.length / 1024).toFixed(0).padStart(6)} KB  ${(zlib.gzipSync(bytes).length / 1024).toFixed(0).padStart(5)} KB gzip`)
+    console.log(`${name.padEnd(21)} ${(bytes.length / 1024).toFixed(0).padStart(6)} KB  ${(zlib.gzipSync(bytes).length / 1024).toFixed(0).padStart(5)} KB gzip`)
   }
   const search = await open(files, '/assets/search.json')
   const began = performance.now()
