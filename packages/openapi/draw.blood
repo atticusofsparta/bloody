@@ -5,7 +5,7 @@ namespace bloodydocs.openapi
 /// The components the pages are made of. `add` puts them on a site.
 pub fn components() -> Vec<bloodydocs.Component> {
     [
-        bloodydocs.Component { name: "api-operation", render: api_operation, part: "side" },
+        bloodydocs.Component { name: "api-operation", render: api_operation, part: "part", markdown: .Some(operation_markdown) },
         bloodydocs.Component { name: "api-list", render: api_list },
         bloodydocs.Component { name: "api-text", render: api_text, raw: true, markdown: .Some(text_markdown) },
         bloodydocs.Component { name: "api-facts", render: api_facts, raw: true, markdown: .Some(facts_markdown) },
@@ -80,6 +80,14 @@ priv fn api_operation(p: bloodydocs.Props) -> str {
     }
     out.push_str("</div>\n")
     out.to_str() ?? ""
+}
+
+priv fn operation_markdown(p: bloodydocs.Props) -> str {
+    let out = ""
+    for part in p.parts {
+        if part.body.trim().len() > 0 { out.push("${part.body.trim()}\n\n") }
+    }
+    out
 }
 
 /// `:::api-list`: operations, each with its method, its page and its path.
@@ -355,6 +363,11 @@ priv fn status_name(code: str) -> str {
         "500" => "Internal server error"
         "502" => "Bad gateway"
         "503" => "Service unavailable"
+        "2XX" => "Success"
+        "3XX" => "The answer is elsewhere"
+        "4XX" => "Something is wrong with the request"
+        "5XX" => "Something went wrong on the server"
+        "default" => "Any other answer"
         _ => ""
     }
 }
@@ -370,7 +383,7 @@ priv fn api_responses(p: bloodydocs.Props) -> str {
         let here = bloodydocs.html.escape(answer.id)
         let head = std.bytes.Bytes.new()
         head.push_str("<div class=\"bd-oa-line\"><span class=\"bd-oa-code${if answer.code.starts_with("2") { " bd-oa-good" } else { "" }}\">")
-        bloodydocs.html.push_escaped(mut head, if answer.code == "default" { "Any other" } else { answer.code })
+        bloodydocs.html.push_escaped(mut head, answer.code)
         head.push_str("</span><span class=\"bd-oa-what\">$line</span>")
         if answer.forms.len() > 0 {
             head.push_str("<span class=\"bd-oa-kind\">")

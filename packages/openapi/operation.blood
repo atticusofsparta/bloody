@@ -98,6 +98,8 @@ priv struct Parameter {
     schema: u64
     /// Its media type when its value is written as one, such as `application/json`.
     media: str = ""
+    /// The entry that holds its examples: its own, or that of the media type.
+    shown: u64 = 0
     required: bool = false
 }
 
@@ -117,17 +119,19 @@ priv fn parameters_of(t: Tree, op: Operation) -> Vec<Parameter> {
             }
             let schema = t.get(node, "schema")
             let media = ""
+            let shown = node
             let content = t.items(t.get(node, "content"))
             if schema == 0 && content.len() > 0 {
                 schema = t.get(content[0], "schema")
                 media = t.nodes[content[0]].key.clone()
+                shown = content[0]
             }
             let required = t.flag(node, "required") || place == "path"
             let at = found.len()
             for i in 0..found.len() {
                 if found[i].name == name && found[i].place == place { at = i }
             }
-            let one = Parameter { name, place, node, schema, media, required }
+            let one = Parameter { name, place, node, schema, media, shown, required }
             if at < found.len() { found[at] = one } else { found.push(one) }
         }
     }

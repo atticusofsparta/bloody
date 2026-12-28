@@ -98,12 +98,12 @@ priv fn explodes(t: Tree, node: u64, place: str) -> bool {
 /// Whether a caller would fill in the parameter to try the operation: when they must, or when the
 /// file shows a value for it.
 priv fn worth_showing(t: Tree, p: Parameter) -> bool {
-    p.required || t.get(p.node, "example") > 0 || t.get(p.node, "examples") > 0 || said(t, shape_of(t, p.schema), "example") > 0
+    p.required || t.get(p.shown, "example") > 0 || t.get(p.shown, "examples") > 0 || said(t, shape_of(t, p.schema), "example") > 0
 }
 
 /// The value a parameter is shown with.
 priv fn parameter_value(t: Tree, p: Parameter) -> Tree {
-    let found = examples_of(t, p.node, p.schema, .Sent)
+    let found = examples_of(t, p.shown, p.schema, .Sent)
     if found.len() > 0 { return copied(found[0].value, 1) }
     let out = Tree.new()
     let _ = out.add(0, 0, .Text, "", "string")
@@ -204,7 +204,7 @@ priv fn request_of(t: Tree, op: Operation, server: str, media: Option<Media>, sa
         let one = joined_value(value, 1, ",")
         match p.place {
             "path" => {
-                let shown = url_encoded(one, false)
+                let shown = url_encoded(one, false).replace("%2C", ",")
                 if style == "label" { shown = ".$shown" }
                 if style == "matrix" { shown = ";$name=$shown" }
                 path = path.replace("{$name}", shown)
