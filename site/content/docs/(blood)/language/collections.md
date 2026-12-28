@@ -107,6 +107,8 @@ assert ages.lookup("Alan") is .None
 | `m.get(k)?` | A copy, or fails with `NotFound` |
 | `m.remove(k)` | An `Option` with the value that was there |
 
+Brackets do not work on a map: there is no `m["Ada"]`.
+
 To change a value, or start one, in a single step:
 
 ```blood

@@ -1,0 +1,51 @@
+// The Blood column of coming-from/go.md.
+namespace from_go
+
+struct User { name: str }
+struct NotFound { }
+
+fn User.name(u: User) -> str { u.name.clone() }
+fn f() -> i64 fails { NotFound } { 1 }
+fn g() -> i64 fails { NotFound } { f()? }
+fn work() { }
+service Mailer { fn send(to: str); }
+fn invite() needs { Mailer } { Mailer.send("a") }
+layer Quiet: Mailer { fn send(to: str) { } }
+
+test "rows" {
+    let x = 1u64
+    let p: Option<User> = .None
+    assert p is .None && x == 1
+    let v: Vec<i64> = [1, 2]
+    v.push(3)
+    let m: Map<str, i64> = Map.new()
+    m.insert("a", 1)
+    if m.get_view("a") is .Some(v) { assert v == 1 }
+    let r = try { g()? } catch { NotFound { .. } => 0 }
+    assert r == 1
+    assert User { name: "Ada" }.name() == "Ada"
+    provide { Quiet } { invite() }
+    let n: u64 = 3
+    assert "$n" == "3"
+    let sum: u64 = 0
+    for i in 0..n { sum += i }
+    for x in v { sum += x.to_u64() }
+    assert sum == 9
+    provide { std.sys.MemFs } {
+        std.sys.write_text("a", "a")?
+        let f = std.sys.Fs.open("a", .Read)?
+        defer std.sys.Fs.close_quiet(move f)
+    }
+}
+
+test "tasks" {
+    provide { std.tasks.Tasks.Deterministic } {
+        scope { let t = fork { work() }
+            t.join_ok() }
+        let ch = std.sync.Channel.new<i64>(8)
+        ch.send(1)
+        let got = ch.recv() ?? 0
+        assert got == 1
+        std.sync.Channel.release(move ch)
+    }
+}

@@ -73,4 +73,4 @@ test "says what is wrong" {
 - The last expression of a block is its value.
 - `//` starts a comment, and `///` starts one that documents what follows.
 - Types start with a capital letter, and everything else is `lower_case`.
-- `blood fmt` lays out the code, so there is nothing to discuss.
+- Indent with four spaces. There is no formatter yet.

@@ -1,0 +1,53 @@
+// The Blood column of coming-from/rust.md.
+namespace from_rust
+
+struct IoError { }
+struct ParseError { }
+struct Bad { n: u64 }
+
+fn f1(s: str) -> u64 { s.len() }
+fn f2(mut v: Vec<u64>) { v.push(1) }
+fn f3(move v: Vec<u64>) -> u64 { v.len() }
+fn f4(s: view str) -> view str { s }
+fn read(n: u64) -> u64 fails { IoError, ParseError } {
+    if n == 1 { fail IoError { } }
+    if n == 2 { fail ParseError { } }
+    n
+}
+fn bad() -> u64 fails { Bad } {
+    let e = Bad { n: 1 }
+    fail e
+}
+
+trait Area { fn area(s: Self) -> u64; }
+struct Square { side: u64 }
+impl Area for Square { fn area(s: Self) -> u64 { s.side * s.side } }
+
+@derive(Show)
+struct Point { x: u64 }
+
+enum Shape { A, B, C }
+fn number(x: Shape, c: bool) -> u64 { match x { .A | .B if c => 1, _ => 2 } }
+
+test "rows" {
+    let x = 1u64
+    let v: Vec<u64> = [1, 2]
+    f2(mut v)
+    assert f1("ab") == 2 && f4("ab") == "ab"
+    assert v[1..3].len() == 2
+    let w: Vec<u64> = [1]
+    assert f3(move w) == 1
+    assert x.to_u32() == 1
+    let d: u64 = 9
+    assert (read(1) ?? d) == 9
+    assert (bad() ?? d) == 9
+    let o: Option<u64> = .Some(3)
+    if o is .Some(x) { assert x == 3 } else { assert false }
+    assert number(.A, true) == 1 && number(.B, false) == 2
+    assert v.map { x => x + 1 } == [2, 3, 2]
+    assert Square { side: 2 }.area() == 4
+    assert "$x" == "1" && "${x + 1}" == "2"
+    assert "${Point { x: 1 }}".len() > 0
+    let shared: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex(1)
+    std.sync.Shared.release_mutex(move shared)
+}

@@ -121,7 +121,7 @@ function write_unit(    dir, f, name) {
         close(name)
     }
     close(dir "/where"); close(dir "/expect"); close(dir "/code"); close(dir "/deps"); close(dir "/ns")
-    previous = dir
+    previous = dir; added = 0
 }
 function take(    f, k, was_text, was_body, was_last, was_wraps, was_deps, hidden, line, folder) {
     if (lang != "blood" && attr(info, "file") == "") return
@@ -169,7 +169,7 @@ function take(    f, k, was_text, was_body, was_last, was_wraps, was_deps, hidde
     expect = "pass"; want = ""
     if (attr(info, "fails") != "") { expect = "fails"; want = attr(info, "fails") }
     if (attr(info, "traps") != "") { expect = "traps"; want = attr(info, "traps") }
-    if (k == "other" || (k == "manifest" && last == "")) { previous = ""; return }
+    if (k == "other" || (k == "manifest" && last == "")) { previous = ""; added = last != ""; return }
     write_unit()
     if (expect != "pass") { text[f] = was_text; body[f] = was_body; last = was_last; wraps = was_wraps
         if (was_last == "") { delete text[f]; delete body[f]; last = "main.blood" } }
@@ -188,6 +188,8 @@ fence != "" {
     if (substr(close_at, 1, length(fence)) == fence && close_at ~ /^(`+|~+)$/) {
         fence = ""
         if ((lang == "text" || lang == "console") && has(info, "output")) {
+            # A file was added since the last fence that was checked: the output is of both.
+            if (previous == "" && added) { expect = "pass"; want = ""; write_unit() }
             if (previous == "") complain("output, but there is no checked fence before it")
             else { printf "%s", code > (previous "/output"); close(previous "/output")
                 print page ":" start > (previous "/output.where"); print lang > (previous "/output.lang")
