@@ -4,8 +4,6 @@ description: Build for a different operating system or processor than your own.
 icon: layers
 ---
 
-After this page you know which systems Blood builds for, and what each one needs.
-
 ## Name the target
 
 ```sh
@@ -23,6 +21,11 @@ blood build app.main --target aarch64-unknown-linux-gnu -o app-arm64
 
 For iPhone and other Apple devices, build a library with `--emit staticlib` and a target such as
 `ios-arm64`. Xcode links it into an app.
+
+:::note
+We built for Linux and WebAssembly to write this page. What it says about Apple and Windows comes from Blood's
+own documentation.
+:::
 
 ## Bring the system libraries
 

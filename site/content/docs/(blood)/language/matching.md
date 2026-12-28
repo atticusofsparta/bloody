@@ -77,8 +77,8 @@ test "describes" {
 ```
 
 The condition can only read: it cannot assign, move or call something that needs the outside world.
-There are no patterns for ranges or for the inside of a list. Use a condition, such as
-`n if n < 10`.
+Use one for ranges as well, such as `n if n < 10`, and for what is inside a list. Neither has a
+pattern of its own.
 
 ## Asking about one case
 

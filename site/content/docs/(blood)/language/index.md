@@ -1,6 +1,6 @@
 ---
 title: The language at a glance
-description: Read a small complete program, and know which page explains each part of it.
+description: One small complete program, with a link to the page that explains each part of it.
 ---
 
 This program sums up a list of expenses. It uses most of what you will write every day.

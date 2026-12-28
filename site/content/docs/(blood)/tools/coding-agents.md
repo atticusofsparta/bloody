@@ -4,8 +4,6 @@ description: Help an AI assistant write Blood that compiles, by letting it look 
 icon: sparkle
 ---
 
-After this page your coding agent knows where to look instead of guessing.
-
 Blood is new, so most models have seen little of it, and some have learned older versions. An agent does
 well when it can read the current rules and run the compiler.
 

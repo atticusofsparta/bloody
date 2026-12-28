@@ -4,8 +4,6 @@ description: Hash, sign, encrypt and make tokens with std, and know when to use 
 icon: lock
 ---
 
-After this page you can use the cryptography in Blood, and you know what it is not ready for.
-
 :::danger[Not audited]
 No independent expert has checked the cryptography and TLS in Blood, and their APIs will change. Do not
 protect anything real with them. For a public server, let Caddy, nginx or a similar program handle TLS in
@@ -20,7 +18,8 @@ pub fn fingerprint(data: [u8]) -> str {
 }
 
 test "a known value" {
-    assert fingerprint("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert fingerprint("") == empty
 }
 ```
 
@@ -93,11 +92,15 @@ Never store a password or a plain hash of it. Argon2 is slow and needs much memo
 
 ```blood title="passwords.blood"
 /// What to store for a password, next to its salt.
-pub fn hash_password(password: str, salt: [u8]) -> Vec<u8> fails { std.crypto.Argon2Error } {
+pub fn hash_password(password: str, salt: [u8]) -> Vec<u8>
+    fails { std.crypto.Argon2Error }
+{
     std.crypto.argon2id(password, salt, 65_536, 3, 4, 32)?
 }
 
-pub fn password_matches(password: str, salt: [u8], stored: [u8]) -> bool fails { std.crypto.Argon2Error } {
+pub fn password_matches(password: str, salt: [u8], stored: [u8]) -> bool
+    fails { std.crypto.Argon2Error }
+{
     std.crypto.ct_eq(hash_password(password, salt)?, stored)
 }
 
@@ -116,7 +119,9 @@ three rounds and four lanes. Store them too, so that you can raise them later.
 `chacha20_poly1305_seal` encrypts, and `chacha20_poly1305_open` refuses data that was changed:
 
 ```blood title="seal.blood"
-pub fn seal(key: [u8; 32], nonce: [u8; 12], text: str) -> std.bytes.Bytes fails { std.crypto.AeadSealError } {
+pub fn seal(key: [u8; 32], nonce: [u8; 12], text: str) -> std.bytes.Bytes
+    fails { std.crypto.AeadSealError }
+{
     let out = std.bytes.Bytes.new()
     std.crypto.chacha20_poly1305_seal(key, nonce, "", text, mut out)?
     out
@@ -129,7 +134,10 @@ test "changed data does not open" {
     assert plain.to_str()? == "meet at noon"
 
     let other = std.bytes.Bytes.new()
-    let result = try std.crypto.chacha20_poly1305_open([8; 32], [1; 12], "", sealed, mut other)
+    let wrong_key: [u8; 32] = [8; 32]
+    let result = try std.crypto.chacha20_poly1305_open(
+        wrong_key, [1; 12], "", sealed, mut other,
+    )
     assert result.is_err()
 }
 ```
@@ -154,8 +162,11 @@ pub fn issue(key: jwt.SigningKey, user: str, now: i64) -> str fails { jwt.Error 
     jwt.sign(jwt.Header.new(.HS256), claims, key)?
 }
 
-pub fn user_of(key: jwt.VerifyingKey, token: str, now: i64) -> Option<str> fails { jwt.Error } {
-    let rules = jwt.Validation { allowed_algorithms: jwt.AlgorithmSet.only(.HS256), now }
+pub fn user_of(key: jwt.VerifyingKey, token: str, now: i64) -> Option<str>
+    fails { jwt.Error }
+{
+    let allowed_algorithms = jwt.AlgorithmSet.only(.HS256)
+    let rules = jwt.Validation { allowed_algorithms, now }
     jwt.verify_claims(token, key, rules)?.claims.sub.clone()
 }
 

@@ -4,8 +4,6 @@ description: Find, capture and replace text with patterns that run in predictabl
 icon: search
 ---
 
-After this page you can test text against a pattern, take parts out of it and replace them.
-
 For a fixed word, the methods of `str` are simpler and faster: `contains`, `starts_with`, `split`,
 `replace`. Reach for `regex` when the text varies.
 
@@ -27,7 +25,8 @@ pub fn links(text: str) -> Vec<str> fails { regex.Refused } {
 }
 
 test "find every address" {
-    assert links("See https://a.example/x and (http://b.example).")? == ["https://a.example/x", "http://b.example"]
+    let found = links("See https://a.example/x and (http://b.example).")?
+    assert found == ["https://a.example/x", "http://b.example"]
 }
 ```
 
@@ -50,11 +49,15 @@ pub fn parse_line(line: str) -> Option<Entry> fails { regex.Refused } {
     let .Some(captures) = shape.captures(line) else { return .None }
     let .Some(level) = captures.name("level") else { return .None }
     let .Some(message) = captures.name("message") else { return .None }
-    .Some(Entry { level: line[level.lo..level.hi].clone(), message: line[message.lo..message.hi].clone() })
+    .Some(Entry {
+        level: line[level.lo..level.hi].clone(),
+        message: line[message.lo..message.hi].clone(),
+    })
 }
 
 test "read a log line" {
-    assert parse_line("[warn] disk is full")? == .Some(Entry { level: "warn", message: "disk is full" })
+    let entry = Entry { level: "warn", message: "disk is full" }
+    assert parse_line("[warn] disk is full")? == .Some(entry)
     assert parse_line("disk is full")? is .None
 }
 ```
@@ -83,7 +86,8 @@ pub fn iso_dates(text: str) -> str fails { regex.Refused, std.Malformed } {
 }
 
 test "dates are rewritten" {
-    assert iso_dates("from 28.12.2026 to 02.01.2027")? == "from 2026-12-28 to 2027-01-02"
+    let text = iso_dates("from 28.12.2026 to 02.01.2027")?
+    assert text == "from 2026-12-28 to 2027-01-02"
 }
 ```
 

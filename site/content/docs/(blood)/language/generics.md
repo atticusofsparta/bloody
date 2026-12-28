@@ -135,8 +135,8 @@ trait to someone else's type, wrap the type in a struct of your own.
 
 ## Lists of different types
 
-There are no trait objects: a `Vec` holds one type, and a trait is not a type. When the kinds are
-known, which they usually are, use an enum.
+A `Vec` holds one type, and a trait is not a type, so a list of "anything with this trait" is not
+possible. When the kinds are known, which they usually are, use an enum.
 
 ```blood
 struct Circle { radius: u64 }

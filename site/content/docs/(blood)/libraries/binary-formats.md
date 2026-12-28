@@ -1,11 +1,8 @@
 ---
 title: Binary formats
-description: Exchange compact messages with CBOR, MessagePack and Protocol Buffers.
+description: Exchange compact messages with CBOR, MessagePack and Protocol Buffers, and turn a .proto file into Blood types.
 icon: box
 ---
-
-After this page you can write and read the three common binary formats, and turn a `.proto` file into
-Blood types.
 
 :::note[Which one]
 Use Protocol Buffers when both sides share a schema that will grow. Use CBOR or MessagePack for data that
@@ -38,12 +35,16 @@ pub fn read_reading(data: [u8]) -> Option<Reading> fails { cbor.Error } {
     let doc = cbor.Doc.parse(data)?
     let .Some(sensor) = doc.get_text(doc.root(), data, "sensor") else { return .None }
     let .Some(celsius) = doc.get_text(doc.root(), data, "celsius") else { return .None }
-    .Some(Reading { sensor: doc.as_str(sensor, data) ?? "", celsius: doc.as_f64(celsius) ?? 0.0 })
+    .Some(Reading {
+        sensor: doc.as_str(sensor, data) ?? "",
+        celsius: doc.as_f64(celsius) ?? 0.0,
+    })
 }
 
 test "there and back" {
     let data = write_reading(Reading { sensor: "roof", celsius: 21.5 })
-    assert read_reading(data)? is .Some(reading) && reading.sensor == "roof" && reading.celsius == 21.5
+    let .Some(reading) = read_reading(data)? else { assert false; return }
+    assert reading.sensor == "roof" && reading.celsius == 21.5
 }
 ```
 
@@ -67,7 +68,8 @@ test "write and read a map" {
 
     let doc = msgpack.Doc.decode(writer.view_of())?
     assert doc.get(doc.root(), "id") is .Some(id) && doc.as_uint64(id) == .Some(42)
-    assert doc.get(doc.root(), "name") is .Some(name) && doc.as_str(name) == .Some("Ana")
+    let .Some(name) = doc.get(doc.root(), "name") else { assert false; return }
+    assert doc.as_str(name) == .Some("Ana")
 }
 ```
 

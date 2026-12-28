@@ -1,10 +1,8 @@
 ---
 title: Money and decimals
 description: Calculate with exact decimal numbers, round once and on purpose, and split an amount without losing a cent.
-icon: calculator
+icon: hash
 ---
-
-After this page you can calculate prices without the small errors that come with floating-point numbers.
 
 ```add
 decimal
@@ -17,9 +15,11 @@ point as they are written.
 
 ```blood title="invoice.blood" deps=decimal
 /// The price of `quantity` pieces with tax, in whole cents.
-pub fn line_total(price: decimal.Decimal, quantity: u64, tax: decimal.Decimal) -> decimal.Decimal
-    fails { decimal.InvalidScale, std.Overflow }
-{
+pub fn line_total(
+    price: decimal.Decimal,
+    quantity: u64,
+    tax: decimal.Decimal,
+) -> decimal.Decimal fails { decimal.InvalidScale, std.Overflow } {
     let net = price.checked_mul(decimal.Decimal.from_u64(quantity))?
     net.mul_rounded(decimal.Decimal.ONE.checked_add(tax)?, 2, .HalfEven)?
 }
@@ -71,13 +71,13 @@ A hundred divided by three leaves a cent over. `allocate` gives it to somebody:
 test "three people share a bill" {
     let bill = decimal.Decimal.parse("100.00")?
     let shares = decimal.Decimal.allocate(bill, [1, 1, 1], 2)?
-    assert "${shares[0].to_str()} ${shares[1].to_str()} ${shares[2].to_str()}" == "33.34 33.33 33.33"
+    assert [share.to_str() for share in shares] == ["33.34", "33.33", "33.33"]
     assert decimal.Decimal.sum(shares)? == bill
 }
 
 test "one person pays double" {
     let shares = decimal.Decimal.allocate(decimal.Decimal.parse("50.00")?, [2, 1], 2)?
-    assert shares[0] == decimal.Decimal.parse("33.33")? && shares[1] == decimal.Decimal.parse("16.67")?
+    assert [share.to_str() for share in shares] == ["33.33", "16.67"]
 }
 ```
 

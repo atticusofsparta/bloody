@@ -4,9 +4,6 @@ description: Walk a project the way git sees it with the walk package, and react
 icon: folder-open
 ---
 
-After this page you can list the files of a project without its ignored folders, and be told when one of
-them changes.
-
 `std.fs_ops.walk_dir`, shown in [files and paths](./files.md), lists everything. These two packages do
 what development tools need: `walk` follows `.gitignore`, and `watch` reports changes.
 
@@ -17,7 +14,7 @@ walk
 ```
 
 ```blood title="sources.blood" deps=walk
-/// The Blood files below `root`, leaving out hidden files and whatever `.gitignore` lists.
+/// The Blood files below `root`, without hidden files and what `.gitignore` lists.
 pub fn sources(root: str) -> Vec<str> needs { std.sys.Fs } {
     let options = walk.Options.new([root.clone()])
     options.excludes.push(walk.Glob.parse("vendor/**"))
@@ -33,12 +30,14 @@ pub fn sources(root: str) -> Vec<str> needs { std.sys.Fs } {
 
 test "ignored folders are skipped" {
     provide { std.sys.MemFs } {
-        for dir in ["app/.git", "app/src", "app/out", "app/vendor"] { std.sys.Fs.make_dir_all(dir)? }
+        for dir in ["app/.git", "app/src", "app/out", "app/vendor"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
         std.sys.write_text("app/.gitignore", "out/\n")?
-        for file in ["app/src/main.blood", "app/out/made.blood", "app/vendor/lib.blood"] {
+        for file in ["app/src/a.blood", "app/out/b.blood", "app/vendor/c.blood"] {
             std.sys.write_text(file, "")?
         }
-        assert sources("app") == ["src/main.blood"]
+        assert sources("app") == ["src/a.blood"]
     }
 }
 ```
@@ -73,7 +72,12 @@ Package {
     entry: "rebuild.main"
     ffi: Ffi {}
     deps: [
-        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+        Dep {
+            name: "watch"
+            source: .Blood
+            caps: [.Clock, .Env, .Fs]
+            allow_ffi: true
+        }
     ]
     grants: [
         Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }
@@ -96,7 +100,7 @@ pub fn changes(mut watcher: watch.Watch, wait_ms: u64) -> Vec<str>
         .Update => "changed ${event.path}",
         .Delete => "gone ${event.path}",
     } for event in batch]
-    if watcher.take_overflow(mut missed) > 0 { lines.push("too many changes, scan again") }
+    if watcher.take_overflow(mut missed) > 0 { lines.push("too many, scan again") }
     lines
 }
 
@@ -112,7 +116,9 @@ pub fn main() -> u8 needs { std.os.Libc, std.sys.Host } {
             return 1
         }
         while true {
-            for line in changes(mut watcher, 1000)? { std.sys.Stdio.write_out("$line\n")? }
+            for line in changes(mut watcher, 1000)? {
+                std.sys.Stdio.write_out("$line\n")?
+            }
         }
         0
     } catch { std.sys.IoError { .. } => 1 }
@@ -126,7 +132,7 @@ test "a new file is reported" {
             assert watcher.attach(dir) is .Some(_)
             std.sys.write_text(std.path.join(dir, "a.txt"), "hello")?
             let seen = changes(mut watcher, 2000)?
-            assert seen.any { line => line.starts_with("new ") && line.ends_with("/a.txt") }
+            assert seen.any { line => line == "new ${std.path.join(dir, "a.txt")}" }
         }?
     }
 }

@@ -1,6 +1,6 @@
 ---
 title: Coming from C and C++
-description: Map C and C++ to Blood, and see which checks are always on.
+description: What to write in place of C and C++, and which checks are always on.
 ---
 
 | In C or C++ | In Blood |

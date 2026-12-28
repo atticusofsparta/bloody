@@ -4,8 +4,6 @@ description: Read the clock, format and parse dates, measure how long something 
 icon: clock
 ---
 
-After this page you can work with dates and times, and test code that depends on the clock.
-
 ## Read the clock and format it
 
 Functions that ask for the time need `std.sys.Clock`. A `Timestamp` is a moment in UTC:
@@ -39,13 +37,15 @@ Use RFC 3339, the format of `2026-12-28T09:30:00Z`, in files and APIs:
 ```blood title="between.blood"
 /// Whole hours between two moments.
 pub fn hours_between(start: str, end: str) -> i64 fails { std.Malformed } {
-    let span = std.time.between(std.time.parse_rfc3339(start)?, std.time.parse_rfc3339(end)?)
+    let from = std.time.parse_rfc3339(start)?
+    let span = std.time.between(from, std.time.parse_rfc3339(end)?)
     span.ns / std.time.seconds(3600).ns
 }
 
 test "zones are taken into account" {
     assert hours_between("2026-12-28T09:00:00+01:00", "2026-12-28T10:00:00Z")? == 2
-    assert std.time.format_rfc3339(std.time.parse_rfc3339("2026-12-28T09:00:00+01:00")?) == "2026-12-28T08:00:00Z"
+    let morning = std.time.parse_rfc3339("2026-12-28T09:00:00+01:00")?
+    assert std.time.format_rfc3339(morning) == "2026-12-28T08:00:00Z"
 }
 ```
 
@@ -109,8 +109,10 @@ pub fn wall_time(zone: str, moment: std.time.Timestamp) -> str
 
 test "winter and summer differ" {
     provide { std.sys.SystemFs } {
-        assert wall_time("America/New_York", std.time.parse_rfc3339("2026-12-28T17:00:00Z")?)? == "Mon 12:00"
-        assert wall_time("America/New_York", std.time.parse_rfc3339("2026-07-28T17:00:00Z")?)? == "Tue 13:00"
+        let winter = std.time.parse_rfc3339("2026-12-28T17:00:00Z")?
+        assert wall_time("America/New_York", winter)? == "Mon 12:00"
+        let summer = std.time.parse_rfc3339("2026-07-28T17:00:00Z")?
+        assert wall_time("America/New_York", summer)? == "Tue 13:00"
     }
 }
 ```

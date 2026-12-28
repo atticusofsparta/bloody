@@ -1,10 +1,10 @@
 ---
 title: Doing things at the same time
-description: Run work side by side, wait for all of it, and be sure that nothing is left running.
+description: Run work side by side without leaving any of it running by accident.
 ---
 
-Any function can run beside another. There is no `async` and no second kind of function. What Blood
-insists on is that tasks end: a block that starts tasks does not finish before they do.
+Any function can run beside another. You do not mark it `async`. What Blood insists on is that tasks
+end: a block that starts tasks does not finish before they do.
 
 ## all
 

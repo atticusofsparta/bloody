@@ -1,6 +1,6 @@
 ---
 title: Coming from Rust
-description: Map the Rust you know to Blood, and see what has no equivalent.
+description: What to write in place of the Rust you know, and what has no equivalent.
 ---
 
 Ownership works the way you expect. Most of the difference is in what you no longer write.
@@ -41,7 +41,7 @@ errors as in Rust, at the caller, without naming anything. See [Views](../owners
 ## Failures are sets
 
 A function lists each error type it can fail with, and `?` needs only that the list includes them.
-There is no error enum to maintain for every module, and no `From` to write.
+That saves you the error enum for every module, and its `From` implementations.
 
 ## What is missing
 

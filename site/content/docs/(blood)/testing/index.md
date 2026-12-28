@@ -1,6 +1,6 @@
 ---
 title: Writing tests
-description: Write test blocks, run the ones you want, and read what a failure tells you.
+description: Write tests, run the ones you want, and understand a failure.
 ---
 
 A test is a block with a name. It can sit next to the code it tests, and there is nothing to import.

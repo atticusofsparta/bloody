@@ -1,6 +1,6 @@
 ---
 title: Races and time limits
-description: Take the first answer, give up after a while, and write tasks that stop when asked.
+description: Take the first of several answers, or give up after a while.
 ---
 
 ## The first answer wins
@@ -75,8 +75,8 @@ test "waits a second at most" {
 }
 ```
 
-There is no time limit on a function that nobody stops, so put `with_timeout` around whole pieces of
-work, such as handling one request, and not around every call.
+A function that nobody stops may run forever. Put `with_timeout` around whole pieces of work, such
+as handling one request, and not around every call.
 
 ## Being cancelled
 

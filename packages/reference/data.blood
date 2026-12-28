@@ -32,12 +32,16 @@ pub struct Item {
 /// Where code comes from.
 @derive(std.Json)
 pub struct Origin {
+    /// What sections and the script call it.
     pub name: str
     /// The address a file's path is added to, such as
     /// `https://github.com/anomalyco/blood/blob/v0.0.19/`. Empty leaves the links out.
     pub url: str = ""
     /// The packages the script asks the compiler about.
     pub packages: Vec<str> = []
+    /// Whether they are in the project the plan is in. The script captures these every time, and
+    /// others when it is told where their source is.
+    pub here: bool = false
 }
 
 /// One page to be: which declarations go on it, and what a person wrote about them.
@@ -67,6 +71,7 @@ pub struct Group {
     pub title: str = ""
     /// The folder's name. One in parentheses adds nothing to an address.
     pub folder: str = ""
+    /// The folder's icon in the sidebar, one of `bloodydocs.ICONS`.
     pub icon: str = ""
     pub topics: Vec<Topic>
 }
@@ -75,8 +80,16 @@ pub struct Group {
 @derive(std.Json)
 pub struct Section {
     pub title: str
-    /// The folder they are all in, such as `std`.
+    /// The folder they are all in, such as `std`. Their captured files are in one of this name.
     pub folder: str = ""
+    /// Where in the content the pages go, when that is not in the reference's own folder:
+    /// `framework/reference/api`, seen from the folder which that one is in. The section then has a
+    /// first page of its own there, with its title, `description` and `about`.
+    pub place: str = ""
+    pub description: str = ""
+    pub icon: str = ""
+    /// Markdown.
+    pub about: str = ""
     /// The name of the `Origin` they come from. Empty for the first.
     pub origin: str = ""
     /// Keeps the section in the plan and out of everything else: it is not captured and not shown.
@@ -92,6 +105,7 @@ pub struct Plan {
     pub icon: str = "code"
     /// Markdown at the top of the reference's first page.
     pub about: str = ""
+    /// Where the code is that the pages are made from.
     pub origins: Vec<Origin>
     pub sections: Vec<Section>
 }
@@ -107,13 +121,19 @@ pub struct Captured {
 
 /// One page of the reference, loaded.
 pub struct Sheet {
-    /// The end of its address, such as `std/vec`.
+    /// The file its declarations are captured in, without `.json`, such as `std/vec`.
     pub path: str
-    /// Its file under the reference's folder, such as `std/(core)/vec.md`.
+    /// Its address under the reference's, or the whole of it when that starts with `/`.
+    pub address: str
+    /// Its file under the reference's folder, such as `std/(core)/vec.md`, or under the folder that
+    /// one is in when the page has its place elsewhere.
     pub file: str
+    /// Whether its section has a `place`.
+    pub apart: bool = false
     pub topic: Topic
     /// The address source files are linked under.
     pub source_url: str = ""
+    /// The comment at the top of the topic's `doc` file.
     pub doc: str = ""
     pub items: Vec<Item> = []
 }
@@ -124,7 +144,8 @@ pub struct Reference {
     pub sheets: Vec<Sheet>
     /// Where the reference is served: the site's `base_url` and its folder.
     pub base: str
-    /// The address of every declaration under `base`, by its whole name.
+    /// The address of every declaration by its whole name: under `base`, or whole when it starts
+    /// with `/`.
     pub places: Map<str, str>
     /// The whole name of every short name the prelude gives.
     pub prelude: Map<str, str>
@@ -151,6 +172,19 @@ priv fn join_file(folder: str, name: str) -> str {
     "$folder/$name"
 }
 
+/// What `path` is in: `/docs` for `/docs/reference`, and empty for `reference`.
+priv fn above(path: str) -> str {
+    let slash = path.rfind("/") ?? 0
+    path[0..slash].clone()
+}
+
+/// `address` as a page writes it: whole when it starts with `/`, or with `#` for a place on the page
+/// itself, and otherwise under `base`.
+priv fn under(base: str, address: str) -> str {
+    if address.starts_with("/") || address.starts_with("#") { return address.clone() }
+    "$base/$address"
+}
+
 /// The address the source files of `origin` are linked under. No name means the first origin.
 priv fn Plan.url_of(plan: Plan, origin: str) -> str {
     for from in plan.origins {
@@ -164,11 +198,14 @@ pub fn Plan.sheets(plan: Plan) -> Vec<Sheet> {
     let sheets: Vec<Sheet> = []
     for section in plan.sections {
         for group in section.groups {
-            let folder = join_file(section.folder, group.folder)
+            let apart = section.place.len() > 0
+            let kept = join_file(section.folder, group.folder)
+            let shown = if apart { join_file(section.place, group.folder) } else { join_file(section.folder, group.folder) }
             for topic in group.topics {
-                let path = join_address(folder, topic.path)
-                let file = join_file(folder, topic.path)
-                sheets.push(Sheet { path, file: "$file.md", topic: topic.clone(), source_url: plan.url_of(section.origin) })
+                let path = join_address(kept, topic.path)
+                let address = join_address(shown, topic.path)
+                let file = join_file(shown, topic.path)
+                sheets.push(Sheet { path, address, file: "$file.md", apart, topic: topic.clone(), source_url: plan.url_of(section.origin) })
             }
         }
     }
@@ -244,7 +281,9 @@ priv fn Plan.only(plan: Plan, kept: Vec<bool>) -> Plan {
             }
             if some.topics.len() > 0 { left.groups.push(some.clone()) }
         }
-        if left.groups.len() > 0 { out.sections.push(left.clone()) }
+        // The first page of a section elsewhere stays, and says that nothing is there: a `meta.json`
+        // may name it.
+        if left.groups.len() > 0 || section.place.len() > 0 { out.sections.push(left.clone()) }
     }
     out
 }
@@ -316,12 +355,18 @@ pub fn load_quietly(dir: str, base: str) -> Reference needs { std.sys.Fs } {
 
 /// A reference of `sheets`, with every name in them findable.
 pub fn Reference.make(move plan: Plan, move sheets: Vec<Sheet>, base: str) -> Reference {
+    let trimmed = if base.ends_with("/") { base[0..base.len() - 1].clone() } else { base.clone() }
+    let up = above(trimmed)
+    for i in 0..sheets.len() {
+        let address = sheets[i].address
+        if sheets[i].apart && !address.starts_with("/") { sheets[i].address = "$up/$address" }
+    }
     let places: Map<str, str> = Map.new()
     let prelude: Map<str, str> = Map.new()
     for sheet in sheets {
         for item in sheet.items {
             let anchor = anchor_of(item.name)
-            let page = sheet.path
+            let page = sheet.address
             places.insert(item.name.clone(), "$page#$anchor")
             if item.marks.contains("prelude") { prelude.insert(last_of(item.name), item.name.clone()) }
         }
@@ -332,7 +377,7 @@ pub fn Reference.make(move plan: Plan, move sheets: Vec<Sheet>, base: str) -> Re
         for item in sheet.items {
             if !item.code.contains("\n") { continue }
             let anchor = anchor_of(item.name)
-            let page = sheet.path
+            let page = sheet.address
             let owner = item.name
             let found = scan(item.code)
             if found.decls.len() == 0 { continue }
@@ -343,7 +388,6 @@ pub fn Reference.make(move plan: Plan, move sheets: Vec<Sheet>, base: str) -> Re
             }
         }
     }
-    let trimmed = if base.ends_with("/") { base[0..base.len() - 1].clone() } else { base.clone() }
     Reference { plan, sheets, base: trimmed, places, prelude }
 }
 

@@ -4,8 +4,6 @@ description: Read, write, list and copy files with std.sys.Fs, build paths, and 
 icon: folder
 ---
 
-After this page you can read and write files, walk a directory, build paths, and test all of it in memory.
-
 Everything here is in `std`. File access goes through one service, `std.sys.Fs`, so a function that
 touches files says so with `needs { std.sys.Fs }`. A program gets the real file system by providing
 `std.sys.Host` in `main`; a test provides `std.sys.MemFs` instead.

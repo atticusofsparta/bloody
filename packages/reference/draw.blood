@@ -10,7 +10,7 @@ priv struct Link {
     url: str
 }
 
-/// Reads `Vec=std/vec#Vec,Fs=std/fs#sys.Fs`, each address under `base`.
+/// Reads `Vec=std/vec#Vec,Fs=std/fs#sys.Fs`, each address under `base` unless it starts with `/`.
 priv fn read_links(text: str, base: str) -> Vec<Link> {
     let links: Vec<Link> = []
     if text.len() == 0 { return links }
@@ -18,8 +18,8 @@ priv fn read_links(text: str, base: str) -> Vec<Link> {
     for part in parts {
         let eq = bloodydocs.html.find_or_end(part, "=", 0)
         if eq >= part.len() { continue }
-        let rest = part[eq + 1..]
-        links.push(Link { name: part[0..eq].clone(), url: "$base/$rest" })
+        let address = part[eq + 1..].clone()
+        links.push(Link { name: part[0..eq].clone(), url: under(base, address) })
     }
     links
 }
@@ -78,13 +78,21 @@ priv fn push_code(mut out: std.bytes.Bytes, code: str, links: Vec<Link>) {
                 depth += 1
                 let from = bloodydocs.html.find_or_end(tag, "class=\"", 0)
                 let name = if from < tag.len() { tag[from + 7..bloodydocs.html.find_or_end(tag, "\"", from + 7)] } else { "" }
-                class = if name.starts_with("tk-") { name.clone() } else { "" }
+                // Punctuation and operators look the same, so the two share their spans.
+                class = if name == "tk-x" { "tk-u" } else if name.starts_with("tk-") { name.clone() } else { "" }
             }
             i = end + 1
             continue
         }
         let end = if b == '&' { bloodydocs.html.find_or_end(html, ";", i) + 1 } else { i + 1 }
         let want: u64 = if at < map.len() { map[at] } else { 0 }
+        // White space has no color, so it does not end a span: `() -> ` is one.
+        if want == link && want == 0 && class.len() == 0 && (b == ' ' || b == '\n') {
+            out.push_byte(b)
+            at += 1
+            i = end
+            continue
+        }
         if want != link {
             if span.len() > 0 { out.push_str("</span>") }
             span = ""
@@ -425,7 +433,6 @@ priv fn push_row(mut out: std.bytes.Bytes, sign: Sign, id: str, owner: str, name
     push_chip(mut out, "needs", sign.list("needs"))
     push_chip(mut out, "fails", sign.list("fails"))
     out.push_str("</span>")
-    out.push_str(bloodydocs.icon("chevron-right"))
     if brief.len() > 0 {
         let none: Vec<Link> = []
         out.push_str("<span class=\"bd-api-brief\">")
@@ -434,17 +441,8 @@ priv fn push_row(mut out: std.bytes.Bytes, sign: Sign, id: str, owner: str, name
     }
     out.push_str("</summary><div class=\"bd-api-open\">")
     push_strip(mut out, sign.broken(WIDTH), links)
-    push_facts(mut out, sign, links)
     out.push_str(prose(rest, links))
-    if id.len() > 0 || at.len() > 0 {
-        out.push_str("<div class=\"bd-api-foot\" data-search=\"off\">")
-        if id.len() > 0 {
-            let anchor = bloodydocs.html.escape(id)
-            out.push_str("<a class=\"bd-api-src\" data-search=\"off\" href=\"#$anchor\">#$anchor</a>")
-        }
-        push_source(mut out, src, at)
-        out.push_str("</div>")
-    }
+    push_source(mut out, src, at)
     out.push_str("</div></details>\n")
 }
 
