@@ -61,7 +61,8 @@ priv fn push_line_tile(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.
 /// One component in a tile of its own, under its name and what a page writes to call it. `class` is
 /// more of its classes: `bd-h-more` leaves it out on a phone, where the tiles stand in one column.
 priv fn push_component(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, name: str, call: str, text: str, class: str = "") {
-    out.push_str("<section class=\"bd-h-tile bd-h-part $class\"><div class=\"bd-h-part-head\"><h3>$name</h3><code>$call</code></div>")
+    let more = if class.len() > 0 { " $class" } else { "" }
+    out.push_str("<section class=\"bd-h-tile bd-h-part$more\"><div class=\"bd-h-part-head\"><h3>$name</h3><code>$call</code></div>")
     push_prose(mut out, site, src, text)
     out.push_str("</section>\n")
 }
@@ -80,12 +81,12 @@ priv fn push_components(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody
     push_link(mut out, "bd-h-button", all, "See every component")
     out.push_str("</div></div>\n<div class=\"bd-h-parts\">\n")
     out.push_str("<div class=\"bd-h-stack\">")
-    push_component(mut out, site, src, "File tree", ":::files", FILES)
+    push_component(mut out, site, src, "File tree", ":::files", FILES, "bd-h-more")
     push_component(mut out, site, src, "Accordion", ":::accordion", QUESTIONS)
-    out.push_str("</div>\n<div class=\"bd-h-stack bd-h-more\">")
+    out.push_str("</div>\n<div class=\"bd-h-stack\">")
     push_component(mut out, site, src, "Tabs", ":::tabs", TABS)
     // The program adds this one, with the types it knows.
-    if has_component(site, "type") { push_component(mut out, site, src, "Type table", "::type", FIELDS) }
+    if has_component(site, "type") { push_component(mut out, site, src, "Type table", "::type", FIELDS, "bd-h-more") }
     out.push_str("</div>\n<div class=\"bd-h-stack\">")
     push_component(mut out, site, src, "Callouts", ":::tip", CALLOUTS)
     push_component(mut out, site, src, "Diagram", "```mermaid", DIAGRAM, "bd-h-more")
@@ -159,7 +160,8 @@ priv fn push_step(mut out: std.bytes.Bytes, step: Step) {
     let mark = bloody.icon(if step.failed { "x" } else { "check" })
     let turn = bloody.icon("chevron-right")
     let body = step.output
-    out.push_str("<details class=\"bd-h-row ${step.class}\"$state><summary><span class=\"bd-h-$tone\">$mark</span><b>")
+    let more = if step.class.len() > 0 { " ${step.class}" } else { "" }
+    out.push_str("<details class=\"bd-h-row$more\"$state><summary><span class=\"bd-h-$tone\">$mark</span><b>")
     esc(mut out, step.title)
     out.push_str("</b>")
     if step.note.len() > 0 {
