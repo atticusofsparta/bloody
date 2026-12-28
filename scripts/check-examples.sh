@@ -9,11 +9,13 @@
 #   cont           continue the project of the checked fence before it, instead of starting a new one.
 #   file=NAME      put this fence in the file NAME of the project (any language), replacing it.
 #                  A title that ends in .blood names the file too, and adds to it.
-#   with=NAME      add the hidden file _examples/NAME.blood from the nearest folder above the page.
-#   deps=A,B       the project depends on these packages of Blood's own.
+#   with=NAME      add the hidden file _examples/NAME.blood.txt from the nearest folder above the page.
+#                  The site does not show it, and the compiler does not load it with the site. A name
+#                  that ends in .blood only works too, for a site that keeps its pages out of a package.
+#   deps=A,B       the project depends on these packages of Blood's own, with the access they ask for.
 #   fails=CODE     `blood check` must refuse the fence, and only with this code. A list with commas
 #                  names several. The fence is left out of what later `cont` fences continue.
-#   traps=CODE     the fence checks, and running its tests or its `main` stops with this trap or message.
+#   traps=CODE     the fence checks, and its tests or its `main` stop with this trap or message.
 #   output         on a ```text fence: what the program before it prints.
 #                  on a ```console fence: its `$ blood ...` lines are run, and must print the rest.
 #                  A line that is only `...` stands for any number of lines, and `...` inside a line
@@ -22,12 +24,23 @@
 # A fence that starts with a statement instead of a definition is put inside a test, so `assert`
 # lines in it are checked too. Lines marked `[!code --]` are left out.
 #
+# A hidden file _examples/NAME.blood.txt that no page names with `with=` is checked as a project of its
+# own. Use that for code in tables and sentences.
+#
 #   scripts/check-examples.sh                         all the pages this script covers
 #   scripts/check-examples.sh -v site/content/docs/   these files or folders, and say what passes
 #
 # -j N   projects to check at once (default 4)
 # -k     keep going from nothing: ignore results remembered from earlier runs
-# BLOODYDOCS_EXAMPLES       where the projects are made (default ~/.cache/bloodydocs/examples)
+#
+# Each of the N jobs has one project folder and uses it for one example after another, so the disk
+# holds N build folders and not one for each example. They are deleted at the end. What stays are the
+# results, the fetched packages, and the source of the examples that failed.
+#
+# BLOODYDOCS_EXAMPLES       where the projects are made (default ~/.cache/bloodydocs/examples). Runs
+#                           that share a folder wait for each other.
+# BLOODYDOCS_SLOTS          a folder of lock files slot1, slot2, ... that limits how much is built at
+#                           once on this machine. A project takes one of them while it is checked.
 # BLOOD_PKG_OFFICIAL_REPO   a copy of Blood's repository to take packages from, instead of GitHub
 set -u
 export PATH="$HOME/.blood/bin:$PATH" LC_ALL=C
@@ -47,15 +60,21 @@ shift $((OPTIND - 1))
 
 pages="$work/pages.txt"
 mkdir -p "$work/passed" || exit 1
-rm -rf "$work/units"
-mkdir -p "$work/units" || exit 1
+exec 8> "$work/lock"
+flock -n 8 || { echo "waiting for another run in $work" >&2; flock 8; }
+rm -rf "${work:?}/units" "${work:?}/jobs"
+mkdir -p "$work/units" "$work/jobs" || exit 1
+trap 'rm -rf "${work:?}/jobs"' EXIT
 if [ $# -gt 0 ]; then
     find "$@" -name '*.md' -not -path '*/_*' | sort > "$pages"
+    find "$@" -path '*/_examples/*.blood.txt' | sort > "$work/hidden.txt"
 else
     find "$root/site/content/docs/(blood)" -name '*.md' -not -path '*/_*' \
         -not -path '*/libraries/*' -not -path '*/tools/*' | sort > "$pages"
+    find "$root/site/content/docs/(blood)" -path '*/_examples/*.blood.txt' \
+        -not -path '*/libraries/*' -not -path '*/tools/*' | sort > "$work/hidden.txt"
 fi
-[ -s "$pages" ] || { echo "no pages found" >&2; exit 2; }
+[ -s "$pages" ] || [ -s "$work/hidden.txt" ] || { echo "no pages found" >&2; exit 2; }
 
 # Cuts the pages into projects: one folder under units/ per fence to check, holding `project/` and
 # the files `where`, `expect`, `code`, `deps` and, when a fence of output follows, `output`.
@@ -108,7 +127,7 @@ function take(    f, k, was_text, was_body, was_last, was_wraps, was_deps, hidde
     if (lang != "blood" && attr(info, "file") == "") return
     if (has(info, "nocheck")) { skipped++; print page ":" start > (out "/../skipped.txt"); previous = ""; return }
     if (!has(info, "cont")) forget()
-    else if (last == "") complain("cont, but there is no checked fence before this one")
+    else if (last == "" && !("package.blood" in text)) complain("cont, but there is no checked fence before this one")
     if (attr(info, "deps") != "") deps = attr(info, "deps")
     f = attr(info, "file")
     if (f == "" && lang == "blood" && attr(info, "title") ~ /\.blood$/) f = attr(info, "title")
@@ -120,8 +139,11 @@ function take(    f, k, was_text, was_body, was_last, was_wraps, was_deps, hidde
             name = folder "/_examples/" attr(info, "with") ".blood"
             while ((getline line < name) > 0) hidden = hidden line "\n"
             close(name)
+            name = name ".txt"
+            while ((getline line < name) > 0) hidden = hidden line "\n"
+            close(name)
         }
-        if (hidden == "") complain("no _examples/" attr(info, "with") ".blood above this page")
+        if (hidden == "") complain("no _examples/" attr(info, "with") ".blood.txt above this page")
         text[attr(info, "with") ".blood"] = hidden
     }
     if (f == "") f = last == "" ? "main.blood" : last
@@ -186,6 +208,17 @@ rm -f "$work/skipped.txt"; : > "$work/skipped.txt"
 tr '\n' '\0' < "$pages" | xargs -0 awk -v out="$work/units" "$extract" || { echo "the pages could not be read" >&2; exit 1; }
 read -r units skipped outputs < "$work/counts.txt"
 
+# Hidden files that no page uses are projects of their own.
+while read -r file; do
+    name="$(basename "$file" .blood.txt)"
+    grep -rqE --include='*.md' "with=$name([^a-zA-Z0-9_-]|\$)" "$(dirname "$file")/.." && continue
+    units=$((units + 1)); unit="$work/units/$(printf %04d "$units")"
+    mkdir -p "$unit/project"; cp "$file" "$unit/project/main.blood"
+    echo "$file" > "$unit/where"; echo pass > "$unit/expect"; : > "$unit/code"
+    sed -n 's|^// deps: *||p' "$file" > "$unit/deps"
+    sed -n 's/^namespace //p' "$file" | head -1 > "$unit/ns"
+done < "$work/hidden.txt"
+
 # Compares what a command printed (standard input) with what the page shows ($1).
 matches='
 function literal(s) { gsub(/[][\\.^$*+?(){}|\/]/, "\\\\&", s); return s }
@@ -212,10 +245,35 @@ END {
 '
 export matches
 
+# Adds packages to the package.blood of this folder, and approves the access `blood pkg add` says they need.
+add_packages() {
+    local d log lines="" grants=""
+    for d in "$@"; do
+        log="$(command blood pkg add "$d" --dry-run 2>&1)"
+        case "$log" in
+            *"direct dependency '$d'"*) lines="$lines        $(printf '%s\n' "$log" | grep -A1 "direct dependency '$d'" | sed -n 's/^ *manifest: *//p')"$'\n' ;;
+            *"(no files modified)"*|*"would add"*) lines="$lines        Dep { name: \"$d\", source: .Blood }"$'\n' ;;
+            *) printf '%s\n' "$log"; return 1 ;;
+        esac
+        grants="$grants$(printf '%s\n' "$log" | sed -n 's/^ *grants: *//p')"$'\n'
+    done
+    # A package the example names itself has its access on its own line, not in a grant.
+    for d in "$@"; do grants="$(printf '%s' "$grants" | grep -vF "\"$d\"], ")"$'\n'; done
+    awk -v deps="$lines" -v grants="$(printf '%s' "$grants" | grep . | sort -u)" '
+        /^}/ && !done { print "    deps: ["; printf "%s", deps; print "    ]"; if (grants != "") { print "    grants: ["; print grants; print "    ]" } done = 1 }
+        { print }' package.blood > package.next && mv package.next package.blood
+    command blood pkg lock
+}
+export -f add_packages
+
 check_unit() {
     unit="$1"
     where="$(cat "$unit/where")" expect="$(cat "$unit/expect")" code="$(cat "$unit/code")"
-    cd "$unit/project" || exit 1
+    # The folder of this job. Its build folder stays from example to example; the sources do not.
+    project="$work/jobs/${job:-0}"
+    mkdir -p "$project" && cd "$project" || exit 1
+    find . -mindepth 1 -maxdepth 1 ! -name .blood -exec rm -rf {} +
+    cp -R "$unit/project/." .
     say() { { echo "FAILED $1: $2"; [ -n "${3-}" ] && printf '%s\n' "$3" | sed 's/^/    /' | head -40; } > "$unit/result"; exit 0; }
     blood() { command blood --format=tty --no-color "$@"; }
     export -f blood
@@ -232,17 +290,28 @@ check_unit() {
     key="$({ echo "$code$expect$deps"; command blood --version; cat "$script"; cat "$unit/output" "$unit/output.lang" 2>/dev/null
         find . -type f -not -path './.blood/*' | sort | while read -r f; do echo "$f"; cat "$f"; done; } | cksum | tr ' ' '-')"
     if [ "$fresh" = 0 ] && [ -f "$work/passed/$key" ]; then echo "ok $where (remembered)" > "$unit/result"; exit 0; fi
+    if [ -n "${BLOODYDOCS_SLOTS-}" ]; then
+        slot=""
+        while [ -z "$slot" ]; do
+            for lock in "$BLOODYDOCS_SLOTS"/slot[0-9]*; do
+                exec 9> "$lock"; if flock -n 9; then slot="$lock"; break; fi; exec 9>&-
+            done
+            [ -n "$slot" ] || sleep 0.5
+        done
+    fi
     # Fetched packages are kept between runs, one copy for each set of them.
     if [ -n "$deps" ]; then
         store="$work/deps/${deps//,/+}"
         mkdir -p "$store"
         exec 7> "$store.lock"; flock 7 2>/dev/null
         cp package.blood "$store/package.blood"
-        (cd "$store" && for d in ${deps//,/ }; do command blood pkg add "$d" > add.log 2>&1 || { cat add.log; exit 1; }; done) > "$unit/log" 2>&1 \
+        (cd "$store" && add_packages ${deps//,/ }) > "$unit/log" 2>&1 \
             || say "$where" "the packages $deps could not be added" "$(cat "$unit/log")"
         cp "$store/package.blood" "$store/package.lock" .
         mkdir -p .blood; cp -a "$store/.blood/pkgs" .blood/ 2>/dev/null
         exec 7>&-
+    elif grep -q 'Dep {' package.blood; then
+        blood pkg lock > "$unit/log" 2>&1 || say "$where" "blood pkg lock refuses the manifest" "$(cat "$unit/log")"
     fi
 
     blood check > "$unit/log" 2>&1; status=$?
@@ -269,7 +338,7 @@ check_unit() {
     if [ -f "$unit/output" ]; then
         at="$(cat "$unit/output.where")"
         # Blood remembers results and failing inputs. A reader starts without them.
-        [ -d "$unit/project/.blood" ] && find "$unit/project/.blood" -mindepth 1 -maxdepth 1 ! -name pkgs -exec rm -rf {} +
+        [ -d .blood ] && find .blood -mindepth 1 -maxdepth 1 ! -name pkgs -exec rm -rf {} +
         if [ "$(cat "$unit/output.lang")" = text ]; then
             printf '$ blood run\n' > "$unit/session"; cat "$unit/output" >> "$unit/session"
         else cp "$unit/output" "$unit/session"; fi
@@ -289,19 +358,21 @@ $(cat "$unit/log")"
 export -f check_unit
 export work fresh script="$root/scripts/check-examples.sh"
 
-find "$work/units" -mindepth 1 -maxdepth 1 -type d | sort | xargs -P "$jobs" -I{} bash -c 'check_unit "$1"' _ {}
+find "$work/units" -mindepth 1 -maxdepth 1 -type d | sort \
+    | xargs -P "$jobs" --process-slot-var=job -I{} bash -c 'check_unit "$1"' _ {}
 
+expected=$(cat "$work"/units/*/expect 2>/dev/null | grep -c -v pass)
 failed=0
 for unit in "$work"/units/*/; do
     [ -d "$unit" ] || continue
     if [ -f "$unit/result" ] && grep -q '^ok' "$unit/result"; then
         [ "$verbose" = 1 ] && sed "s|$root/||" "$unit/result"
+        rm -rf "${unit:?}"
     else
         failed=$((failed + 1)); sed "s|$root/||" "$unit/result" 2>/dev/null || echo "FAILED $(cat "$unit/where"): the check did not finish"
         echo "    project: ${unit}project"
     fi
 done
 [ "$verbose" = 1 ] && sed "s|$root/||; s/^/not checked /" "$work/skipped.txt"
-expected=$(cat "$work"/units/*/expect 2>/dev/null | grep -c -v pass)
 echo "$(wc -l < "$pages") pages, $units examples checked ($expected of them wrong on purpose), $outputs outputs compared, $skipped not checked, $failed failed"
 [ "$failed" = 0 ]

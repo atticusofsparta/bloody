@@ -100,16 +100,17 @@ assert broken.len() == 4
 
 Looping over `s.chars()` gives each character as a `u32`, its Unicode number.
 
-A slice can borrow instead of making new text. Say so with `view str`:
+A slice is a look at part of the text, not a copy. The text cannot change while the slice is in use.
+To keep the part, clone it:
 
 ```blood
 let path = "docs/language/strings.md"
-let folder: view str = path[0..4]
+let folder = path[0..4].clone()
+path.push(".bak")
 assert folder == "docs"
 ```
 
-Without the annotation, `path[0..4]` stored in a variable may copy.
-[Views](../ownership/views.md) explains when to borrow.
+[Views](../ownership/views.md) explains the rules.
 
 ## Bytes
 

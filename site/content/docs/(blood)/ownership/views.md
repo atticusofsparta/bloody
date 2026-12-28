@@ -21,10 +21,10 @@ assert last_two.len() == 2
 | View | Looks at | Made by |
 |---|---|---|
 | `view T` | One value | `v[i]`, `m.get_view(k)`, a field of a borrowed value |
-| `view str` | Text | `let t: view str = s[0..4]`, `s.trim_view()` |
+| `view str` | Text | `s[0..4]`, `s.trim_view()` |
 | `[T]` | A run of elements | `v[1..3]`, `v.view_of()` |
 
-For text, write the type. `let t = s[0..4]` makes a `str` of its own, which may copy.
+In a signature or a field you write these types. In a function body you rarely need to.
 
 ## How long it lasts
 

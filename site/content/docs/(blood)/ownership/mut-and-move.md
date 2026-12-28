@@ -68,8 +68,13 @@ fn Inbox.deliver(mut b: Inbox, message: str) {
 Either write `move message` in the signature, or store a copy with `message.clone()`. If every
 caller is done with its message anyway, `move` is the better choice.
 
-A local variable that is used for the last time is moved by itself. `return list` and
-`Row { names }` do not need the word.
+### The word is optional at the call
+
+`inbox.deliver(message)` compiles too, and moves `message` just the same. The signature decides, not
+the call. Write `move` where a reader might be surprised that the value is gone, and leave it out
+where the value is obviously finished with, such as in `return list` or `Row { names }`.
+
+`mut` is different: leaving it out is an error.
 
 ## Giving a value back
 

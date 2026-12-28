@@ -49,7 +49,7 @@ signature to read first.
 |---|---|---|
 | `x: T` | Read it | `f(x)` |
 | `mut x: T` | Read and change it | `f(mut x)` |
-| `move x: T` | Keep it. The caller can no longer use it | `f(move x)` |
+| `move x: T` | Keep it. The caller can no longer use it | `f(move x)`, or `f(x)` |
 
 ```blood
 fn total(prices: Vec<u64>) -> u64 {

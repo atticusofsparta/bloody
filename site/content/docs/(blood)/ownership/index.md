@@ -35,7 +35,7 @@ Every parameter says what the function does with the value it is given.
 |---|---|---|
 | `x: T` | *Borrows* it to read | `f(x)` |
 | `mut x: T` | Borrows it to change | `f(mut x)` |
-| `move x: T` | Takes it over | `f(move x)` |
+| `move x: T` | Takes it over | `f(move x)`, or `f(x)` |
 
 ```blood
 struct Playlist { name: str, songs: Vec<str> }

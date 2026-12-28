@@ -28,7 +28,7 @@ Cloning a view only gives another view of the same thing. To get a value of your
 |---|---|
 | `view str`, `view T` | `x.to_owned()` |
 | `[T]` | `x.to_vec()` |
-| An element or a field, `v[0]` or `u.name` | `x.clone()` |
+| An element, a field or a piece of text: `v[0]`, `u.name`, `s[0..4]` | `x.clone()` |
 
 ```blood
 struct Report { title: str, rows: Vec<u64> }

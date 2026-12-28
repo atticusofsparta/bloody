@@ -17,9 +17,9 @@ enum LineError { NoAmount, BadAmount { text: str } }
 /// Reads "coffee 350".
 fn Expense.parse(line: str) -> Expense fails { LineError } {
     let at = line.find(" ") ?? { fail .NoAmount }
-    let text = line[at + 1..].to_owned()
-    let cents = std.num.parse_u64(text) ?? { fail .BadAmount(text) }
-    Expense { what: line[..at].to_owned(), cents }
+    let text = line[at + 1..]
+    let cents = std.num.parse_u64(text) ?? { fail .BadAmount(text.clone()) }
+    Expense { what: line[..at].clone(), cents }
 }
 
 fn total(items: [Expense]) -> u64 {
@@ -59,10 +59,10 @@ test "says what is wrong" {
 | `@derive(Eq, Show)` | [Derive](./derive.md) |
 | `u64`, `let` | [Values and types](./values.md) |
 | `line[at + 1..]`, `find`, `"${...}"` | [Strings and bytes](./strings.md) |
-| `Vec`, `push`, `[Expense]` | [Collections](./collections.md) |
+| `Vec`, `push` | [Collections](./collections.md) |
 | `for`, `??` with a block | [Control flow](./control-flow.md) |
 | `is .Err(...)` | [Matching](./matching.md) |
-| `to_owned()` | [Cloning](../ownership/cloning.md) |
+| `clone()` | [Cloning](../ownership/cloning.md) |
 | `fails`, `fail`, `?`, `try` | [Failures](../effects/failures.md) |
 | `needs { std.sys.Stdio }` | [What a signature tells you](../effects/index.md) |
 | `test`, `assert` | [Writing tests](../testing/index.md) |
