@@ -37,7 +37,7 @@ async function open(files, url, asked = []) {
   return window.bloodydocsSearch(url)
 }
 
-const LEAST_FIRST = 27, LEAST_THREE = 29
+const LEAST_FIRST = 28, LEAST_THREE = 29
 
 const [folder, text, list] = process.argv.slice(2)
 if (text === '--questions') await questionsOf(folder, list)
@@ -121,6 +121,35 @@ async function sample() {
   half.query('compiler')
   await half.full
   test('without the second index the first still works', half.query('compiler').length > 0, true)
+
+  // What comes first, on pages of one section or two. A page is its name, title, heading and texts.
+  const index = (pages, more) => JSON.stringify({
+    version: 1, docs: pages.length * 2, tags: [], trails: [[]], ...more,
+    pages: pages.map(([name, title]) => [`/docs/${name}`, title, 0, -1, 1]),
+    heads: pages.flatMap(([, , heading]) => [0, heading]),
+    texts: pages.flatMap(([, , , lead, text]) => [lead, text]),
+  })
+  const far = 'It is on every page of the site and stays as it is while the reader goes from one to the next. '.repeat(3)
+  const rules = await open({
+    '/assets/search.json': index([
+      ['notebook', 'Notebook', 'What is different', 'A layout.', 'The sidebar is elsewhere.'],
+      ['code', 'Code blocks', 'Colors', 'Code in a page.', 'Colors for a program, a diff and a shell.'],
+      ['apart', 'Reader', 'Choices', 'What a reader sets.', `Enable the mode of a page. ${far}It is dark.`],
+      ['beside', 'Look', 'Choices', 'What a reader sees.', `Pages have a dark mode. ${far}Enable it here.`],
+      ['deploy', 'Deploying', 'Before you publish', 'Put it on a host.', 'The sitemap and the Props need an origin.'],
+    ], { more: 'search-more.json' }),
+    '/assets/search-more.json': index([['api', 'Site', 'Site.sitemap', 'A site.', 'Writes the sitemap.'], ['props', 'Component', 'Props', 'A component.', 'What a component is given.']], { weight: 0.05 }),
+  }, '/assets/search.json')
+  await rules.load()
+  rules.query('a')
+  await rules.full
+  const top = (q) => rules.query(q)[0]?.url.replace('/docs/', '')
+  test('a whole word comes before the start of a longer one', top('diff'), 'code')
+  test('which is found while it is being typed', top('differ'), 'notebook')
+  test('words that stand side by side count for more', top('enable dark mode'), 'beside')
+  test('a guide comes before a reference page that has the word in a name', top('sitemap'), 'deploy')
+  test('but not when the name is typed', [top('Site.sitemap'), top('Props')], ['api', 'props'])
+  test('in small letters it is a word', top('props'), 'deploy')
 
   const partial = await open({ '/assets/search.json': files['/assets/search.json'] }, '/assets/search.json')
   await partial.load()

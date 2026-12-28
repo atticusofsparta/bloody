@@ -51,6 +51,13 @@ test "a language that is not known is a warning" {
     assert first("```pyhton\nb\n```\n") == ""
 }
 
+test "a formula that is missing is a warning, and its mark is shown" {
+    assert warned("a\n\n- Say `{:math}` here.\n") == "3: `{:math}` has no formula before it, so it is shown as it is. Write the formula in the same backticks: `x^2{:math}`."
+    assert warned("## The `` {:math} `` mark\n").starts_with("1: ")
+    assert render("`{:math}` and `{:blood}`\n", own_options()).html.contains("<code>{:math}</code> and <code>{:blood}</code>")
+    for text in ["`x{:math}`", "{:math}", "`` `{:math}` ``", "```\n`{:math}`\n```"] { assert warned("$text\n") == "" }
+}
+
 test "every problem has its line, and the page does not show it" {
     let page = render("a\n\n:::nope\n:::zzz\nx\n:::\n:::\n\n## A [#x]\n\n## B [#x]\n\n:kdb[y]\n", own_options())
     assert page.problems.len() == 4 && page.problem_lines.len() == 4

@@ -223,14 +223,14 @@ pub const SCRIPT: str = r#"(function () {
       else if (!unit.name && stem(t) === root) { whole = true; weight = 0.9; }
       // While a word is being typed it can still become a longer one, unless it is one already.
       else if (open && unit.last && !exact) weight = 0.5 + 0.35 * w.length / t.length;
-      else if (open && w.length > 2) weight = 0.15 + 0.35 * w.length / t.length;
+      else if (open && w.length > 2) weight = (exact ? 0 : 0.15) + 0.35 * w.length / t.length;
       if (!weight) continue;
       if (!open) seen[t] = w;
       out.push([i, weight]);
     }
     // A word that is in no page as it stands is short for a longer one: `config file`.
     if (!whole) out.forEach(function (it) { it[1] = 0.5 + 0.35 * w.length / terms[it[0]].length; });
-    if (unit.name) return { list: out, exact: exact };
+    if (unit.name) return { list: out, exact: exact, whole: whole };
     if (!out.length && w.length > 3) {
       for (i = 0; i < terms.length; i++) {
         t = terms[i];
@@ -245,7 +245,7 @@ pub const SCRIPT: str = r#"(function () {
       out.sort(function (a, b) { return ix.places[b[0]].length * b[1] - ix.places[a[0]].length * a[1]; });
       out.length = 400;
     }
-    return { list: out, exact: exact };
+    return { list: out, exact: exact, whole: whole };
   }
 
   // The words asked for. `needed` has a bit for each that a page has to hold.
@@ -266,7 +266,7 @@ pub const SCRIPT: str = r#"(function () {
       if (!about.length || !(u.common || (u.word.length === 1 && u.word < '\x7f' && !u.last))) needed |= 1 << k;
     });
     if (!needed) needed = (1 << units.length) - 1;
-    return { units: units, names: names, needed: needed, phrase: foldAll(text.slice(start).trim().replace(/\s+/g, ' ').replace(/::/g, '.')) };
+    return { units: units, names: names, needed: needed, typed: text.trim(), phrase: foldAll(text.slice(start).trim().replace(/\s+/g, ' ').replace(/::/g, '.')) };
   }
 
   // The pages of one index that hold the most of what is asked for.
@@ -288,6 +288,7 @@ pub const SCRIPT: str = r#"(function () {
     units.concat(names).forEach(function (u, k) {
       var c = candidates(ix, u, seen), bit = u.name ? 0 : 1 << k, touched = [], best = {}, count = 0;
       c.list.forEach(function (it) { if (!c.exact || it[1] >= 0.9) count += placesOf(ix, it[0]).docs.length; });
+      u.whole = c.whole;
       count = Math.min(count, ix.docs);
       var rare = Math.log(1 + (ix.docs - count + 0.5) / (count + 0.5)) * (u.name ? 1.5 : u.common && !(needed & bit) ? 0.25 : 1);
       c.list.forEach(function (it) {
@@ -305,7 +306,7 @@ pub const SCRIPT: str = r#"(function () {
       for (var p in best) { title[p] += best[p]; titleMask[p] |= bit; found[p] |= bit | 1 << 30; }
     });
 
-    var most = 0, p;
+    var most = 0, p, going = units[units.length - 1].last && !units[units.length - 1].whole;
     for (p = 0; p < found.length; p++) if (found[p]) most = Math.max(most, bits(found[p] & needed));
     if (!most) return null;
     var list = [], all = bits(needed);
@@ -329,14 +330,14 @@ pub const SCRIPT: str = r#"(function () {
 
     // A closer look at the best pages: whether what was typed is there as it was typed, how much
     // of a title or a heading was asked for, and how close to each other the words are.
-    var phrase = ask.phrase, long = all > 1, shown = units.filter(function (u, k) { return needed >> k & 1; });
+    var code = names.length > 0, phrase = ask.phrase, long = all > 1, shown = units.filter(function (u, k) { return needed >> k & 1; });
     list = list.slice(0, 80);
     list.forEach(function (it) {
-      var name = foldAll(ix.pages[it.page][1]), gain = 1, best = 0, whole;
+      var name = foldAll(ix.pages[it.page][1]), gain = 1, best = 0, exact = ix.pages[it.page][1] === ask.typed && /[A-Z]/.test(ask.typed), whole;
       if (name === phrase) gain = 2.5;
       else if (name.endsWith('.' + phrase) || name.endsWith(' ' + phrase)) gain = 1.6;
-      else if (name.startsWith(phrase)) gain = 1.5;
-      else if (name.indexOf(phrase) >= 0) gain = 1.25;
+      else if (name.startsWith(phrase) && holds(name, phrase, going)) gain = 1.5;
+      else if (holds(name, phrase, going)) gain = 1.25;
       whole = gain >= 1.6;
       gain *= 1 + 0.6 * share(ix.pages[it.page][1], shown, seen);
       it.docs.sort(function (a, b) { return b[1] - a[1] || a[0] - b[0]; });
@@ -345,8 +346,9 @@ pub const SCRIPT: str = r#"(function () {
         if (head) {
           var last = foldAll(head[1]);
           if (last === phrase || phrase.endsWith('.' + last)) more = 2;
-          else if (last.endsWith('.' + phrase)) more = 1.8;
-          else if (last.indexOf(phrase) >= 0) more = 1.3;
+          else if (last.endsWith('.' + phrase)) more = code || ix.weight === 1 ? 1.8 : 1.3;
+          else if (holds(last, phrase, going)) more = 1.3;
+          if (head[1] === ask.typed && /[A-Z]/.test(ask.typed)) exact = true;
           best = Math.max(best, more);
           if (more < 1.8) more *= 1 + 0.4 * share(head[1], units, seen);
         }
@@ -355,13 +357,29 @@ pub const SCRIPT: str = r#"(function () {
         d[2] = more;
       });
       var most = it.docs.reduce(function (n, d) { return Math.max(n, d[2]); }, 1);
-      // Who types a whole name, such as `std.vec.push`, looks for the very page that a lighter
-      // index holds.
-      it.score *= gain * most * (names.length && (whole || best >= 1.8) ? 1 : ix.weight);
+      // Who types a whole name, such as `std.vec.push` or `Props`, looks for the very page that a
+      // lighter index holds.
+      it.score *= gain * most * (exact || (code && (whole || best >= 1.8)) ? 1 : ix.weight);
       it.docs.sort(function (a, b) { return b[1] - a[1] || a[0] - b[0]; });
     });
     // Only what a page has to hold is marked: not each `the`.
     return { most: most, list: list, units: shown, seen: seen };
+  }
+
+  // Whether `phrase` is in `text` as whole words. While its last word is being typed, that may go on.
+  function holds(text, phrase, going) {
+    for (var at = text.indexOf(phrase); at >= 0; at = text.indexOf(phrase, at + 1)) {
+      var end = at + phrase.length;
+      if ((at && inWord(text, at - 1) && inWord(phrase, 0)) || (!going && end < text.length && inWord(text, end) && inWord(text, end - 1))) continue;
+      return true;
+    }
+    return false;
+  }
+  function inWord(text, at) { return kind(text.charCodeAt(at)) % 5 > 0; }
+
+  // How much of `word` the word asked for is: all of it for another form of the same word.
+  function part(word, unit) {
+    return !word.startsWith(unit.word) || stem(word) === stem(unit.word) ? 1 : unit.word.length / word.length;
   }
 
   // How much of a title or a heading was asked for, from 0 to 1: of `Errors` more than of `Reading
@@ -373,7 +391,7 @@ pub const SCRIPT: str = r#"(function () {
       var k = unitOf(word, units, seen);
       if (k < 0 && COMMON[word]) return;
       count++;
-      if (k >= 0) { held++; which |= 1 << k; }
+      if (k >= 0) { held += part(word, units[k]); which |= 1 << k; }
     });
     return held ? held / count * bits(which) / units.length : 0;
   }
@@ -381,8 +399,8 @@ pub const SCRIPT: str = r#"(function () {
   // How close to each other the words asked for are in the text of a document, from 0 to 1.
   function near(ix, doc, phrase, units) {
     ix.folded = ix.folded || [];
-    var text = ix.folded[doc] || (ix.folded[doc] = foldAll(ix.text[doc])), places = [];
-    if (text.indexOf(phrase) >= 0) return 1;
+    var text = ix.folded[doc] || (ix.folded[doc] = foldAll(ix.text[doc])), places = [], some = 0;
+    if (holds(text, phrase, true)) return 1;
     for (var k = 0; k < units.length; k++) {
       var root = stem(units[k].word), n = 0;
       for (var at = text.indexOf(root); at >= 0 && n < 40; at = text.indexOf(root, at + 1)) {
@@ -390,9 +408,19 @@ pub const SCRIPT: str = r#"(function () {
         places.push([at, k]);
         n++;
       }
-      if (!n) return 0;
+      if (n) some++;
     }
     places.sort(function (a, b) { return a[0] - b[0]; });
+    // The words that stand next to each other as they were asked for, with no more than common ones between.
+    var pairs = 0, had = {};
+    for (var q = 1; q < places.length; q++) {
+      var one = places[q - 1], two = places[q];
+      if (two[1] !== one[1] + 1 || had[two[1]] || two[0] - one[0] > 40) continue;
+      var gap = text.slice(one[0], two[0]).split(' ');
+      if (gap.pop() === '' && gap.slice(1).every(function (w) { return COMMON[w]; }) && !/[.!?;:]$/.test(gap[0])) { had[two[1]] = 1; pairs++; }
+    }
+    var beside = pairs / (units.length - 1);
+    if (some < units.length) return some > 1 ? beside : 0;
     // The shortest stretch with all of them.
     var least = 1e9, held = units.map(function () { return 0; }), kinds = 0;
     for (var i = 0, j = 0; j < places.length; j++) {
@@ -402,7 +430,7 @@ pub const SCRIPT: str = r#"(function () {
         if (!--held[places[i][1]]) kinds--;
       }
     }
-    return Math.max(0, 0.8 - least / 200);
+    return Math.max(beside, 0.8 - least / 200);
   }
 
   function search(indexes, text, options) {
