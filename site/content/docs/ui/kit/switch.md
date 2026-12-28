@@ -6,7 +6,7 @@ icon: sliders
 
 A switch is a setting that takes effect the moment it changes.
 
-::ui[switch]{height=200 title="Three switches" source}
+::ui[switch]{height=200 title="Three switches"}
 
 Two settings, each a row with its label on the left and the switch at the far right. Below the line is the compact switch, whose label says **Online** or **Offline**.
 

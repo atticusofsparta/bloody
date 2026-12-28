@@ -128,9 +128,13 @@
     ArrowUp: '\uf700', ArrowDown: '\uf701', ArrowLeft: '\uf702', ArrowRight: '\uf703',
     Home: '\uf729', End: '\uf72b', PageUp: '\uf72c', PageDown: '\uf72d'
   };
+  // It keeps Enter and Escape to itself while a text field has the focus. Those go in by way of
+  // the surface, so that Enter can send a form and Escape can close what the field is in.
+  var FROM_FIELD = { Enter: '\r', Escape: 'Escape' };
   addEventListener('keydown', function (e) {
-    var key = KEYS[e.key], at = e.target;
-    if (!key || e.ctrlKey || e.metaKey || e.altKey || at.tagName !== 'BUTTON') return;
+    var at = e.target, field = at.tagName === 'INPUT', key = (field ? FROM_FIELD : KEYS)[e.key];
+    if (!key || e.isComposing || e.ctrlKey || e.metaKey || e.altKey || !(field || at.tagName === 'BUTTON')) return;
+    if (field) at = surface;
     e.preventDefault();
     e.stopImmediatePropagation();
     at.dispatchEvent(new KeyboardEvent('keydown', { key: key, shiftKey: e.shiftKey, bubbles: true, cancelable: true }));

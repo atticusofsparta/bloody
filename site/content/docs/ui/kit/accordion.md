@@ -6,7 +6,7 @@ icon: chevron-right
 
 An accordion shows the titles of its sections, and the text of those you open.
 
-::ui[accordion]{height=290 title="Three questions and their answers" source}
+::ui[accordion]{height=290 title="Three questions and their answers"}
 
 Three questions, each with an answer that opens below it. Opening one closes the last, until you check **Allow several open sections**.
 

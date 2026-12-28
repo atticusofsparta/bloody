@@ -4,11 +4,11 @@ description: A settings form and a table with a filter, whole.
 icon: rocket
 ---
 
-The pages of the kit show one control at a time. These two views put them to work.
+The pages of the kit show one control at a time. These two views put them to work. The first button over a view opens its source.
 
 ## A settings form
 
-::ui[settings]{height=330 title="A settings form" source}
+::ui[settings]{height=330 title="A settings form"}
 
 Four settings: a project name, a text size, a region and whether updates install by themselves. A change brings up a badge that says **Not saved**, and lets you press **Revert** and **Save**. **Revert** asks first. With an empty name you cannot save, and the badge says why.
 
@@ -19,7 +19,7 @@ Worth a look:
 
 ## A table with a filter
 
-::ui[packages]{height=386 title="A table of packages" source}
+::ui[packages]{height=386 title="A table of packages"}
 
 Eight packages with made-up sizes. Type to filter them by name, or pick a kind. Press **Name** or **Size** to sort by it, and again to turn the order round. Press a row to mark it.
 

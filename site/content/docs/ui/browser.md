@@ -26,6 +26,7 @@ This is the state of Blood 0.0.19. The first column is what `ui.web` does by its
 | Text that should wrap is squeezed onto one line | The frame breaks it into lines |
 | A see-through color on WebGPU comes out too bright | The frame gives the canvas a solid ground |
 | Arrow keys, Home, End, Page Up and Page Down do not reach a control | The frame passes them on |
+| Enter and Escape are lost while a text field has the focus | The frame passes them on |
 | `v.canvas` is not drawn, and with it the spinner of the kit | The same |
 | Images are not drawn | The same |
 | Text is measured as if all letters were 7 points wide at size 13 | The same. Badges and tabs have more room at the right than they need |

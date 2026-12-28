@@ -6,7 +6,7 @@ icon: info
 
 A toast reports on something without stopping the reader.
 
-::ui[toast]{height=280 title="Toasts in the corner of a window" source}
+::ui[toast]{height=280 title="Toasts in the corner of a window"}
 
 **Save** shows a green toast that leaves after three seconds. **Publish without a network** shows a red one that stays until you press **Dismiss**. Up to three are shown, and a fourth takes the place of the oldest.
 

@@ -6,7 +6,7 @@ icon: eye
 
 An avatar stands for a person in a list or a header.
 
-::ui[avatar]{height=150 title="Avatars in five sizes, and three people" source}
+::ui[avatar]{height=150 title="Avatars in five sizes, and three people"}
 
 The first row shows the letters **BD** in four sizes of circle and in a rounded square. The second shows three people. Press one to choose them, and their name appears.
 

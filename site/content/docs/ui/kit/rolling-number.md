@@ -6,7 +6,7 @@ icon: zap
 
 A rolling number moves from one value to the next, so that a change is seen.
 
-::ui[rolling-number]{height=170 title="A counter that rolls" source}
+::ui[rolling-number]{height=170 title="A counter that rolls"}
 
 The number 1843, large. **Add 1** turns its last digit, **Add 250** turns three at once, and **Start again** goes back to 0.
 

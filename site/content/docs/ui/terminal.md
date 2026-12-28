@@ -9,10 +9,13 @@ icon: terminal
 ```blood title="package.blood"
 Package {
     name: "tasks"
-    caps: [.Env]
+    caps: [.Env, .Stdio]
     deps: [Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }]
+    grants: [Grant { via: ["tui", "terminal"], caps: [.Env], allow_ffi: true }]
 }
 ```
+
+`tui` builds on the package `terminal`, which calls your system. The grant allows that. `blood pkg add tui` prints both lines for you.
 
 ```blood title="main.blood"
 namespace tasks
@@ -51,19 +54,50 @@ fn on(mut s: Model, msg: Msg) {
 `tui.TestApp` is a terminal in memory. Draw into one, and `text()` is what would be on the screen. It is how you test a `tui` program, and it can print one too:
 
 ```blood title="main.blood"
-pub fn main() {
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let s = Model {}
     let app = tui.TestApp.new<Msg>(32, 6)
     let _ = app.draw() { mut v => draw(s, mut v) }
-    print(app.text())
+    std.sys.Stdio.write_out(app.text())?
 }
 ```
 
-`app.press(key, mods)` and `app.click(column, row)` hand in a key or a click. Both return the place of the message in the frame, or `.None` when nothing was hit.
+```console
+$ blood run tasks.main
+Release: 1 of 3 done
+
+ [x] Run the tests
+ [ ] Write the notes
+ [ ] Set the version
+```
+
+`app.press(key, mods)` and `app.click(column, row)` hand in a key or a click. Both return the place of the message among those of the frame, or `.None` when nothing was hit:
+
+```blood title="main_tests.blood"
+namespace tasks
+
+test "a click finds the second task" {
+    let s = Model {}
+    let app = tui.TestApp.new<Msg>(32, 6)
+    let _ = app.draw() { mut v => draw(s, mut v) }
+
+    assert app.contains("[ ] Write the notes")
+    assert app.click(1, 3) == .Some(1)
+    assert app.click(30, 0) is .None
+
+    on(mut s, Msg.Toggle(1))
+    let _ = app.draw() { mut v => draw(s, mut v) }
+    assert app.row(0) == "Release: 2 of 3 done"
+}
+```
 
 ## Take over the terminal
 
 `tui.run` opens the terminal, reads the keys and draws until `on` answers `tui.Action.Quit`. It switches to the other screen of the terminal and puts everything back at the end.
+
+:::warning[Only inside Blood's repository]
+`tui.run` needs the service `terminal.TermWakeCtlSys`. Blood 0.0.19 does not let a project of your own provide it, so a program with `tui.run` compiles only as a package in a checkout of [Blood's repository](https://github.com/anomalyco/blood). Drawing and testing, as above, work anywhere.
+:::
 
 | Setting of `tui.RunConfig` | Does |
 |---|---|

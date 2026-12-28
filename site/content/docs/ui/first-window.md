@@ -82,6 +82,14 @@ $ blood run hello.main
 ```
 :::
 
+:::warning[On Linux, work inside Blood's repository]
+Blood 0.0.19 does not build `ui` on Linux as a package it has fetched. It compiles the C code of such packages without inline assembly, and the Linux part of `ui` uses some. In a checkout of [Blood's repository](https://github.com/anomalyco/blood) `ui` is a local package, and the program builds. Put the two files in `pkg/hello` there, and write the dependency without `source` and `allow_callbacks`:
+
+```blood
+Dep { name: "ui", allow_ffi: true }
+```
+:::
+
 ## The same code in a page
 
 A [live view](/docs/framework/writing/live-views) has the same model, messages, `draw` and `on`. Only `main` is missing, because the page opens the surface. The views in these pages can be copied into a program, and get a `main` like the one above.

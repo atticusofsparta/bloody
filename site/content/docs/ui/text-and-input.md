@@ -6,7 +6,7 @@ icon: pencil
 
 ## Show text
 
-::ui[text]{height=260 title="Text in several styles" source}
+::ui[text]{height=260 title="Text in several styles"}
 
 A large title, three short labels in medium, grey and monospace, and a paragraph. The slider sets the width of the paragraph, which breaks into more lines as it gets narrower.
 
@@ -14,7 +14,7 @@ A large title, three short labels in medium, grey and monospace, and a paragraph
 
 ## Let the reader write
 
-::ui[field]{height=170 title="A form with one field" source}
+::ui[field]{height=170 title="A form with one field"}
 
 A field with **Send** and **Clear** beside it. Below it stands how many bytes the text takes, and after **Send** or Enter a greeting.
 

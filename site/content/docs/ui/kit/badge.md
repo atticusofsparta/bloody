@@ -6,7 +6,7 @@ icon: info
 
 A badge is a word on a colored ground. It cannot be pressed.
 
-::ui[badge]{height=150 title="Badges in every tone" source}
+::ui[badge]{height=150 title="Badges in every tone"}
 
 The first row shows the six tones: neutral, accent, ok, warn, danger and link. **Next stage** moves a job from queued to building, passed and failed, and the badge beside it changes its word and tone. The last row shows key caps, which `kbd` draws.
 

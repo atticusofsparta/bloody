@@ -6,7 +6,7 @@ icon: zap
 
 `draw` says where things are. When that changes, `ui` can move them there. You ask for it in the style, and write no loop.
 
-::ui[motion]{height=230 title="Tiles that move" source}
+::ui[motion]{height=230 title="Tiles that move"}
 
 Tiles in shades of red stand in a row, one of them wider than the rest. Press a tile to open or close it. **Shuffle** puts them in another order, and **Add** and **Remove** change how many there are.
 
@@ -23,7 +23,7 @@ Motion follows the key. A tile is keyed by its name and not by its place, so `ui
 
 A spring has a duration and a bounce. It can be sent somewhere else on the way, and keeps its speed. `ui.motion` has a set of them, by name:
 
-::ui[springs]{height=230 title="Four springs on the same journey" source}
+::ui[springs]{height=230 title="Four springs on the same journey"}
 
 Four balls on four tracks: `SNAP`, `MORPH`, `REFLOW` and `DRIFT`. **Send them across** starts them together, and each arrives in its own time. Press it again halfway to see them turn.
 

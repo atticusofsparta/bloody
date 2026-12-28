@@ -6,7 +6,7 @@ icon: layers
 
 A popover holds a few controls that are needed for a moment.
 
-::ui[popover]{height=260 title="A popover with view options" source}
+::ui[popover]{height=260 title="A popover with view options"}
 
 **View options** opens a panel with two checkboxes. They change the line at the bottom left, which counts the files and says how large they are.
 

@@ -6,7 +6,7 @@ icon: info
 
 A tooltip says what a control does, for as long as the pointer rests on it.
 
-::ui[tooltip]{height=150 title="Three buttons with tooltips" source}
+::ui[tooltip]{height=150 title="Three buttons with tooltips"}
 
 Three buttons, **Build**, **Test** and **Publish**. Rest the pointer on one to read what it does. The line below says which was pressed last.
 

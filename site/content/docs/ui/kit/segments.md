@@ -6,7 +6,7 @@ icon: grid
 
 A segmented control is one choice of a few, in a single row.
 
-::ui[segments]{height=126 title="A choice of a day, a week, a month or a year" source}
+::ui[segments]{height=126 title="A choice of a day, a week, a month or a year"}
 
 Four segments, **Day**, **Week**, **Month** and **Year**, and a line that says how many days the chosen one spans.
 

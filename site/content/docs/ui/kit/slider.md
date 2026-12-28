@@ -6,7 +6,7 @@ icon: sliders
 
 A slider is for a number where the feel matters more than the digits.
 
-::ui[slider]{height=160 title="Three sliders" source}
+::ui[slider]{height=160 title="Three sliders"}
 
 **Volume** goes from 0 to 100 in steps of 10. **Zoom** goes from 50% to 200% without steps. **Locked** is disabled. The value stands to the right of the first two.
 

@@ -6,7 +6,7 @@ icon: layers
 
 A drawer is a dialog that lies against an edge of the window.
 
-::ui[drawer]{height=300 title="A drawer on any of the four edges" source}
+::ui[drawer]{height=300 title="A drawer on any of the four edges"}
 
 Four buttons, one for each edge. Each opens a drawer named **Files** there, with a sentence and a button that closes it.
 

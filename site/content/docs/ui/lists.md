@@ -6,7 +6,7 @@ icon: list
 
 A list is a `Vec` in the model and a loop in `draw`.
 
-::ui[rows]{height=280 title="A list of tasks" source}
+::ui[rows]{height=280 title="A list of tasks"}
 
 Three tasks, each in a row with two buttons, one to move it up and one to remove it. **Add a task** puts a new one at the end, and the line at the top counts them.
 

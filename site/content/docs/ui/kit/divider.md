@@ -6,7 +6,7 @@ icon: minus
 
 A divider is a line one point thick.
 
-::ui[divider]{height=210 title="Rows of a table with lines between them" source}
+::ui[divider]{height=210 title="Rows of a table with lines between them"}
 
 Three rows, **Name**, **Version** and **License**, under the heading **Package**. Lines run between the rows and between the two columns. The checkbox takes them away.
 

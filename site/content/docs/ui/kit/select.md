@@ -6,7 +6,7 @@ icon: chevron-down
 
 A select shows the choice, and the rest when it is opened.
 
-::ui[select]{height=220 title="A choice of region" source}
+::ui[select]{height=220 title="A choice of region"}
 
 A closed list that reads **Choose a region**. Press it to see four regions, and press one to take it. **Clear** goes back to no choice.
 

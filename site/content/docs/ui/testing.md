@@ -18,7 +18,7 @@ test "a press is counted" {
 
 ## Go through the window
 
-A `ui.Scene` lays a program out and routes input to it. With a headless window and measured text it needs neither a screen nor a graphics card, so it runs anywhere `blood test` does.
+A `ui.Scene` lays a program out and routes input to it. With a headless window and measured text it needs neither a screen nor a graphics card.
 
 ```blood title="main_tests.blood"
 test "the button sends its message" {
@@ -41,6 +41,8 @@ test "the button sends its message" {
 | `.Down { x, y }`, `.Up { x, y }` | The mouse button |
 
 `ui.key("root").child("add")` is the id of a control: the keys of the containers it is in, and its own.
+
+Run both tests with `blood test`. They are compiled together with the window code of your system, so what [your first window](/docs/ui/first-window) says about Linux goes for them too.
 
 ## What this does not show
 

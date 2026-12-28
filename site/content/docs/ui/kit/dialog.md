@@ -6,7 +6,7 @@ icon: window
 
 A dialog lies over the window until it is answered.
 
-::ui[dialog]{height=300 title="A dialog that asks before a project is deleted" source}
+::ui[dialog]{height=300 title="A dialog that asks before a project is deleted"}
 
 **Delete project** opens a dialog with a title, a sentence and two buttons, **Cancel** and **Delete**. The page behind it goes dark and cannot be pressed.
 

@@ -6,7 +6,7 @@ icon: check
 
 A checkbox is on, off, or in between.
 
-::ui[checkbox]{height=190 title="A checkbox that sums up three others" source}
+::ui[checkbox]{height=190 title="A checkbox that sums up three others"}
 
 **Install everything** sums up the three below it. It shows a tick when all are chosen, a dash when some are, and nothing when none are. Pressing it chooses all three, or clears them when all were chosen.
 

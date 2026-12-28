@@ -6,7 +6,7 @@ icon: clock
 
 A skeleton has the shape of what will come, so that nothing jumps when it does.
 
-::ui[skeleton]{height=190 title="A card while it loads and after" source}
+::ui[skeleton]{height=190 title="A card while it loads and after"}
 
 A card with a grey circle and two grey lines. **Finish loading** puts a face and two lines of text in the same places, and **Load again** goes back.
 

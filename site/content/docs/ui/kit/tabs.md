@@ -6,7 +6,7 @@ icon: tabs
 
 Tabs name the panels of a place and show one of them.
 
-::ui[tabs]{height=170 title="Both looks of tabs" source}
+::ui[tabs]{height=170 title="Both looks of tabs"}
 
 At the top, three tabs with a line under the open one, and the sentence that belongs to it. At the bottom, three tabs drawn as pills.
 

@@ -6,6 +6,8 @@ icon: grid
 
 `ui.kit` is part of the `ui` package. It holds the controls most windows need, written with the same functions you use for your own.
 
+Each page shows a control live. The first button over it opens the source, which is the code that runs there.
+
 :::cards
 ::card[Controls](/docs/ui/kit/button){icon=play}
 Button, switch, checkbox, radio group, segments, select and slider.

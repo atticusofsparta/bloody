@@ -6,7 +6,7 @@ icon: warning
 
 A callout stands in the page until its reason is gone. An empty state stands where a list will be.
 
-::ui[feedback]{height=340 title="A callout and an empty list" source}
+::ui[feedback]{height=340 title="A callout and an empty list"}
 
 The segments at the top change the callout below them: info, ok, warn or danger. Under it an empty list says **No notes yet** and has a button that adds the first.
 

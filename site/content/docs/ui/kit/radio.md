@@ -6,7 +6,7 @@ icon: list
 
 A radio group shows every choice and lets one be taken.
 
-::ui[radio]{height=180 title="A choice of three release channels" source}
+::ui[radio]{height=180 title="A choice of three release channels"}
 
 Three release channels, of which one is chosen, and a sentence below them that says what the chosen one means.
 

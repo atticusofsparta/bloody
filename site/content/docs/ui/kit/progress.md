@@ -6,7 +6,7 @@ icon: clock
 
 A bar shows how much is done, and a meter how much is used.
 
-::ui[progress]{height=150 title="A download and a disk" source}
+::ui[progress]{height=150 title="A download and a disk"}
 
 **Download** fills the wide bar in a few seconds and counts the percentage. As it does, the meter beside **Disk used** goes from green to amber and red.
 

@@ -6,7 +6,7 @@ icon: list
 
 A menu lists what can be done with something.
 
-::ui[menu]{height=320 title="A menu of file actions" source}
+::ui[menu]{height=320 title="A menu of file actions"}
 
 **File** opens a menu for `notes.md` with **Rename**, **Duplicate**, **Share**, which is disabled, and **Delete** below a line. The text beside the button says what was chosen.
 

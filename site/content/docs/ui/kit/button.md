@@ -6,7 +6,7 @@ icon: play
 
 A button sends a message when it is pressed.
 
-::ui[button]{height=230 title="Buttons of every kind and size" source}
+::ui[button]{height=230 title="Buttons of every kind and size"}
 
 The first row holds the four kinds, the second the three sizes and a button that shows a star in place of a label. The wide red button counts what you press. The checkbox disables the first row and the wide button.
 
