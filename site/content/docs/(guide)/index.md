@@ -82,8 +82,7 @@ off.
 | Package | What it is |
 |---|---|
 | `bloodydocs` | Loads the content, renders Markdown, builds the search index, serves and builds the site |
-| `bloodydocs.ui` | The usual theme: layouts, stylesheet and browser script |
-| `bloodydocs.ui` | The [components](./writing/components.md) pages call by name |
+| `bloodydocs.ui` | [The docs UI](../ui/index.md): layouts, the [components](./writing/components.md) that pages call, and the theme that joins them |
 | `bloodydocs.reference` | [API pages](./blood-code.md) made from Blood code |
 | `bloodydocs.openapi` | [API pages](./openapi/index.md) made from an OpenAPI file |
 | `bloodydocs.cli` | The program that [starts a new site](./quick-start.md) |

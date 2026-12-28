@@ -8,7 +8,7 @@ site, no theme, no folder of pages.
 
 ## In a page of your own
 
-Add the packages, and put three constants in your page: the [tokens](./theme/tokens.md), the style of the components
+Add the package `bloodydocs.ui`, and put three constants in your page: the [tokens](./theme/tokens.md), the style of the components
 and their script.
 
 ```blood deps=bloodydocs title="help.blood"

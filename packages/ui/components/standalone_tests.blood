@@ -1,0 +1,72 @@
+/// One component without the rest: what a page of another program needs to show it.
+namespace bloodydocs.ui
+
+/// What the names of classes and custom properties are made of.
+priv const NAME: str = "abcdefghijklmnopqrstuvwxyz0123456789-"
+
+/// The words of `text` that follow `mark`, each once and in the order they come.
+priv fn words_after(text: str, mark: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let parts = text.split(mark)
+    for i in 1..parts.len() {
+        let part = parts[i]
+        let end: u64 = 0
+        while end < part.len() && NAME.contains(part[end..end + 1]) { end += 1 }
+        let word = part[0..end].clone()
+        if word.len() > 0 && !found.contains(word) { found.push(word) }
+    }
+    found
+}
+
+/// A component as a page without a site calls it.
+priv fn alone() -> Vec<str> {
+    let one = bloodydocs.Part { label: "One", body: "<p>First.</p>" }
+    let two = bloodydocs.Part { label: "Two", body: "<p>Second.</p>" }
+    [
+        callout(bloodydocs.Props { name: "tip", label: "Tip", body: "<p>Save often.</p>" }),
+        tabs(bloodydocs.Props { parts: [one.clone(), two.clone()] }),
+        accordion(bloodydocs.Props { parts: [one.clone(), two.clone()] }),
+        details(bloodydocs.Props { label: "More", body: "<p>All of it.</p>" }),
+        banner(bloodydocs.Props { body: "<p>Version 2 is out.</p>" }),
+        badge(bloodydocs.Props { label: "New" }),
+        files(bloodydocs.Props { source: "docs/\n  main.blood\n" }),
+    ]
+}
+
+test "a component answers HTML without a site, a theme or a page" {
+    for html in alone() {
+        assert html.contains("bd-")
+        assert !html.contains("bd-problem")
+    }
+}
+
+test "the components' stylesheet and script need nothing but the tokens" {
+    let unset = ""
+    for name in words_after(COMPONENT_STYLE, "var(--bd-") {
+        // One with a value beside it, `var(--bd-strip, ...)`, draws without being set, and the
+        // components' script sets where the handle of a comparison is.
+        let given = COMPONENT_STYLE.contains("--bd-$name:") || COMPONENT_STYLE.contains("var(--bd-$name,") || COMPONENT_SCRIPT.contains("'--bd-$name'")
+        if !given && !TOKENS.contains("--bd-$name:") { unset.push(" --bd-$name") }
+    }
+    assert unset == ""
+}
+
+test "what a component is made of is drawn by the components' stylesheet, and no layout is in it" {
+    for html in alone() {
+        // The first class is the component's own.
+        let class = words_after(html, "class=\"")[0]
+        assert COMPONENT_STYLE.contains(".$class")
+    }
+    for part in [".bd-sidebar", ".bd-panel", ".bd-header", ".bd-toc ", ".bd-search", ".bd-dock"] {
+        assert !COMPONENT_STYLE.contains(part)
+        assert !COMPONENT_SCRIPT.contains(part)
+    }
+}
+
+test "the Markdown renderer takes one component of the package" {
+    let page = bloodydocs.markdown.render(":::tip\nSave often.\n:::\n\n:::warning\nNo.\n:::\n", bloodydocs.markdown.Options {
+        components: [bloodydocs.Component { name: "tip", render: bloodydocs.ui.callout }],
+    })
+    assert page.html.contains("bd-callout-tip")
+    assert page.problems.len() == 1 && page.problems[0].contains("warning")
+}
