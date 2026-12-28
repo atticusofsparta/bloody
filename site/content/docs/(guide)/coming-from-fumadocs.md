@@ -113,6 +113,7 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Another key for search | No |
 | Ask AI, an MCP server | No. A menu opens the page in Claude or ChatGPT, and [the Markdown](./language-models.md) is there for other programs |
 | Collections with schemas of their own | No. There is one content folder, and [a blog](./writing/feeds.md) is a folder in it. Unknown keys in frontmatter are kept in `page.extra` as text |
+| Sending readers to the language of their browser | No. The site opens in its first language, and a menu changes it |
 | Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |
 | Type hovers in code (Twoslash) | No |
 | All kinds of Mermaid diagram | [Five](../ui/components/mermaid.md): flowcharts, sequences, states, classes and entities |
