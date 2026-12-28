@@ -203,6 +203,23 @@ priv fn sheet_of(c: Code) -> Sheet {
     sheet
 }
 
+/// The text of `c` as plain code and its language: its notes are gone, and when they said what
+/// changed it is a `diff`.
+pub fn plain(c: Code) -> (str, str) {
+    let sheet = sheet_of(Code { text: c.text.clone() })
+    let changed = sheet.all & (ADDED | REMOVED) != 0
+    let out = std.bytes.Bytes.with_capacity(c.text.len())
+    for n in 0..sheet.lines.len() {
+        if n > 0 { out.push_byte('\n') }
+        if changed {
+            let bits = sheet.bits[n]
+            out.push_str(if bits & ADDED != 0 { "+ " } else if bits & REMOVED != 0 { "- " } else { "  " })
+        }
+        out.push_str(sheet.lines[n])
+    }
+    (out.to_str() ?? "", if changed { "diff" } else { c.lang.clone() })
+}
+
 /// Where the words set off on line `n` stand, in order and apart from each other.
 priv fn words_on(sheet: Sheet, n: u64) -> Vec<Stretch> {
     let found: Vec<Stretch> = []

@@ -217,7 +217,7 @@ priv fn with_vars(src: str) -> Rendered {
         base_url: "/docs",
         file: "a.md",
         components: [
-            bloodydocs.Component { name: "raw", render: bloodydocs.markdown.shout, raw: true },
+            bloodydocs.Component { name: "raw", render: bloodydocs.markdown.shout, raw: true, fence: true },
             bloodydocs.Component { name: "box", render: bloodydocs.markdown.shout },
             bloodydocs.Component { name: "tabs", render: bloodydocs.markdown.parts_of, part: "tab" },
         ],
@@ -232,7 +232,7 @@ priv fn with_vars(src: str) -> Rendered {
 
 test "a fence can call a raw component by its name" {
     let page = with_vars("```raw tone=\"x\"\na -> b\n```\n\n```box\nc\n```\n")
-    assert page.html.contains("<x-shout tone=\"x\">a -> b|</x-shout>")
+    assert page.html.contains("<x-shout tone=\"x\">a -> b\n|</x-shout>")
     assert page.html.contains("<figure class=\"bd-code\" data-lang=\"box\">")
 }
 
@@ -268,4 +268,28 @@ test "an include that was never read is a problem" {
     let page = page_of("::include(./x.md)\n")
     assert page.problems.len() == 1
     assert page.problems[0].contains("`::include(./x.md)` was not read")
+}
+
+priv fn outline(p: bloodydocs.Props) -> str {
+    let n = p.headings.len()
+    let last = if n > 0 { p.headings[n - 1].text.clone() } else { "" }
+    "<x-outline n=\"$n\" last=\"$last\"></x-outline>"
+}
+
+priv fn drawing(p: bloodydocs.Props) -> str {
+    let title = p.attr("title")
+    let text = bloodydocs.html.escape(p.source)
+    "<x-drawing title=\"$title\">$text</x-drawing>"
+}
+
+test "a component can take code blocks and the page's headings" {
+    let own: Vec<bloodydocs.Component> = [
+        bloodydocs.Component { name: "outline", render: bloodydocs.markdown.outline, contents: true },
+        bloodydocs.Component { name: "drawing", render: bloodydocs.markdown.drawing, raw: true, fence: true },
+    ]
+    let page = render("::outline\n\n## One\n\n```drawing title=\"A b\"\n:::x\na --> b\n```\n\n## Two\n\n```blood\nlet x = 1\n```\n", Options { components: own })
+    assert page.html.contains("<x-outline n=\"2\" last=\"Two\"></x-outline>")
+    assert page.html.contains("<x-drawing title=\"A b\">:::x\na --&gt; b\n</x-drawing>")
+    assert page.html.contains("tk-k")
+    assert page.problems.len() == 0
 }

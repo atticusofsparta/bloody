@@ -34,6 +34,10 @@ priv fn push_words(mut w: Words, html: str) {
     while i < s.len() {
         let c = s[i]
         if c == '<' {
+            if bloodydocs.html.starts_at(html, i, "<!--") {
+                i = bloodydocs.html.find_or_end(html, "-->", i) + 3
+                continue
+            }
             let name = tag_name(html, i)
             if !is_inline_tag(name) { w.gap = true }
             if name == "svg" || name == "script" || name == "style" || name == "noscript" {
@@ -162,7 +166,7 @@ priv fn read_markers(inner: str) -> Markers {
         let text = inner[0..m.end].clone()
         if !text.ends_with("]") { break }
         let open = text.rfind("[") ?? m.end
-        if open >= m.end { break }
+        if open >= m.end || (open > 0 && text.byte(open - 1) == '\\') { break }
         let mark = text[open + 1..m.end - 1]
         if mark == "!toc" {
             m.unlisted = true
@@ -258,6 +262,13 @@ priv fn call(st: Pre, opts: Options, id: u64) -> str {
     html.clone()
 }
 
+/// Calls the component of use `id`, or marks its place when it waits for the page's headings.
+priv fn call_or_wait(st: Pre, opts: Options, id: u64) -> str {
+    let found = st.uses[id].component
+    if found < opts.components.len() && opts.components[found].contents { return "$CONTENTS_MARK$id-->" }
+    call(st, opts, id)
+}
+
 /// Calls the components. Copies `html` from where the step is reading up to the mark that closes
 /// the container being read, `depth` containers deep, with every component on the way replaced
 /// by what it renders.
@@ -300,7 +311,7 @@ priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
             continue
         }
         if kind == 'l' {
-            out.push_str(call(st, opts, id))
+            out.push_str(call_or_wait(st, opts, id))
             continue
         }
         let body = expand(html, mut st, opts, depth + 1)
@@ -315,7 +326,7 @@ priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
             st.uses[owner].props.parts.push(part)
         } else {
             st.uses[id].props.body = body
-            out.push_str(call(st, opts, id))
+            out.push_str(call_or_wait(st, opts, id))
         }
     }
     out.to_str() ?? ""
@@ -406,8 +417,31 @@ priv fn write(parsed: str, mut st: Pre, opts: Options) -> Rendered {
     end_section(mut w)
     let done = w.out.to_str() ?? ""
     if w.listed.len() > 0 { done = with_listed(done, w.listed, mut w.anchors) }
+    if done.contains(CONTENTS_MARK) { done = with_contents(done, w.toc, mut st, opts) }
     let problems = problems_in(done)
     Rendered { html: done, toc: w.toc, sections: w.sections, problems, links: w.links, anchors: w.anchors }
+}
+
+/// What stands in the page for a component that waits for the headings, before its number.
+priv const CONTENTS_MARK: str = "<!--bd:t:"
+
+/// `html` with the components that waited for the page's headings, `toc`, called.
+priv fn with_contents(html: str, toc: Vec<Heading>, mut st: Pre, opts: Options) -> str {
+    let out = std.bytes.Bytes.with_capacity(html.len() + 1024)
+    let at: u64 = 0
+    while at < html.len() {
+        let start = bloodydocs.html.find_or_end(html, CONTENTS_MARK, at)
+        out.push_str(html[at..start])
+        if start >= html.len() { break }
+        let end = bloodydocs.html.find_or_end(html, "-->", start)
+        let id = std.num.parse_u64(html[start + CONTENTS_MARK.len()..end]) ?? st.uses.len()
+        if id < st.uses.len() {
+            st.uses[id].props.headings = toc.clone()
+            out.push_str(call(st, opts, id))
+        }
+        at = end + 3
+    }
+    out.to_str() ?? ""
 }
 
 /// `html` with an empty anchor for each heading that is only listed, unless something in the
@@ -672,8 +706,9 @@ priv fn write_code(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -> u
             bloodydocs.highlight.push_block(mut w.out, text, html[b.lang.start..b.lang.end], "")
         } else if st.fences[index].component < opts.components.len() {
             let render = opts.components[st.fences[index].component].render
-            let html = render(bloodydocs.Props { name: st.fences[index].code.lang.clone(), attrs: st.fences[index].attrs.clone(), source: text })
-            w.out.push_str(html)
+            if !text.ends_with("\n") { text.push("\n") }
+            let drawn = render(bloodydocs.Props { name: st.fences[index].code.lang.clone(), attrs: st.fences[index].attrs.clone(), source: text })
+            w.out.push_str(drawn)
         } else if st.fences[index].code.lang == "add" {
             bloodydocs.highlight.push_tabs(mut w.out, bloodydocs.highlight.add_versions(text), "bd-code-$index")
         } else if st.fences[index].code.tab.len() > 0 {
