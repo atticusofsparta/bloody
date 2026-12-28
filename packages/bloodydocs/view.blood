@@ -1,5 +1,5 @@
 /// Live views: Blood `ui` programs that run in a page. A view is one Blood file in the site's
-/// `ui` folder, and `scripts/ui-views.sh` compiles each of them for the browser.
+/// `ui` folder, or in a folder inside it, and `scripts/ui-views.sh` compiles them for the browser.
 namespace bloodydocs
 
 /// One of the site's live views.
@@ -12,25 +12,42 @@ pub struct LiveView {
     pub built: bool = true
 }
 
-/// The site's live views: every Blood file in `site.ui`, in name order. `package.blood` and
-/// test files are not views. A site with no such folder has none.
+/// The Blood files in `dir` that hold a view, as paths below it that start with `prefix`.
+/// `package.blood` and test files are not views.
+priv fn view_files(dir: str, prefix: str, mut out: Vec<str>) needs { std.sys.Fs } fails { Error } {
+    for entry in list_dir(dir)? {
+        let file = entry.name
+        if !(entry.kind is .File) || !file.ends_with(".blood") { continue }
+        if file == "package.blood" || file.ends_with("_tests.blood") { continue }
+        out.push("$prefix$file")
+    }
+}
+
+/// The site's live views, in name order: every Blood file in `site.ui` and in the folders inside
+/// it, whose views share one module. A site with no such folder has none. Pages know a view by
+/// its name alone, so two views with one name are an error.
 pub fn Site.views(site: Site) -> Vec<LiveView> needs { std.sys.Fs } fails { Error } {
     if !file_exists(site.ui) { return [] }
-    let entries = list_dir(site.ui)?
-    let names: Vec<str> = []
-    for entry in entries {
-        if !(entry.kind is .File) { continue }
-        let file = entry.name
-        if !file.ends_with(".blood") || file == "package.blood" || file.ends_with("_tests.blood") { continue }
-        let name = file[0..file.len() - 6].clone()
-        names.push(name)
+    let files: Vec<str> = []
+    view_files(site.ui, "", mut files)?
+    for entry in list_dir(site.ui)? {
+        if !(entry.kind is .Dir) { continue }
+        let folder = entry.name
+        view_files(join_path(site.ui, folder), "$folder/", mut files)?
     }
-    names.sort()
     let views: Vec<LiveView> = []
-    for name in names {
-        let source = read_text(join_path(site.ui, "$name.blood"))?
+    for file in files {
+        let path = join_path(site.ui, file)
+        let start = if file.find("/") is .Some(slash) { slash + 1 } else { 0 }
+        let name = file[start..file.len() - 6].clone()
+        for other in views {
+            if other.name == name { fail Error { path, message: "There is another live view named `$name`" } }
+        }
+        // A view of a folder has a page of its own, and shares its module with the others.
         let built = file_exists(join_path(site.ui_built, "$name/surface.wasm"))
-        views.push(LiveView { name: name.clone(), source, built })
+            || file_exists(join_path(site.ui_built, "$name/index.html"))
+        views.push(LiveView { name, source: read_text(path)?, built })
     }
+    views.sort_by(|a: LiveView, b: LiveView| -> std.Ordering { a.name.cmp(b.name) })
     views
 }
