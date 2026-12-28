@@ -272,12 +272,14 @@ pub fn capture(mut sheets: Vec<Sheet>, mine: Vec<bool>, code: Code) -> Vec<str> 
             if !on_type { seat = find_seat(sheets, mine, k.name, k.file) }
         }
         let f = file_of[i]
+        let linked = if seat is .Some(s) { sheets[s.sheet].source_url.len() > 0 } else { false }
         let item = Item { name: k.name.clone(), kind: k.kind.clone(), file: k.file.clone(), traits: traits[i].clone(), doc: k.doc.clone(), code: "" }
         item.traits.sort()
         if f < code.files.len() {
             let decl = code.scanned[f].decls[decl_of[i]].clone()
             item.kind = decl.kind.clone()
-            item.line = decl.line
+            // Without an address to link to, a line would only go stale.
+            if linked { item.line = decl.line }
             item.doc = decl.doc.clone()
             item.code = code_text(decl, k.name)
             // The names around `std.Vec.push` are looked in for what it mentions, so `std` is said already.

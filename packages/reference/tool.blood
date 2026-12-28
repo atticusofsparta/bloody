@@ -2,14 +2,16 @@
 namespace bloodydocs.reference.tool
 
 priv const USAGE: str = "usage: reference-tool origins PLAN
+       reference-tool pages PLAN
        reference-tool packages PLAN ORIGIN
        reference-tool capture [--left] PLAN OUT ORIGIN=LISTING=ROOT...
 
-origins prints the names of the origins in PLAN.
+origins prints the names of the origins in PLAN, each after `here` or `elsewhere` and a space.
+pages prints the file of each page of PLAN after its origin and a space.
 packages prints the packages ORIGIN names in PLAN, for `blood map`.
 capture reads what `blood map --sig --docs --json` printed for the packages of each origin (LISTING:
 files with commas between them) and the source files under ROOT, and writes one JSON file for each
-page of PLAN into OUT. --left prints the public names that are on no page."
+page of these origins into OUT. --left prints the public names that are on no page."
 
 priv fn write(path: str, text: str) needs { std.sys.Fs } fails { bloodydocs.Error } {
     let slash = path.rfind("/") ?? 0
@@ -53,6 +55,17 @@ priv fn read_code(spec: str) -> bloodydocs.reference.Code needs { std.sys.Fs } f
     bloodydocs.reference.Code { origin: parts[0].clone(), known, files, scanned }
 }
 
+/// The origin each page of `plan` comes from, in the order of `Plan.sheets`.
+priv fn page_origins(plan: bloodydocs.reference.Plan) -> Vec<str> {
+    let origins: Vec<str> = []
+    for section in plan.sections {
+        for group in section.groups {
+            for _ in group.topics { origins.push(if section.origin.len() > 0 { section.origin.clone() } else { plan.origins[0].name.clone() }) }
+        }
+    }
+    origins
+}
+
 priv fn capture(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { bloodydocs.Error } {
     let show_left = args.contains("--left")
     let rest: Vec<str> = []
@@ -62,14 +75,13 @@ priv fn capture(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { bloo
     if rest.len() < 4 { fail bloodydocs.Error { path: "capture", message: "needs PLAN, OUT and one ORIGIN=LISTING=ROOT" } }
     let plan = bloodydocs.reference.read_plan(rest[1])?
     let sheets = plan.sheets()
-    let origins: Vec<str> = []
-    for section in plan.sections {
-        for group in section.groups {
-            for _ in group.topics { origins.push(if section.origin.len() > 0 { section.origin.clone() } else { plan.origins[0].name.clone() }) }
-        }
-    }
+    let origins = page_origins(plan)
+    let done: Vec<bool> = Vec.filled(sheets.len(), false)
     for spec in rest[3..] {
         let code = read_code(spec)?
+        for i in 0..origins.len() {
+            if origins[i] == code.origin { done[i] = true }
+        }
         let mine: Vec<bool> = []
         for origin in origins { mine.push(origin == code.origin) }
         let left = bloodydocs.reference.capture(mut sheets, mine, code)
@@ -83,21 +95,37 @@ priv fn capture(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { bloo
     }
     let out = rest[2]
     let items: u64 = 0
-    for sheet in sheets {
+    let pages: u64 = 0
+    for i in 0..sheets.len() {
+        if !done[i] { continue }
+        pages += 1
+        let sheet = sheets[i].clone()
         let path = sheet.path
         if sheet.items.len() == 0 { std.sys.Stdio.eprintln("reference: nothing is on the page $path") }
         items += sheet.items.len()
         write("$out/$path.json", sheet.to_json())?
     }
-    let pages = sheets.len()
-    std.sys.Stdio.eprintln("reference: wrote $items declarations on $pages pages to $out/")
+    std.sys.Stdio.eprintln("reference: $items declarations on $pages pages")
 }
 
 priv fn origins(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { bloodydocs.Error } {
     if args.len() != 2 { fail bloodydocs.Error { path: "origins", message: "needs PLAN" } }
     for origin in bloodydocs.reference.read_plan(args[1])?.origins {
         let name = origin.name
-        std.sys.Stdio.write_out("$name\n") ?? ()
+        let place = if origin.here { "here" } else { "elsewhere" }
+        std.sys.Stdio.write_out("$place $name\n") ?? ()
+    }
+}
+
+priv fn pages(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { bloodydocs.Error } {
+    if args.len() != 2 { fail bloodydocs.Error { path: "pages", message: "needs PLAN" } }
+    let plan = bloodydocs.reference.read_plan(args[1])?
+    let origins = page_origins(plan)
+    let sheets = plan.sheets()
+    for i in 0..sheets.len() {
+        let origin = origins[i]
+        let path = sheets[i].path
+        std.sys.Stdio.write_out("$origin $path.json\n") ?? ()
     }
 }
 
@@ -110,15 +138,16 @@ priv fn packages(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { blo
     }
 }
 
+/// The program: see `USAGE`.
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let args = std.os.args()
     let command = if args.len() > 0 { args[0].clone() } else { "" }
-    if command != "origins" && command != "packages" && command != "capture" {
+    if command != "origins" && command != "pages" && command != "packages" && command != "capture" {
         std.sys.Stdio.eprintln(USAGE)
         return 2
     }
     try {
-        if command == "origins" { origins(args)? } else if command == "packages" { packages(args)? } else { capture(args)? }
+        if command == "origins" { origins(args)? } else if command == "pages" { pages(args)? } else if command == "packages" { packages(args)? } else { capture(args)? }
         0
     } catch {
         bloodydocs.Error { path, message } => {
