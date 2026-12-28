@@ -1,0 +1,399 @@
+/// The HTML each layout writes, from whole documents down to their parts.
+namespace bloodydocs.theme
+
+/// A site that uses everything a header, a sidebar and a foot can show.
+priv fn full_site() -> bloodydocs.Site {
+    bloodydocs.Site {
+        github: "https://github.com/acme/thing",
+        edit_url: "https://github.com/acme/thing/edit/main/docs",
+        footer: "Made by <hand> & heart.",
+        links: [
+            bloodydocs.Link { text: "Guide", url: "/docs/guide/setup" },
+            bloodydocs.Link { text: "More", items: [bloodydocs.Link { text: "Blog", url: "https://blog.example", description: "News" }] },
+            bloodydocs.Link { text: "Chat", url: "https://chat.example", icon_only: true },
+            bloodydocs.Link { text: "Start", url: "/docs", button: true },
+        ],
+        ..test_site()
+    }
+}
+
+priv fn hello_route(url: str, bare: bool) -> bloodydocs.Route {
+    bloodydocs.Route { url: url.clone(), title: "Hello", render: hello, bare }
+}
+
+/// The document served at `url`.
+priv fn shown(site: bloodydocs.Site, url: str) -> str needs { std.sys.Fs } {
+    text_of(site.respond(url))
+}
+
+priv fn times(text: str, part: str) -> u64 {
+    text.split(part).len() - 1
+}
+
+/// Whether the `parts` are in `text`, one after the other.
+priv fn in_order(text: str, parts: [str]) -> bool {
+    let from: u64 = 0
+    for part in parts {
+        let at = bloodydocs.html.find_or_end(text, part, from)
+        if at >= text.len() { return false }
+        from = at + part.len()
+    }
+    true
+}
+
+priv fn tab(title: str, url: str, active: bool) -> bloodydocs.Tab {
+    bloodydocs.Tab { title: title.clone(), description: "About $title", url: url.clone(), active }
+}
+
+priv fn frame(url: str, tabs: Vec<bloodydocs.Tab>) -> Frame {
+    Frame { url: url.clone(), words: bloodydocs.Labels {}, lang: "en", tabs: tabs.clone(), dev: false }
+}
+
+priv fn made(out: std.bytes.Bytes) -> str {
+    out.to_str() ?? ""
+}
+
+test "a docs page is a sidebar, a panel with a bar, the article and its contents, in that order" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let html = shown(full_site(), "/docs")
+        assert in_order(html, [
+            "<!doctype html>", "<html lang=\"en\" data-kind=\"docs\" data-layout=\"window\" data-contents=\"rail\">",
+            "<title>Welcome - Test docs</title>", "<body>", "class=\"bd-skip\" href=\"#content\"", "class=\"bd-topbar\"",
+            "<aside class=\"bd-sidebar\" id=\"bd-sidebar\" aria-label=\"Menu\">", "</aside>",
+            "<main class=\"bd-panel\" id=\"content\">", "class=\"bd-strip\"", "class=\"bd-menu bd-toc-menu\"", "class=\"bd-split\"",
+            "<article class=\"bd-article\">", "<h1>Welcome</h1><p class=\"bd-lede\">Start here</p>",
+            "<div class=\"bd-prose\">", "id=\"first-steps\"", "<footer class=\"bd-end\">",
+            "<nav class=\"bd-toc\" aria-labelledby=\"bd-toc-title\">", "<li class=\"bd-d2\"><a href=\"#first-steps\">First steps</a></li>",
+            "</main>", "<dialog class=\"bd-search\"", "bloodydocs.js",
+        ])
+        assert !html.contains("bd-header\"")
+        // One page is marked in the tree, and only there.
+        assert times(html, "<a class=\"bd-row\" href=\"/docs\" aria-current=\"page\">") == 2
+        assert !html.contains("href=\"/docs/guide/setup\" aria-current")
+    }
+}
+
+test "a page without headings has no contents, and a wide one has them only in the bar" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        std.sys.write_text("/work/content/docs/wide.md", "---\ntitle: Wide\nfull: true\n---\n\n## One\n\nText.\n")?
+        let plain = shown(test_site(), "/docs/guide/setup")
+        assert plain.contains("<main class=\"bd-panel bd-no-toc\"")
+        assert !plain.contains("class=\"bd-toc\"")
+        assert !plain.contains("bd-toc-menu\"")
+        let wide = shown(test_site(), "/docs/wide")
+        assert wide.contains("<main class=\"bd-panel bd-full\"")
+        assert !wide.contains("class=\"bd-toc\"")
+        assert wide.contains("bd-toc-menu\"")
+    }
+}
+
+test "headings deeper than the fourth level keep its step in the contents" {
+    let out = std.bytes.Bytes.new()
+    push_contents_list(mut out, [
+        bloodydocs.markdown.Heading { depth: 1, id: "a", text: "A" },
+        bloodydocs.markdown.Heading { depth: 3, id: "b", text: "B & C" },
+        bloodydocs.markdown.Heading { depth: 6, id: "d", text: "D" },
+    ])
+    let html = made(out)
+    assert in_order(html, ["class=\"bd-d2\"><a href=\"#a\"", "class=\"bd-d3\"><a href=\"#b\">B &amp; C<", "class=\"bd-d4\"><a href=\"#d\""])
+}
+
+priv fn some_tree() -> Vec<bloodydocs.Node> {
+    [
+        bloodydocs.Node.Page { name: "Install", url: "/docs/install", icon: "", external: false },
+        bloodydocs.Node.Folder { name: "Basics", url: "", icon: "", open: false, children: [
+            bloodydocs.Node.Page { name: "Values", url: "/docs/basics/values", icon: "", external: false },
+            bloodydocs.Node.Folder { name: "Deep", url: "/docs/basics/deep", icon: "", open: false, children: [
+                bloodydocs.Node.Page { name: "Down", url: "/docs/basics/deep/down", icon: "", external: false },
+            ] },
+        ] },
+        bloodydocs.Node.Folder { name: "Tools", url: "", icon: "", open: false, children: [
+            bloodydocs.Node.Page { name: "Site", url: "https://example.com", icon: "", external: true },
+        ] },
+        bloodydocs.Node.Folder { name: "Kept", url: "", icon: "", open: true, children: [] },
+    ]
+}
+
+priv fn tree_at(url: str, open_level: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    push_tree(mut out, some_tree(), url, "Part", 0, open_level)
+    made(out)
+}
+
+test "the folders around a page are open, and those a site opens itself" {
+    let html = tree_at("/docs/basics/values", 0)
+    assert html.contains("data-key=\"Part/Basics\" open>")
+    assert html.contains("data-key=\"Part/Basics/Deep\"><summary class=\"bd-toggle\" aria-label=\"Deep\">")
+    assert html.contains("data-key=\"Part/Tools\"><summary class=\"bd-row\">")
+    assert html.contains("data-key=\"Part/Kept\" open>")
+    assert times(html, "aria-current=\"page\"") == 1
+
+    // A folder with a page of its own is a link beside a button, and open while that page is read.
+    let deep = tree_at("/docs/basics/deep", 0)
+    assert deep.contains("<a class=\"bd-row\" href=\"/docs/basics/deep\" aria-current=\"page\">")
+    assert deep.contains("data-key=\"Part/Basics/Deep\" open>")
+
+    // At an address that is no page, only the folders that are always open are.
+    assert times(tree_at("", 0), " open>") == 1
+    assert times(tree_at("", 1), " open>") == 3
+    assert times(tree_at("", 2), " open>") == 4
+}
+
+test "a link to another site opens beside the docs" {
+    let html = tree_at("/docs/install", 0)
+    assert html.contains("href=\"https://example.com\" target=\"_blank\" rel=\"noreferrer noopener\"")
+    assert times(html, "target=\"_blank\"") == 1
+}
+
+test "the way to a page names the folders above it, and links those with a page" {
+    let trail: Vec<Crumb> = []
+    assert find_crumbs(some_tree(), "/docs/basics/deep/down", mut trail)
+    assert trail.len() == 2
+    assert trail[1].name == "Deep"
+    let none: Vec<Crumb> = []
+    assert !find_crumbs(some_tree(), "/docs/nowhere", mut none)
+    assert none.len() == 0
+
+    let out = std.bytes.Bytes.new()
+    push_crumbs(mut out, trail, "Down", frame("/docs/basics/deep/down", []), "bd-crumbs")
+    let html = made(out)
+    assert in_order(html, [
+        "<nav class=\"bd-crumbs\" aria-label=\"Breadcrumb\"><ol>", "<span class=\"bd-pill\"><span>Basics</span></span>",
+        "<a href=\"/docs/basics/deep\"><span>Deep</span></a>", "class=\"bd-crumb-here\" aria-current=\"page\"", "<span>Down</span>",
+    ])
+    let empty = std.bytes.Bytes.new()
+    push_crumbs(mut empty, [], "", frame("/docs", []), "bd-crumbs")
+    assert empty.len() == 0
+}
+
+test "root folders are a menu in the sidebar, tabs in a header and sections in the search dialog" {
+    let f = frame("/docs/ui", [tab("Language", "/docs/language", false), tab("Ui", "/docs/ui", true)])
+    let menu = std.bytes.Bytes.new()
+    push_switcher(mut menu, f)
+    let switcher = made(menu)
+    assert in_order(switcher, ["<summary class=\"bd-well\">", "Section</span><span>Ui</span>", "</summary>", "href=\"/docs/language\">", "<small>About Language</small>", "href=\"/docs/ui\" aria-current=\"true\">"])
+
+    let header = std.bytes.Bytes.new()
+    push_header_tabs(mut header, f)
+    assert made(header).contains("<a class=\"bd-pill\" href=\"/docs/ui\" aria-current=\"true\"><span>Ui</span></a>")
+
+    let dialog = std.bytes.Bytes.new()
+    push_search(mut dialog, test_site(), f)
+    let search = made(dialog)
+    assert times(search, "name=\"bd-search-tag\"") == 3
+    assert in_order(search, ["value=\"\" checked><span>Everything</span>", "<span>Language</span></label>", "<span>Ui</span></label>"])
+    assert search.contains("data-part=\"sections\"><div class=\"bd-search-group\" role=\"group\"><a class=\"bd-hit\" role=\"option\" href=\"/docs/language\">")
+
+    // One root folder is nothing to switch between.
+    let one = frame("/docs/ui", [tab("Ui", "/docs/ui", true)])
+    let alone = std.bytes.Bytes.new()
+    push_switcher(mut alone, one)
+    push_header_tabs(mut alone, one)
+    assert alone.len() == 0
+    let small = std.bytes.Bytes.new()
+    push_search(mut small, test_site(), one)
+    assert !made(small).contains("bd-search-tag")
+}
+
+test "the search dialog holds every state it can be in" {
+    let out = std.bytes.Bytes.new()
+    push_search(mut out, test_site(), frame("/docs", []))
+    let html = made(out)
+    assert html.contains("data-index=\"/assets/search.json\"")
+    assert html.contains("role=\"combobox\" aria-expanded=\"false\" aria-controls=\"bd-search-list\"")
+    assert html.contains("class=\"bd-search-busy\" role=\"status\" aria-label=\"Loading the index\" hidden>")
+    assert html.contains("data-note=\"start\" hidden><p>Type to search.</p>")
+    assert html.contains("data-note=\"empty\" role=\"status\" hidden><p>Nothing matches that.")
+    assert html.contains("data-note=\"error\" role=\"alert\" hidden><p>The search index could not be loaded.</p><button type=\"button\">Try again</button>")
+    assert html.contains("<span>Recent searches</span><button type=\"button\">Clear</button>")
+}
+
+test "a page can be copied, read as Markdown and edited" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let html = shown(full_site(), "/docs/guide/setup")
+        assert html.contains("class=\"bd-copy-page bd-js\" data-source=\"/docs/guide/setup.md\" data-done=\"Copied\" data-failed=\"Could not copy\">")
+        assert html.contains("<a class=\"bd-option\" href=\"/docs/guide/setup.md\" target=\"_blank\">")
+        assert times(html, "href=\"https://github.com/acme/thing/edit/main/docs/guide/setup.md\"") == 2
+
+        // Nothing to edit: the site names no place for it, or the program wrote the page.
+        assert !shown(test_site(), "/docs/guide/setup").contains("Edit this page")
+        let site = full_site()
+        site.files = [bloodydocs.File { path: "guide/setup.md", text: "" }]
+        assert is_virtual(site, "guide/setup.md")
+        assert !is_virtual(site, "index.md")
+    }
+}
+
+test "the foot of an article dates the page and leads to its neighbors" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = full_site()
+        let src = site.load()?
+        let at = src.find("/docs") ?? 9
+        src.pages[at].updated = "2026-12-28"
+        let out = std.bytes.Bytes.new()
+        push_article_end(mut out, site, src, at, frame("/docs", []))
+        let html = made(out)
+        assert html.contains("Last updated <time datetime=\"2026-12-28\">28 December 2026</time>")
+        assert html.contains("<a class=\"bd-next\" rel=\"next\" href=\"/docs/guide/setup\"><span class=\"bd-lines\"><small>Next</small><span>Setup</span></span>")
+        assert !html.contains("bd-prev")
+        assert html.contains("<p class=\"bd-foot\">Made by &lt;hand&gt; &amp; heart.</p>")
+
+        // The script writes the date in other languages, so the page holds it as it was given.
+        let german = std.bytes.Bytes.new()
+        push_article_end(mut german, site, src, at, Frame { lang: "de", ..frame("/docs", []) })
+        assert made(german).contains("<time datetime=\"2026-12-28\">2026-12-28</time>")
+        assert shown(site, "/docs/guide/setup").contains("<a class=\"bd-prev\" rel=\"prev\" href=\"/docs\">")
+    }
+}
+
+test "names and descriptions are written as text, not as HTML" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        std.sys.write_text("/work/content/docs/odd.md", "---\ntitle: \"A <b> & c\"\ndescription: \"<i>no</i>\"\n---\n\nText.\n")?
+        let html = shown(full_site(), "/docs/odd")
+        assert html.contains("<title>A &lt;b&gt; &amp; c - Test docs</title>")
+        assert html.contains("<h1>A &lt;b&gt; &amp; c</h1><p class=\"bd-lede\">&lt;i&gt;no&lt;/i&gt;</p>")
+        assert !html.contains("A <b>")
+        assert !html.contains("<i>no</i>")
+    }
+}
+
+test "the banner is on every page and is named after its words" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = test_site()
+        assert !shown(site, "/docs").contains("bd-news")
+        site.banner = "Version 2 is <a href=\"/docs\">out</a>"
+        let html = shown(site, "/docs")
+        assert html.contains("role=\"region\" aria-label=\"Version 2 is out\"><div class=\"bd-news-text\">Version 2 is <a href=\"/docs\">out</a></div>")
+        let mark = fingerprint(site.banner)
+        assert html.contains(" data-banner=\"$mark\">")
+        assert fingerprint("Version 3 is out") != mark
+        assert shown(site, "/docs/nope").contains("bd-news-text")
+    }
+}
+
+test "a missing address shows the sidebar, a search field and the way back" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let html = shown(full_site(), "/docs/nope")
+        assert in_order(html, [
+            "<title>Page not found - Test docs</title>", "id=\"bd-sidebar\"", "class=\"bd-missing\"", "class=\"bd-art\"",
+            "<h1>Page not found</h1>", "bd-search-open", "<a class=\"bd-button\" href=\"/docs\"><span>Go to the first page</span></a>",
+        ])
+        assert !html.contains("bd-copy-page\"")
+        assert !html.contains("aria-current=\"page\"")
+        assert !html.contains("Edit this page")
+    }
+}
+
+test "a route has the site's header and footer, and a bare one has neither" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = full_site()
+        site.routes = [hello_route("/", false), hello_route("/alone", true)]
+        let html = shown(site, "/")
+        assert in_order(html, [
+            "data-kind=\"home\"", "<header class=\"bd-header\">", "<nav class=\"bd-links\" aria-label=\"Links\">",
+            "<a href=\"/docs/guide/setup\">Guide</a>", "<details class=\"bd-menu\"><summary>More", "href=\"https://blog.example\" target=\"_blank\"", "<small>News</small>",
+            "bd-search-open", "aria-label=\"Chat\"", "aria-label=\"GitHub\"", "bd-theme", "<a class=\"bd-button\" href=\"/docs\"><span>Start</span></a>",
+            "</header>", "<main class=\"bd-route\" id=\"content\">", "<section class=\"hello\">", "<footer class=\"bd-footer\">", "Made by &lt;hand&gt; &amp; heart.", "</footer>",
+        ])
+        // The drawer of small screens holds the links, not the tree of the docs.
+        assert html.contains("id=\"bd-sidebar\"")
+        assert !html.contains("data-key=\"/")
+
+        let bare = shown(site, "/alone")
+        assert bare.contains("data-kind=\"bare\"")
+        assert bare.contains("<section class=\"hello\">")
+        for part in ["bd-header\"", "bd-footer\"", "bd-topbar\"", "bd-sidebar\""] { assert !bare.contains(part) }
+    }
+}
+
+test "the title leads to the home page when there is one, and to the docs when not" {
+    let site = test_site()
+    assert home_url(site) == "/docs"
+    site.routes = [hello_route("/about", false)]
+    assert home_url(site) == "/docs"
+    site.routes = [hello_route("/", false)]
+    assert home_url(site) == "/"
+    site.root = "/project"
+    assert home_url(site) == "/project"
+}
+
+test "the notebook layout puts the header above the docs" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let html = shown(bloodydocs.Site { theme: with(Options.notebook()), ..full_site() }, "/docs")
+        assert in_order(html, ["data-layout=\"notebook\"", "<header class=\"bd-header\">", "class=\"bd-topbar\"", "id=\"bd-sidebar\"", "<main class=\"bd-panel\""])
+        assert !html.contains("class=\"bd-footer\"")
+    }
+}
+
+test "a site with several languages has a menu of them" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = test_site()
+        let one = std.bytes.Bytes.new()
+        push_languages(mut one, site, site.load()?, frame("/docs", []))
+        assert one.len() == 0
+        site.locales = [bloodydocs.Locale { code: "en", name: "English" }, bloodydocs.Locale { code: "de", name: "Deutsch" }]
+        let out = std.bytes.Bytes.new()
+        push_languages(mut out, site, site.load()?, frame("/docs", []))
+        let html = made(out)
+        assert html.contains("aria-label=\"Language\"")
+        assert times(html, "class=\"bd-option\"") == 2
+        assert html.contains("lang=\"en\" hreflang=\"en\" href=\"/docs\" aria-current=\"true\"><span>English</span>")
+        assert html.contains("lang=\"de\" hreflang=\"de\" href=\"/de/docs\"><span>Deutsch</span>")
+    }
+}
+
+test "a page in a language written from right to left says so" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        assert shown(bloodydocs.Site { lang: "ar", ..test_site() }, "/docs").contains("<html lang=\"ar\" dir=\"rtl\"")
+        assert !shown(test_site(), "/docs").contains("dir=\"rtl\"")
+    }
+}
+
+/// Every word of the interface, replaced.
+priv fn other_words() -> bloodydocs.Labels {
+    bloodydocs.Labels {
+        search: "w1", search_hint: "w2", search_empty: "w3", search_start: "w4", on_this_page: "w5", previous: "w6", next: "w7",
+        updated: "w8", edit: "w9", copy_page: "w10", copied: "w11", view_markdown: "w12", menu: "w13", theme: "w14", language: "w15",
+        skip: "w16", missing_title: "w17", missing_text: "w18", missing_home: "w19", theme_light: "w20", theme_dark: "w21",
+        theme_system: "w22", close: "w23", pages: "w24", links: "w25", section: "w26", breadcrumb: "w27", sidebar: "w28",
+        page_actions: "w29", copy_failed: "w30", search_all: "w31", search_recent: "w32", search_clear: "w33", search_loading: "w34",
+        search_error: "w35", search_retry: "w36", search_move: "w37", search_open: "w38",
+    }
+}
+
+test "every word of the interface comes from the site's labels" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = full_site()
+        site.labels = other_words()
+        site.banner = "News"
+        site.routes = [hello_route("/", false)]
+        let all = shown(site, "/docs")
+        all.push(shown(site, "/docs/guide/setup"))
+        all.push(shown(site, "/docs/nope"))
+        all.push(shown(site, "/"))
+        for english in [
+            ">Search<", "Search the docs", "Nothing matches", "Type to search", "On this page", "Previous", ">Next<", "Edit this page",
+            "Copy page", "Copied", "View as Markdown", "\"Menu\"", "Switch between", "Skip to content", "Page not found", "Nothing lives",
+            "Go to the first page", "\"Light\"", "\"Dark\"", "Same as the system", "\"Close\"", "> Close<", "\"Pages\"", "\"Links\"", "\"Breadcrumb\"",
+            "Show or hide", "More about this page", "Could not copy", "Everything", "Recent searches", ">Clear<", "Loading the index",
+            "could not be loaded.", "Try again", "> Move<", "> Open<",
+        ] {
+            assert !all.contains(english)
+        }
+        for word in ["w1<", "w2\"", "w3<", "w4<", "w5<", "w6<", "w7<", "w9<", "w10<", "w12<", "w16<", "w17<", "w18<", "w19<", "w28\"", "w29\"", "w38<"] {
+            assert all.contains(word)
+        }
+    }
+}

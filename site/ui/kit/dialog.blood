@@ -1,0 +1,50 @@
+/// A dialog that asks before something is deleted.
+namespace preview
+
+@derive(Copy)
+enum Msg { Ask, Close, Delete, Restore }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    asking: bool = false
+    deleted: bool = false
+}
+
+/// Draws the page and, while it is open, the dialog over it.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.col("page", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            v.label(if s.deleted { "The project is gone." } else { "One project, 12 files." })
+            if s.deleted {
+                ui.kit.button(mut v, "restore", "Bring it back", ui.kit.ButtonStyle {}, s.theme, Msg.Restore)
+            } else {
+                ui.kit.button(mut v, "delete", "Delete project", ui.kit.ButtonStyle { kind: .Danger }, s.theme, Msg.Ask)
+            }
+        }
+        ui.kit.dialog(mut v, "confirm", s.asking, "Delete this project?", s.theme, Msg.Close) { mut v =>
+            v.label("Its 12 files are deleted from this computer.")
+            answers(s.theme, mut v)
+        }
+    }
+}
+
+fn answers(theme: ui.tokens.Theme, mut v: ui.View<Msg>) {
+    v.row("answers", ui.Box { gap: 8.0, justify: .End }) { mut v =>
+        ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle {}, theme, Msg.Close)
+        ui.kit.button(mut v, "delete", "Delete", ui.kit.ButtonStyle { kind: .Primary }, theme, Msg.Delete)
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Ask => s.asking = true
+        Msg.Close => s.asking = false
+        Msg.Delete => {
+            s.asking = false
+            s.deleted = true
+        }
+        Msg.Restore => s.deleted = false
+    }
+    cmds
+}

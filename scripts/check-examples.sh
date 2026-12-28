@@ -18,7 +18,8 @@
 #                  names several. The fence is left out of what later `cont` fences continue.
 #   traps=CODE     the fence checks, and its tests or its `main` stop with this trap or message.
 #   output         on a ```text fence: what the program before it prints.
-#                  on a ```console fence: its `$ blood ...` lines are run, and must print the rest.
+#                  on a ```console fence: its `$ blood ...`, `$ clang ...` and `$ ./...` lines are run,
+#                  and must print the rest.
 #                  A line that is only `...` stands for any number of lines, and `...` inside a line
 #                  for any text.
 #
@@ -354,7 +355,7 @@ check_unit() {
         n=0; while grep -q "^\\$ " "$unit/session" && n=$((n + 1)) && awk -v n=$n '/^\$ /{i++} END{exit !(i>=n)}' "$unit/session"; do
             cmd="$(awk -v n=$n '/^\$ /{i++; if (i==n) print substr($0, 3)}' "$unit/session")"
             awk -v n=$n '/^\$ /{i++; next} i==n' "$unit/session" > "$unit/shown"
-            case "$cmd" in blood\ *|./*) ;; *) continue ;; esac
+            case "$cmd" in blood\ *|clang\ *|./*) ;; *) continue ;; esac
             bash -c "$cmd" > "$unit/log" 2>&1
             told="$(awk "$matches" "$unit/shown" "$unit/log")" || say "$at" "\`$cmd\` prints something else" "$told
 $(cat "$unit/log")"

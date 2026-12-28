@@ -8,6 +8,7 @@ const ITEMS: [str; 3] = ["Tests pass", "Changelog written", "Docs reviewed"]
 enum Msg { Tab(u64), Toggle(u64), Publish }
 
 struct Model {
+    theme: ui.tokens.Theme = .Dark
     tab: u64 = 0
     done: [bool; 3] = [true, false, false]
     published: bool = false
@@ -21,24 +22,24 @@ pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let muted = v.style(ui.Style { color: .Some(ui.Theme.dark().muted) })
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }, |mut v| {
         v.row("head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-            ui.kit.tabs(mut v, "tabs", ["Checklist", "Status"], s.tab, .Pill, .Dark, |i| Msg.Tab(i))
+            ui.kit.tabs(mut v, "tabs", ["Checklist", "Status"], s.tab, .Pill, s.theme, |i| Msg.Tab(i))
             v.space()
             let tone: ui.kit.BadgeTone = if s.published { .Ok } else if count == 3 { .Accent } else { .Neutral }
             let label = if s.published { "Published" } else { "$count of 3" }
-            ui.kit.badge(mut v, "count", label, tone, .Dark)
+            ui.kit.badge(mut v, "count", label, tone, s.theme)
         })
         if s.tab == 0 {
             for i in 0..3u64 {
-                ui.kit.switch(mut v, ITEMS[i], ITEMS[i], s.done[i], Msg.Toggle(i), .Dark)
+                ui.kit.switch(mut v, ITEMS[i], ITEMS[i], s.done[i], Msg.Toggle(i), s.theme)
             }
         } else {
             let status = if s.published { "The release is out." } else { "Finish the checklist, then publish." }
             v.text("status", status, muted)
-            ui.kit.progress_bar(mut v, "bar", count.to_f32() / 3.0, 240.0, .Dark)
+            ui.kit.progress_bar(mut v, "bar", count.to_f32() / 3.0, 240.0, s.theme)
         }
         v.space()
         let publish = ui.kit.ButtonStyle { kind: .Primary, disabled: count < 3 || s.published }
-        ui.kit.button(mut v, "publish", "Publish", publish, .Dark, Msg.Publish)
+        ui.kit.button(mut v, "publish", "Publish", publish, s.theme, Msg.Publish)
     })
 }
 

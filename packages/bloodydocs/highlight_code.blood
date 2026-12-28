@@ -1,0 +1,459 @@
+/// Code blocks: a title, line numbers, lines set off by what the fence or the code's own comments
+/// say, several versions of one block behind tabs, and terminal sessions.
+namespace bloodydocs.highlight
+
+/// The first and last of a run of lines, counted from 1.
+@derive(Copy)
+pub struct LineRange {
+    pub first: u64
+    pub last: u64
+}
+
+/// A block of code and how to show it.
+pub struct Code {
+    pub text: str = ""
+    pub lang: str = ""
+    pub title: str = ""
+    /// The icon beside the title: see `bloodydocs.icon`. Empty for the one that goes with `lang`.
+    pub icon: str = ""
+    pub numbered: bool = false
+    /// The number of the first line, when `numbered`.
+    pub start: u64 = 1
+    /// Lines to highlight.
+    pub marked: Vec<LineRange> = []
+    /// Whether the reader is offered a copy button.
+    pub copy: bool = true
+    /// The block's name among the versions beside it, for one that is behind a tab.
+    pub tab: str = ""
+    /// Blocks with the same group switch tabs together. Read from the first of the versions.
+    pub group: str = ""
+}
+
+// What a line is set off as: bits, since a line can be several.
+priv const HIGHLIGHTED: u8 = 1
+priv const ADDED: u8 = 2
+priv const REMOVED: u8 = 4
+priv const FOCUSED: u8 = 8
+priv const ERROR: u8 = 16
+priv const WARNING: u8 = 32
+/// In a console: goes on with the command of the line before it.
+priv const CONTINUED: u8 = 64
+
+/// A `[!code ...]` note and the lines it is about.
+priv struct Note {
+    /// The bit it sets, or 0 for a word.
+    bit: u8
+    /// The text a `word:` note sets off.
+    word: str
+    first: u64
+    /// One past the last line, or 0 for every line after `first`.
+    end: u64
+}
+
+/// Code with its notes taken out.
+priv struct Noted {
+    lines: Vec<str>
+    notes: Vec<Note>
+}
+
+priv const NOTE: str = "[!code "
+/// How code writes a note that is to be shown and not obeyed.
+priv const SHOWN_NOTE: str = "[\\!code "
+
+/// The number written in `s`, or `none` when it is not one.
+priv fn number_or(s: str, none: u64) -> u64 {
+    if s.len() == 0 { return none }
+    std.num.parse_u64(s) ?? none
+}
+
+/// Reads what stands between `[!code ` and `]`. Answers a note on no lines when it is not one.
+priv fn read_note(text: str) -> Note {
+    let body = text.trim()
+    let count: u64 = 1
+    if body.starts_with("word:") {
+        let word = body[5..].clone()
+        count = 0
+        let colon = word.rfind(":") ?? 0
+        if colon > 0 && word.byte(colon - 1) != '\\' && number_or(word[colon + 1..], 0) > 0 {
+            count = number_or(word[colon + 1..], 0)
+            word = word[0..colon].clone()
+        }
+        return Note { bit: 0, word: word.replace("\\:", ":"), first: 0, end: count }
+    }
+    let colon = bloodydocs.html.find_or_end(body, ":", 0)
+    if colon < body.len() { count = number_or(body[colon + 1..], 0) }
+    let bit: u8 = match body[0..colon] {
+        "highlight" | "hl" => HIGHLIGHTED
+        "++" => ADDED
+        "--" => REMOVED
+        "focus" => FOCUSED
+        "error" => ERROR
+        "warning" => WARNING
+        _ => 0
+    }
+    if count == 0 { bit = 0 }
+    Note { bit, word: "", first: 0, end: count }
+}
+
+/// Joins what stood before and after a note, without the comment when the note was all it held.
+priv fn close_comment(before: str, after: str) -> str {
+    let left = before.trim_end()
+    let right = after.trim_start()
+    let whole = "$before$after"
+    let opener: u64 = 0
+    let rest: u64 = 0
+    if left.ends_with("/*") && right.starts_with("*/") {
+        opener = 2
+        rest = 2
+        if left.ends_with("{/*") && right.starts_with("*/}") {
+            opener = 3
+            rest = 3
+        }
+    } else if left.ends_with("<!--") && right.starts_with("-->") {
+        opener = 4
+        rest = 3
+    } else if right.len() == 0 {
+        if left.ends_with("//") || left.ends_with("--") {
+            opener = 2
+        } else if left.ends_with("#") || left.ends_with(";") || left.ends_with("%") {
+            opener = 1
+        } else {
+            return whole.trim_end().clone()
+        }
+    } else {
+        return whole
+    }
+    let kept = left[0..left.len() - opener].trim_end().clone()
+    let tail = right[rest..].trim_end()
+    if tail.len() > 0 {
+        kept.push(" ")
+        kept.push(tail.trim_start())
+    }
+    kept
+}
+
+/// Takes the notes out of `code`. A line that held nothing else goes with them, and its notes are
+/// about the lines after it.
+priv fn take_notes(code: str) -> Noted {
+    let lines: Vec<str> = []
+    let notes: Vec<Note> = []
+    let source = code.split("\n")
+    for n in 0..source.len() {
+        let line = source[n].clone()
+        let found = false
+        let from: u64 = 0
+        while from < line.len() {
+            let at = bloodydocs.html.find_or_end(line, NOTE, from)
+            let close = bloodydocs.html.find_or_end(line, "]", at)
+            if close >= line.len() { break }
+            let note = read_note(line[at + NOTE.len()..close])
+            if note.bit == 0 && note.word.len() == 0 {
+                from = close
+                continue
+            }
+            found = true
+            note.first = lines.len()
+            if note.end > 0 { note.end += note.first }
+            notes.push(note)
+            let before = line[0..at].clone()
+            let after = line[close + 1..].clone()
+            line = close_comment(before, after)
+            from = if at < line.len() { at } else { line.len() }
+        }
+        if found && line.trim().len() == 0 { continue }
+        lines.push(line.replace(SHOWN_NOTE, NOTE))
+    }
+    Noted { lines, notes }
+}
+
+/// The code of a block, ready to be written: its lines and what each is set off as.
+priv struct Sheet {
+    lines: Vec<str>
+    bits: Vec<u8>
+    notes: Vec<Note>
+    /// Every bit some line has.
+    all: u8
+}
+
+priv fn sheet_of(c: Code) -> Sheet {
+    let sheet = Sheet { lines: [], bits: [], notes: [], all: 0 }
+    if c.text.contains("!code ") {
+        let noted = take_notes(c.text)
+        sheet.lines = noted.lines
+        sheet.notes = noted.notes
+    } else {
+        let lines = c.text.split("\n")
+        for line in lines { sheet.lines.push(line.clone()) }
+    }
+    let count = sheet.lines.len()
+    if sheet.notes.len() == 0 && c.marked.len() == 0 { return sheet }
+    for i in 0..count { sheet.bits.push(0) }
+    for note in sheet.notes {
+        let end = if note.end == 0 || note.end > count { count } else { note.end }
+        for i in note.first..end {
+            sheet.bits[i] = sheet.bits[i] | note.bit
+            sheet.all = sheet.all | note.bit
+        }
+    }
+    for range in c.marked {
+        for n in range.first..range.last + 1 {
+            if n == 0 || n > count { continue }
+            sheet.bits[n - 1] = sheet.bits[n - 1] | HIGHLIGHTED
+            sheet.all = sheet.all | HIGHLIGHTED
+        }
+    }
+    sheet
+}
+
+/// The text of `c` as plain code and its language: its notes are gone, and when they said what
+/// changed it is a `diff`.
+pub fn plain(c: Code) -> (str, str) {
+    let sheet = sheet_of(Code { text: c.text.clone() })
+    let changed = sheet.all & (ADDED | REMOVED) != 0
+    let out = std.bytes.Bytes.with_capacity(c.text.len())
+    for n in 0..sheet.lines.len() {
+        if n > 0 { out.push_byte('\n') }
+        if changed {
+            let bits = sheet.bits[n]
+            out.push_str(if bits & ADDED != 0 { "+ " } else if bits & REMOVED != 0 { "- " } else { "  " })
+        }
+        out.push_str(sheet.lines[n])
+    }
+    (out.to_str() ?? "", if changed { "diff" } else { c.lang.clone() })
+}
+
+/// Where the words set off on line `n` stand, in order and apart from each other.
+priv fn words_on(sheet: Sheet, n: u64) -> Vec<Stretch> {
+    let found: Vec<Stretch> = []
+    let line = sheet.lines[n]
+    let at: u64 = 0
+    while at < line.len() {
+        let first = line.len()
+        let last = line.len()
+        for note in sheet.notes {
+            if note.word.len() == 0 || n < note.first || (note.end > 0 && n >= note.end) { continue }
+            let hit = bloodydocs.html.find_or_end(line, note.word, at)
+            if hit < first {
+                first = hit
+                last = hit + note.word.len()
+            }
+        }
+        if first >= line.len() { break }
+        found.push(Stretch { from: first, to: last })
+        at = last
+    }
+    found
+}
+
+priv fn push_line_open(mut out: std.bytes.Bytes, bits: u8) {
+    out.push_str("<span class=\"bd-line")
+    if bits & HIGHLIGHTED != 0 { out.push_str(" bd-hl") }
+    if bits & ADDED != 0 { out.push_str(" bd-add") }
+    if bits & REMOVED != 0 { out.push_str(" bd-del") }
+    if bits & FOCUSED != 0 { out.push_str(" bd-focus") }
+    if bits & ERROR != 0 { out.push_str(" bd-err") }
+    if bits & WARNING != 0 { out.push_str(" bd-warn") }
+    if bits & CONTINUED != 0 { out.push_str(" bd-more") }
+    out.push_str("\">")
+}
+
+/// Appends lines `from..to` of `sheet`, read by `reader`. The first `skip` bytes of each are left
+/// out.
+priv fn push_sheet(mut out: std.bytes.Bytes, sheet: Sheet, from: u64, to: u64, mut reader: Reader, skip: u64, extra: u8) {
+    for n in from..to {
+        if n > from { out.push_byte('\n') }
+        push_line_open(mut out, extra | if sheet.bits.len() > 0 { sheet.bits[n] } else { 0 })
+        let line = sheet.lines[n]
+        if skip > 0 {
+            let shown = line[if skip < line.len() { skip } else { line.len() }..].clone()
+            read_line(mut reader, shown)
+            push_read(mut out, reader, shown, [])
+        } else {
+            read_line(mut reader, line)
+            push_read(mut out, reader, line, if sheet.notes.len() > 0 { words_on(sheet, n) } else { [] })
+        }
+        out.push_str("</span>")
+    }
+}
+
+/// The icon that goes with a language.
+priv fn icon_of(lang: str) -> str {
+    match lang {
+        "blood" => "droplet"
+        "sh" | "bash" | "zsh" | "shell" | "console" => "terminal"
+        "sql" => "database"
+        "md" | "markdown" | "mdx" => "markdown"
+        "txt" | "text" | "" => "file-text"
+        _ => "file-code"
+    }
+}
+
+priv fn push_open(mut out: std.bytes.Bytes, c: Code, sheet: Sheet, class: str) {
+    out.push_str("<figure class=\"")
+    out.push_str(class)
+    out.push_str("\" data-lang=\"")
+    bloodydocs.html.push_escaped(mut out, c.lang)
+    out.push_byte('"')
+    if sheet.all & FOCUSED != 0 { out.push_str(" data-focus") }
+    if sheet.all & (ADDED | REMOVED) != 0 { out.push_str(" data-diff") }
+    if !c.copy { out.push_str(" data-nocopy") }
+    if c.numbered {
+        let last = c.start + sheet.lines.len()
+        let digits: u64 = if last > 1000 { 4 } else if last > 100 { 3 } else { 2 }
+        out.push_str(" data-numbered style=\"--bd-start:")
+        out.push_u64(if c.start > 0 { c.start - 1 } else { 0 })
+        out.push_str(";--bd-digits:")
+        out.push_u64(digits)
+        out.push_byte('"')
+    }
+    out.push_byte('>')
+    if c.title.len() > 0 {
+        out.push_str("<figcaption class=\"bd-code-title\">")
+        out.push_str(bloodydocs.icon(if c.icon.len() > 0 { c.icon } else { icon_of(c.lang) }))
+        out.push_str("<span>")
+        bloodydocs.html.push_escaped(mut out, c.title)
+        out.push_str("</span></figcaption>")
+    }
+}
+
+/// Appends the code block `c` to `out`. A block in `console` is written as a terminal session:
+/// each command, then what it printed.
+pub fn push_code(mut out: std.bytes.Bytes, c: Code) {
+    let sheet = sheet_of(c)
+    if c.lang == "console" {
+        push_console(mut out, c, sheet)
+        return
+    }
+    push_open(mut out, c, sheet, "bd-code")
+    out.push_str("<pre tabindex=\"0\"><code>")
+    let reader = start_reading(c.lang)
+    push_sheet(mut out, sheet, 0, sheet.lines.len(), mut reader, 0, 0)
+    out.push_str("</code></pre></figure>")
+}
+
+priv fn is_command(line: str) -> bool {
+    line.starts_with("$ ") || line == "$$"
+}
+
+/// Where the command that starts at line `from` ends: one line, or more while each ends in a
+/// backslash.
+priv fn command_end(lines: Vec<str>, from: u64) -> u64 {
+    let n = from
+    while n + 1 < lines.len() && lines[n].ends_with("\\") { n += 1 }
+    n + 1
+}
+
+/// A session is a list of runs: commands with nothing between them, then the output of the last.
+priv fn push_console(mut out: std.bytes.Bytes, c: Code, sheet: Sheet) {
+    push_open(mut out, c, sheet, "bd-code bd-console")
+    let count = sheet.lines.len()
+    let n: u64 = 0
+    while n < count {
+        out.push_str("<div class=\"bd-run\">")
+        if is_command(sheet.lines[n]) {
+            out.push_str("<pre class=\"bd-cmd\" tabindex=\"0\"><code>")
+            let first = true
+            while n < count && is_command(sheet.lines[n]) {
+                let end = command_end(sheet.lines, n)
+                if !first { out.push_byte('\n') }
+                first = false
+                let reader = start_reading("sh")
+                push_sheet(mut out, sheet, n, n + 1, mut reader, 2, 0)
+                if end > n + 1 {
+                    out.push_byte('\n')
+                    push_sheet(mut out, sheet, n + 1, end, mut reader, 0, CONTINUED)
+                }
+                n = end
+            }
+            out.push_str("</code></pre>")
+        }
+        let from = n
+        while n < count && !is_command(sheet.lines[n]) { n += 1 }
+        // Blank lines between one command's output and the next command only space them apart.
+        let to = n
+        while to > from && sheet.lines[to - 1].trim().len() == 0 { to -= 1 }
+        if to > from {
+            out.push_str("<pre class=\"bd-out\" tabindex=\"0\"><samp>")
+            let reader = start_reading("")
+            push_sheet(mut out, sheet, from, to, mut reader, 0, 0)
+            out.push_str("</samp></pre>")
+        }
+        out.push_str("</div>")
+    }
+    out.push_str("</figure>")
+}
+
+/// Appends `versions` of one block to `out` behind a tab bar. `id` starts the ids of its parts,
+/// so it must be the only one of its kind in the page. Without the script every version shows,
+/// under its name.
+pub fn push_tabs(mut out: std.bytes.Bytes, versions: Vec<Code>, id: str) {
+    let name = bloodydocs.html.escape(id)
+    out.push_str("<div class=\"bd-code-tabs\"")
+    if versions.len() > 0 && versions[0].group.len() > 0 {
+        out.push_str(" data-group=\"")
+        bloodydocs.html.push_escaped(mut out, versions[0].group)
+        out.push_byte('"')
+    }
+    out.push_str("><div class=\"bd-code-bar\" role=\"tablist\">")
+    for i in 0..versions.len() {
+        let chosen = if i == 0 { "aria-selected=\"true\"" } else { "aria-selected=\"false\" tabindex=\"-1\"" }
+        out.push_str("<button type=\"button\" role=\"tab\" id=\"$name-tab-$i\" aria-controls=\"$name-$i\" $chosen>")
+        if versions[i].icon.len() > 0 { out.push_str(bloodydocs.icon(versions[i].icon)) }
+        bloodydocs.html.push_escaped(mut out, versions[i].tab)
+        out.push_str("</button>")
+    }
+    out.push_str("</div>")
+    for i in 0..versions.len() {
+        out.push_str("<div class=\"bd-code-panel\" role=\"tabpanel\" id=\"$name-$i\" aria-labelledby=\"$name-tab-$i\" data-label=\"")
+        bloodydocs.html.push_escaped(mut out, versions[i].tab)
+        out.push_str(if i == 0 { "\" data-on><div class=\"bd-code-name\">" } else { "\"><div class=\"bd-code-name\">" })
+        bloodydocs.html.push_escaped(mut out, versions[i].tab)
+        out.push_str("</div>")
+        push_code(mut out, versions[i])
+        out.push_str("</div>")
+    }
+    out.push_str("</div>")
+}
+
+/// The `Dep` a manifest needs for `spec`, one argument of `blood pkg add`: one of Blood's own
+/// packages, `github:owner/repo@tag`, or a path.
+priv fn dep_line(spec: str) -> str {
+    if spec.starts_with("github:") {
+        let at = bloodydocs.html.find_or_end(spec, "@", 0)
+        let repo = spec[7..at]
+        let slash = repo.rfind("/") ?? 0
+        let name = repo[if slash > 0 { slash + 1 } else { 0 }..]
+        let version = spec[if at < spec.len() { at + 1 } else { at }..]
+        let field = if version.len() == 40 { "rev" } else { "tag" }
+        let pin = if version.len() > 0 { ", $field: \"$version\"" } else { "" }
+        return "Dep { name: \"$name\", source: .Git { url: \"https://github.com/$repo\"$pin } }"
+    }
+    if spec.contains("/") {
+        let slash = spec.rfind("/") ?? 0
+        let name = spec[slash + 1..]
+        return "Dep { name: \"$name\", source: .Path { path: \"$spec\" } }"
+    }
+    "Dep { name: \"$spec\", source: .Blood }"
+}
+
+/// Two ways to add the Blood packages listed in `text`, one on each line: the command, and the
+/// lines of the manifest.
+pub fn add_versions(text: str) -> Vec<Code> {
+    let command = ""
+    let manifest = ""
+    let lines = text.split("\n")
+    for raw in lines {
+        let line = raw.trim()
+        if line.len() == 0 { continue }
+        if command.len() > 0 {
+            command.push("\n")
+            manifest.push("\n")
+        }
+        command.push("blood pkg add $line")
+        manifest.push(dep_line(line[0..bloodydocs.html.find_or_end(line, " ", 0)]))
+    }
+    [
+        Code { text: command, lang: "sh", tab: "Command", icon: "terminal", group: "blood-add" },
+        Code { text: manifest, lang: "blood", tab: "Manifest", icon: "package", title: "package.blood" },
+    ]
+}

@@ -1,0 +1,37 @@
+/// Lines between rows and between the parts of a row, and a section heading.
+namespace preview
+
+@derive(Copy)
+enum Msg { Lines }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    lines: bool = true
+}
+
+const ROWS: [str; 3] = ["Name", "Version", "License"]
+const VALUES: [str; 3] = ["bloodydocs", "0.2.0", "MIT"]
+
+/// Draws the rows from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        ui.kit.section_heading(mut v, "heading", "Package", s.theme)
+        for i in 0..3u64 {
+            if i > 0 && s.lines { ui.kit.divider_h(mut v, "line$i", s.theme) }
+            v.row(ROWS[i], ui.Box { h: .Fixed(24.0), gap: 12.0, align: .Center }) { mut v =>
+                v.col("name", ui.Box { w: .Fixed(80.0) }) { mut v => v.label(ROWS[i]) }
+                if s.lines { ui.kit.divider_v(mut v, "line", s.theme) }
+                v.label(VALUES[i])
+            }
+        }
+        ui.kit.checkbox(mut v, "lines", "Draw the lines", if s.lines { .Checked } else { .Unchecked }, Msg.Lines, s.theme)
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Lines => s.lines = !s.lines
+    }
+    cmds
+}

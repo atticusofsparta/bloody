@@ -32,7 +32,7 @@ csv
 | calculate with money | `decimal` | [Money and decimals](./decimals.md) |
 | store data | `sql`, `bsqlite`, `pg` | [SQL](./sql.md) |
 | draw a terminal interface | `tui` | [Terminal interfaces](./terminal-interfaces.md) |
-| open a window | `ui` | [Native UI](../ui/index.md) |
+| open a window | `ui` | [Native UI](../../ui/index.md) |
 
 The [API reference](/docs/reference/std) lists every name in `std`.
 
@@ -152,7 +152,7 @@ Hashes, signatures and encryption are in `std.crypto`. See [Cryptography](./cryp
 
 | Package | What it does | May touch |
 | --- | --- | --- |
-| `ui` | Native windows. See [Native UI](../ui/index.md), which covers its smaller packages too. | C code |
+| `ui` | Native windows. See [Native UI](../../ui/index.md), which covers its smaller packages too. | C code |
 | `tui` | Full-screen and inline terminal programs. | environment, C code |
 | `terminal` | The screen, keys and mouse of a terminal, below `tui`. | environment, C code |
 | `pty` | Starts a program in a terminal of its own. | C code |

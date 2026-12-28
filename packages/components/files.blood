@@ -1,0 +1,162 @@
+/// File trees.
+namespace bloodydocs.components
+
+/// One line of a file tree.
+priv struct Entry {
+    indent: u64
+    name: str
+    note: str = ""
+    icon: str = ""
+    folder: bool = false
+    closed: bool = false
+    highlight: bool = false
+}
+
+priv fn indent_of(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() && (line.byte(n) == ' ' || line.byte(n) == '\t') {
+        n += 1
+    }
+    n
+}
+
+/// The icon a file is drawn with, from its name.
+priv fn file_icon(name: str) -> str {
+    if name == "..." { return "more" }
+    if name == "package.blood" || name == "workspace.blood" { return "package" }
+    if name.ends_with(".lock") { return "lock" }
+    if name == "LICENSE" || name == "Dockerfile" { return "file-text" }
+    let dot = name.rfind(".") ?? name.len()
+    match name[dot..] {
+        ".blood" => "droplet"
+        ".md" | ".mdx" => "markdown"
+        ".png" | ".jpg" | ".jpeg" | ".gif" | ".webp" | ".svg" | ".ico" => "image"
+        ".sh" | ".bash" | ".ps1" | ".bat" => "terminal"
+        ".c" | ".h" | ".cpp" | ".rs" | ".go" | ".py" | ".js" | ".ts" | ".jsx" | ".tsx" | ".html" | ".css" | ".wgsl" | ".wasm" => "file-code"
+        ".toml" | ".yaml" | ".yml" | ".json" | ".ini" | ".conf" => "sliders"
+        ".sql" | ".db" | ".sqlite" => "database"
+        ".txt" | ".log" | ".pdf" => "file-text"
+        _ => "file"
+    }
+}
+
+/// Applies one of the words in an entry's braces. An unknown one leaves a report as its name.
+priv fn read_flag(mut entry: Entry, flag: str) {
+    if flag.starts_with("icon=") {
+        entry.icon = flag[5..].clone()
+        if !icon_fits(entry.icon) { entry.name = no_icon(entry.icon) }
+        return
+    }
+    match flag {
+        "" => ()
+        "open" => entry.closed = false
+        "closed" => entry.closed = true
+        "highlight" => entry.highlight = true
+        _ => entry.name = bloodydocs.problem("A line of `:::files` has no setting `$flag`. It takes `open`, `closed`, `highlight` and `icon`.")
+    }
+}
+
+/// `line` with the lines that the `tree` command draws replaced by spaces.
+priv fn without_branches(line: str) -> str {
+    line.replace("│", " ").replace("├", " ").replace("└", " ").replace("─", " ").replace("\u{a0}", " ")
+}
+
+/// Reads `name  note {flags}`. An entry whose name starts with `<` is a report of what is wrong
+/// with its flags.
+priv fn read_entry(line: str, closed: bool) -> Entry {
+    let indent = indent_of(line)
+    let entry = Entry { indent, name: "", closed }
+    let end = line.trim_end().len()
+    let brace = line.rfind(" {") ?? end
+    if brace < end && line.trim_end().ends_with("}") {
+        let words = line[brace + 2..end - 1].clone()
+        let flags = words.split(" ")
+        for flag in flags {
+            read_flag(mut entry, flag)
+            if entry.name.len() > 0 { return move entry }
+        }
+        end = brace
+    }
+    let row = line[indent..if end < indent { indent } else { end }].trim()
+    let gap = bloodydocs.html.find_or_end(row, "  ", 0)
+    let name = row[0..gap]
+    entry.folder = name.ends_with("/")
+    entry.name = if entry.folder && name.len() > 1 { name[0..name.len() - 1].clone() } else { name.clone() }
+    entry.note = row[gap..].trim().clone()
+    move entry
+}
+
+/// Appends an entry's icon, name and note.
+priv fn push_row(mut out: std.bytes.Bytes, entry: Entry) {
+    if entry.icon.len() > 0 {
+        out.push_str(bloodydocs.icon(entry.icon))
+    } else if entry.folder {
+        out.push_str(bloodydocs.icon("folder"))
+        out.push_str(bloodydocs.icon("folder-open"))
+    } else {
+        out.push_str(bloodydocs.icon(file_icon(entry.name)))
+    }
+    out.push_str("<span class=\"bd-file-name\">")
+    esc(mut out, entry.name)
+    out.push_str("</span>")
+    if entry.note.len() > 0 {
+        out.push_str(" <span class=\"bd-file-note\">")
+        say(mut out, entry.note)
+        out.push_str("</span>")
+    }
+}
+
+/// Appends the entries from `at` that are indented as deep as it or deeper. Answers where they end.
+priv fn push_entries(mut out: std.bytes.Bytes, entries: Vec<Entry>, from: u64) -> u64 {
+    let level = entries[from].indent
+    let at = from
+    out.push_str("<ul>\n")
+    while at < entries.len() && entries[at].indent >= level {
+        let entry = entries[at]
+        let class = if entry.highlight { "bd-file bd-file-on" } else { "bd-file" }
+        let parent = at + 1 < entries.len() && entries[at + 1].indent > entry.indent
+        at += 1
+        if parent {
+            out.push_str(if entry.closed { "<li><details><summary class=\"$class\">" } else { "<li><details open><summary class=\"$class\">" })
+            push_row(mut out, Entry { folder: true, ..entry.clone() })
+            out.push_str("</summary>")
+            at = push_entries(mut out, entries, at)
+            out.push_str("</details></li>\n")
+        } else {
+            out.push_str("<li><div class=\"$class\">")
+            push_row(mut out, entry)
+            out.push_str("</div></li>\n")
+        }
+    }
+    out.push_str("</ul>\n")
+    at
+}
+
+/// `:::files`: a file tree from an indented list, one file or folder on each line. A name that
+/// ends in `/` is a folder, and so is one with lines indented under it. Text after two spaces is a
+/// note. Braces at the end of a line set `{closed}` to start a folder closed, `{highlight}` to
+/// point an entry out and `{icon=key}`. `:::files{closed}` starts every folder closed but those
+/// that say `{open}`. What the `tree` command prints can be pasted as it is.
+pub fn files(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "open closed", ":::files")
+    if wrong.len() > 0 { return wrong }
+    let entries: Vec<Entry> = []
+    let lines = p.source.split("\n")
+    for written in lines {
+        let line = without_branches(written)
+        if line.trim().len() == 0 { continue }
+        let entry = read_entry(line, p.has("closed"))
+        if entry.name.starts_with("<") { return entry.name.clone() }
+        // A line that steps back to between two levels belongs to the shallower one.
+        if entries.len() > 0 && entry.indent < entries[0].indent { entry.indent = entries[0].indent }
+        entries.push(entry)
+    }
+    if entries.len() == 0 { return bloodydocs.problem("`:::files` is empty. List one file or folder on each line, indented under its folder.") }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<div class=\"bd-files\"")
+    put(mut out, "id", p.attr("id"))
+    out.push_str(">\n")
+    let _ = push_entries(mut out, entries, 0)
+    out.push_str("</div>\n")
+    out.to_str() ?? ""
+}

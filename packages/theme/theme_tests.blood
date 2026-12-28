@@ -212,6 +212,35 @@ test "a site's live views are found, built into the site and served" {
     }
 }
 
+test "views in a folder are found by name, and two of one name are refused" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        seed_views()?
+        std.sys.Fs.make_dir_all("/work/ui/kit")?
+        std.sys.Fs.make_dir_all("/work/built/button")?
+        std.sys.write_text("/work/ui/kit/button.blood", "namespace preview\n// button\n")?
+        std.sys.write_text("/work/ui/kit/tabs.blood", "namespace preview\n")?
+        // Its module is shared, so only its page says that it has been compiled.
+        std.sys.write_text("/work/built/button/index.html", "<title>button</title>")?
+        let site = view_site()
+
+        let names = [v.name.clone() for v in site.views()?]
+        assert names == ["button", "counter", "draft", "tabs"]
+        assert site.views()?[0].source.contains("// button")
+        assert site.views()?[0].built
+        assert !site.views()?[3].built
+
+        std.sys.write_text("/work/ui/kit/counter.blood", "namespace preview\n")?
+        let report = try {
+            let _ = site.views()?
+            ""
+        } catch {
+            bloodydocs.Error { path, message } => "$path: $message",
+        }
+        assert report == "/work/ui/kit/counter.blood: There is another live view named `counter`"
+    }
+}
+
 test "a page that shows a view that is not compiled stops the build" {
     provide { std.sys.MemFs } {
         seed_site()?

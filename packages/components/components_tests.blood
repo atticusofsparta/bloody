@@ -160,50 +160,250 @@ test "components nest" {
     let steps = bloodydocs.html.find_or_end(page.html, "<div class=\"bd-steps\">", 0)
     let tabs = bloodydocs.html.find_or_end(page.html, "<div class=\"bd-tabs\">", 0)
     let tip = bloodydocs.html.find_or_end(page.html, "bd-callout-tip", 0)
-    let second = bloodydocs.html.find_or_end(page.html, "data-label=\"B\"", 0)
+    let second = bloodydocs.html.find_or_end(page.html, "<div class=\"bd-tab\" data-label=\"B\"", 0)
     let after = bloodydocs.html.find_or_end(page.html, "<p>After.</p>", 0)
     assert steps < tabs && tabs < tip && tip < second && second < after && after < page.html.len()
     assert page.html.contains("<p>Deep.</p>")
     assert page.problems.len() == 0
 }
 
-test "details, accordion and callout read their braces" {
-    let html = html_of(":::details[More]{open}\nx\n:::\n\n:::accordion{single}\n::item[One]\nA\n::item[Two]{open}\nB\n:::\n\n:::callout[Heads up]{tone=danger}\ny\n:::\n")
-    assert html.contains("<details class=\"bd-details\" open><summary>More</summary>")
+priv fn page_of(src: str) -> bloodydocs.markdown.Rendered {
+    bloodydocs.markdown.render(src, bloodydocs.markdown.Options { base_url: "/docs", file: "guide/install.md", components: all() })
+}
+
+priv fn html_of(src: str) -> str {
+    page_of(src).html
+}
+
+/// What the only problem on the page says.
+priv fn problem_of(src: str) -> str {
+    let page = page_of(src)
+    if page.problems.len() != 1 { return "${page.problems.len()} problems" }
+    page.problems[0].clone()
+}
+
+test "a label may hold code, and is escaped" {
+    let html = html_of(":::details[Why `Vec<T>` & not `a]\nx\n:::\n")
+    assert html.contains("<span class=\"bd-summary\">Why <code>Vec&lt;T&gt;</code> &amp; not `a</span>")
+}
+
+test "a setting a component does not have is a problem" {
+    assert problem_of(":::tip[Hi]{size=2}\nx\n:::\n") == "`:::tip` has no setting `size`. It takes `icon`, `notitle`."
+    assert problem_of(":::steps{start=2}\n### A\n:::\n") == "`:::steps` has no setting `start`. It takes none."
+    assert problem_of(":::cards\n::card[A]{colour=red}\n:::\n") == "`::card` has no setting `colour`. It takes `icon`, `wide`."
+    assert page_of(":::tip{.wide #here}\nx\n:::\n").problems.len() == 0
+}
+
+test "an icon that does not exist is a problem that names close ones" {
+    assert problem_of(":icon[chevron]\n") == "There is no icon named `chevron`. Close to it: `chevron-right`, `chevron-left`, `chevron-down`, `chevron-up`, `chevrons-up-down`."
+    assert problem_of(":::tabs\n::tab[A]{icon=unicorn}\nx\n:::\n") == "There is no icon named `unicorn`. `bloodydocs.ICONS` lists them all."
+    assert problem_of(":::details[A]{icon=nope}\nx\n:::\n").starts_with("There is no icon named `nope`.")
+}
+
+test "containers and alerts become callouts" {
+    let html = html_of(":::warning[Careful now]{#mind}\nThis is **bold**.\n:::\n\n> [!TIP]\n> Try `this`.\n\nAfter.\n")
+    assert html.contains("<div class=\"bd-callout bd-callout-warning\" role=\"note\" id=\"mind\"><svg class=\"bd-icon\"")
+    assert html.contains("<div class=\"bd-callout-title\">Careful now</div>")
+    assert html.contains("<p>This is <strong>bold</strong>.</p>")
+    assert html.contains("<div class=\"bd-callout bd-callout-tip\" role=\"note\">")
+    assert html.contains("<div class=\"bd-callout-title\">Tip</div>")
+    assert html.contains("<p>Try <code>this</code>.</p>")
+    assert html.contains("<p>After.</p>")
+}
+
+test "a callout's tone, icon and title can be set" {
+    let html = html_of(":::callout[Heads up]{tone=danger icon=bug}\ny\n:::\n\n:::note{notitle}\nShort.\n:::\n\n:::tip[Only a title]\n:::\n")
+    assert html.contains("bd-callout-danger")
+    assert html.contains(bloodydocs.icon("bug"))
+    assert html.contains("<div class=\"bd-callout-title bd-sr\">Note</div>")
+    assert count(html, "bd-callout-body") == 2
+    assert problem_of(":::callout{tone=loud}\nx\n:::\n") == "`:::callout` has no tone `loud`. The tones are `note`, `tip`, `important`, `warning` and `danger`."
+}
+
+test "tabs carry their group, their default and what a link can point to" {
+    let html = html_of(":::tabs{group=os default=macOS}\n::tab[Linux]{icon=terminal}\nUse apt.\n::tab[macOS]{#mac}\nUse brew.\n:::\n")
+    assert html.contains("<div class=\"bd-tabs\" data-group=\"os\">")
+    assert html.contains("<button type=\"button\" class=\"bd-tab-button\" data-label=\"Linux\"><svg")
+    assert html.contains("<button type=\"button\" class=\"bd-tab-button bd-on\" data-label=\"macOS\">macOS</button>")
+    assert html.contains("<div class=\"bd-tab\" data-label=\"Linux\">")
+    assert html.contains("<div class=\"bd-tab bd-on\" data-label=\"macOS\" id=\"mac\">")
+}
+
+test "tabs used wrongly are problems" {
+    assert problem_of(":::tabs\n:::\n") == "`:::tabs` has no tabs. Start each one with a `::tab[Label]` line."
+    assert problem_of(":::tabs{default=BSD}\n::tab[Linux]\na\n::tab[macOS]\nb\n:::\n") == "`default=BSD` names none of the tabs in `:::tabs`. They are `Linux`, `macOS`."
+    assert problem_of(":::tabs\n::tab[A]\na\n::tab[A]\nb\n:::\n") == "`:::tabs` has two tabs labeled `A`. Give each its own label."
+    assert problem_of(":::tabs\n::tab\na\n:::\n").contains("has no label")
+}
+
+test "cards are links as a whole" {
+    let html = html_of(":::cards{cols=2}\n::card[Install](./usage.md){icon=download wide}\nGet going.\n::card[Blood](https://github.com/anomalyco/blood)\n::card[Plain]\nText.\n:::\n")
+    assert html.contains("<div class=\"bd-cards\" data-cols=\"2\">")
+    assert html.contains("<div class=\"bd-card bd-card-wide\"><svg")
+    assert html.contains("<div class=\"bd-card-title\"><a href=\"/docs/guide/usage\">Install</a></div>")
+    assert html.contains("target=\"_blank\" rel=\"noreferrer noopener\">Blood</a><svg")
+    assert html.contains("<div class=\"bd-card\"><div class=\"bd-card-title\">Plain</div>")
+    assert count(html, "bd-card-body") == 2
+    assert problem_of(":::cards{cols=9}\n::card[A]\n:::\n") == "`cols` is a number from 1 to 4, such as `{cols=3}`."
+    assert problem_of(":::cards\n:::\n").contains("has no cards")
+    assert problem_of(":::cards\n::card(./usage.md)\n:::\n").contains("has no title")
+}
+
+test "steps number their headings and need one" {
+    assert html_of(":::steps\n### One\n:::\n").contains("<div class=\"bd-steps\">")
+    assert problem_of(":::steps\nNothing.\n:::\n") == "`:::steps` has no steps. Start each one with a `###` heading."
+}
+
+test "details and accordion read their braces" {
+    let html = html_of(":::details[More]{open #more icon=book}\nx\n:::\n\n:::accordion{single}\n::item[One]{#one}\nA\n::item[Two]{open}\nB\n:::\n\n:::accordion\n::item[Three]\nC\n:::\n")
+    assert html.contains("<details class=\"bd-details\" id=\"more\" open><summary><svg")
+    assert html.contains("<span class=\"bd-summary\">More</span><svg")
     assert html.contains("<div class=\"bd-accordion\">")
-    assert html.contains("<details class=\"bd-details\" name=\"bd-accordion\"><summary>One</summary>")
-    assert html.contains("<details class=\"bd-details\" name=\"bd-accordion\" open><summary>Two</summary>")
-    assert html.contains("<div class=\"bd-callout bd-callout-danger\"><div class=\"bd-callout-title\">Heads up</div>")
+    assert html.contains("<details class=\"bd-details\" id=\"one\" name=\"bd-one-two\"><summary>")
+    assert html.contains("<details class=\"bd-details\" name=\"bd-one-two\" open><summary>")
+    assert html.contains("<details class=\"bd-details\"><summary>")
+    assert problem_of(":::accordion{single}\n::item[A]{open}\n::item[B]{open}\n:::\n") == "`:::accordion{single}` keeps one item open, but 2 items say `{open}`. Leave it on one."
+    assert problem_of(":::accordion\n:::\n").contains("has no items")
+    assert problem_of(":::accordion\n::item\nx\n:::\n").contains("has no label")
+}
+
+test "toc lists the page's headings" {
+    let html = html_of("::toc\n\n## One & two\n\n### Inner\n\n## Last\n")
+    assert html.contains("<nav class=\"bd-contents\" aria-label=\"On this page\"><details class=\"bd-details\">")
+    assert html.contains("<li class=\"bd-in-0\"><a href=\"#one-two\">One &amp; two</a></li>")
+    assert html.contains("<li class=\"bd-in-1\"><a href=\"#inner\">Inner</a></li>")
+    let shallow = html_of("::toc[Contents]{open depth=2}\n\n## One\n\n### Inner\n")
+    assert shallow.contains("aria-label=\"Contents\"><details class=\"bd-details\" open>")
+    assert !shallow.contains("href=\"#inner\">Inner")
+    assert problem_of("::toc\n\nText.\n") == "`::toc` found no headings to list on this page."
+    assert problem_of("::toc{depth=7}\n\n## A\n").starts_with("`depth` is the lowest heading level")
 }
 
 test "files draws a tree from an indented list" {
-    let html = html_of(":::files\nsrc/\n  main.blood  The entry\n  ui/\n    style.blood\nREADME.md\n:::\n")
-    assert html.contains("<li class=\"bd-dir\"><span class=\"bd-file-name\">src/</span><ul>")
-    assert html.contains("<li class=\"bd-file\"><span class=\"bd-file-name\">main.blood</span><span class=\"bd-file-note\">The entry</span></li>")
-    assert html.contains("<li class=\"bd-file\"><span class=\"bd-file-name\">README.md</span></li>")
+    let html = html_of(":::files\nsrc/\n  main.blood  The `entry` {highlight}\n  ui/ {closed}\n    style.css\nempty/\nREADME.md\n:::\n")
+    assert html.contains("<li><details open><summary class=\"bd-file\">")
+    assert html.contains("<li><details><summary class=\"bd-file\">")
+    assert html.contains("<span class=\"bd-file-name\">src</span></summary><ul>")
+    assert html.contains("<li><div class=\"bd-file bd-file-on\"><svg")
+    assert html.contains("<span class=\"bd-file-name\">main.blood</span> <span class=\"bd-file-note\">The <code>entry</code></span></div></li>")
+    assert html.contains("<span class=\"bd-file-name\">README.md</span></div></li>")
     assert count(html, "<ul>") == 3 && count(html, "</ul>") == 3
-    assert count(html, "<li ") == 5 && count(html, "</li>") == 5
+    assert count(html, "<li>") == 6 && count(html, "</li>") == 6
+    assert count(html, "<details") == 2 && count(html, "</details>") == 2
+}
+
+test "files reads what the tree command prints" {
+    let html = html_of(":::files\nproject\n├── src\n│\u{a0}\u{a0} ├── main.blood\n│   └── ui\n│       └── view.blood\n└── package.lock\n:::\n")
+    assert html == html_of(":::files\nproject/\n  src/\n    main.blood\n    ui/\n      view.blood\n  package.lock\n:::\n")
+    assert count(html, "<details open>") == 3
+}
+
+test "gallery lays its pictures out, and reports one without any" {
+    let html = html_of(":::gallery{cols=2 #shots}\n![One](/1.png \"First\")\n\n![Two](/2.png)\n:::\n")
+    assert html.contains("<div class=\"bd-gallery\" id=\"shots\" data-cols=\"2\">")
+    assert count(html, "<img ") == 2 && html.contains("<figcaption>First</figcaption>")
+    assert problem_of(":::gallery\nWords.\n:::\n").starts_with("`:::gallery` has no pictures.")
+    assert problem_of(":::gallery{cols=9}\n![One](/1.png)\n:::\n").starts_with("`cols` is a number from 1 to 4")
+    assert problem_of(":::gallery{columns=2}\n![One](/1.png)\n:::\n").contains("no setting `columns`")
+}
+
+test "files opens and closes folders as told, and reports what it cannot read" {
+    let html = html_of(":::files{closed}\na/\n  b/ {open}\n    c\nd\n    e\n  f\n:::\n")
+    assert count(html, "<details>") == 2
+    assert count(html, "<details open>") == 1
+    assert count(html, "<ul>") == count(html, "</ul>")
+    assert problem_of(":::files\n:::\n").contains("is empty")
+    assert problem_of(":::files\na.txt {bold}\n:::\n") == "A line of `:::files` has no setting `bold`. It takes `open`, `closed`, `highlight` and `icon`."
+    assert problem_of(":::files\na.txt {icon=nope}\n:::\n").starts_with("There is no icon named `nope`.")
+    assert file_icon("package.blood") == "package" && file_icon("a.blood") == "droplet" && file_icon("Makefile") == "file"
 }
 
 test "fields reads the fields of a Blood struct" {
-    let html = html_of(":::fields\npub struct Site {\n    /// The site's name,\n    /// shown in the `sidebar`.\n    pub title: str = \"Docs\"\n    pub links: Vec<Link> = [],\n\n    // not a doc comment\n    out: str\n}\n:::\n")
-    assert html.contains("<th>Field</th><th>Type</th><th>Default</th><th>Description</th>")
-    assert html.contains("<td><code>title</code></td><td><code>str</code></td>")
+    let html = html_of(":::fields[Site]\npub struct Site {\n    /// The site's name,\n    /// shown in the `sidebar`.\n    pub title: str = \"Docs\"\n    pub links: Vec<Link> = [],\n\n    // not a doc comment\n    /// Deprecated: Use `links`.\n    out: str\n}\n:::\n")
+    assert html.contains("<div class=\"bd-fields-head\"><span>Site</span> <span>Type</span></div>")
+    assert html.contains("<details class=\"bd-field\" id=\"site-title\"><summary><code class=\"bd-field-name\">title</code> <code class=\"bd-field-type\">str</code>")
     assert html.contains("shown in the <code>sidebar</code>.")
-    assert html.contains("<td><code>links</code></td><td><code>Vec&lt;Link&gt;</code></td><td><code>[]</code></td>")
-    assert html.contains("<td><code>out</code></td><td><code>str</code></td><td></td><td></td>")
-    assert count(html, "<tr>") == 4
-    assert html.contains("<div class=\"bd-table\"><table>")
-    assert !html.contains("struct")
+    assert html.contains("<div><dt>Type</dt><dd><code>Vec&lt;Link&gt;</code></dd></div><div><dt>Default</dt><dd><code>[]</code></dd></div>")
+    assert html.contains("<details class=\"bd-field bd-field-old\" id=\"site-out\">")
+    assert html.contains("Deprecated. Use <code>links</code>.")
+    assert count(html, "<details") == 3
+    assert count(html, "<dt>Default</dt><dd><code>") == 2
+    assert count(html, "<dt>Default</dt><dd>None, so it has to be set</dd>") == 1
 
-    let plain = html_of(":::fields\nname: str\n:::\n")
-    assert !plain.contains("<th>Default</th>")
+    let plain = html_of(":::fields{open}\nname: str\n:::\n")
+    assert plain.contains("<details class=\"bd-field\" id=\"field-name\" open>")
+    assert problem_of(":::fields\nnothing here\n:::\n").contains("found no fields")
 }
 
-test "badge and kbd are written inside a line" {
-    let html = html_of("New :badge[Beta]{tone=warning} and :badge[Plain]. Press :kbd[Ctrl + K].\n")
+test "badge, kbd and icon are written inside a line" {
+    let html = html_of("New :badge[Beta]{tone=warning} and :badge[Plain]. Press :kbd[Mod + K] or :kbd[Ctrl++] by :icon[search]{size=20 label=\"Search\"}.\n")
     assert html.contains("New <span class=\"bd-badge bd-badge-warning\">Beta</span> and <span class=\"bd-badge\">Plain</span>.")
-    assert html.contains("<span class=\"bd-keys\"><kbd>Ctrl</kbd>+<kbd>K</kbd></span>")
+    assert html.contains("<span class=\"bd-keys\"><kbd data-mod>Ctrl</kbd><span>+</span><kbd>K</kbd></span>")
+    assert html.contains("<kbd>Ctrl</kbd><span>+</span><kbd>+</kbd></span>")
+    assert html.contains("<span class=\"bd-glyph\" style=\"font-size:20px\" role=\"img\" aria-label=\"Search\"><svg")
+    assert problem_of(":badge[x]{tone=loud}\n").contains("no tone `loud`")
+    assert problem_of(":kbd[ ]\n").contains("names no key")
+    assert problem_of(":icon[search]{size=huge}\n").contains("`size` is a number")
+}
+
+test "a term carries its definition" {
+    let html = html_of("Every value has an :term[owner]{def=\"The one name a value belongs to.\"} and a :term[borrow](./usage.md){def=\"A look at it.\"}.\n")
+    assert html.contains("<span class=\"bd-term\" tabindex=\"0\" role=\"button\" data-def=\"The one name a value belongs to.\" aria-description=\"The one name a value belongs to.\">owner</span>")
+    assert html.contains("<a href=\"/docs/guide/usage\" class=\"bd-term\" data-def=\"A look at it.\"")
+    assert problem_of("A :term[thing].\n") == "`:term[thing]` has no definition. Write one: `:term[thing]{def=\"...\"}`."
+}
+
+test "compare sets two sides against each other" {
+    let html = html_of(":::compare\n::side[Avoid]{tone=danger}\na\n::side{tone=tip}\nb\n:::\n")
+    assert html.contains("<div class=\"bd-side bd-side-danger\"><div class=\"bd-side-title\"><svg")
+    assert html.contains("Avoid</div>")
+    assert html.contains("After</div>")
+    assert problem_of(":::compare\n::side[A]\nx\n:::\n") == "`:::compare` needs two sides and has 1. Start each one with a `::side[Before]` line."
+    assert problem_of(":::compare{slider}\n::side\nx\n::side\ny\n:::\n").contains("needs a picture on each side")
+    assert html_of(":::compare{slider}\n::side\n![a](/a.png)\n::side\n![b](/b.png)\n:::\n").contains("bd-compare-slider")
+}
+
+test "a banner can be dismissed when it has an id" {
+    let html = html_of(":::banner{#v2 icon=rocket}\nBlood 0.0.19 is out.\n:::\n\n:::banner\nStays.\n:::\n")
+    assert html.contains("<div class=\"bd-banner\" role=\"region\" aria-label=\"Announcement\" data-id=\"v2\">")
+    assert count(html, "bd-banner-close") == 1
+    assert problem_of(":::banner\n:::\n").contains("is empty")
+}
+
+test "github links to a repository" {
+    let html = html_of("::github[anomalyco/blood]{description=\"A systems language\"}\n")
+    assert html.contains("<a href=\"https://github.com/anomalyco/blood\" target=\"_blank\"")
+    assert html.contains("<span class=\"bd-github-owner\">anomalyco/</span>blood</a>")
+    assert html.contains("<div class=\"bd-card-body\">A systems language</div>")
+    assert !html.contains("data-repo")
+    assert html_of("::github[a/b]{live}\n").contains("data-repo=\"a/b\"")
+    assert problem_of("::github[blood]\n") == "`::github` needs a repository, written `::github[owner/name]`."
+    assert problem_of("::github[a/b/c]\n").contains("needs a repository")
+}
+
+test "graph takes a height and a distance" {
+    let html = html_of("::graph[The whole site]{height=500 near=2}\n")
+    assert html.contains("<figure class=\"bd-graph\" data-near=\"2\">")
+    assert html.contains("<span class=\"bd-bar-title\">The whole site</span>")
+    assert html.contains("style=\"height:500px\"><noscript>")
+    assert problem_of("::graph{height=tall}\n").contains("from 160 to 1200")
+    assert problem_of("::graph{near=0}\n").contains("from 1 to 6")
+}
+
+test "a mermaid block is drawn with the theme's colors" {
+    let html = html_of("```mermaid title=\"The build\"\nflowchart LR\n  a[Markdown] -->|renders| b[HTML]\n```\n")
+    assert html.contains("<figure class=\"bd-diagram\"><div class=\"bd-diagram-stage\" role=\"img\" tabindex=\"0\" aria-label=\"The build. Markdown to HTML: renders.\"><svg")
+    assert html.contains("fill=\"var(--bd-active)\"")
+    assert html.contains(">Markdown</text>")
+    assert html.contains("<figcaption>The build</figcaption>")
+    assert !html.contains("#fe0")
+    assert html_of(":::mermaid[A caption]\ngraph TD\n  a --> b\n:::\n").contains("<figcaption>A caption</figcaption>")
+}
+
+test "a mermaid block that cannot be drawn is a problem" {
+    assert problem_of("```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n") == "`sequenceDiagram` is a kind of Mermaid diagram that cannot be drawn yet. Only `flowchart` and `graph` can."
+    assert problem_of("```mermaid\n```\n").contains("is empty")
+    assert problem_of("```mermaid\nflowchart LR\n  a[Open --> b\n```\n").starts_with("Line 2 of a `mermaid` block does not read as a flowchart")
 }
 
 priv fn with_views(src: str) -> bloodydocs.markdown.Rendered {
@@ -216,48 +416,39 @@ priv fn with_views(src: str) -> bloodydocs.markdown.Rendered {
     })
 }
 
-test "a live view is shown by name, with its source when asked" {
+test "a live view is shown by name, with a toolbar and its source" {
     let plain = with_views("::ui[counter]\n")
     assert plain.problems.len() == 0
-    assert plain.html.contains("<figure class=\"bd-ui\" data-view=\"counter\" data-theme=\"dark\" data-title=\"Live example: counter\" style=\"height:240px\">")
-    assert plain.html.contains("<noscript>")
-    assert !plain.html.contains("bd-code")
+    assert plain.html.contains("<figure class=\"bd-ui\" data-view=\"counter\"><figcaption class=\"bd-bar\">")
+    assert plain.html.contains("<span class=\"bd-bar-title\">Counter</span>")
+    assert plain.html.contains("<div class=\"bd-ui-stage\" style=\"height:240px\"><noscript>")
+    assert plain.html.contains("bd-ui-source-closed")
+    assert plain.html.contains("<span class=\"tk-k\">namespace</span>")
+    assert count(plain.html, "class=\"bd-tool\"") == 3
 
     let full = with_views("::ui[counter]{height=72 theme=light title=\"A counter\" source}\n")
     assert full.problems.len() == 0
-    assert full.html.contains("data-theme=\"light\" data-title=\"A counter\" style=\"height:72px\"")
-    assert full.html.contains("class=\"bd-code\"")
-    assert full.html.contains("<span class=\"tk-k\">namespace</span>")
+    assert full.html.contains("data-theme=\"light\"")
+    assert full.html.contains("<span class=\"bd-bar-title\">A counter</span>")
+    assert full.html.contains("style=\"height:72px\"")
+    assert !full.html.contains("bd-ui-source-closed")
+    assert !full.html.contains("data-do=\"theme\"")
+    assert !with_views("::ui[counter]{nosource}\n").html.contains("bd-code")
 }
 
 test "a live view that is missing, not compiled or called wrongly is a problem" {
     assert with_views("::ui[nope]\n").problems[0] == "There is no live view named `nope`. Add `ui/nope.blood` to the site."
     assert with_views("::ui[draft]\n").problems[0] == "The live view `draft` has not been compiled. Run `scripts/ui-views.sh`."
     assert with_views("::ui\n").problems[0] == "`::ui` needs the name of a live view, such as `::ui[switches]`."
-    assert with_views("::ui[counter]{height=tall}\n").problems[0] == "`height` is a number of pixels, such as `{height=200}`."
-    assert with_views("::ui[counter]{theme=blue}\n").problems[0] == "`theme` is `dark` or `light`."
+    assert with_views("::ui[counter]{height=tall}\n").problems[0] == "`height` is a number of pixels from 40 to 2000, such as `{height=200}`."
+    assert with_views("::ui[counter]{theme=blue}\n").problems[0] == "`theme` is `dark` or `light`. Leave it out for a view that follows the page."
     assert bloodydocs.markdown.render("::ui[counter]\n", bloodydocs.markdown.Options { components: all() }).problems.len() == 1
 }
 
-priv fn html_of(src: str) -> str {
-    bloodydocs.markdown.render(src, bloodydocs.markdown.Options { base_url: "/docs", file: "guide/install.md", components: all() }).html
-}
-
-test "containers and alerts become callouts" {
-    let html = html_of(":::warning[Careful now]\nThis is **bold**.\n:::\n\n> [!TIP]\n> Try `this`.\n\nAfter.\n")
-    assert html.contains("<div class=\"bd-callout bd-callout-warning\"><div class=\"bd-callout-title\">Careful now</div>")
-    assert html.contains("<p>This is <strong>bold</strong>.</p>")
-    assert html.contains("<div class=\"bd-callout bd-callout-tip\"><div class=\"bd-callout-title\">Tip</div>")
-    assert html.contains("<p>Try <code>this</code>.</p>")
-    assert html.contains("<p>After.</p>")
-}
-
-test "tabs, cards, steps and details" {
-    let html = html_of(":::tabs\n::tab[Linux]\nUse apt.\n::tab[macOS]\nUse brew.\n:::\n\n:::cards\n::card[Install](./usage.md)\nGet going.\n:::\n\n:::steps\n### One\n:::\n\n:::details[More]\nHidden.\n:::\n")
-    assert html.contains("<div class=\"bd-tabs\">")
-    assert html.contains("<div class=\"bd-tab\" data-label=\"Linux\">")
-    assert html.contains("<div class=\"bd-tab\" data-label=\"macOS\">")
-    assert html.contains("<div class=\"bd-card-title\"><a href=\"/docs/guide/usage\">Install</a></div>")
-    assert html.contains("<div class=\"bd-steps\">")
-    assert html.contains("<details class=\"bd-details\"><summary>More</summary>")
+test "a callout without a label is titled with its own name" {
+    assert html_of(":::danger\nx\n:::\n").contains(">Danger</")
+    assert html_of(":::caution\nx\n:::\n").contains(">Caution</")
+    assert html_of(":::error\nx\n:::\n").contains(">Error</")
+    let alert = html_of("> [!CAUTION]\n> x\n")
+    assert alert.contains(">Caution</") && alert.contains("bd-callout-danger")
 }
