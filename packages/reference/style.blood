@@ -20,8 +20,8 @@ pub const STYLE: str = r#"
 .bd-prose .bd-api-code a, .bd-prose .bd-api-rows code a, .bd-prose .bd-api-facts a { color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 32%, transparent); text-decoration-thickness: 1px; text-underline-offset: 0.22em; }
 .bd-prose .bd-api-code a:hover, .bd-prose .bd-api-rows code a:hover, .bd-prose .bd-api-facts a:hover { text-decoration-color: var(--bd-accent); }
 
-.bd-prose .bd-api-label, .bd-prose .bd-api-group > h4 { margin: 1.5rem 0 0.5rem; font-size: 0.8125rem; font-weight: 500; line-height: 1.4; letter-spacing: 0; color: var(--bd-muted); }
-.bd-prose .bd-api-label code, .bd-prose .bd-api-group > h4 code { padding: 0; border: 0; background: none; font-size: 1em; }
+.bd-prose .bd-api-label, .bd-prose .bd-api-group > :is(h3, h4) { margin: 1.5rem 0 0.5rem; font-size: 0.8125rem; font-weight: 500; line-height: 1.4; letter-spacing: 0; color: var(--bd-muted); }
+.bd-prose .bd-api-label code, .bd-prose .bd-api-group > :is(h3, h4) code { padding: 0; border: 0; background: none; font-size: 1em; }
 .bd-prose .bd-api-traits { margin: 0 0 1rem; font-size: 0.8125rem; line-height: 1.5; }
 .bd-api-traits span { color: var(--bd-muted); }
 .bd-prose .bd-api-traits a { color: inherit; text-decoration: none; }
@@ -36,7 +36,7 @@ pub const STYLE: str = r#"
 .bd-api-row > summary::-webkit-details-marker { display: none; }
 .bd-api-row > summary:hover { background: var(--bd-active); }
 .bd-api-row > summary:focus-visible { outline-offset: -2px; border-radius: 10px; }
-.bd-prose .bd-api-rows h5, .bd-api-name { margin: 0; font-family: var(--bd-font-mono); font-size: 0.8125rem; font-weight: 500; line-height: 1.5; letter-spacing: 0; color: var(--bd-ink); overflow-wrap: anywhere; }
+.bd-prose .bd-api-rows :is(h3, h4, h5), .bd-api-name { margin: 0; font-family: var(--bd-font-mono); font-size: 0.8125rem; font-weight: 500; line-height: 1.5; letter-spacing: 0; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-api-rows .bd-api-owner { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bd-api-static .bd-api-owner { position: static; width: auto; height: auto; clip-path: none; }
 /* The link to a row shows once it is open, where its parameters stood */
@@ -109,6 +109,10 @@ pub const STYLE: str = r#"
   .bd-api-part > ol { max-height: 40vh; }
   .bd-api-part > ol a { padding-block: 0.5rem; }
   .bd-api-row > summary { grid-template-columns: minmax(0, 1fr) 0.875rem; min-height: 2.5rem; }
+  /* Names in code are links to press, so their lines stand further apart here */
+  .bd-prose .bd-api-code:has(a) { line-height: 2.1; }
+  .bd-prose :is(.bd-api-code, .bd-api-rows code, .bd-api-facts, .bd-api-traits) a { padding-block: 0.4rem; }
+  .bd-api-entry > .bd-api-line { row-gap: 0.4rem; }
   .bd-api-row > summary > * { grid-column: 1; }
   .bd-api-row > summary::after { grid-area: 1 / 2; }
   .bd-api-sig { margin-inline-start: 0; }
@@ -160,7 +164,7 @@ pub const SCRIPT: str = r#"
     var want = field.value.trim().toLowerCase(), shown = 0;
     Array.prototype.forEach.call(rows.children, function (row) {
       if (row.classList.contains('bd-api-none')) return;
-      var name = row.querySelector('h5');
+      var name = row.querySelector('h3, h4, h5');
       var hit = !want || (name && name.textContent.toLowerCase().indexOf(want) >= 0);
       row.hidden = !hit;
       if (hit) shown++;
@@ -172,7 +176,7 @@ pub const SCRIPT: str = r#"
       none.setAttribute('role', 'status');
       rows.appendChild(none);
     }
-    none.textContent = shown ? '' : 'No name here contains “' + field.value.trim() + '”.';
+    none.textContent = shown ? '' : field.parentNode.dataset.none.split('{1}').join(field.value.trim());
     none.hidden = shown > 0;
   });
 
@@ -213,7 +217,7 @@ pub const SCRIPT: str = r#"
       part.button = doc.createElement('button');
       part.button.type = 'button';
       part.button.setAttribute('aria-expanded', 'false');
-      part.button.setAttribute('aria-label', part.link.textContent + ': ' + part.names.length + (part.names.length > 1 ? ' names' : ' name'));
+      part.button.setAttribute('aria-label', part.link.textContent + ', ' + part.names.length);
       part.link.after(part.button);
       part.button.addEventListener('click', function () {
         part.kept = !(part.list && !part.list.hidden);
