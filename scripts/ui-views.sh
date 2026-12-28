@@ -197,5 +197,7 @@ for js in abi.js trap.js host.js window.js render.js editor.js; do
     install -m 0644 "$(dirname "$host")/$js" "$out/host/$js"
 done
 install -m 0644 "$shader" "$out/host/ui.wgsl"
+# These files and the modules are Blood's code, so its license goes with them.
+install -m 0644 "$here/wasm/LICENSE.txt" "$out/host/LICENSE.txt"
 
 echo "ui-views: ${#names[@]} views in $out ($built modules rebuilt)"
