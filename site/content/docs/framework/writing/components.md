@@ -106,8 +106,8 @@ Tabs nest, and a tab that holds only a code block gives it the whole panel:
 :::tabs
 ::tab[Program]
 ```blood
-fn main() {
-    print("Hello")
+fn greet(name: str) -> str {
+    "Hello, $name"
 }
 ```
 ::tab[Tests]
@@ -263,6 +263,26 @@ it is.
 | `highlight` | A line | Marks the entry the text is about |
 | `icon=database` | A line | Draws another icon than the one its name gives it |
 
+A tree can also be a real folder of your project, so that it cannot go out of date. Name the
+folders that pages may show in the site's program:
+
+```blood
+components: [bloodydocs.components.files_from(["ui"])],
+```
+
+Then a page draws one with `from`:
+
+:::demo
+::files{from="ui" only=".blood"}
+:::
+
+The folder is read when the program starts, from where it runs. Hidden files are left out.
+
+| Setting | On | Does |
+|---|---|---|
+| `from="ui"` | `::files` | Draws the folder `ui` |
+| `only=".blood .md"` | `::files` | Keeps files with these names or endings |
+
 ## Struct fields
 
 Paste the fields of a Blood struct, `///` comments included, and get a row for each. The rows
@@ -293,6 +313,29 @@ the reason first. Every field has an address, made from the id and its name:
 | `#site` | What the fields' ids start with. Without it, the label |
 | `open` | Opens every row |
 
+When a field holds a function, say what goes in and out of it: `Param name:` and `Returns:` each
+start a part that lasts until the next empty line. A type links to its page once you say where
+that is, on a line of its own, the way Markdown defines a link.
+
+:::demo
+:::fields[Component]{open}
+/// Turns one use of the component into HTML.
+///
+/// Param use: What the page wrote: the label, the settings and the content.
+/// Returns: The HTML, or what `bloodydocs.problem` answers.
+pub render: fn(use: Props) -> str
+
+[Props]: ../reference/api.md
+:::
+:::
+
+| Line | Does |
+|---|---|
+| `Param use: ...` | Explains a parameter. Its type is read from the field's |
+| `Returns: ...` | Explains the answer |
+| `Deprecated: ...` | Strikes the name through and gives the reason |
+| `[Props]: ./api.md` | Links `Props` in every type and comment of the block |
+
 ## Comparisons
 
 Two sides show a change, or a right way and a wrong one.
@@ -302,11 +345,11 @@ Two sides show a change, or a right way and a wrong one.
 ::side[Avoid]{tone=danger}
 ```blood
 let name = user.name.clone()
-print(name)
+greet(name)
 ```
 ::side[Prefer]{tone=tip}
 ```blood
-print(user.name)
+greet(user.name)
 ```
 :::
 :::
@@ -341,7 +384,7 @@ A picture opens at full size when it is clicked, or with :kbd[Enter] when it has
 A picture that is a link stays a link. `{zoom=off}` leaves one alone.
 
 A gallery holds pictures that belong together. Enlarge one and the others follow: with
-:kbd[Left] and :kbd[Right], the buttons under it, or a swipe.
+:kbd[Left] and :kbd[Right], the buttons and small pictures under it, or a swipe.
 
 :::demo
 :::gallery{cols=2}
@@ -444,15 +487,24 @@ Blood 0.0.19 is out. [Read what changed](./pages.md).
 :::banner
 Without an id, a banner stays.
 :::
+:::banner{#dithered-example dithered}
+**Version 2** has a new look.
+:::
 :::
 
 | Setting | Does |
 |---|---|
 | `#banner-example` | Lets the reader dismiss it. It stays away for as long as the id stays the same |
 | `icon=rocket` | Draws an icon before the text |
+| `dithered` | Ends the banner in cells of the accent color |
 
 A banner across the top of the whole site is a setting of the site: see
-[Site](../reference/site.md).
+[Site](../reference/site.md). The theme has the same dithered look for it:
+
+```blood title="site/main.blood"
+theme: bloodydocs.theme.with(bloodydocs.theme.Options { banner: .Dithered }),
+banner: "Version 2 is out. <a href=\"/docs\">See what is new</a>",
+```
 
 ## Live views
 

@@ -132,7 +132,7 @@ pub const SCRIPT: str = r#"(function () {
   if (/Mac|iPhone|iPad/.test(navigator.platform)) all('kbd[data-mod]').forEach(function (k) { k.textContent = '\u2318'; k.title = 'Command'; });
 
   // Pictures: enlarged on a click or with the keyboard. Those of a gallery are looked through there.
-  var viewer, enlarged, words, place, back, on, looking, set = [];
+  var viewer, enlarged, words, place, back, on, strip, looking, set = [];
   function show(img) {
     var figure = img.closest('figure'), caption = figure && figure.querySelector('figcaption');
     looking = img;
@@ -141,6 +141,11 @@ pub const SCRIPT: str = r#"(function () {
     words.textContent = caption ? caption.textContent : '';
     place.textContent = (set.indexOf(img) + 1) + ' of ' + set.length;
     viewer.setAttribute('aria-label', img.alt || 'Picture');
+    all('button', strip).forEach(function (b, i) {
+      if (set[i] !== img) return b.removeAttribute('aria-current');
+      b.setAttribute('aria-current', 'true');
+      strip.scrollLeft = b.offsetLeft - (strip.clientWidth - b.offsetWidth) / 2;
+    });
   }
   function turn(by) { if (set.length > 1) show(set[(set.indexOf(looking) + by + set.length) % set.length]); }
   function enlarge(img) {
@@ -161,6 +166,9 @@ pub const SCRIPT: str = r#"(function () {
       place = bar.appendChild(make('span'));
       place.setAttribute('role', 'status');
       on = button(bar, 'Next picture', '<path d="m6 3.5 4.5 4.5-4.5 4.5"/>', function () { turn(1); });
+      strip = viewer.appendChild(make('div', 'bd-zoomed-strip'));
+      strip.setAttribute('role', 'group');
+      strip.setAttribute('aria-label', 'Pictures');
       button(viewer, 'Close', '<path d="m4 4 8 8M12 4l-8 8"/>', function () { viewer.close(); });
       viewer.addEventListener('click', function () { viewer.close(); });
       viewer.addEventListener('close', function () { looking.focus(); });
@@ -177,9 +185,18 @@ pub const SCRIPT: str = r#"(function () {
     }
     var gallery = img.closest('.bd-gallery');
     set = gallery ? Array.prototype.slice.call(gallery.querySelectorAll('.bd-can-zoom')) : [img];
-    back.hidden = on.hidden = place.hidden = set.length < 2;
-    show(img);
+    back.hidden = on.hidden = place.hidden = strip.hidden = set.length < 2;
+    strip.textContent = '';
+    if (set.length > 1) set.forEach(function (one, i) {
+      var b = strip.appendChild(make('button')), small = b.appendChild(make('img'));
+      b.type = 'button';
+      b.setAttribute('aria-label', 'Picture ' + (i + 1) + (one.alt ? ': ' + one.alt : ''));
+      small.alt = '';
+      small.src = one.currentSrc || one.src;
+      b.addEventListener('click', function (e) { e.stopPropagation(); show(one); });
+    });
     viewer.showModal();
+    show(img);
   }
   if (window.HTMLDialogElement) all('.bd-prose img').forEach(function (img) {
     if (img.dataset.zoom === 'off' || img.closest('a, button, .bd-card, .bd-compare-slider')) return;

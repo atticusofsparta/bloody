@@ -258,6 +258,21 @@ priv fn call(st: Pre, opts: Options, id: u64) -> str {
         let shown = render(props)
         return shown.clone()
     }
+    // A component that takes its own content as it is written draws from the data only when asked
+    // to with `from`.
+    let from = st.uses[id].props.attr("from")
+    if opts.components[found].data.len() > 0 && (from.len() > 0 || !opts.components[found].raw) {
+        let called = st.uses[id].props.name
+        let name = if from.len() > 0 { from } else { st.uses[id].props.label.clone() }
+        for one in opts.components[found].data {
+            if one.name != name { continue }
+            let props = st.uses[id].props.clone()
+            props.source = one.value.clone()
+            let shown = render(props)
+            return shown.clone()
+        }
+        return bloodydocs.problem("`::$called` knows no `$name`.")
+    }
     let html = render(st.uses[id].props)
     html.clone()
 }
