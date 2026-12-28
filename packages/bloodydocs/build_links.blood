@@ -153,6 +153,7 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloodyd
     // Pictures and other files are looked for once each.
     let files: Map<str, bool> = Map.new()
     let shared_checked = false
+    let shared_tabs_checked = false
     for s in 0..sources.len() {
         let src = sources[s]
         let here = site.in_language(src.lang)
@@ -201,6 +202,14 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloodyd
             for link in here.links { check_menu(here, known, link, if own { "Site.locales, `${here.lang}`: links" } else { "Site.links" }, mut files, mut out) }
         }
         if !own { shared_checked = true }
+        let own_tabs = site.locales.len() > s && site.locales[s].tabs.len() > 0
+        if own_tabs || !shared_tabs_checked {
+            for tab in here.tabs {
+                let wrong = broken_link(here, known, "/", tab_url(here, tab), mut files)
+                if wrong.len() > 0 { out.push(Error { path: if own_tabs { "Site.locales, `${here.lang}`: tabs" } else { "Site.tabs" }, message: "`${tab.title}`: $wrong" }) }
+            }
+        }
+        if !own_tabs { shared_tabs_checked = true }
     }
     for named in links_of(site.head).media {
         let wrong = broken_media(site, known, "/", named, mut files)

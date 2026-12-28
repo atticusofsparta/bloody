@@ -122,7 +122,7 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloo
 
 /// The button in the bar that hides the sidebar on wide screens.
 priv fn push_sidebar_button(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
-    if !wants(site, "collapsible") { return }
+    if !wants(site, "collapsible") || own_layout(site) == "dock" { return }
     push_tap(mut out, Tap {
         class: "bd-side-toggle bd-js",
         icon: "sidebar",
@@ -251,16 +251,18 @@ priv fn push_article_end(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: b
     out.push_str("</footer>\n")
 }
 
-/// The panel of the page `index`: the bar on it, the article around `body`, and its contents.
+/// The panel of the page `index`: the bar on it, the article around `body`, and its contents. Over a
+/// dock the bar keeps only what is about the page: the rest is in the dock.
 priv fn push_panel(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, index: u64, body: str, f: Frame) {
     let page = src.pages[index]
+    let docked = own_layout(site) == "dock"
     let class = "bd-panel"
     if page.full { class.push(" bd-full") }
-    if f.toc.len() == 0 { class.push(" bd-no-toc") }
+    if f.toc.len() == 0 || docked { class.push(" bd-no-toc") }
     out.push_str("<main class=\"$class\" id=\"content\">\n<div class=\"bd-strip\">")
     push_sidebar_button(mut out, site, f)
     push_crumbs(mut out, src.breadcrumb(f.url), page.title, f, "bd-crumbs")
-    push_contents_menu(mut out, f)
+    if !docked { push_contents_menu(mut out, f) }
     push_actions(mut out, site, page, f)
     out.push_str("</div>\n<div class=\"bd-page\">\n<article class=\"bd-article\"")
     if page.fallback {
@@ -277,7 +279,7 @@ priv fn push_panel(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodyd
     out.push_str("</div>\n")
     push_own(mut out, site, src, f, .ArticleEnd)
     out.push_str("</article>\n")
-    if !page.full { push_contents(mut out, f) }
+    if !page.full && !docked { push_contents(mut out, f) }
     out.push_str("</div>\n</main>\n")
 }
 
@@ -293,13 +295,19 @@ priv fn titles_of(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.
     Titles { title: if at.docs { site.labels.missing_title.clone() } else { site.title.clone() } }
 }
 
-/// A whole page of the docs, with `inside` in the place of the panel. `layout` is `window` or
-/// `notebook`.
+/// The layout that `Options.layout` states, by the name the pages carry.
+priv fn own_layout(site: bloodydocs.Site) -> str {
+    let name = setting(site, "layout")
+    if name.len() == 0 { "window" } else { name }
+}
+
+/// A whole page of the docs, with `inside` in the place of the panel. `layout` is the name of one of
+/// `Layout`.
 priv fn docs_document(site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, titles: Titles, layout: str, inside: str) -> str {
     let out = std.bytes.Bytes.with_capacity(inside.len() + 32768)
     push_open(mut out, site, f, layout, titles.title, titles.description)
     if layout == "notebook" { push_own(mut out, site, src, f, .Header) }
-    push_topbar(mut out, site, f)
+    if layout == "dock" { push_dock(mut out, site, src, f) } else { push_topbar(mut out, site, f) }
     out.push_str("<div class=\"bd-shell\">\n")
     push_sidebar(mut out, site, src, f)
     out.push_str(inside)
@@ -320,6 +328,20 @@ pub fn notebook_layout(site: bloodydocs.Site, src: bloodydocs.Source, at: bloody
     docs_document(site, src, frame_for(site, src, at), titles_of(site, src, at), "notebook", inside)
 }
 
+/// The floating layout: `inside` fills the window, and the sidebar and the bar on top of the page
+/// float over it. A site whose `Options.layout` is another one needs `layout_style(.Floating)` in its
+/// `Site.style`.
+pub fn floating_layout(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot, inside: str) -> str {
+    docs_document(site, src, frame_for(site, src, at), titles_of(site, src, at), "floating", inside)
+}
+
+/// The dock layout: `inside` with nothing beside it, and `dock` at the foot of the window, which
+/// opens the sidebar over the page. A site whose `Options.layout` is another one needs
+/// `layout_style(.Dock)` in its `Site.style`.
+pub fn dock_layout(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot, inside: str) -> str {
+    docs_document(site, src, frame_for(site, src, at), titles_of(site, src, at), "dock", inside)
+}
+
 /// The panel of a page of the docs: the bar with the breadcrumb and the page's actions, the
 /// article, and its contents. A layout goes around it.
 pub fn docs_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
@@ -335,8 +357,7 @@ pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View
     let f = frame_for(site, src, at)
     let out = std.bytes.Bytes.with_capacity(view.body.html.len() + 16384)
     push_panel(mut out, site, src, view.index, view.body.html, f)
-    let layout = if setting(site, "layout") == "notebook" { "notebook" } else { "window" }
-    docs_document(site, src, f, titles_of(site, src, at), layout, out.to_str() ?? "")
+    docs_document(site, src, f, titles_of(site, src, at), own_layout(site), out.to_str() ?? "")
 }
 
 /// `bloodydocs.Theme.not_found` of the standard theme: a page of the docs that says nothing is at
@@ -360,6 +381,5 @@ pub fn not_found(site: bloodydocs.Site, src: bloodydocs.Source, dev: bool) -> st
     out.push_str("\">")
     push_name(mut out, "", words.missing_home)
     out.push_str("</a></div>\n</div>\n</main>\n")
-    let layout = if setting(site, "layout") == "notebook" { "notebook" } else { "window" }
-    docs_document(site, src, f, Titles { title: words.missing_title.clone() }, layout, out.to_str() ?? "")
+    docs_document(site, src, f, Titles { title: words.missing_title.clone() }, own_layout(site), out.to_str() ?? "")
 }
