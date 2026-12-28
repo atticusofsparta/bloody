@@ -131,8 +131,9 @@ hides the switch:
 
 ## The logo and the icon
 
-`Site.logo` is an inline SVG, drawn beside the title. Use `currentColor` or a `--bd-` property in it, and it follows the
-theme. 
+`Site.logo` is an inline SVG, drawn next to the site's name. Use `currentColor` or a `--bd-` property in it, and it follows the
+theme.
+
 `Site.favicon` names the icons for browser tabs and bookmarks, from `public`. With several, a browser takes the one that suits it:
 
 ```blood deps=bloody

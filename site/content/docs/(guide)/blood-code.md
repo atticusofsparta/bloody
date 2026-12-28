@@ -26,7 +26,8 @@ site draws pages from those files, so building it needs neither the compiler nor
 :::steps
 ### Get the script
 
-It is in the Bloody repository. Copy the `scripts` folder into your project, beside `workspace.blood`:
+It is in [the repository of Bloody](https://github.com/madster456/bloody). Copy the `scripts` folder into your project, beside
+`workspace.blood`:
 
 ```sh
 cp -R ../bloody/scripts .
