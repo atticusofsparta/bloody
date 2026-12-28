@@ -1,0 +1,113 @@
+/// Letters made of cells, for the line on the social card.
+namespace art
+
+/// The letters the card needs, seven rows each from the top, `#` for a filled cell. None of them
+/// goes below the line.
+priv const LETTERS: [(str, str); 21] = [
+    ("T", "#####/..#../..#../..#../..#../..#../..#.."),
+    ("B", "####./#...#/#...#/####./#...#/#...#/####."),
+    ("a", "...../...../.###./....#/.####/#...#/.####"),
+    ("b", "#..../#..../####./#...#/#...#/#...#/####."),
+    ("c", "..../..../.###/#.../#.../#.../.###"),
+    ("d", "....#/....#/.####/#...#/#...#/#...#/.####"),
+    ("e", "...../...../.###./#...#/#####/#..../.###."),
+    ("f", "..##/.#../####/.#../.#../.#../.#.."),
+    ("h", "#..../#..../####./#...#/#...#/#...#/#...#"),
+    ("i", "#/./#/#/#/#/#"),
+    ("k", "#.../#.../#..#/#.#./##../#.#./#..#"),
+    ("l", "#/#/#/#/#/#/#"),
+    ("m", "......./......./######./#..#..#/#..#..#/#..#..#/#..#..#"),
+    ("n", "...../...../####./#...#/#...#/#...#/#...#"),
+    ("o", "...../...../.###./#...#/#...#/#...#/.###."),
+    ("r", "..../..../#.##/##../#.../#.../#..."),
+    ("s", "..../..../.###/#.../.##./...#/###."),
+    ("t", ".#../.#../####/.#../.#../.#../..##"),
+    ("u", "...../...../#...#/#...#/#...#/#...#/.####"),
+    ("w", "......./......./#..#..#/#..#..#/#..#..#/#..#..#/.##.##."),
+    (".", "././././././#"),
+]
+
+/// The rows of `letter`; empty for a space and for one that is not there.
+priv fn rows_of(letter: str) -> Vec<str> {
+    for i in 0..LETTERS.len() {
+        let (name, shape) = LETTERS[i]
+        if name == letter {
+            let rows: Vec<str> = []
+            for row in shape.split("/") { rows.push(row.clone()) }
+            return rows
+        }
+    }
+    []
+}
+
+/// How many cells wide `line` is.
+pub fn width_of(line: str) -> u64 {
+    let wide: u64 = 0
+    for i in 0..line.len() {
+        let rows = rows_of(line[i..i + 1])
+        wide += if rows.len() > 0 { rows[0].len() + 1 } else { 4 }
+    }
+    if wide > 0 { wide - 1 } else { 0 }
+}
+
+/// Fills the cells of `line` in `picture`, centred, with its top at row `top`. A cell is `cell`
+/// pixels, and cells lie on the picture's own grid.
+pub fn write_line(mut picture: image.Image, line: str, top: u64, cell: u64) {
+    let across = picture.w.to_u64() / cell
+    let wide = width_of(line)
+    if wide > across { return }
+    let x = (across - wide) / 2
+    for i in 0..line.len() {
+        let rows = rows_of(line[i..i + 1])
+        if rows.len() == 0 {
+            x += 4
+            continue
+        }
+        for r in 0..rows.len() {
+            for c in 0..rows[r].len() {
+                if rows[r].byte(c) == '#' { fill_cell(mut picture, x + c, top + r, cell) }
+            }
+        }
+        x += rows[0].len() + 1
+    }
+}
+
+priv fn fill_cell(mut picture: image.Image, x: u64, y: u64, cell: u64) {
+    let w = picture.w.to_u64()
+    for py in y * cell..(y + 1) * cell {
+        for px in x * cell..(x + 1) * cell {
+            let at = (py * w + px) * 4
+            if at + 3 >= picture.pixels.len() { return }
+            picture.pixels[at] = 237
+            picture.pixels[at + 1] = 237
+            picture.pixels[at + 2] = 237
+        }
+    }
+}
+
+test "every letter has seven rows of one width" {
+    for i in 0..LETTERS.len() {
+        let (name, _) = LETTERS[i]
+        let rows = rows_of(name)
+        assert rows.len() == 7
+        for row in rows { assert row.len() == rows[0].len() }
+    }
+}
+
+test "a line is filled in on the grid, in the middle" {
+    let pixels: Vec<u8> = Vec.filled(10 * 16 * 4, 0)
+    let picture = image.Image { w: 10, h: 16, pixels: move pixels }
+    write_line(mut picture, "l", 0, 2)
+    // One cell of five, from the third on: pixels 4 and 5 of each row.
+    assert picture.pixels[4 * 4] == 237 && picture.pixels[5 * 4] == 237
+    assert picture.pixels[3 * 4] == 0 && picture.pixels[6 * 4] == 0
+    assert width_of("l l") == 1 + 1 + 4 + 1
+}
+
+test "the card's line has every letter it needs, and fits" {
+    for i in 0..CARD_LINE.len() {
+        let letter = CARD_LINE[i..i + 1]
+        assert letter == " " || rows_of(letter).len() == 7
+    }
+    assert width_of(CARD_LINE) < 200
+}
