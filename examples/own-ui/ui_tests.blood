@@ -1,0 +1,43 @@
+namespace own_ui
+
+test "a UI of one file draws a whole site" {
+    provide { std.sys.MemFs } {
+        let site = bloodydocs.Site {
+            title: "Small",
+            theme: own_ui.theme(),
+            content: "/content",
+            files: [
+                bloodydocs.File { path: "meta.json", text: "{\"pages\": [\"index\", \"---More---\", \"guide\"]}" },
+                bloodydocs.File { path: "index.md", text: "# Welcome\n\nHello.\n" },
+                bloodydocs.File { path: "guide/meta.json", text: "{\"title\": \"Guide <1>\"}" },
+                bloodydocs.File { path: "guide/one.md", text: "# One\n\n## First step\n\nText.\n" },
+                bloodydocs.File { path: "guide/two.md", text: "# Two\n\nText.\n" },
+            ],
+            out: "/out",
+        }
+        assert bloodydocs.build(site)?.pages == 3
+        let html = std.sys.Fs.read_text("/out/docs/guide/one/index.html")?
+        for part in [
+            "<title>One - Small</title>",
+            // The sidebar, with the folder of the page open and the page marked.
+            "<li><b>More</b></li><li><details open><summary>Guide &lt;1&gt;</summary><ul><li><a href=\"/docs/guide/one\" aria-current=\"page\">One</a></li>",
+            "<p>Guide &lt;1&gt; / </p><h1>One</h1>",
+            "On this page</b><ol><li><a href=\"#first-step\">First step</a></li></ol>",
+            "Previous: <a href=\"/docs\">Welcome</a> Next: <a href=\"/docs/guide/two\">Two</a>",
+            "<input type=\"search\" placeholder=\"Search the docs\" data-index=\"/assets/search.json?v=",
+        ] { assert html.contains(part) }
+        // Search needs these two files: the index and the script that reads it.
+        assert std.sys.Fs.exists("/out/assets/search.json")?
+        assert std.sys.Fs.read_text("/out/assets/bloodydocs.js")?.contains("window.bloodydocsSearch = ")
+        assert std.sys.Fs.read_text("/out/404.html")?.contains("Page not found")
+        assert std.sys.Fs.read_text("/out/docs/index.html")?.contains("Next: <a href=\"/docs/guide/one\">One</a>")
+    }
+}
+
+test "the same UI in another language runs the other way" {
+    provide { std.sys.MemFs } {
+        let site = bloodydocs.Site { theme: own_ui.theme(), content: "/content", files: [bloodydocs.File { path: "index.md", text: "# A\n" }], lang: "ar", labels: bloodydocs.Labels.of("ar") }
+        let html = std.text.from_utf8(site.respond("/docs").body) ?? ""
+        assert html.contains("<html lang=\"ar\" dir=\"rtl\">") && html.contains("في هذه الصفحة")
+    }
+}
