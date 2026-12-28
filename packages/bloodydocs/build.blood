@@ -50,7 +50,9 @@ priv fn put_bytes(mut out: Output, file: str, move bytes: Vec<u8>) needs { std.s
         out.dirs.insert(dir, true)
     }
     try {
-        std.sys.Fs.write(path, bytes)?
+        // Unlike `Fs.write`, this makes a file that a web server may read, and does not wait for
+        // the disk each time.
+        std.sys.Fs.write_atomic(path, bytes)?
     } catch {
         std.sys.IoError { kind, path: _ } => fail io_error(path, kind, "could not write the file"),
     }
@@ -132,7 +134,7 @@ priv fn sweep(mut out: Output) -> u64 needs { std.sys.Fs } fails { Error } {
         list.push_byte('\n')
     }
     try {
-        std.sys.Fs.write(manifest, list.into_vec())?
+        std.sys.Fs.write_atomic(manifest, list.view_of())?
     } catch {
         std.sys.IoError { kind, path: _ } => fail io_error(manifest, kind, "could not write the file"),
     }
