@@ -34,6 +34,16 @@ That is a whole site, with a sidebar, search, light and dark, and highlighted co
 use: `dev` serves the pages while you write, `check` finds broken links and typos, and `build` writes static files for
 any host. This site is made the same way.
 
+## Two layers
+
+- **The core**, `bloodydocs`, loads the content, renders it, makes the search index and builds the site. It draws nothing. [The headless
+  core](../headless/index.md) describes it.
+- **The docs UI** draws the pages. It has the layouts, the search dialog, and the components that pages call, such as tabs and
+  callouts. [The UI](../ui/index.md) has a section of its own.
+
+`bloodydocs.theme.standard()` is our UI. Take it as it is, change its options, or [bring your own](../headless/own-ui.md) in under ninety
+lines.
+
 ## Where to look
 
 :::cards{cols=2}
@@ -47,10 +57,12 @@ Order the sidebar, and divide a big site.
 Tabs, callouts, steps, diagrams and more.
 ::card[Documenting Blood code](./blood-code.md){icon=hash}
 API pages from your comments and signatures.
-::card[Theme](./customize/theme.md){icon=sliders}
+::card[Theme](../ui/theme/index.md){icon=sliders}
 Your colors, typefaces and layout.
 ::card[Deploying](./deploy.md){icon=globe}
 Build it, check it, put it on a host.
+::card[Headless](../headless/index.md){icon=cpu}
+The core alone, for a UI of your own.
 ::card[Coming from Fumadocs](./coming-from-fumadocs.md){icon=arrow-right}
 What is called what, and what there is not.
 :::

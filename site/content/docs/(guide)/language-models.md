@@ -37,7 +37,7 @@ Each file starts with the title, then the page's address when the site has an `o
 
 "Copy page", at the top of every page, copies this Markdown, for pasting into a chat with an assistant. The menu beside it opens it, and
 the page's source where [`edit_url`](./writing/pages.md#an-edit-this-page-link) is set. To leave both out, set `actions: false` in [the
-theme's options](./customize/theme.md).
+theme's options](../ui/theme/index.md).
 
 The page's `<head>` names the Markdown as its alternate, so a program that has the page can find it.
 

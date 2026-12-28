@@ -81,7 +81,7 @@ its colors, headings get addresses, and a link to a `.md` file becomes the page'
 | `view: true` | One that shows a [live view](../writing/live-views.md): `p.source` is the view's code |
 | `markdown: ...` | What it is [in plain Markdown](#in-plain-markdown) |
 
-[The reference](/docs/framework/reference/api/components) has the whole list.
+[The reference](/docs/api/components) has the whole list.
 
 ### A block with content
 
@@ -222,7 +222,7 @@ pub fn components() -> Vec<bloodydocs.Component> {
 ## Style it
 
 Use class names of your own, and put their CSS in `Site.style`. With [the theme's
-properties](./theme.md#your-own-css), it follows light and dark:
+properties](../../ui/theme/index.md#your-own-css), it follows light and dark:
 
 ```css
 .frame { border: 1px solid var(--bd-line); border-radius: var(--bd-radius-card); padding: 1rem; }

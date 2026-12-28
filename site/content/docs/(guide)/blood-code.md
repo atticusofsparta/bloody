@@ -17,7 +17,7 @@ your code in the docs:
 ## API pages
 
 The package `bloodydocs.reference` makes one page for each topic you choose. It has every type and function with its comment, what it
-needs, how it can fail, and a link to its line in the source. [The API of Bloodydocs](/docs/framework/reference/api) is made by it, and
+needs, how it can fail, and a link to its line in the source. [The API of Bloodydocs](/docs/api) is made by it, and
 `site/reference/plan.json` in the repository is the plan behind it.
 
 It works in two steps. A script asks the compiler what your packages declare, and saves that as JSON files, which you commit. The
@@ -133,7 +133,7 @@ An origin without `here` is code outside this project. The script captures it wh
 `scripts/reference.sh docs plotlib=../plotlib`, and otherwise leaves its files as they are.
 
 The plan's settings are the fields of [`Plan`, `Section`, `Group` and
-`Topic`](/docs/framework/reference/api/reference).
+`Topic`](/docs/api/reference).
 
 ## A type on any page
 

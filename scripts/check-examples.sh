@@ -73,12 +73,9 @@ if [ $# -gt 0 ]; then
     find "$@" -path '*/_examples/*.blood.txt' | sort > "$work/hidden.txt"
 else
     # The pages of components and live views show code that is there to be looked at.
-    { find "$root/site/content/docs/(blood)" -name '*.md' -not -path '*/_*' \
-        -not -path '*/libraries/*' -not -path '*/tools/*'
-      find "$root/site/content/docs/framework" -name '*.md' -not -path '*/_*' \
-        -not -path '*/writing/components.md' -not -path '*/writing/live-views.md'; } | sort > "$pages"
-    find "$root/site/content/docs/(blood)" "$root/site/content/docs/framework" -path '*/_examples/*.blood.txt' \
-        -not -path '*/libraries/*' -not -path '*/tools/*' | sort > "$work/hidden.txt"
+    find "$root/site/content/docs" -name '*.md' -not -path '*/_*' -not -path '*/ui/components/*' \
+        -not -path '*/writing/components.md' -not -path '*/writing/live-views.md' | sort > "$pages"
+    find "$root/site/content/docs" -path '*/_examples/*.blood.txt' | sort > "$work/hidden.txt"
 fi
 [ -s "$pages" ] || [ -s "$work/hidden.txt" ] || { echo "no pages found" >&2; exit 2; }
 

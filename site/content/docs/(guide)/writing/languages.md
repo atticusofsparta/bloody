@@ -61,7 +61,7 @@ The readers of each language get:
 
 A link to `./install.md` leads to the translation that the reader is in.
 
-A [route](../customize/layouts.md#a-page-drawn-by-blood) is drawn once for each language. Its function finds
+A [route](../customize/pages.md) is drawn once for each language. Its function finds
 the current one in `site.lang`.
 
 ## What is not translated

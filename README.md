@@ -2,9 +2,11 @@
 
 ![The word Bloodydocs over a red horizon drawn in square pixels](site/public/card.png)
 
-A docs framework for [Blood](https://github.com/anomalyco/blood), written in Blood. A docs site is a
-small Blood program: it describes the site and hands it to `bloodydocs.run`. That program serves the
-pages while you write, checks them, and builds a folder of static files.
+A docs framework built on [Blood](https://github.com/anomalyco/blood): a headless core, and a docs UI that
+you can take, change or replace. If you know Fumadocs, it is that idea without React or Node.
+
+A docs site is a small Blood program. It describes the site and hands it to `bloodydocs.run`. That program
+serves the pages while you write, checks them, and builds a folder of static files.
 
 ```blood
 namespace docs
@@ -21,7 +23,8 @@ What comes with it:
 
 - Markdown with highlighted code, tabs, callouts, cards, steps, file trees, flowcharts and more, and
   components of your own as Blood functions
-- A theme with light and dark, two layouts, and a page that works on a phone and without JavaScript
+- A UI with light and dark, two layouts, and pages that work on a phone and without JavaScript
+- The core without any of that, for [a UI of your own](site/content/docs/headless/own-ui.md)
 - Search that is built with the site and runs in the browser
 - Several languages, and several versions, in one site
 - API pages made from the comments and signatures in Blood code
@@ -29,9 +32,8 @@ What comes with it:
 - `llms.txt`, and every page as Markdown
 - `check`, which finds broken links, missing pictures and misspelt settings before you publish
 
-This repository also holds [bloodydocs.com](https://bloodydocs.com), which has the framework's
-documentation and a guide to Blood. It is a community site. Blood's own is
-[blood-lang.org](https://blood-lang.org).
+This repository also holds [bloodydocs.com](https://bloodydocs.com), the documentation, which is built with it.
+Bloodydocs is a community project. For the language itself, see [blood-lang.org](https://blood-lang.org).
 
 ## Start a site
 
@@ -50,7 +52,7 @@ $ ./docs dev
 Open the address it prints. `./docs build` writes the site to `out`.
 
 `new` copies the framework's packages into the new project, since Blood has no package registry. The
-[quick start](site/content/docs/framework/quick-start.md) also shows how to add them to a project you
+[quick start](<site/content/docs/(guide)/quick-start.md>) also shows how to add them to a project you
 have, as a copy or from Git.
 
 ## Work on this repository
@@ -71,13 +73,13 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 
 | Path | What it is |
 |---|---|
-| `packages/bloodydocs` | The core: content, Markdown, search, the dev server, the build |
+| `packages/bloodydocs` | The headless core: content, Markdown, search, the dev server, the build |
 | `packages/components` | The components that pages call |
 | `packages/theme` | The standard theme |
 | `packages/reference` | API pages from Blood code |
 | `packages/cli` | `bloodydocs new`, and the files it writes |
 | `site` | bloodydocs.com: `main.blood`, the home page, its own components |
-| `site/content/docs` | The pages: `(blood)`, `ui` and `framework` |
+| `site/content/docs` | The pages: `(guide)`, `ui` and `headless`. The API pages are made from `site/reference` |
 | `site/ui` | The live views, one Blood file each |
 | `site/reference` | What `scripts/reference.sh` captured, and the plan for it |
 | `scripts` | The scripts below |
@@ -115,12 +117,11 @@ Only the last two need Node.js. No test runs by itself on a server yet.
 
 - Blood is pre-alpha, and this is written for 0.0.19 alone. A newer Blood may need changes here.
 - The dev server is for writing. Put the built files on a real host.
-- [Coming from Fumadocs](site/content/docs/framework/coming-from-fumadocs.md) lists what there is not.
+- [Coming from Fumadocs](<site/content/docs/(guide)/coming-from-fumadocs.md>) lists what there is not.
 
 ## License
 
 This repository has no license yet, so the usual copyright rules apply: ask the owner before you use the code
 in something you publish.
 
-- The guide to Blood is based on documentation in Blood's repository, which is under the MIT license.
 - Geist and Geist Mono, in `site/public/fonts`, are under the [SIL Open Font License](site/public/fonts/OFL.txt).

@@ -4,9 +4,9 @@ description: What each part of Fumadocs is called here, how to move your pages o
 icon: arrow-right
 ---
 
-[Fumadocs](https://fumadocs.dev) is a docs framework for React. Bloodydocs follows its conventions for files, `meta.json`
-and most of what authors write, so a folder of pages moves over with few changes. It shares no code with it, and the two projects are
-not connected.
+[Fumadocs](https://fumadocs.dev) is a docs framework for React. Bloodydocs is the same idea built on Blood: a headless core, and a docs UI you
+can take or replace. It follows the conventions of Fumadocs for files, `meta.json` and most of what authors write, so a folder of pages
+moves over with few changes. It shares no code with it, and the two projects are not connected.
 
 The difference is underneath. There is no Node, no React and no bundler. A site is a Blood program that reads
 Markdown and writes HTML files, and pages cannot run code.
@@ -15,8 +15,11 @@ Markdown and writes HTML files, and pages cannot run code.
 
 | Fumadocs | Bloodydocs |
 |---|---|
+| `fumadocs-core` | [`bloodydocs`](../headless/index.md) |
+| `fumadocs-ui` | [`bloodydocs.theme` and `bloodydocs.components`](../ui/index.md) |
+| `fumadocs-mdx` | Part of the core: [the content source](../headless/source.md) |
 | `create-fumadocs-app` | [`bloodydocs new`](./quick-start.md) |
-| `defineDocs`, `loader()` | `Site.content` and `Site.base_url`, read by [`site.load()`](./customize/layouts.md#without-the-command-line) |
+| `defineDocs`, `loader()` | `Site.content` and `Site.base_url`, read by [`site.load()`](../headless/commands.md) |
 | `page.mdx` | [`page.md`](./writing/pages.md) |
 | Frontmatter `full: true` | `full: true` |
 | `meta.json`, with `...`, `z...a`, `!item`, `...folder` and `---Label---` | [The same](./writing/navigation.md) |
@@ -42,10 +45,10 @@ Markdown and writes HTML files, and pages cannot run code.
 | `defineI18n`, translations | [`Site.locales`](./writing/languages.md) |
 | Orama search | [Built in](./writing/search.md) |
 | `llms.txt` routes | [Always written](./language-models.md) |
-| `DocsLayout`, `NotebookLayout` | [`layout: .Window`, `layout: .Notebook`](./customize/theme.md#layout) |
-| `HomeLayout` | [A route](./customize/layouts.md#a-page-drawn-by-blood) |
+| `DocsLayout`, `NotebookLayout` | [`layout: .Window`, `layout: .Notebook`](../ui/theme/index.md#layout) |
+| `HomeLayout` | [A route](./customize/pages.md) |
 | MDX components | [Components written in Blood](./customize/components.md) |
-| `--color-fd-*` properties | [`--bd-*` properties](./customize/theme.md#your-own-css) |
+| `--color-fd-*` properties | [`--bd-*` properties](../ui/theme/index.md#your-own-css) |
 
 ## Move a site
 
@@ -108,7 +111,7 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | A picture for link previews made for each page | No. One for the whole site |
 | Language packs for the interface | No. You write the words, and [some stay English](./writing/languages.md#what-is-not-translated) |
 | The Flux, Glass and Spacious layouts | No |
-| Slots to replace the footer or the list of headings alone | No. [Replace the whole page function](./customize/layouts.md#your-own-layout-for-the-docs), or use CSS |
+| Slots to replace the footer or the list of headings alone | No. [Replace the whole page function](../ui/layouts/index.md#your-own-layout), or use CSS |
 | Installing one component's source with a command | No. The packages are in your project already |
 | Feedback buttons, export as an e-book | No |
 

@@ -60,7 +60,7 @@ $ ./docs check
 bloodydocs: content/docs/install.md:3: `descripton` is not a setting; did you mean `description`?
 ```
 
-Any other key is kept, for [a layout of your own](../customize/layouts.md) to read from `Page.extra`.
+Any other key is kept, for [a layout of your own](../customize/pages.md) to read from `Page.extra`.
 
 ## Titles
 

@@ -57,7 +57,7 @@ for (const hit of search.query('install', { limit: 5 })) {
 A hit has the `url`, the `page`, the `heading`, the `kind` (`page`, `heading` or `text`), and `html`, the text with what
 matched in `<mark>`. The text arrives a little after the rest: `await search.full` waits for it.
 
-To leave out the dialog and its button, set `search: false` in [the theme's options](../customize/theme.md).
+To leave out the dialog and its button, set `search: false` in [the theme's options](../../ui/theme/index.md).
 
 There is no server for search and no connection to a hosted service. For one of those, build your own dialog, and give the
 service the site's pages: each is there [as Markdown](../language-models.md).

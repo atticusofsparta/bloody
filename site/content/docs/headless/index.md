@@ -31,10 +31,10 @@ Nothing here has to end up as HTML files. This program lists the pages of a fold
 ```blood title="main.blood" deps=bloodydocs
 namespace main
 
-pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { bloodydocs.Error } {
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { bloodydocs.Error, std.sys.IoError } {
     let source = bloodydocs.Source.load("content/docs", "/docs")?
     for page in source.pages {
-        println("${page.url}  ${page.title}")
+        std.sys.Stdio.write_out("${page.url}  ${page.title}\n")?
     }
 }
 ```

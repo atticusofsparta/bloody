@@ -22,7 +22,7 @@ let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.theme.standard() }
 
 ## Pages drawn by Blood [#route]
 
-[How to write one](../customize/layouts.md#a-page-drawn-by-blood).
+[How to write one](../customize/pages.md).
 
 ::type[bloodydocs.Route]
 
@@ -48,9 +48,9 @@ What a page can state at its top. [Pages](../writing/pages.md#the-lines-at-the-t
 
 ## A theme [#theme]
 
-`bloodydocs.theme.standard()` and `bloodydocs.theme.with` make one. [Its options](./theme-options.md) are on the next page, and [your own
-layouts](../customize/layouts.md#your-own-layout-for-the-docs) replace its functions.
+`bloodydocs.theme.standard()` and `bloodydocs.theme.with` make one. [Its options](../../ui/theme/options.md) have a page of their own.
+To write the functions yourself, [bring your own UI](../../headless/own-ui.md).
 
 ::type[bloodydocs.Theme]
 
-The functions that can be called on a `Site` are listed in [the API](/docs/framework/reference/api/site).
+The functions that can be called on a `Site` are listed in [the API](/docs/api/site).
