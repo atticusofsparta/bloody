@@ -1,0 +1,62 @@
+namespace bloodydocs.openapi
+
+/// The request of the only operation in `paths`, in the language `name`.
+priv fn sample_in(paths: str, name: str) -> str {
+    let api = parse("openapi: 3.0.0\nservers: [{url: 'https://a.test/'}]\npaths:\n  $paths", "api", Options {})
+    if api.problems.len() > 0 { return api.problems[0].clone() }
+    let op = operations_of(api.tree)[0]
+    for code in request_codes(api, op, "https://a.test") {
+        if code.lang == name { return code.text.clone() }
+    }
+    "no sample"
+}
+
+test "a query is written the way its parameter asks for" {
+    let list = "schema: {type: array, items: {type: string}}, example: [x, y z]"
+    let made: Vec<str> = []
+    for style in ["", "explode: false, ", "style: pipeDelimited, explode: false, ", "style: spaceDelimited, explode: false, "] {
+        made.push(sample_in("/s: {get: {parameters: [{name: q, in: query, $style$list}], responses: {}}}", "sh"))
+    }
+    assert made[0].contains("q=x&q=y%20z") || made[0].contains("q=x&q=y+z")
+    assert made[1].contains("q=x,y%20z") || made[1].contains("q=x,y+z")
+    assert made[2].contains("q=x%7Cy") || made[2].contains("q=x|y")
+    assert made[3].contains("q=x%20y") || made[3].contains("q=x+y")
+    let deep = sample_in("/s: {get: {parameters: [{name: f, in: query, style: deepObject, explode: true, schema: {type: object}, example: {a: 1}}], responses: {}}}", "sh")
+    assert deep.contains("f%5Ba%5D=1") || deep.contains("f[a]=1")
+}
+
+test "what is in a path is escaped, and a parameter that can be left out is left out" {
+    let code = sample_in("/s/{id}: {get: {parameters: [{name: id, in: path, required: true, schema: {type: string}, example: a b/c}, {name: more, in: query, schema: {type: string}}], responses: {}}}", "sh")
+    assert code.contains("https://a.test/s/a%20b%2Fc") && !code.contains("more")
+}
+
+test "quotes, dollars and backslashes survive in every language" {
+    let paths = "/s: {post: {requestBody: {content: {application/json: {example: {say: 'it''s \"$$5\" \\ `x`'}}}}, responses: {}}}"
+    // In the shell, a quote ends the text, stands escaped, and opens it again.
+    assert sample_in(paths, "sh").contains("it'\\''s")
+    assert sample_in(paths, "js").contains("$$5") && sample_in(paths, "python").contains("$$5")
+    // `$$` would begin a value inside a text of Blood.
+    assert sample_in(paths, "blood").contains("$$$$5") || sample_in(paths, "blood").contains("r#")
+}
+
+test "a form with a file has no sample in Blood" {
+    let paths = "/s: {post: {requestBody: {content: {multipart/form-data: {schema: {type: object, properties: {photo: {type: string, format: binary}}}}}}, responses: {}}}"
+    assert sample_in(paths, "blood") == "no sample"
+    assert sample_in(paths, "sh").contains("photo=@")
+    assert sample_in(paths, "python").contains("files")
+}
+
+test "the example of a good answer comes first" {
+    let api = parse("openapi: 3.0.0\npaths: {/s: {get: {responses: {default: {content: {application/json: {example: 1}}}, '200': {content: {application/json: {example: 2}}}}}}}", "api", Options {})
+    let codes = answer_codes(api.tree, operations_of(api.tree)[0])
+    assert codes.len() == 2 && codes[0].label == "200" && codes[1].label == "default"
+}
+
+test "samples in the file come before those made here" {
+    let api = parse("openapi: 3.0.0\npaths: {/s: {get: {x-codeSamples: [{lang: Shell, label: curl, source: mine}, {lang: PHP, source: 'echo 1;'}], responses: {}}}}", "api", Options { samples: ["curl", "go"] })
+    let labels: Vec<str> = []
+    let codes = request_codes(api, operations_of(api.tree)[0], "https://a.test")
+    for code in codes { labels.push(code.label.clone()) }
+    assert std.text.join(labels, " ") == "curl PHP Go"
+    assert codes[0].text == "mine"
+}

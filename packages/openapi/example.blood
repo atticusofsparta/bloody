@@ -1,0 +1,167 @@
+/// Makes an example of a schema, for a request or an answer the file gives none for.
+namespace bloodydocs.openapi
+
+/// Copies the value at `at` to `out`.
+priv fn copy_value(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, at: u64) -> u64 {
+    let to = out.add(parent, last, t.nodes[at].kind, key, t.nodes[at].text)
+    let before: u64 = 0
+    for item in t.items(at) { before = copy_value(mut out, to, before, t.nodes[item].key, t, item) }
+    to
+}
+
+/// A text of the given format.
+priv fn text_like(format: str) -> str {
+    match format {
+        "date-time" => "2026-01-15T09:30:00Z"
+        "date" => "2026-01-15"
+        "time" => "09:30:00Z"
+        "duration" => "PT15M"
+        "email" | "idn-email" => "ada@example.com"
+        "hostname" | "idn-hostname" => "example.com"
+        "ipv4" => "192.0.2.1"
+        "ipv6" => "2001:db8::1"
+        "uri" | "url" | "iri" => "https://example.com"
+        "uri-reference" | "iri-reference" => "/path"
+        "uuid" => "3fa85f64-5717-4562-b3fc-2c963f66afa6"
+        "byte" => "aGVsbG8="
+        "password" => "secret"
+        _ => "string"
+    }
+}
+
+/// A number the limits allow: `1` when they allow it.
+priv fn number_like(t: Tree, s: Shape) -> str {
+    let low = said_text(t, s, "minimum")
+    let step = said_text(t, s, "multipleOf")
+    let above = said(t, s, "exclusiveMinimum")
+    if step.len() > 0 && (low.len() == 0 || low == "0" || low == "1") { return step }
+    if t.nodes[above].kind == .Number { low = t.nodes[above].text.clone() }
+    let past = above > 0 && t.nodes[above].text != "false"
+    if low.len() == 0 && past { low = "0" }
+    if low.len() == 0 {
+        let high = said_text(t, s, "maximum")
+        return if high.starts_with("-") || high == "0" || high.starts_with("0.") { high } else { "1" }
+    }
+    let read: Option<i64> = try std.text.parse_i64(low)
+    let .Some(whole) = read else { return low }
+    if past { return "${whole + 1}" }
+    if whole <= 1 && !low.starts_with("-") { "1" } else { low }
+}
+
+/// Adds an example of the schema at `at` to `out`. Answers `0`, and adds nothing, when the schema
+/// is inside itself. An example or a value the file states comes before one made up here.
+priv fn add_example(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, at: u64, mut w: Walk) -> u64 {
+    let s = shape_of(t, at)
+    if loops(s, w) || w.trail.len() > DEEPEST || out.nodes.len() > 4000 { return 0 }
+    let given = said(t, s, "example")
+    if given == 0 {
+        let several = t.items(said(t, s, "examples"))
+        if several.len() > 0 { given = several[0] }
+    }
+    if given == 0 { given = said(t, s, "const") }
+    if given == 0 { given = said(t, s, "default") }
+    if given == 0 {
+        let values = t.items(said(t, s, "enum"))
+        if values.len() > 0 { given = values[0] }
+    }
+    if given > 0 { return copy_value(mut out, parent, last, key, t, given) }
+
+    let types = types_of(t, s)
+    let forms = forms_of(t, s)
+    let depth = w.trail.len()
+    if s.named.len() == 0 { w.trail.push(0) }
+    for part in s.named { w.trail.push(part) }
+    let to: u64 = 0
+    if forms.len() > 0 && properties_of(t, s).len() == 0 {
+        // The first form that is not a loop. Its mark says which one it is.
+        for form in forms {
+            if to > 0 { break }
+            to = add_example(mut out, parent, last, key, t, form, mut w)
+            if to > 0 { mark_form(mut out, to, t, s, form) }
+        }
+    } else if types.len() == 0 && properties_of(t, s).len() == 0 {
+        to = out.add(parent, last, .Nothing, key, "")
+    } else {
+        let kind = if types.len() > 0 { types[0].clone() } else { "object" }
+        to = add_kind(mut out, parent, last, key, t, s, kind, mut w)
+        if to > 0 && forms.len() > 0 { add_form(mut out, to, t, s, forms[0], mut w) }
+    }
+    w.trail.truncate(depth)
+    to
+}
+
+/// Adds the properties of the first form to the object `to`, which has those beside `oneOf`.
+priv fn add_form(mut out: Tree, to: u64, t: Tree, s: Shape, form: u64, mut w: Walk) {
+    let part = Tree.new()
+    if add_example(mut part, 0, 0, "", t, form, mut w) == 0 { return }
+    let last: u64 = 0
+    for item in out.items(to) { last = item }
+    for item in part.items(1) {
+        let name = part.nodes[item].key.clone()
+        if out.get(to, name) == 0 { last = copy_value(mut out, to, last, name, part, item) }
+    }
+    mark_form(mut out, to, t, s, form)
+}
+
+/// Sets the property that tells the forms apart to the value of `form`.
+priv fn mark_form(mut out: Tree, to: u64, t: Tree, s: Shape, form: u64) {
+    let (property, value) = marked_with(t, s, form)
+    let at = out.get(to, property)
+    if property.len() == 0 || value.len() == 0 || at == 0 { return }
+    // A form that states the value itself knows better than the name of its schema.
+    for own in properties_of(t, shape_of(t, form)) {
+        if t.nodes[own].key != property { continue }
+        let stated = shape_of(t, own)
+        if said(t, stated, "enum") > 0 || said(t, stated, "const") > 0 { return }
+    }
+    out.nodes[at].kind = .Text
+    out.nodes[at].text = value
+    out.nodes[at].first = 0
+}
+
+priv fn add_kind(mut out: Tree, parent: u64, last: u64, key: str, t: Tree, s: Shape, kind: str, mut w: Walk) -> u64 {
+    if kind == "boolean" { return out.add(parent, last, .Flag, key, "true") }
+    if kind == "integer" || kind == "number" { return out.add(parent, last, .Number, key, number_like(t, s)) }
+    if kind == "string" {
+        let text = text_like(said_text(t, s, "format"))
+        let most = std.num.parse_u64(said_text(t, s, "maxLength")) ?? 0
+        if most > 0 && most < text.len() { text = text[0..most].clone() }
+        let least = std.num.parse_u64(said_text(t, s, "minLength")) ?? 0
+        while text.len() < least && text.len() < 64 { text.push("x") }
+        return out.add(parent, last, .Text, key, text)
+    }
+    if kind == "array" {
+        let to = out.add(parent, last, .List, key, "")
+        let before: u64 = 0
+        for place in t.items(said(t, s, "prefixItems")) {
+            let added = add_example(mut out, to, before, "", t, place, mut w)
+            if added > 0 { before = added }
+        }
+        let items = said(t, s, "items")
+        if items > 0 && before == 0 && t.nodes[items].kind == .Object { let _ = add_example(mut out, to, 0, "", t, items, mut w) }
+        return to
+    }
+    if kind != "object" { return out.add(parent, last, .Nothing, key, "") }
+    let to = out.add(parent, last, .Object, key, "")
+    let before: u64 = 0
+    for property in properties_of(t, s) {
+        let inner = shape_of(t, property)
+        if w.way == .Sent && said_flag(t, inner, "readOnly") { continue }
+        if w.way == .Answered && said_flag(t, inner, "writeOnly") { continue }
+        let name = t.nodes[property].key.clone()
+        if said_flag(t, inner, "deprecated") && !is_required(t, s, name) { continue }
+        let added = add_example(mut out, to, before, name, t, property, mut w)
+        if added > 0 { before = added }
+    }
+    let others = others_of(t, s)
+    if others > 0 && before == 0 { let _ = add_example(mut out, to, 0, "name", t, others, mut w) }
+    to
+}
+
+/// An example of the schema at `at`: a tree whose first value it is.
+priv fn example_of(t: Tree, at: u64, way: Way) -> Tree {
+    let out = Tree.new()
+    let w = Walk { way }
+    if add_example(mut out, 0, 0, "", t, at, mut w) == 0 { let _ = out.add(0, 0, .Nothing, "", "") }
+    out
+}

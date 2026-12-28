@@ -1,0 +1,256 @@
+/// One request to an operation, filled in with examples: what the code on its page sends.
+namespace bloodydocs.openapi
+
+/// A field of a form. A file's value is the name of one.
+priv struct Part {
+    name: str
+    value: str
+    file: bool = false
+}
+
+/// What a request carries.
+priv enum Payload {
+    None
+    Json(Tree)
+    Form(Vec<Part>)
+    Multipart(Vec<Part>)
+    /// As it is, such as XML.
+    Text(str)
+    /// The bytes of a file.
+    File
+}
+
+priv struct Request {
+    /// In capitals.
+    method: str
+    url: str
+    headers: Vec<bloodydocs.Attr>
+    payload: Payload
+    /// What a good answer holds: `json`, `text`, `file`, or `none`.
+    answer: str
+}
+
+priv fn hex(n: u8) -> u8 { if n < 10 { '0' + n } else { 'A' + (n - 10) } }
+
+/// `text` for a URL. In a query some marks can stay as they are, which reads better.
+priv fn url_encoded(text: str, query: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let plain = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b == '.' || b == '~'
+        if plain || (query && (b == ',' || b == ':' || b == '@' || b == '/')) {
+            out.push_byte(b)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex(b >> 4))
+            out.push_byte(hex(b & 15))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn is_leaf(t: Tree, at: u64) -> bool { t.nodes[at].kind != .List && t.nodes[at].kind != .Object }
+
+/// The value at `at` as one text, the way a path or a header has it: `a,b`, or `k,v` for an object.
+priv fn joined_value(t: Tree, at: u64, by: str) -> str {
+    if is_leaf(t, at) { return t.nodes[at].text.clone() }
+    let words: Vec<str> = []
+    for item in t.items(at) {
+        if t.nodes[at].kind == .Object { words.push(t.nodes[item].key.clone()) }
+        words.push(if is_leaf(t, item) { t.nodes[item].text.clone() } else { bloodydocs.html.squash(t.json(item)) })
+    }
+    std.text.join(words, by)
+}
+
+/// The pairs that say `value`, whose root is node `1`, in a query or a form. `style` and `explode`
+/// are the parameter's own.
+priv fn pairs_of(name: str, value: Tree, style: str, explode: bool) -> Vec<Part> {
+    let kind = value.nodes[1].kind
+    if kind == .List {
+        if !explode {
+            let by = if style == "spaceDelimited" { " " } else if style == "pipeDelimited" { "|" } else { "," }
+            return [Part { name: name.clone(), value: joined_value(value, 1, by) }]
+        }
+        let found: Vec<Part> = []
+        for item in value.items(1) { found.push(Part { name: name.clone(), value: joined_value(value, item, ",") }) }
+        return found
+    }
+    if kind == .Object {
+        if style != "deepObject" && !explode { return [Part { name: name.clone(), value: joined_value(value, 1, ",") }] }
+        let found: Vec<Part> = []
+        for item in value.items(1) {
+            let key = value.nodes[item].key
+            found.push(Part { name: if style == "deepObject" { "$name[$key]" } else { key.clone() }, value: joined_value(value, item, ",") })
+        }
+        return found
+    }
+    [Part { name: name.clone(), value: value.nodes[1].text.clone() }]
+}
+
+/// Whether the parameter's lists and objects are written as several values. Queries and cookies do
+/// so unless the file says otherwise.
+priv fn explodes(t: Tree, node: u64, place: str) -> bool {
+    if t.get(node, "explode") > 0 { return t.flag(node, "explode") }
+    let style = t.text(node, "style")
+    (place == "query" || place == "cookie") && (style.len() == 0 || style == "form")
+}
+
+/// Whether a caller would fill in the parameter to try the operation: when they must, or when the
+/// file shows a value for it.
+priv fn worth_showing(t: Tree, p: Parameter) -> bool {
+    p.required || t.get(p.shown, "example") > 0 || t.get(p.shown, "examples") > 0 || said(t, shape_of(t, p.schema), "example") > 0
+}
+
+/// The value a parameter is shown with.
+priv fn parameter_value(t: Tree, p: Parameter) -> Tree {
+    let found = examples_of(t, p.shown, p.schema, .Sent)
+    if found.len() > 0 { return copied(found[0].value, 1) }
+    let out = Tree.new()
+    let _ = out.add(0, 0, .Text, "", "string")
+    out
+}
+
+/// What a caller puts in place of a secret.
+priv fn secret_name(t: Tree, need: Need) -> str {
+    if t.text(need.node, "type") == "apiKey" { "YOUR_API_KEY" } else { "YOUR_TOKEN" }
+}
+
+/// The parts of a form from an example of its schema: a file for each field that holds bytes.
+priv fn form_parts(t: Tree, media: Media, value: Tree) -> Vec<Part> {
+    let found: Vec<Part> = []
+    let s = shape_of(t, media.schema)
+    let fields = properties_of(t, s)
+    for item in value.items(1) {
+        let name = value.nodes[item].key.clone()
+        let file = false
+        for field in fields {
+            if t.nodes[field].key != name { continue }
+            let inner = shape_of(t, field)
+            if types_of(t, inner).contains("array") { inner = shape_of(t, said(t, inner, "items")) }
+            file = is_file(t, inner)
+        }
+        if file {
+            found.push(Part { name: name.clone(), value: file_name(name), file: true })
+            continue
+        }
+        if value.nodes[item].kind == .List {
+            for one in value.items(item) { found.push(Part { name: name.clone(), value: joined_value(value, one, ",") }) }
+        } else {
+            found.push(Part { name, value: if is_leaf(value, item) { value.nodes[item].text.clone() } else { bloodydocs.html.squash(value.json(item)) } })
+        }
+    }
+    found
+}
+
+/// Whether the schema stands for the bytes of a file.
+priv fn is_file(t: Tree, s: Shape) -> bool {
+    said_text(t, s, "format") == "binary" || (said(t, s, "contentMediaType") > 0 && said(t, s, "contentEncoding") == 0)
+}
+
+priv fn file_name(field: str) -> str {
+    if field.len() == 0 || field == "file" { "file.bin" } else { "$field.bin" }
+}
+
+/// What the request carries when its body is `sample` in the form `media`.
+priv fn payload_of(t: Tree, media: Media, sample: Option<Tree>) -> Payload {
+    let bare = bare_media(media.name)
+    let .Some(value) = sample else { return .File }
+    if is_json(media.name) { return .Json(copied(value, 1)) }
+    if bare == "application/x-www-form-urlencoded" { return .Form(form_parts(t, media, value)) }
+    if bare == "multipart/form-data" { return .Multipart(form_parts(t, media, value)) }
+    let stated = t.get(media.node, "example") > 0 || t.get(media.node, "examples") > 0
+    if is_file(t, shape_of(t, media.schema)) || (!stated && !bare.starts_with("text/")) { return .File }
+    .Text(if is_leaf(value, 1) { value.nodes[1].text.clone() } else { value.json(1) })
+}
+
+/// The form of a body a reader most likely wants: JSON when there is one.
+priv fn likely_media(found: Vec<Media>) -> u64 {
+    for i in 0..found.len() {
+        if is_json(found[i].name) { return i }
+    }
+    0
+}
+
+/// What the first good answer of `op` holds.
+priv fn answer_of(t: Tree, op: Operation) -> str {
+    for entry in t.items(t.get(op.node, "responses")) {
+        if !t.nodes[entry].key.starts_with("2") { continue }
+        let found = media_of(t, t.follow(entry))
+        if found.len() == 0 { return "none" }
+        let media = found[likely_media(found)]
+        if is_json(media.name) { return "json" }
+        return if bare_media(media.name).starts_with("text/") || bare_media(media.name).ends_with("xml") { "text" } else { "file" }
+    }
+    "text"
+}
+
+/// The address of `op` on `server` with its parameters filled in, and the headers they make.
+priv fn request_of(t: Tree, op: Operation, server: str, media: Option<Media>, sample: Option<Tree>) -> Request {
+    let path = op.path.clone()
+    let query: Vec<Part> = []
+    let headers: Vec<bloodydocs.Attr> = []
+    let cookies: Vec<str> = []
+    for p in parameters_of(t, op) {
+        if !worth_showing(t, p) { continue }
+        let value = parameter_value(t, p)
+        let style = t.text(p.node, "style")
+        let name = p.name
+        if p.media.len() > 0 {
+            // Written as a document of its own, which is one text here.
+            let text = bloodydocs.html.squash(value.json(1))
+            value = Tree.new()
+            let _ = value.add(0, 0, .Text, "", text)
+        }
+        let one = joined_value(value, 1, ",")
+        match p.place {
+            "path" => {
+                let shown = url_encoded(one, false).replace("%2C", ",")
+                if style == "label" { shown = ".$shown" }
+                if style == "matrix" { shown = ";$name=$shown" }
+                path = path.replace("{$name}", shown)
+            }
+            "query" => {
+                for part in pairs_of(name, value, style, explodes(t, p.node, "query")) { query.push(part.clone()) }
+            }
+            "header" => headers.push(bloodydocs.Attr { name: name.clone(), value: one })
+            "cookie" => cookies.push("$name=${url_encoded(one, false)}")
+            _ => ()
+        }
+    }
+    let ways = security_of(t, op)
+    if ways.len() > 0 {
+        for need in ways[0] {
+            let secret = secret_name(t, need)
+            let kind = t.text(need.node, "type")
+            if kind == "apiKey" {
+                let name = t.text(need.node, "name")
+                match t.text(need.node, "in") {
+                    "query" => query.push(Part { name, value: secret })
+                    "cookie" => cookies.push("$name=$secret")
+                    _ => headers.push(bloodydocs.Attr { name, value: secret })
+                }
+            } else if kind == "http" && std.text.lower(t.text(need.node, "scheme")) == "basic" {
+                headers.push(bloodydocs.Attr { name: "Authorization", value: "Basic YOUR_CREDENTIALS" })
+            } else if kind != "mutualTLS" {
+                headers.push(bloodydocs.Attr { name: "Authorization", value: "Bearer $secret" })
+            }
+        }
+    }
+    if cookies.len() > 0 { headers.push(bloodydocs.Attr { name: "Cookie", value: std.text.join(cookies, "; ") }) }
+    let payload: Payload = .None
+    if media is .Some(form) {
+        payload = payload_of(t, form, sample)
+        // A form with files makes its own header, which holds the text between its parts.
+        if !(payload is .Multipart(_)) { headers.push(bloodydocs.Attr { name: "Content-Type", value: if form.name == "*/*" { "application/json" } else { form.name.clone() } }) }
+    }
+    let url = std.bytes.Bytes.new()
+    url.push_str(server)
+    url.push_str(path)
+    for i in 0..query.len() {
+        url.push_byte(if i == 0 { '?' } else { '&' })
+        url.push_str(url_encoded(query[i].name, true))
+        url.push_byte('=')
+        url.push_str(url_encoded(query[i].value, true))
+    }
+    Request { method: std.text.upper(op.method), url: url.to_str() ?? "", headers, payload, answer: answer_of(t, op) }
+}

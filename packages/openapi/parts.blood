@@ -1,0 +1,126 @@
+/// What the pages hand to their components: each a line of JSON, read back by the component that draws
+/// it. A page therefore says everything itself, and a component stays a function of its page.
+namespace bloodydocs.openapi
+
+/// `:::api-request`: the line that names an operation.
+@derive(std.Json)
+priv struct RequestLine {
+    method: str
+    path: str
+    @std.Json(omit_empty: true)
+    servers: Vec<Server> = []
+    hook: bool = false
+    deprecated: bool = false
+}
+
+/// A run of rows, whose anchors start with `id`.
+@derive(std.Json)
+priv struct Table {
+    id: str
+    rows: Vec<Row>
+}
+
+/// One way a body can be written.
+@derive(std.Json)
+priv struct Form {
+    media: str
+    row: Row
+}
+
+/// `:::api-body`: what a request carries.
+@derive(std.Json)
+priv struct Body {
+    id: str
+    required: bool = false
+    @std.Json(omit_empty: true)
+    doc: str = ""
+    forms: Vec<Form> = []
+}
+
+/// One answer of an operation.
+@derive(std.Json)
+priv struct Answer {
+    id: str
+    /// `200`, `4XX` or `default`.
+    code: str
+    @std.Json(omit_empty: true)
+    doc: str = ""
+    @std.Json(omit_empty: true)
+    headers: Vec<Row> = []
+    @std.Json(omit_empty: true)
+    forms: Vec<Form> = []
+}
+
+/// `:::api-responses`.
+@derive(std.Json)
+priv struct Answers {
+    answers: Vec<Answer>
+}
+
+/// One thing a caller shows to be let in.
+@derive(std.Json)
+priv struct Key {
+    /// The name of the scheme in the file.
+    name: str
+    /// What it is: `Bearer token`.
+    title: str
+    /// Where it goes: `header`, `query`, `cookie`, `bearer`, `basic`, or empty.
+    place: str
+    /// The name of the header, the parameter or the cookie.
+    @std.Json(omit_empty: true)
+    field: str = ""
+    @std.Json(omit_empty: true)
+    doc: str = ""
+    @std.Json(omit_empty: true)
+    scopes: Vec<Choice> = []
+    /// Where a token comes from: a label and an address each.
+    @std.Json(omit_empty: true)
+    links: Vec<Choice> = []
+}
+
+/// `:::api-auth`: the ways in. A way can ask for several keys at once.
+@derive(std.Json)
+priv struct Door {
+    keys: Vec<Key>
+}
+
+@derive(std.Json)
+priv struct Access {
+    ways: Vec<Door>
+}
+
+/// One thing to fill in before a request is sent.
+@derive(std.Json)
+priv struct Input {
+    name: str
+    /// `path`, `query`, `header`, `cookie`, or `body` for a field of a form.
+    place: str
+    kind: str
+    required: bool = false
+    /// What it holds at first.
+    @std.Json(omit_empty: true)
+    value: str = ""
+    @std.Json(omit_empty: true)
+    choices: Vec<str> = []
+    /// How a list is written: `each`, or what stands between its values.
+    @std.Json(omit_empty: true)
+    list: str = ""
+    file: bool = false
+}
+
+/// `:::api-try`: the panel that sends a request.
+@derive(std.Json)
+priv struct Trial {
+    id: str
+    method: str
+    path: str
+    servers: Vec<Server>
+    ways: Vec<Door> = []
+    inputs: Vec<Input> = []
+    /// The media type of the body. Empty when there is none.
+    @std.Json(omit_empty: true)
+    media: str = ""
+    /// The body as text, for one that is not a form.
+    @std.Json(omit_empty: true)
+    body: str = ""
+}
