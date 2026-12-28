@@ -27,12 +27,17 @@ priv fn push_name(mut out: std.bytes.Bytes, icon: str, name: str) {
     out.push_str("</span>")
 }
 
-/// A row of a tree that leads to `url`. Every page of the docs holds a row for every page around
-/// it, so a row is no more than the browser needs: the stylesheet knows it by where it is.
-priv fn push_row(mut out: std.bytes.Bytes, icon: str, name: str, url: str, current: str) {
+/// The start of a row of a tree that leads to `url`. Every page of the docs holds a row for every
+/// page around it, so a row is no more than the browser needs: the stylesheet knows it by where
+/// it is.
+priv fn push_row(mut out: std.bytes.Bytes, url: str, current: str) {
     out.push_str("<a")
     push_href(mut out, url, current)
     out.push_byte('>')
+}
+
+/// What a row says: its icon and its name.
+priv fn push_plain(mut out: std.bytes.Bytes, icon: str, name: str) {
     out.push_str(glyph(icon))
     esc(mut out, name)
 }
@@ -52,14 +57,16 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                     out.push_str(glyph(icon))
                     esc(mut out, name)
                 } else {
-                    push_row(mut out, icon, name, url, current)
+                    push_row(mut out, url, current)
+                    push_plain(mut out, icon, name)
                 }
                 out.push_str("</a>")
             }
             bloodydocs.Node.Folder { name, url, icon, open, children, collapsible, .. } => {
                 out.push_str(if collapsible { "<li>" } else { "<li class=\"bd-fixed\">" })
                 if url.len() > 0 {
-                    push_row(mut out, icon, name, url, current)
+                    push_row(mut out, url, current)
+                    push_plain(mut out, icon, name)
                     out.push_str("</a>")
                 }
                 if !collapsible {
@@ -208,7 +215,8 @@ priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blood
         out.push_str("\"><ul>")
         for tab in main_tabs(f) {
             out.push_str("<li>")
-            push_row(mut out, tab.icon, tab.title, tab.url, f.url)
+            push_row(mut out, tab.url, f.url)
+            push_plain(mut out, tab.icon, tab.title)
             out.push_str("</a>")
         }
         out.push_str("</ul></nav>\n")
