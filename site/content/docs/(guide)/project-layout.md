@@ -4,7 +4,7 @@ description: What each file of a site is for, and which ones to commit.
 icon: folder
 ---
 
-This is what `bloodydocs new my-docs` writes, with the files a site often adds later.
+This is what `bloody new my-docs` writes, with the files a site often adds later.
 
 :::files
 my-docs/
@@ -13,7 +13,7 @@ my-docs/
   .gitignore
   README.md
   packages/               A copy of the framework {closed}
-    bloodydocs/
+    bloody/
     openapi/
     reference/
     ui/
@@ -42,7 +42,7 @@ the commands say `cd docs` first. From another folder it finds no pages and says
 
 ```console
 $ docs/docs check
-bloodydocs: content/docs: not found
+bloody: content/docs: not found
 ```
 
 Each of those folders is a field of [`Site`](./reference/site.md): `content`, `public_dir`, `ui` and `out`.
@@ -56,7 +56,7 @@ Commit everything but these, which the `.gitignore` leaves out:
 | `.blood/` | Blood's cache and the packages it fetched |
 | `docs/docs` | The compiled program |
 | `docs/out/` | The built site |
-| `.bloodydocs/` | Compiled [live views](./writing/live-views.md) |
+| `.bloody/` | Compiled [live views](./writing/live-views.md) |
 
 `package.lock` belongs in the repository. With it, every machine builds the same site.
 

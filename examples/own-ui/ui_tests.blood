@@ -2,20 +2,20 @@ namespace own_ui
 
 test "a UI of one file draws a whole site" {
     provide { std.sys.MemFs } {
-        let site = bloodydocs.Site {
+        let site = bloody.Site {
             title: "Small",
             theme: own_ui.theme(),
             content: "/content",
             files: [
-                bloodydocs.File { path: "meta.json", text: "{\"pages\": [\"index\", \"---More---\", \"guide\"]}" },
-                bloodydocs.File { path: "index.md", text: "# Welcome\n\nHello.\n" },
-                bloodydocs.File { path: "guide/meta.json", text: "{\"title\": \"Guide <1>\"}" },
-                bloodydocs.File { path: "guide/one.md", text: "# One\n\n## First step\n\nText.\n" },
-                bloodydocs.File { path: "guide/two.md", text: "# Two\n\nText.\n" },
+                bloody.File { path: "meta.json", text: "{\"pages\": [\"index\", \"---More---\", \"guide\"]}" },
+                bloody.File { path: "index.md", text: "# Welcome\n\nHello.\n" },
+                bloody.File { path: "guide/meta.json", text: "{\"title\": \"Guide <1>\"}" },
+                bloody.File { path: "guide/one.md", text: "# One\n\n## First step\n\nText.\n" },
+                bloody.File { path: "guide/two.md", text: "# Two\n\nText.\n" },
             ],
             out: "/out",
         }
-        assert bloodydocs.build(site)?.pages == 3
+        assert bloody.build(site)?.pages == 3
         let html = std.sys.Fs.read_text("/out/docs/guide/one/index.html")?
         for part in [
             "<title>One - Small</title>",
@@ -29,7 +29,7 @@ test "a UI of one file draws a whole site" {
         ] { assert html.contains(part) }
         // Search needs these two files: the index and the script that reads it.
         assert std.sys.Fs.exists("/out/assets/search.json")?
-        assert std.sys.Fs.read_text("/out/assets/bloodydocs.js")?.contains("window.bloodydocsSearch = ")
+        assert std.sys.Fs.read_text("/out/assets/bloody.js")?.contains("window.bloodySearch = ")
         assert std.sys.Fs.read_text("/out/404.html")?.contains("Page not found")
         assert std.sys.Fs.read_text("/out/docs/index.html")?.contains("Next: <a href=\"/docs/guide/one\">One</a>")
     }
@@ -37,7 +37,7 @@ test "a UI of one file draws a whole site" {
 
 test "the same UI in another language runs the other way" {
     provide { std.sys.MemFs } {
-        let site = bloodydocs.Site { theme: own_ui.theme(), content: "/content", files: [bloodydocs.File { path: "index.md", text: "# A\n" }], lang: "ar", labels: bloodydocs.Labels.of("ar") }
+        let site = bloody.Site { theme: own_ui.theme(), content: "/content", files: [bloody.File { path: "index.md", text: "# A\n" }], lang: "ar", labels: bloody.Labels.of("ar") }
         let html = std.text.from_utf8(site.respond("/docs").body) ?? ""
         assert html.contains("<html lang=\"ar\" dir=\"rtl\">") && html.contains("في هذه الصفحة")
     }

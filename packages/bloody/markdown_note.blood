@@ -1,0 +1,197 @@
+/// Footnotes: `[^name]` in the text and `[^name]: ...` on a line of its own, which may go on in lines
+/// indented by four spaces. The notes stand at the end of the page in the order the text comes to
+/// them, whatever they are called.
+namespace bloody.markdown
+
+/// A note, known from the first line that defines it or refers to it.
+priv struct Note {
+    name: str
+    /// What it says, without the indent of the lines after the first.
+    lines: Vec<str>
+    /// The line it is defined on, or 0 when it is not.
+    line: u64 = 0
+    /// How many references it has, and the line of the first.
+    refs: u64 = 0
+    ref_line: u64 = 0
+    /// Its number in the page, or 0 while nothing refers to it.
+    number: u64 = 0
+}
+
+/// Where the reference to a note that starts at the bracket at `at` ends, or `at` when it is none.
+priv fn note_ref_end(line: str, at: u64) -> u64 {
+    let close = at + 2
+    while close < line.len() && line.byte(close) != ']' {
+        let b = line.byte(close)
+        if b == ' ' || b == '[' || b == '^' || b == '`' { return at }
+        close += 1
+    }
+    if close >= line.len() || close == at + 2 { return at }
+    // `[^a](b)` is a link.
+    if close + 1 < line.len() && line.byte(close + 1) == '(' { return at }
+    close + 1
+}
+
+/// Where the text of the note that `text` defines starts, or 0 when it defines none.
+priv fn note_start(text: str) -> u64 {
+    if !text.starts_with("[^") { return 0 }
+    let end = note_ref_end(text, 0)
+    if end > 0 && end < text.len() && text.byte(end) == ':' { end + 1 } else { 0 }
+}
+
+priv fn find_note(notes: Vec<Note>, name: str) -> u64 {
+    for i in 0..notes.len() {
+        if notes[i].name == name { return i }
+    }
+    notes.len()
+}
+
+/// The place in `st.notes` of the note called `name`, which is added when it is new.
+priv fn note_called(mut st: Pre, name: str) -> u64 {
+    let at = find_note(st.notes, name)
+    if at == st.notes.len() { st.notes.push(Note { name: name.clone(), lines: [] }) }
+    at
+}
+
+/// Writes the mark of a reference to the note called `name`.
+priv fn refer(mut st: Pre, name: str) {
+    let at = note_called(mut st, name)
+    st.notes[at].refs += 1
+    let nth = st.notes[at].refs
+    if nth == 1 {
+        let number: u64 = 1
+        for note in st.notes {
+            if note.number >= number { number = note.number + 1 }
+        }
+        st.notes[at].number = number
+        st.notes[at].ref_line = st.line
+    }
+    let id = st.uses.len()
+    st.uses.push(Use { kind: .Reference, props: bloody.Props {}, component: 0, owner: at, nth, line: st.line })
+    push_inline_mark(mut st, id)
+}
+
+/// Starts reading the note that `text` defines. Answers false when it defines none.
+priv fn start_note(mut st: Pre, text: str) -> bool {
+    let from = note_start(text)
+    if from == 0 || st.place.holds.len() != box_level(st.place) { return false }
+    let name = text[2..from - 2].clone()
+    let at = note_called(mut st, name)
+    if st.notes[at].line > 0 {
+        report(mut st, "The note `[^$name]` is written twice. Give one of them another name.")
+        at = st.notes.len()
+        st.notes.push(Note { name: "", lines: [] })
+    }
+    st.notes[at].line = st.line
+    st.notes[at].lines.push(text[from..].trim().clone())
+    st.in_note = at + 1
+    st.place.prose = false
+    // What is before the note and what is after it are not one paragraph.
+    push_blank(mut st.out, st.place, 0, st.place.holds.len())
+    true
+}
+
+/// Reads `text` as the next line of the note being read. Answers false when the note has ended.
+priv fn feed_note(mut st: Pre, text: str) -> bool {
+    let at = st.in_note - 1
+    if note_line(st.notes[at].lines, text) is .Some(line) {
+        st.notes[at].lines.push(line)
+        return true
+    }
+    false
+}
+
+/// What `text` adds to a note that says `lines` so far, or none when it is no part of it.
+priv fn note_line(lines: Vec<str>, text: str) -> Option<str> {
+    let indent = leading(text, ' ')
+    if indent == text.len() { return .Some("") }
+    if indent >= 4 { return .Some(text[4..].clone()) }
+    if text.byte(0) == '\t' { return .Some(text[1..].clone()) }
+    let goes_on = lines[lines.len() - 1].len() > 0 && note_start(text[indent..]) == 0 && !starts_block(text, indent)
+    if goes_on { .Some(text[indent..].clone()) } else { .None }
+}
+
+/// Reads the notes the page refers to, which may refer to others, at its end.
+priv fn write_notes(mut st: Pre, opts: Options) {
+    let list: u64 = 0
+    let listed = false
+    let number: u64 = 1
+    while true {
+        let at: u64 = 0
+        while at < st.notes.len() && st.notes[at].number != number { at += 1 }
+        if at >= st.notes.len() { break }
+        number += 1
+        let note = st.notes[at].clone()
+        if note.line == 0 {
+            let name = note.name
+            st.reports.push("There is no note `[^$name]`. Write it on a line of its own, as `[^$name]: ...`, or write `\\[^$name]` for the text itself.")
+            st.report_lines.push(note.ref_line)
+            continue
+        }
+        if !listed {
+            listed = true
+            list = st.uses.len()
+            st.uses.push(Use { kind: .Notes, props: bloody.Props {}, component: 0, owner: 0, line: note.line })
+            mark(mut st, 'o', list, 0)
+        }
+        let id = st.uses.len()
+        st.uses.push(Use { kind: .Part, props: bloody.Props { label: "$at" }, component: 0, owner: list, line: note.line })
+        mark(mut st, 'o', id, 0)
+        for i in 0..note.lines.len() {
+            st.line = note.line + i
+            feed(mut st, opts, note.lines[i])
+        }
+        end_page(mut st)
+        mark(mut st, 'c', id, 0)
+    }
+    if listed { mark(mut st, 'c', list, 0) }
+    for note in st.notes {
+        if note.refs > 0 || note.name.len() == 0 { continue }
+        let name = note.name
+        st.reports.push("Nothing refers to the note `[^$name]`, so it is not shown.")
+        st.report_lines.push(note.line)
+    }
+}
+
+/// The `id` of the reference `nth` to note `number`.
+priv fn ref_id(number: u64, nth: u64) -> str {
+    if nth == 1 { "fnref-$number" } else { "fnref-$number-$nth" }
+}
+
+/// A reference to `note` in the text: its number, or what was written when there is no such note.
+priv fn reference_html(note: Note, nth: u64) -> str {
+    if note.line == 0 { return bloody.html.escape("[^${note.name}]") }
+    let number = note.number
+    let id = ref_id(number, nth)
+    "<sup class=\"bd-note-ref\" data-search=\"off\"><a id=\"$id\" href=\"#fn-$number\" role=\"doc-noteref\" aria-label=\"Footnote $number\">$number</a></sup>"
+}
+
+/// The list of notes. The label of each of `parts` is its note's place in `notes`.
+priv fn notes_html(notes: Vec<Note>, parts: Vec<bloody.Part>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str(NOTES)
+    out.push_str(" role=\"doc-endnotes\" aria-label=\"Footnotes\">\n<ol>\n")
+    for part in parts {
+        let note = std.num.parse_u64(part.label) ?? 0
+        let number = notes[note].number
+        let body = part.body.trim()
+        // The way back stands at the end of the note's last line.
+        let end = if body.ends_with("</p>") { body.len() - 4 } else { body.len() }
+        out.push_str("<li id=\"fn-$number\">\n")
+        out.push_str(body[0..end])
+        for nth in 1..notes[note].refs + 1 {
+            let id = ref_id(number, nth)
+            out.push_str(" <a class=\"bd-note-back\" data-search=\"off\" href=\"#$id\" role=\"doc-backlink\" aria-label=\"Back to reference $number")
+            if nth > 1 { out.push_str(".$nth") }
+            out.push_str("\">\u{21A9}\u{FE0E}")
+            if nth > 1 { out.push_str("<sup>$nth</sup>") }
+            out.push_str("</a>")
+        }
+        out.push_str(body[end..])
+        out.push_str("\n</li>\n")
+    }
+    out.push_str("</ol>\n</section>\n")
+    out.to_str() ?? ""
+}
+
+/// How the list of notes starts.
+priv const NOTES: str = "<section class=\"bd-notes\""

@@ -5,7 +5,7 @@ description: The table of contents beside the text, with a mark that follows the
 
 :::frame[Contents]{site=window page="/docs/guide/install" part=".bd-toc" height=700}
 ```blood nocheck
-bloodydocs.ui.contents(site, src, view.spot(src))
+bloody.ui.contents(site, src, view.spot(src))
 ```
 :::
 
@@ -30,7 +30,7 @@ down the page.
 
 :::frame[Contents in the bar]{site=window page="/docs/guide/install" part=".bd-strip" open=".bd-toc-menu" width=390 height=700}
 ```blood nocheck
-bloodydocs.ui.contents_menu(site, src, view.spot(src))
+bloody.ui.contents_menu(site, src, view.spot(src))
 ```
 :::
 

@@ -52,10 +52,10 @@ A build writes the index to `assets/search.json`, and the text for the excerpts 
 
 ## Search of your own
 
-`window.bloodydocsSearch` is the engine without the dialog. Any script on the site can ask it:
+`window.bloodySearch` is the engine without the dialog. Any script on the site can ask it:
 
 ```js
-const search = bloodydocsSearch('/assets/search.json')
+const search = bloodySearch('/assets/search.json')
 await search.load()
 for (const hit of search.query('install', { limit: 5 })) {
   console.log(hit.page, hit.url)

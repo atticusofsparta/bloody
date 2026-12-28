@@ -1,6 +1,6 @@
 /// Makes the pages of a reference: Markdown files that exist only in the program, with the
 /// `meta.json` of every folder.
-namespace bloodydocs.reference
+namespace bloody.reference
 
 /// The names in `text` that lead somewhere, added to `found` as they are written there.
 priv fn collect_names(r: Reference, text: str, scope: str, own: str, mut found: Vec<Link>) {
@@ -373,22 +373,22 @@ priv fn Reference.is_type_name(_r: Reference, name: str) -> bool {
     last.len() > 0 && last.byte(0) >= 'A' && last.byte(0) <= 'Z'
 }
 
-priv fn push_meta(mut files: Vec<bloodydocs.File>, folder: str, title: str, icon: str, extra: str, pages: Vec<str>) {
+priv fn push_meta(mut files: Vec<bloody.File>, folder: str, title: str, icon: str, extra: str, pages: Vec<str>) {
     let out = std.bytes.Bytes.new()
     out.push_str("{\n  \"title\": ")
-    bloodydocs.html.push_json(mut out, title)
+    bloody.html.push_json(mut out, title)
     if icon.len() > 0 {
         out.push_str(",\n  \"icon\": ")
-        bloodydocs.html.push_json(mut out, icon)
+        bloody.html.push_json(mut out, icon)
     }
     out.push_str(extra)
     out.push_str(",\n  \"pages\": [")
     for i in 0..pages.len() {
         if i > 0 { out.push_str(", ") }
-        bloodydocs.html.push_json(mut out, pages[i])
+        bloody.html.push_json(mut out, pages[i])
     }
     out.push_str("]\n}\n")
-    files.push(bloodydocs.File { path: join_file(folder, "meta.json"), text: out.to_str() ?? "" })
+    files.push(bloody.File { path: join_file(folder, "meta.json"), text: out.to_str() ?? "" })
 }
 
 priv fn push_index(mut out: std.bytes.Bytes, r: Reference, group: Group, first: u64) {
@@ -460,7 +460,7 @@ priv fn has_heading(section: Section, group: Group) -> bool {
 
 /// The names `section`'s folder lists, after a `meta.json` for each of its groups in `inside`.
 /// `headed` states whether the title of the section stands above them.
-priv fn push_groups(mut files: Vec<bloodydocs.File>, section: Section, inside: str, headed: bool) -> Vec<str> {
+priv fn push_groups(mut files: Vec<bloody.File>, section: Section, inside: str, headed: bool) -> Vec<str> {
     let names: Vec<str> = []
     for group in section.groups {
         let pages: Vec<str> = []
@@ -482,8 +482,8 @@ priv fn push_groups(mut files: Vec<bloodydocs.File>, section: Section, inside: s
 /// Every file of the reference, for `Site.files`, under `folder` in the content: `reference`. One
 /// without pages still makes the first, which says so, because a `meta.json` may name the folder.
 /// A section with a `place` goes there instead, seen from the folder that `folder` is in.
-pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
-    let files: Vec<bloodydocs.File> = []
+pub fn Reference.files(r: Reference, folder: str) -> Vec<bloody.File> {
+    let files: Vec<bloody.File> = []
     let up = above(folder)
     let top: Vec<str> = ["index"]
     for section in r.plan.sections {
@@ -493,7 +493,7 @@ pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
             // The folder's own name leads to its first page, so the list does not repeat it.
             let names = push_groups(mut files, section, inside, false)
             push_meta(mut files, inside, title, section.icon, "", names)
-            files.push(bloodydocs.File { path: join_file(inside, "index.md"), text: r.front(section.place) })
+            files.push(bloody.File { path: join_file(inside, "index.md"), text: r.front(section.place) })
             continue
         }
         top.push("---$title---")
@@ -509,20 +509,20 @@ pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
     }
     let about = std.bytes.Bytes.new()
     about.push_str(",\n  \"root\": true,\n  \"description\": ")
-    bloodydocs.html.push_json(mut about, r.plan.description)
+    bloody.html.push_json(mut about, r.plan.description)
     push_meta(mut files, folder, r.plan.title, r.plan.icon, about.to_str() ?? "", top)
-    files.push(bloodydocs.File { path: join_file(folder, "index.md"), text: r.front("") })
+    files.push(bloody.File { path: join_file(folder, "index.md"), text: r.front("") })
     for sheet in r.sheets {
         let path = if sheet.apart { join_file(up, sheet.file) } else { join_file(folder, sheet.file) }
-        files.push(bloodydocs.File { path, text: page_text(r, sheet) })
+        files.push(bloody.File { path, text: page_text(r, sheet) })
     }
     files
 }
 
 /// The components the pages are made of, and `::type`, which any page can call. It knows every
 /// type of the reference that has something to list.
-pub fn Reference.components(r: Reference) -> Vec<bloodydocs.Component> {
-    let data: Vec<bloodydocs.Attr> = []
+pub fn Reference.components(r: Reference) -> Vec<bloody.Component> {
+    let data: Vec<bloody.Attr> = []
     for sheet in r.sheets {
         for item in sheet.items {
             if !item.code.contains("\n") { continue }
@@ -533,13 +533,13 @@ pub fn Reference.components(r: Reference) -> Vec<bloodydocs.Component> {
             push_links(mut out, links_of(r, item))
             out.push_byte('\n')
             push_given(mut out, item)
-            data.push(bloodydocs.Attr { name: item.name.clone(), value: out.to_str() ?? "" })
+            data.push(bloody.Attr { name: item.name.clone(), value: out.to_str() ?? "" })
         }
     }
     [
-        bloodydocs.Component { name: "api", render: bloodydocs.reference.api, raw: true },
-        bloodydocs.Component { name: "api-group", render: api_group },
-        bloodydocs.Component { name: "api-index", render: api_index },
-        bloodydocs.Component { name: "type", render: type_table, data },
+        bloody.Component { name: "api", render: bloody.reference.api, raw: true },
+        bloody.Component { name: "api-group", render: api_group },
+        bloody.Component { name: "api-index", render: api_index },
+        bloody.Component { name: "type", render: type_table, data },
     ]
 }

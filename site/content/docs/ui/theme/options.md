@@ -1,50 +1,50 @@
 ---
 title: Options
-description: What bloodydocs.ui.with takes, and the values of each choice.
+description: What bloody.ui.with takes, and the values of each choice.
 ---
 
 [The theme page](./index.md) shows them in use.
 
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.with(bloodydocs.ui.Options { radius: .Small })
+```blood deps=bloody
+let theme = bloody.ui.with(bloody.ui.Options { radius: .Small })
 ```
 
 ## Options
 
-::type[bloodydocs.ui.Options]
+::type[bloody.ui.Options]
 
 ## Layout
 
-::type[bloodydocs.ui.Layout]
+::type[bloody.ui.Layout]
 
 ## Radius
 
-::type[bloodydocs.ui.Radius]
+::type[bloody.ui.Radius]
 
 ## Palette
 
 [Try them](./index.md#colors) on this site.
 
-::type[bloodydocs.ui.Palette]
+::type[bloody.ui.Palette]
 
 ## Neutral
 
-::type[bloodydocs.ui.Neutral]
+::type[bloody.ui.Neutral]
 
 ## Contents
 
-::type[bloodydocs.ui.Contents]
+::type[bloody.ui.Contents]
 
 ## Width
 
-::type[bloodydocs.ui.Width]
+::type[bloody.ui.Width]
 
 ## Banner
 
-::type[bloodydocs.ui.Banner]
+::type[bloody.ui.Banner]
 
 ## Face
 
-::type[bloodydocs.ui.Face]
+::type[bloody.ui.Face]
 
 `Face.geist(file)` and `Face.geist_mono(file)` make one for each of the two typefaces, with their `stand_in`.

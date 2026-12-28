@@ -1,5 +1,5 @@
 /// The captured API: what `scripts/reference.sh` writes and the pages are made from.
-namespace bloodydocs.reference
+namespace bloody.reference
 
 /// One declaration, as it was captured.
 @derive(std.Json)
@@ -73,7 +73,7 @@ pub struct Group {
     pub title: str = ""
     /// The folder's name. One in parentheses adds nothing to an address.
     pub folder: str = ""
-    /// The folder's icon in the sidebar, one of `bloodydocs.ICONS`.
+    /// The folder's icon in the sidebar, one of `bloody.ICONS`.
     pub icon: str = ""
     /// Its pages, in the order of the sidebar.
     pub topics: Vec<Topic>
@@ -92,7 +92,7 @@ pub struct Section {
     pub place: str = ""
     /// The line under the title of the page it has with a `place`.
     pub description: str = ""
-    /// The icon of the folder it has with a `place`, one of `bloodydocs.ICONS`.
+    /// The icon of the folder it has with a `place`, one of `bloody.ICONS`.
     pub icon: str = ""
     /// Markdown.
     pub about: str = ""
@@ -111,7 +111,7 @@ pub struct Plan {
     pub title: str = "API reference"
     /// The line under that title.
     pub description: str = ""
-    /// The folder's icon in the sidebar, one of `bloodydocs.ICONS`.
+    /// The folder's icon in the sidebar, one of `bloody.ICONS`.
     pub icon: str = "code"
     /// Markdown at the top of the reference's first page.
     pub about: str = ""
@@ -229,7 +229,7 @@ priv fn sheets_in(plan: Plan) -> Vec<Sheet> {
 /// The name of a declaration inside its package, which is its anchor on a page: `Vec.push` for
 /// `std.Vec.push`.
 priv fn anchor_of(name: str) -> str {
-    let dot = bloodydocs.html.find_or_end(name, ".", 0)
+    let dot = bloody.html.find_or_end(name, ".", 0)
     if dot >= name.len() { return name.clone() }
     name[dot + 1..].clone()
 }
@@ -247,13 +247,13 @@ priv fn last_of(name: str) -> str {
     name[dot + 1..].clone()
 }
 
-priv fn bad_json(path: str, at: u64) -> bloodydocs.Error {
-    bloodydocs.Error { path: path.clone(), message: "is not a reference file this version can read (byte $at)" }
+priv fn bad_json(path: str, at: u64) -> bloody.Error {
+    bloody.Error { path: path.clone(), message: "is not a reference file this version can read (byte $at)" }
 }
 
 /// Reads `plan.json` at `path`, without the sections that are off and the origins only they use.
-priv fn read_plan(path: str) -> Plan needs { std.sys.Fs } fails { bloodydocs.Error } {
-    let text = bloodydocs.read_text(path)?
+priv fn read_plan(path: str) -> Plan needs { std.sys.Fs } fails { bloody.Error } {
+    let text = bloody.read_text(path)?
     let plan = try { std.json.decode<Plan>(text)? } catch { std.json.Bad { at, .. } => fail bad_json(path, at) }
     let sections: Vec<Section> = []
     for section in plan.sections {
@@ -273,8 +273,8 @@ priv fn read_plan(path: str) -> Plan needs { std.sys.Fs } fails { bloodydocs.Err
     plan
 }
 
-priv fn read_captured(path: str) -> Captured needs { std.sys.Fs } fails { bloodydocs.Error } {
-    let text = bloodydocs.read_text(path)?
+priv fn read_captured(path: str) -> Captured needs { std.sys.Fs } fails { bloody.Error } {
+    let text = bloody.read_text(path)?
     try { std.json.decode<Captured>(text)? } catch { std.json.Bad { at, .. } => fail bad_json(path, at) }
 }
 
@@ -318,7 +318,7 @@ pub fn load(dir: str, base: str) -> Reference needs { std.sys.Fs, std.sys.Stdio 
 priv fn load_quietly(dir: str, base: str) -> Reference needs { std.sys.Fs } {
     let problems: Vec<str> = []
     let plan = try { read_plan("$dir/plan.json")? } catch {
-        bloodydocs.Error { path, message } => {
+        bloody.Error { path, message } => {
             problems.push("$path: $message. The site has no reference without it.")
             Plan { title: "API reference", origins: [], sections: [] }
         }
@@ -330,7 +330,7 @@ priv fn load_quietly(dir: str, base: str) -> Reference needs { std.sys.Fs } {
         let name = sheet.path
         let failed = false
         let captured = try { read_captured("$dir/$name.json")? } catch {
-            bloodydocs.Error { path, message } => {
+            bloody.Error { path, message } => {
                 bad.push("$path $message")
                 failed = true
                 Captured { items: [] }
@@ -416,7 +416,7 @@ priv fn resolve_name(r: Reference, name: str, scope: str) -> str {
     }
     if r.places.contains(name) { return name.clone() }
     if r.prelude.get_view(name) is .Some(full) { return full.to_owned() }
-    let dot = bloodydocs.html.find_or_end(name, ".", 0)
+    let dot = bloody.html.find_or_end(name, ".", 0)
     if dot < name.len() {
         if r.prelude.get_view(name[0..dot]) is .Some(owner) {
             let rest = name[dot..]

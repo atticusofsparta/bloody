@@ -4,12 +4,12 @@ namespace site
 
 /// The text of `s` before `mark`, or all of it.
 priv fn before(s: str, mark: str) -> str {
-    s[0..bloodydocs.html.find_or_end(s, mark, 0)].clone()
+    s[0..bloody.html.find_or_end(s, mark, 0)].clone()
 }
 
 /// `code` as a code block for the page to color.
 priv fn code_block(code: str, lang: str) -> str {
-    let text = bloodydocs.html.escape(code.trim())
+    let text = bloody.html.escape(code.trim())
     "<pre><code class=\"language-$lang\">$text</code></pre>\n"
 }
 
@@ -33,15 +33,15 @@ priv fn written(source: str) -> str {
 /// `:::demo`: its content as it renders, over the Markdown it was written in. After a `::blood`
 /// line comes the same thing as a call from Blood, which gets a tab of its own. `{center}` puts a
 /// small thing in the middle.
-pub fn demo(p: bloodydocs.Props) -> str {
+pub fn demo(p: bloody.Props) -> str {
     let source = code_block(written(p.source), "md")
     if p.parts.len() > 0 {
-        source = bloodydocs.ui.tabs(bloodydocs.Props {
+        source = bloody.ui.tabs(bloody.Props {
             name: "tabs",
-            attrs: [bloodydocs.Attr { name: "group", value: "call" }],
+            attrs: [bloody.Attr { name: "group", value: "call" }],
             parts: [
-                bloodydocs.Part { label: "Markdown", attrs: [bloodydocs.Attr { name: "icon", value: "markdown" }], body: source },
-                bloodydocs.Part { label: "Blood", attrs: [bloodydocs.Attr { name: "icon", value: "droplet" }], body: p.parts[0].body.clone() },
+                bloody.Part { label: "Markdown", attrs: [bloody.Attr { name: "icon", value: "markdown" }], body: source },
+                bloody.Part { label: "Blood", attrs: [bloody.Attr { name: "icon", value: "droplet" }], body: p.parts[0].body.clone() },
             ],
         })
     }
@@ -50,53 +50,53 @@ pub fn demo(p: bloodydocs.Props) -> str {
 }
 
 /// A demo in plain Markdown: what was written, which is the point of it.
-pub fn demo_text(p: bloodydocs.Props) -> str {
+pub fn demo_text(p: bloody.Props) -> str {
     let call = if p.parts.len() > 0 { "\n${p.parts[0].body.trim()}\n" } else { "" }
     "````md\n${written(p.source)}\n````\n$call"
 }
 
 /// The CSS in the first ```` ```css ```` block of `source`.
 priv fn css_of(source: str) -> str {
-    let at = bloodydocs.html.find_or_end(source, "```css", 0)
+    let at = bloody.html.find_or_end(source, "```css", 0)
     if at == source.len() { return "" }
-    let start = bloodydocs.html.find_or_end(source, "\n", at)
-    source[start..bloodydocs.html.find_or_end(source, "\n```", start)].trim().clone()
+    let start = bloody.html.find_or_end(source, "\n", at)
+    source[start..bloody.html.find_or_end(source, "\n```", start)].trim().clone()
 }
 
 /// `:::restyle{#name}`: a ```` ```css ```` block, and after a `::result` line what it changes. The
 /// CSS holds for that content alone, so the page shows the change without having it. It weighs what
 /// it would in `Site.style`, so a rule that would lose there loses here.
-pub fn restyle(p: bloodydocs.Props) -> str {
+pub fn restyle(p: bloody.Props) -> str {
     let css = css_of(p.source)
-    let id = bloodydocs.html.escape(p.attr("id"))
+    let id = bloody.html.escape(p.attr("id"))
     if css.len() == 0 || id.len() == 0 || p.parts.len() != 1 {
-        return bloodydocs.problem("`:::restyle` needs an id, a `css` code block, and a `::result` line before what it changes.")
+        return bloody.problem("`:::restyle` needs an id, a `css` code block, and a `::result` line before what it changes.")
     }
     let source = code_block(css, "css")
     "<div class=\"demo\">\n<style>:where(.restyled-$id) { $css }</style>\n<div class=\"demo-result restyled-$id\" data-example>\n${p.parts[0].body}\n</div>\n$source</div>\n"
 }
 
 /// The CSS alone: what it does cannot be seen in plain text.
-pub fn restyle_text(p: bloodydocs.Props) -> str {
+pub fn restyle_text(p: bloody.Props) -> str {
     "```css\n${css_of(p.source)}\n```\n"
 }
 
 /// `::replace[tabs]`: how a site puts a function of its own in the place of a built-in component,
 /// read from how the built-in is declared.
-pub fn replace(p: bloodydocs.Props) -> str {
+pub fn replace(p: bloody.Props) -> str {
     let code = declared(p.label)
-    if code.len() == 0 { return bloodydocs.problem("There is no built-in component named `${p.label}`.") }
+    if code.len() == 0 { return bloody.problem("There is no built-in component named `${p.label}`.") }
     code_block(code, "blood")
 }
 
-pub fn replace_text(p: bloodydocs.Props) -> str {
+pub fn replace_text(p: bloody.Props) -> str {
     "```blood\n${declared(p.label)}\n```\n"
 }
 
 priv fn declared(name: str) -> str {
-    for c in bloodydocs.ui.components() {
+    for c in bloody.ui.components() {
         if c.name != name { continue }
-        let out = "components: [\n    bloodydocs.Component {\n        name: \"$name\",\n        render: docs.my_$name,\n"
+        let out = "components: [\n    bloody.Component {\n        name: \"$name\",\n        render: docs.my_$name,\n"
         if c.part.len() > 0 { out.push("        part: \"${c.part}\",\n") }
         if c.raw { out.push("        raw: true,\n") }
         if c.fence { out.push("        fence: true,\n") }
@@ -110,7 +110,7 @@ priv fn declared(name: str) -> str {
 
 /// `:::showcase` with `::piece[Name](address)` parts: what each part holds, small and not to be
 /// used, with a link to its page over all of it. `{middle}` centers a small thing.
-pub fn showcase(p: bloodydocs.Props) -> str {
+pub fn showcase(p: bloody.Props) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("<div class=\"showcase\">\n")
     for part in p.parts {
@@ -118,16 +118,16 @@ pub fn showcase(p: bloodydocs.Props) -> str {
         out.push_str("<div class=\"piece$middle\"><div class=\"piece-view\" data-example inert aria-hidden=\"true\"><div>\n")
         out.push_str(part.body)
         out.push_str("\n</div></div><a class=\"piece-name\" href=\"")
-        bloodydocs.html.push_escaped(mut out, part.target)
+        bloody.html.push_escaped(mut out, part.target)
         out.push_str("\">")
-        bloodydocs.html.push_escaped(mut out, part.label)
+        bloody.html.push_escaped(mut out, part.label)
         out.push_str("</a></div>\n")
     }
     out.push_str("</div>\n")
     out.to_str() ?? ""
 }
 
-pub fn showcase_text(p: bloodydocs.Props) -> str {
+pub fn showcase_text(p: bloody.Props) -> str {
     let out = ""
     for part in p.parts { out.push("- [${part.label}](${part.target})\n") }
     out
@@ -146,24 +146,24 @@ priv const ALSO: [(str, str); 26] = [
 ]
 
 /// `::icons`: every icon a page can name, with a field that finds one. A click copies its Markdown.
-pub fn icons(p: bloodydocs.Props) -> str {
+pub fn icons(p: bloody.Props) -> str {
     let out = std.bytes.Bytes.new()
-    let n = bloodydocs.ICONS.len()
-    out.push_str("<div class=\"icons\"><div class=\"icons-bar\"><label class=\"icons-find\">${bloodydocs.icon("search")}<input type=\"search\" placeholder=\"Find an icon\" aria-label=\"Find an icon\" autocomplete=\"off\" spellcheck=\"false\"></label><span class=\"icons-said\" role=\"status\">$n icons</span></div>\n<ul class=\"icon-list\">\n")
-    for name in bloodydocs.ICONS {
+    let n = bloody.ICONS.len()
+    out.push_str("<div class=\"icons\"><div class=\"icons-bar\"><label class=\"icons-find\">${bloody.icon("search")}<input type=\"search\" placeholder=\"Find an icon\" aria-label=\"Find an icon\" autocomplete=\"off\" spellcheck=\"false\"></label><span class=\"icons-said\" role=\"status\">$n icons</span></div>\n<ul class=\"icon-list\">\n")
+    for name in bloody.ICONS {
         let words = ""
         for pair in ALSO {
             if pair.0 == name { words = pair.1.clone() }
         }
-        out.push_str("<li><button type=\"button\" data-icon=\"$name\" data-also=\"$words\">${bloodydocs.icon(name)}<span>$name</span></button></li>\n")
+        out.push_str("<li><button type=\"button\" data-icon=\"$name\" data-also=\"$words\">${bloody.icon(name)}<span>$name</span></button></li>\n")
     }
     out.push_str("</ul><p class=\"icons-none\" hidden>No icon goes by that name.</p></div>\n")
     out.to_str() ?? ""
 }
 
-pub fn icons_text(p: bloodydocs.Props) -> str {
+pub fn icons_text(p: bloody.Props) -> str {
     let out = ""
-    for name in bloodydocs.ICONS { out.push(if out.len() > 0 { ", `$name`" } else { "`$name`" }) }
+    for name in bloody.ICONS { out.push(if out.len() > 0 { ", `$name`" } else { "`$name`" }) }
     out
 }
 
@@ -178,20 +178,20 @@ priv struct Token {
 /// The properties under each comment of the theme's stylesheet.
 priv fn read_tokens() -> Vec<(str, Vec<Token>)> {
     let groups: Vec<(str, Vec<Token>)> = []
-    for raw in bloodydocs.ui.TOKENS.split("\n") {
+    for raw in bloody.ui.TOKENS.split("\n") {
         let line = raw.trim()
         if line.starts_with("/*") {
             let none: Vec<Token> = []
-            let words = bloodydocs.html.find_or_end(line, "*/", 0)
+            let words = bloody.html.find_or_end(line, "*/", 0)
             groups.push((line[2..words].trim().clone(), none))
         }
         if !line.starts_with("--bd-") || groups.len() == 0 { continue }
-        let colon = bloodydocs.html.find_or_end(line, ":", 0)
-        let value = line[colon + 1..bloodydocs.html.find_or_end(line, ";", colon)].trim()
+        let colon = bloody.html.find_or_end(line, ":", 0)
+        let value = line[colon + 1..bloody.html.find_or_end(line, ";", colon)].trim()
         let token = Token { name: line[0..colon].clone(), light: value.clone(), dark: value.clone() }
         if value.starts_with("light-dark(") && value.ends_with(")") {
             let pair = value[11..value.len() - 1]
-            let cut = bloodydocs.html.find_or_end(pair, ", ", 0)
+            let cut = bloody.html.find_or_end(pair, ", ", 0)
             token.light = pair[0..cut].clone()
             token.dark = if cut < pair.len() { pair[cut + 2..].clone() } else { "" }
         }
@@ -201,15 +201,15 @@ priv fn read_tokens() -> Vec<(str, Vec<Token>)> {
 }
 
 /// `::tokens`: every custom property of the theme, read from its stylesheet. Colors are shown.
-pub fn tokens(p: bloodydocs.Props) -> str {
+pub fn tokens(p: bloody.Props) -> str {
     let out = std.bytes.Bytes.new()
     for group in read_tokens() {
         if group.1.len() == 0 { continue }
-        let title = bloodydocs.markdown.to_html(group.0)
+        let title = bloody.markdown.to_html(group.0)
         out.push_str("<div class=\"tokens\">$title<ul>\n")
         for t in group.1 {
-            let light = bloodydocs.html.escape(t.light)
-            let dark = bloodydocs.html.escape(t.dark)
+            let light = bloody.html.escape(t.light)
+            let dark = bloody.html.escape(t.dark)
             out.push_str("<li><code>${t.name}</code>")
             if light == dark && !light.starts_with("#") {
                 out.push_str("<span class=\"token-value\">$light</span>")
@@ -223,8 +223,8 @@ pub fn tokens(p: bloodydocs.Props) -> str {
     out.to_str() ?? ""
 }
 
-pub fn tokens_text(p: bloodydocs.Props) -> str {
-    "```css\n${bloodydocs.ui.TOKENS}\n```\n"
+pub fn tokens_text(p: bloody.Props) -> str {
+    "```css\n${bloody.ui.TOKENS}\n```\n"
 }
 
 /// The CSS of the components in this file.

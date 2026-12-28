@@ -12,7 +12,7 @@ Run the installer for your system.
 ### Create a site
 
 ```sh
-bloodydocs new my-docs
+bloody new my-docs
 ```
 
 ### Open it
@@ -20,8 +20,8 @@ bloodydocs new my-docs
 Run `blood run -- dev` and write the first page.
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.steps(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.steps(bloody.Props {
     body: "<h3 id=\"install\">Install it</h3>\n<p>Run the installer.</p>\n<h3 id=\"open\">Open it</h3>\n<p>Run it.</p>",
 })
 ```

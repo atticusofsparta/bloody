@@ -5,7 +5,7 @@ description: A menu of the parts of the site, each with a sidebar of its own.
 
 :::frame[Section switcher]{site=window page="/docs/guide/install" part=".bd-switch-main" open=".bd-switch-main" height=520}
 ```blood nocheck
-bloodydocs.ui.section_switcher(site, src, view.spot(src))
+bloody.ui.section_switcher(site, src, view.spot(src))
 ```
 :::
 
@@ -30,13 +30,13 @@ A root folder of another `kind`, such as a version, gets a menu of its own under
 
 `Site.tabs` states them instead. A section holds the page at its address and every page under that:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     tabs: [
-        bloodydocs.Tab { title: "Guide", url: "/docs/guide", icon: "book", description: "Install it and sort a folder" },
-        bloodydocs.Tab { title: "Reference", url: "/docs/reference", icon: "code" },
+        bloody.Tab { title: "Guide", url: "/docs/guide", icon: "book", description: "Install it and sort a folder" },
+        bloody.Tab { title: "Reference", url: "/docs/reference", icon: "code" },
     ],
 }
 ```

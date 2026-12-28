@@ -103,5 +103,5 @@ happens, and says how to fix it. `build` stops, and names the file, the line and
 
 ```console
 $ ./docs build
-bloodydocs: content/docs/index.md:7: This site has no component `calout`; did you mean `callout`?
+bloody: content/docs/index.md:7: This site has no component `calout`; did you mean `callout`?
 ```

@@ -6,7 +6,7 @@ priv const STYLE: str = "body { display: grid; grid-template-columns: 16rem 1fr 
 /// Asks the core's search, as the reader types, and lists what it finds.
 priv const SCRIPT: str = r#"
 var box = document.querySelector('input'), list = document.querySelector('#found');
-var search = bloodydocsSearch(box.dataset.index);
+var search = bloodySearch(box.dataset.index);
 box.addEventListener('input', function () {
   search.load().then(function () {
     list.innerHTML = search.query(box.value, { limit: 8 }).map(function (hit) { return '<li><a href="' + hit.url + '">' + hit.html + '</a></li>'; }).join('');
@@ -15,11 +15,11 @@ box.addEventListener('input', function () {
 "#
 
 /// The UI, for `Site.theme`.
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: own_ui.page, route: own_ui.route, not_found: own_ui.missing, style: STYLE.clone(), script: "${bloodydocs.search.SCRIPT}$SCRIPT" }
+pub fn theme() -> bloody.Theme {
+    bloody.Theme { page: own_ui.page, route: own_ui.route, not_found: own_ui.missing, style: STYLE.clone(), script: "${bloody.search.SCRIPT}$SCRIPT" }
 }
 
-priv fn esc(text: str) -> str { bloodydocs.html.escape(text) }
+priv fn esc(text: str) -> str { bloody.html.escape(text) }
 
 priv fn link(text: str, url: str, here: str) -> str {
     if url.len() == 0 { return esc(text) }
@@ -27,13 +27,13 @@ priv fn link(text: str, url: str, here: str) -> str {
     "<a href=\"${esc(url)}\"$current>${esc(text)}</a>"
 }
 
-priv fn tree(nodes: Vec<bloodydocs.Node>, here: str) -> str {
+priv fn tree(nodes: Vec<bloody.Node>, here: str) -> str {
     let rows = ""
     for node in nodes {
         match node {
-            bloodydocs.Node.Page { name, url, .. } => rows.push("<li>${link(name, url, here)}</li>")
-            bloodydocs.Node.Separator { name, .. } => rows.push("<li><b>${esc(name)}</b></li>")
-            bloodydocs.Node.Folder { name, url, children, .. } => {
+            bloody.Node.Page { name, url, .. } => rows.push("<li>${link(name, url, here)}</li>")
+            bloody.Node.Separator { name, .. } => rows.push("<li><b>${esc(name)}</b></li>")
+            bloody.Node.Folder { name, url, children, .. } => {
                 let open = if node.holds(here) { " open" } else { "" }
                 rows.push("<li><details$open><summary>${link(name, url, here)}</summary>${tree(children, here)}</details></li>")
             }
@@ -43,14 +43,14 @@ priv fn tree(nodes: Vec<bloodydocs.Node>, here: str) -> str {
 }
 
 /// The document around `body`. `head` is what `Site.head_tags` answers for it.
-priv fn document(site: bloodydocs.Site, head: str, body: str, dev: bool) -> str {
-    let reload = if dev { "<script>${bloodydocs.RELOAD_SCRIPT}</script>" } else { "" }
-    let dir = if bloodydocs.right_to_left(site.lang) { "rtl" } else { "ltr" }
-    let files = "<link rel=\"stylesheet\" href=\"${site.asset_url("bloodydocs.css")}\"><script src=\"${site.asset_url("bloodydocs.js")}\" defer></script>"
+priv fn document(site: bloody.Site, head: str, body: str, dev: bool) -> str {
+    let reload = if dev { "<script>${bloody.RELOAD_SCRIPT}</script>" } else { "" }
+    let dir = if bloody.right_to_left(site.lang) { "rtl" } else { "ltr" }
+    let files = "<link rel=\"stylesheet\" href=\"${site.asset_url("bloody.css")}\"><script src=\"${site.asset_url("bloody.js")}\" defer></script>"
     "<!doctype html><html lang=\"${site.lang}\" dir=\"$dir\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">$head$files</head><body>$body$reload</body></html>"
 }
 
-priv fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
+priv fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let page = src.pages[view.index]
     let words = site.labels
     let search = "<input type=\"search\" placeholder=\"${esc(words.search_hint)}\" data-index=\"${site.asset_url("search.json")}\"><ul id=\"found\"></ul>"
@@ -68,10 +68,10 @@ priv fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.Vie
     document(site, head, "<nav>$search${tree(src.sidebar(page.url), page.url)}</nav>$article$aside", view.dev)
 }
 
-priv fn route(site: bloodydocs.Site, _src: bloodydocs.Source, route: bloodydocs.Route, body: str, dev: bool) -> str {
+priv fn route(site: bloody.Site, _src: bloody.Source, route: bloody.Route, body: str, dev: bool) -> str {
     document(site, "<title>${esc(site.window_title(route.title))}</title>${site.head_tags(route.title, route.description, route.url)}", body, dev)
 }
 
-priv fn missing(site: bloodydocs.Site, _src: bloodydocs.Source, dev: bool) -> str {
+priv fn missing(site: bloody.Site, _src: bloody.Source, dev: bool) -> str {
     document(site, "<title>${esc(site.labels.missing_title)}</title>", "<h1>${esc(site.labels.missing_title)}</h1>", dev)
 }

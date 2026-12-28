@@ -1,5 +1,5 @@
 /// Draws declarations: the components `api`, `api-group` and `type`, and the code in them.
-namespace bloodydocs.reference
+namespace bloody.reference
 
 /// How wide a signature is before it is broken over lines.
 priv const WIDTH: u64 = 76
@@ -16,7 +16,7 @@ priv fn read_links(text: str, base: str) -> Vec<Link> {
     if text.len() == 0 { return links }
     let parts = text.split(",")
     for part in parts {
-        let eq = bloodydocs.html.find_or_end(part, "=", 0)
+        let eq = bloody.html.find_or_end(part, "=", 0)
         if eq >= part.len() { continue }
         let address = part[eq + 1..].clone()
         links.push(Link { name: part[0..eq].clone(), url: under(base, address) })
@@ -56,7 +56,7 @@ priv fn link_map(code: str, links: Vec<Link>) -> Vec<u64> {
 
 /// Appends `code` highlighted as Blood, with the names in `links` leading to their pages.
 priv fn push_code(mut out: std.bytes.Bytes, code: str, links: Vec<Link>) {
-    let html = bloodydocs.highlight.lines(code, "blood")
+    let html = bloody.highlight.lines(code, "blood")
     let map = link_map(code, links)
     // The highlighter's spans are opened again inside a link and closed before it ends, so that
     // the two never cross. `depth` counts the spans that are open in `html`; the first is a line.
@@ -69,22 +69,22 @@ priv fn push_code(mut out: std.bytes.Bytes, code: str, links: Vec<Link>) {
     while i < html.len() {
         let b = html.byte(i)
         if b == '<' {
-            let end = bloodydocs.html.find_or_end(html, ">", i)
+            let end = bloody.html.find_or_end(html, ">", i)
             let tag = html[i..end]
             if tag.starts_with("</") {
                 if depth > 0 { depth -= 1 }
                 class = ""
             } else {
                 depth += 1
-                let from = bloodydocs.html.find_or_end(tag, "class=\"", 0)
-                let name = if from < tag.len() { tag[from + 7..bloodydocs.html.find_or_end(tag, "\"", from + 7)] } else { "" }
+                let from = bloody.html.find_or_end(tag, "class=\"", 0)
+                let name = if from < tag.len() { tag[from + 7..bloody.html.find_or_end(tag, "\"", from + 7)] } else { "" }
                 // Punctuation and operators look the same, so the two share their spans.
                 class = if name == "tk-x" { "tk-u" } else if name.starts_with("tk-") { name.clone() } else { "" }
             }
             i = end + 1
             continue
         }
-        let end = if b == '&' { bloodydocs.html.find_or_end(html, ";", i) + 1 } else { i + 1 }
+        let end = if b == '&' { bloody.html.find_or_end(html, ";", i) + 1 } else { i + 1 }
         let want: u64 = if at < map.len() { map[at] } else { 0 }
         // White space has no color, so it does not end a span: `() -> ` is one.
         if want == link && want == 0 && class.len() == 0 && (b == ' ' || b == '\n') {
@@ -99,7 +99,7 @@ priv fn push_code(mut out: std.bytes.Bytes, code: str, links: Vec<Link>) {
             if link > 0 { out.push_str("</a>") }
             if want > 0 {
                 out.push_str("<a href=\"")
-                bloodydocs.html.push_escaped(mut out, links[want - 1].url)
+                bloody.html.push_escaped(mut out, links[want - 1].url)
                 out.push_str("\">")
             }
             link = want
@@ -193,8 +193,8 @@ priv fn push_prose(mut out: std.bytes.Bytes, line: str) {
             }
             out.push_str(line[i..end])
             i = end
-        } else if b == '[' && bloodydocs.html.starts_at(line, i, "[[") && line[i..].contains("]]") {
-            let close = bloodydocs.html.find_or_end(line, "]]", i)
+        } else if b == '[' && bloody.html.starts_at(line, i, "[[") && line[i..].contains("]]") {
+            let close = bloody.html.find_or_end(line, "]]", i)
             out.push_byte('`')
             out.push_str(line[i + 2..close])
             out.push_byte('`')
@@ -235,16 +235,16 @@ priv fn sentence_end(text: str) -> u64 {
 /// A comment in two: its first sentence, which stands in a list, and the rest. The first is empty
 /// when the comment opens with a list, a table or code.
 priv fn split_doc(doc: str) -> (str, str) {
-    let blank = bloodydocs.html.find_or_end(doc, "\n\n", 0)
+    let blank = bloody.html.find_or_end(doc, "\n\n", 0)
     let first = doc[0..blank].trim().clone()
     if first.len() == 0 { return ("", "") }
     let b = first.byte(0)
     if first.starts_with("```") || first.starts_with("- ") || first.starts_with("* ") || first.starts_with("1.") || b == '|' || b == '#' { return ("", doc.clone()) }
     // A list that follows its opening line without a gap belongs to the rest.
-    let list = bloodydocs.html.find_or_end(first, "\n- ", 0)
+    let list = bloody.html.find_or_end(first, "\n- ", 0)
     let end = sentence_end(first)
     if list < end { end = list }
-    let rest = doc[bloodydocs.html.find_or_end(doc, first, 0) + end..].trim().clone()
+    let rest = doc[bloody.html.find_or_end(doc, first, 0) + end..].trim().clone()
     (first[0..end].trim().clone(), rest)
 }
 
@@ -254,8 +254,8 @@ priv fn link_code(html: str, links: Vec<Link>) -> str {
     let out = std.bytes.Bytes.with_capacity(html.len() + 128)
     let at: u64 = 0
     while at < html.len() {
-        let open = bloodydocs.html.find_or_end(html, "<code>", at)
-        let close = bloodydocs.html.find_or_end(html, "</code>", open)
+        let open = bloody.html.find_or_end(html, "<code>", at)
+        let close = bloody.html.find_or_end(html, "</code>", open)
         out.push_str(html[at..open])
         if close >= html.len() {
             out.push_str(html[open..])
@@ -268,7 +268,7 @@ priv fn link_code(html: str, links: Vec<Link>) -> str {
         let taken = html[0..open].ends_with("\">") || html[0..open].ends_with("<pre>")
         if found < links.len() && !taken {
             out.push_str("<a href=\"")
-            bloodydocs.html.push_escaped(mut out, links[found].url)
+            bloody.html.push_escaped(mut out, links[found].url)
             out.push_str("\">")
             out.push_str(html[open..close + 7])
             out.push_str("</a>")
@@ -282,7 +282,7 @@ priv fn link_code(html: str, links: Vec<Link>) -> str {
 
 priv fn prose(doc: str, links: Vec<Link>) -> str {
     if doc.len() == 0 { return "" }
-    let html = bloodydocs.markdown.to_html(doc_markdown(doc))
+    let html = bloody.markdown.to_html(doc_markdown(doc))
     link_code(html, links)
 }
 
@@ -290,7 +290,7 @@ priv fn prose(doc: str, links: Vec<Link>) -> str {
 priv fn line_of(doc: str, links: Vec<Link>) -> str {
     let html = prose(doc, links)
     let text = html.trim()
-    if text.starts_with("<p>") && text.ends_with("</p>") && bloodydocs.html.find_or_end(text, "<p>", 3) >= text.len() {
+    if text.starts_with("<p>") && text.ends_with("</p>") && bloody.html.find_or_end(text, "<p>", 3) >= text.len() {
         return text[3..text.len() - 4].clone()
     }
     text.clone()
@@ -309,7 +309,7 @@ priv struct Given {
 /// with `words:` the words of the reference.
 priv fn read_given(source: str) -> Given {
     let given = Given { code: "", doc: "", links: [] }
-    let open = bloodydocs.html.find_or_end(source, "```", 0)
+    let open = bloody.html.find_or_end(source, "```", 0)
     if open >= source.len() { return given }
     let at: u64 = 0
     if source.starts_with("words: ") {
@@ -317,7 +317,7 @@ priv fn read_given(source: str) -> Given {
         given.labels = read_labels(source[7..at])
         at += 1
     }
-    if bloodydocs.html.starts_at(source, at, "links: ") {
+    if bloody.html.starts_at(source, at, "links: ") {
         let end = line_end(source, at)
         let line = source[at + 7..end].clone()
         let words = line.split(" ")
@@ -329,7 +329,7 @@ priv fn read_given(source: str) -> Given {
     if from >= source.len() { return given }
     let fence = "\n"
     fence.push(source[open..open + ticks])
-    let close = bloodydocs.html.find_or_end(source, fence, from - 1)
+    let close = bloody.html.find_or_end(source, fence, from - 1)
     given.code = source[from..if close > from { close } else { from }].clone()
     let after = if close < source.len() { close + fence.len() } else { source.len() }
     given.doc = source[after..].trim().clone()
@@ -342,11 +342,11 @@ priv fn push_chip(mut out: std.bytes.Bytes, kind: str, word: str, names: Vec<str
     out.push_str("<span class=\"bd-api-chip bd-api-")
     out.push_str(kind)
     out.push_str("\"><span>")
-    bloodydocs.html.push_escaped(mut out, word)
+    bloody.html.push_escaped(mut out, word)
     out.push_str("</span> ")
     for i in 0..names.len() {
         if i > 0 { out.push_str(", ") }
-        bloodydocs.html.push_escaped(mut out, last_of(base_or_all(names[i])))
+        bloody.html.push_escaped(mut out, last_of(base_or_all(names[i])))
     }
     out.push_str("</span>")
 }
@@ -359,7 +359,7 @@ priv fn base_or_all(name: str) -> str {
 /// One line of an open declaration's facts, such as what it needs.
 priv fn push_fact(mut out: std.bytes.Bytes, label: str, code: str, links: Vec<Link>) {
     out.push_str("<div><dt>")
-    bloodydocs.html.push_escaped(mut out, label)
+    bloody.html.push_escaped(mut out, label)
     out.push_str("</dt><dd><code>")
     push_code(mut out, code, links)
     out.push_str("</code></dd></div>")
@@ -384,12 +384,12 @@ priv fn push_facts(mut out: std.bytes.Bytes, sign: Sign, links: Vec<Link>, l: La
 /// The link to the line a declaration is on.
 priv fn push_source(mut out: std.bytes.Bytes, src: str, at: str) {
     if at.len() == 0 { return }
-    let place = bloodydocs.html.escape(at)
+    let place = bloody.html.escape(at)
     if src.len() == 0 {
         out.push_str("<span class=\"bd-api-src\" data-search=\"off\">$place</span>")
         return
     }
-    let url = bloodydocs.html.escape(src)
+    let url = bloody.html.escape(src)
     out.push_str("<a class=\"bd-api-src\" data-search=\"off\" href=\"$url\">$place</a>")
 }
 
@@ -403,20 +403,20 @@ priv fn push_strip(mut out: std.bytes.Bytes, code: str, links: Vec<Link>) {
 priv fn push_heading(mut out: std.bytes.Bytes, level: str, id: str, owner: str, name: str, in_row: bool) {
     if id.len() == 0 {
         out.push_str("<span class=\"bd-api-name\">")
-        bloodydocs.html.push_escaped(mut out, name)
+        bloody.html.push_escaped(mut out, name)
         out.push_str("</span>")
         return
     }
     out.push_str("<$level id=\"")
-    bloodydocs.html.push_escaped(mut out, id)
+    bloody.html.push_escaped(mut out, id)
     // The rows are too many for the page's list of contents, which the script folds them into.
     out.push_str(if in_row { "\" data-bd=\"h\">" } else { "\">" })
     if owner.len() > 0 {
         out.push_str("<span class=\"bd-api-owner\">")
-        bloodydocs.html.push_escaped(mut out, owner)
+        bloody.html.push_escaped(mut out, owner)
         out.push_str(".</span>")
     }
-    bloodydocs.html.push_escaped(mut out, name)
+    bloody.html.push_escaped(mut out, name)
     out.push_str("</$level>")
 }
 
@@ -430,15 +430,15 @@ priv fn push_row(mut out: std.bytes.Bytes, sign: Sign, id: str, owner: str, name
     out.push_str("<span class=\"bd-api-sig\" data-search=\"off\">(")
     for i in 0..sign.params.len() {
         if i > 0 { out.push_str(", ") }
-        bloodydocs.html.push_escaped(mut out, sign.params[i])
+        bloody.html.push_escaped(mut out, sign.params[i])
     }
     out.push_byte(')')
     if sign.answer.len() > 0 {
         out.push_byte(' ')
-        bloodydocs.html.push_escaped(mut out, sign.answer)
+        bloody.html.push_escaped(mut out, sign.answer)
     }
     out.push_str("</span><span class=\"bd-api-chips\" data-search=\"off\">")
-    if mark.len() > 0 { out.push_str("<span class=\"bd-api-chip\">${bloodydocs.html.escape(mark)}</span>") }
+    if mark.len() > 0 { out.push_str("<span class=\"bd-api-chip\">${bloody.html.escape(mark)}</span>") }
     push_chip(mut out, "needs", l.needs, words_after(sign, "needs"))
     push_chip(mut out, "fails", l.fails, words_after(sign, "fails"))
     out.push_str("</span>")
@@ -460,7 +460,7 @@ priv fn push_entry(mut out: std.bytes.Bytes, head: str, value: str, doc: str, li
     out.push_str("<div class=\"bd-api-entry\"")
     if id.len() > 0 {
         out.push_str(" id=\"")
-        bloodydocs.html.push_escaped(mut out, id)
+        bloody.html.push_escaped(mut out, id)
         out.push_byte('"')
     }
     out.push_str("><div class=\"bd-api-line\">")
@@ -502,7 +502,7 @@ priv fn push_members(mut out: std.bytes.Bytes, decl: Decl, id: str, taken: Vec<s
             push_row(mut out, read_sign(m.text), anchor, owner, name, mark, m.doc, links, "", "", "h4", l)
             continue
         }
-        let shown = bloodydocs.html.escape(name)
+        let shown = bloody.html.escape(name)
         let head = "<span class=\"bd-api-name\">$shown</span>"
         if m.text.len() > 0 {
             head.push("<code>")
@@ -511,7 +511,7 @@ priv fn push_members(mut out: std.bytes.Bytes, decl: Decl, id: str, taken: Vec<s
         }
         let value = ""
         if m.kind == "field" {
-            value = if m.default.len() > 0 { "<code>" } else { bloodydocs.html.escape(l.required) }
+            value = if m.default.len() > 0 { "<code>" } else { bloody.html.escape(l.required) }
             if m.default.len() > 0 {
                 value.push(code_html(m.default, links))
                 value.push("</code>")
@@ -552,11 +552,11 @@ priv fn row_level(level: str) -> str {
 
 /// `:::api`: one declaration, written as a fenced block of its code and its comment. The pages
 /// `Reference.files` makes are full of them.
-pub fn api(p: bloodydocs.Props) -> str {
+pub fn api(p: bloody.Props) -> str {
     let given = read_given(p.source)
     given.links = read_links(p.attr("links"), p.attr("base"))
     let decl = first_decl(given.code)
-    if decl.kind.len() == 0 { return bloodydocs.problem("`:::api` needs a declaration in a fenced block of Blood code.") }
+    if decl.kind.len() == 0 { return bloody.problem("`:::api` needs a declaration in a fenced block of Blood code.") }
     let id = p.attr("id")
     let name = last_of(decl.name)
     let l = labels_in(p.attr("words"))
@@ -567,7 +567,7 @@ pub fn api(p: bloodydocs.Props) -> str {
         return out.to_str() ?? ""
     }
     if decl.kind == "const" {
-        let colon = bloodydocs.html.find_or_end(decl.head, ":", 0)
+        let colon = bloody.html.find_or_end(decl.head, ":", 0)
         let kind = if colon < decl.head.len() { decl.head[colon + 1..].trim().clone() } else { "" }
         let head = std.bytes.Bytes.new()
         push_heading(mut head, level, id, "", name, true)
@@ -587,7 +587,7 @@ pub fn api(p: bloodydocs.Props) -> str {
     out.push_str("<div class=\"bd-api-head\">")
     push_heading(mut out, "h3", id, p.attr("owner"), name, false)
     out.push_str("<span class=\"bd-api-kind\" data-search=\"off\">$kind</span>")
-    if p.has("prelude") { out.push_str("<span class=\"bd-api-kind\" data-search=\"off\">${bloodydocs.html.escape(l.prelude)}</span>") }
+    if p.has("prelude") { out.push_str("<span class=\"bd-api-kind\" data-search=\"off\">${bloody.html.escape(l.prelude)}</span>") }
     push_source(mut out, p.attr("src"), p.attr("at"))
     out.push_str("</div>\n")
     let sign = read_sign(decl.head)
@@ -601,7 +601,7 @@ pub fn api(p: bloodydocs.Props) -> str {
     if decl.kind == "layer" { push_facts(mut out, sign, given.links, l) }
     let traits = p.attr("traits")
     if traits.len() > 0 {
-        out.push_str("<p class=\"bd-api-traits\" data-search=\"off\"><span>${bloodydocs.html.escape(l.implements)}</span> ")
+        out.push_str("<p class=\"bd-api-traits\" data-search=\"off\"><span>${bloody.html.escape(l.implements)}</span> ")
         let names = traits.split(" ")
         for i in 0..names.len() {
             let name = names[i]
@@ -609,16 +609,16 @@ pub fn api(p: bloodydocs.Props) -> str {
             let at = find_link(given.links, name)
             if at < given.links.len() {
                 out.push_str("<a href=\"")
-                bloodydocs.html.push_escaped(mut out, given.links[at].url)
+                bloody.html.push_escaped(mut out, given.links[at].url)
                 out.push_str("\">")
             }
-            bloodydocs.html.push_escaped(mut out, name)
+            bloody.html.push_escaped(mut out, name)
             if at < given.links.len() { out.push_str("</a>") }
         }
         out.push_str("</p>\n")
     }
     if decl.members.len() > 0 {
-        let title = bloodydocs.html.escape(members_title(decl.kind, l))
+        let title = bloody.html.escape(members_title(decl.kind, l))
         out.push_str("<p class=\"bd-api-label\" data-search=\"off\">$title</p>\n")
         let all: Vec<str> = []
         push_members(mut out, decl, id, name_list(p.attr("taken")), given.links, all, all, l)
@@ -627,22 +627,22 @@ pub fn api(p: bloodydocs.Props) -> str {
 }
 
 /// `:::api-group[Methods]`: a labelled run of declarations.
-priv fn api_group(p: bloodydocs.Props) -> str {
-    let label = bloodydocs.html.escape(p.label)
+priv fn api_group(p: bloody.Props) -> str {
+    let label = bloody.html.escape(p.label)
     let count = p.attr("count")
     let level = if p.attr("level") == "3" { "h3" } else { "h4" }
     let out = std.bytes.Bytes.with_capacity(p.body.len() + 256)
     out.push_str(if p.has("static") { "<div class=\"bd-api-group bd-api-static\">\n" } else { "<div class=\"bd-api-group\">\n" })
     if label.len() > 0 {
         let shown = if p.has("code") { "<code>$label</code>" } else { label }
-        let id = bloodydocs.html.escape(p.attr("id"))
+        let id = bloody.html.escape(p.attr("id"))
         out.push_str(if id.len() > 0 { "<$level id=\"$id\">$shown</$level>\n" } else { "<p class=\"bd-api-label\" data-search=\"off\">$shown</p>\n" })
     }
     if count.len() > 0 {
         let l = labels_in(p.attr("words"))
-        let says = bloodydocs.html.escape(bloodydocs.fill_in(l.filter, count))
-        out.push_str("<label class=\"bd-api-filter\" data-search=\"off\" data-none=\"${bloodydocs.html.escape(l.filter_empty)}\">")
-        out.push_str(bloodydocs.icon("search"))
+        let says = bloody.html.escape(bloody.fill_in(l.filter, count))
+        out.push_str("<label class=\"bd-api-filter\" data-search=\"off\" data-none=\"${bloody.html.escape(l.filter_empty)}\">")
+        out.push_str(bloody.icon("search"))
         out.push_str("<input type=\"search\" placeholder=\"$says\" aria-label=\"$says\" autocomplete=\"off\" spellcheck=\"false\"></label>\n")
     }
     out.push_str("<div class=\"bd-api-rows\">\n")
@@ -661,13 +661,13 @@ priv fn name_list(text: str) -> Vec<str> {
     names
 }
 
-/// `::type[bloodydocs.Site]`: the fields of a type, or its variants or functions, read from its source. `{only="title, theme"}` shows
+/// `::type[bloody.Site]`: the fields of a type, or its variants or functions, read from its source. `{only="title, theme"}` shows
 /// some of them and `{skip="..."}` all but some. `{doc}` adds the type's own comment.
-priv fn type_table(p: bloodydocs.Props) -> str {
+priv fn type_table(p: bloody.Props) -> str {
     let given = read_given(p.source)
     let decl = first_decl(given.code)
     let name = p.label
-    if decl.kind.len() == 0 { return bloodydocs.problem("The reference has nothing to show for `$name`.") }
+    if decl.kind.len() == 0 { return bloody.problem("The reference has nothing to show for `$name`.") }
     let only = name_list(p.attr("only"))
     let skip = name_list(p.attr("skip"))
     for wanted in only {
@@ -675,7 +675,7 @@ priv fn type_table(p: bloodydocs.Props) -> str {
         for m in decl.members {
             if m.name == wanted { has = true }
         }
-        if !has { return bloodydocs.problem("`$name` has no `$wanted`.") }
+        if !has { return bloody.problem("`$name` has no `$wanted`.") }
     }
     let out = std.bytes.Bytes.with_capacity(4096)
     out.push_str("<div class=\"bd-api-type\">\n")
@@ -686,7 +686,7 @@ priv fn type_table(p: bloodydocs.Props) -> str {
 }
 
 /// `:::api-index`: a list of links, each with what it leads to.
-priv fn api_index(p: bloodydocs.Props) -> str {
+priv fn api_index(p: bloody.Props) -> str {
     // `Vec: a growable array` in the page's Markdown is a name and a line of text here.
     let named = p.body.replace("</a>: ", "</a><span>")
     let body = named.replace("</li>", "</span></li>").replace("</a></span></li>", "</a></li>")

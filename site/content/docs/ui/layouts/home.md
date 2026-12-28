@@ -5,18 +5,18 @@ full: true
 ---
 
 :::frame[Home layout]{site=window page="" height=680}
-```blood deps=bloodydocs title="docs/home.blood"
+```blood deps=bloody title="docs/home.blood"
 namespace docs
 
-pub fn home(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
+pub fn home(site: bloody.Site, src: bloody.Source) -> str {
     "<section class=\"hero\"><h1>Every file where it belongs</h1><a class=\"bd-button\" href=\"/docs\">Read the guide</a></section>"
 }
 
-pub fn site() -> bloodydocs.Site {
-    bloodydocs.Site {
+pub fn site() -> bloody.Site {
+    bloody.Site {
         title: "Tidy",
-        theme: bloodydocs.ui.theme(),
-        routes: [bloodydocs.Route { url: "/", title: "Tidy", render: docs.home }],
+        theme: bloody.ui.theme(),
+        routes: [bloody.Route { url: "/", title: "Tidy", render: docs.home }],
     }
 }
 ```
@@ -51,9 +51,9 @@ What you draw is yours to style, in `Site.style`. Use [the tokens](../theme/toke
 
 `home_layout` is the same document around any HTML.
 
-```blood deps=bloodydocs
-fn around(site: bloodydocs.Site, src: bloodydocs.Source, inside: str) -> str {
-    bloodydocs.ui.home_layout(site, src, bloodydocs.Spot { url: "/", docs: false }, inside)
+```blood deps=bloody
+fn around(site: bloody.Site, src: bloody.Source, inside: str) -> str {
+    bloody.ui.home_layout(site, src, bloody.Spot { url: "/", docs: false }, inside)
 }
 ```
 

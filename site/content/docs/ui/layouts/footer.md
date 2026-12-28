@@ -5,7 +5,7 @@ description: The foot of the pages outside the docs, with the parts of the site 
 
 :::frame[Footer]{site=window part=".bd-footer" width=900 height=700 ground phone}
 ```blood nocheck
-bloodydocs.ui.footer(site, src, bloodydocs.Spot { url: "/", docs: false })
+bloody.ui.footer(site, src, bloody.Spot { url: "/", docs: false })
 ```
 :::
 
@@ -28,14 +28,14 @@ It is the page's footer region, with a navigation named Pages.
 
 `Options.footer` takes a function of yours:
 
-```blood deps=bloodydocs title="docs/footer.blood"
+```blood deps=bloody title="docs/footer.blood"
 namespace docs
 
-pub fn footer(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    "<footer class=\"mine\">${bloodydocs.html.escape(site.footer)}</footer>"
+pub fn footer(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> str {
+    "<footer class=\"mine\">${bloody.html.escape(site.footer)}</footer>"
 }
 
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.ui.with(bloodydocs.ui.Options { footer: .Some(docs.footer) })
+pub fn theme() -> bloody.Theme {
+    bloody.ui.with(bloody.ui.Options { footer: .Some(docs.footer) })
 }
 ```

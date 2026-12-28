@@ -18,36 +18,36 @@ on.
 
 A node is a page, a folder or a separator. A folder holds more nodes, so a function that draws one calls itself:
 
-```blood deps=bloodydocs
-fn outline(nodes: Vec<bloodydocs.Node>, indent: str) -> str {
+```blood deps=bloody
+fn outline(nodes: Vec<bloody.Node>, indent: str) -> str {
     let out = ""
     for node in nodes {
         match node {
-            bloodydocs.Node.Page { name, url, .. } => out.push("$indent$name ($url)\n")
-            bloodydocs.Node.Folder { name, children, .. } => {
+            bloody.Node.Page { name, url, .. } => out.push("$indent$name ($url)\n")
+            bloody.Node.Folder { name, children, .. } => {
                 out.push("$indent$name/\n")
                 out.push(outline(children, "$indent  "))
             }
-            bloodydocs.Node.Separator { name, .. } => out.push("$indent-- $name --\n")
+            bloody.Node.Separator { name, .. } => out.push("$indent-- $name --\n")
         }
     }
     out
 }
 
 test "a folder is drawn with what is in it" {
-    let page = bloodydocs.Node.Page { name: "Sorting", url: "/docs/sorting", icon: "", external: false }
-    let tree: Vec<bloodydocs.Node> = [
-        bloodydocs.Node.Folder { name: "Guides", url: "", icon: "", open: true, children: [page] },
+    let page = bloody.Node.Page { name: "Sorting", url: "/docs/sorting", icon: "", external: false }
+    let tree: Vec<bloody.Node> = [
+        bloody.Node.Folder { name: "Guides", url: "", icon: "", open: true, children: [page] },
     ]
     assert outline(tree, "") == "Guides/\n  Sorting (/docs/sorting)\n"
 }
 ```
 
-::type[bloodydocs.Node]
+::type[bloody.Node]
 
 ## Parts of the site
 
 A tab is a [root folder](../(guide)/writing/navigation.md#parts-of-a-site). Tabs with the same `level` and `kind` belong
 together, as one menu, and `source.tab_groups(url)` divides them so. For versions, `url` is the same page in the other version, when there is one.
 
-::type[bloodydocs.Tab]
+::type[bloody.Tab]

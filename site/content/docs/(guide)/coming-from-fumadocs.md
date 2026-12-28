@@ -4,7 +4,7 @@ description: What each part of Fumadocs is called here, how to move your pages o
 icon: arrow-right
 ---
 
-[Fumadocs](https://fumadocs.dev) is a docs framework for React. Bloodydocs is the same idea built on Blood: a headless core, and a docs UI you
+[Fumadocs](https://fumadocs.dev) is a docs framework for React. Bloody is the same idea built on Blood: a headless core, and a docs UI you
 can take or replace. It follows the conventions of Fumadocs for files, `meta.json` and most of what authors write, so a folder of pages
 moves over with few changes. It shares no code with it, and the two projects are not connected.
 
@@ -13,13 +13,13 @@ Markdown and writes HTML files, and pages cannot run code.
 
 ## What is called what
 
-| Fumadocs | Bloodydocs |
+| Fumadocs | Bloody |
 |---|---|
-| `fumadocs-core` | [`bloodydocs`](../headless/index.md) |
-| `fumadocs-ui` | [`bloodydocs.ui`](../ui/index.md) |
+| `fumadocs-core` | [`bloody`](../headless/index.md) |
+| `fumadocs-ui` | [`bloody.ui`](../ui/index.md) |
 | `fumadocs-mdx` | Part of the core: [the content source](../headless/source.md) |
-| `fumadocs-openapi` | [`bloodydocs.openapi`](./openapi/index.md) |
-| `create-fumadocs-app` | [`bloodydocs new`](./quick-start.md) |
+| `fumadocs-openapi` | [`bloody.openapi`](./openapi/index.md) |
+| `create-fumadocs-app` | [`bloody new`](./quick-start.md) |
 | `defineDocs`, `loader()` | `Site.content` and `Site.base_url`, read by [`site.load()`](../headless/commands.md) |
 | `page.mdx` | [`page.md`](./writing/pages.md) |
 | Frontmatter `full: true` | `full: true` |
@@ -57,7 +57,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | The Glass and Flux layouts | The nearest are `layout: .Floating` and `layout: .Dock` |
 | `tabs` of a layout | [`Site.tabs`](./writing/navigation.md#sections-that-are-not-folders), or root folders |
 | Slots of a layout | [`header`, `sidebar_top`, `article_end` and five more](../ui/theme/options.md), functions in the theme's options |
-| Components of a layout, such as the sidebar | [Functions](/docs/api/ui-layouts), such as `bloodydocs.ui.page_tree` |
+| Components of a layout, such as the sidebar | [Functions](/docs/api/ui-layouts), such as `bloody.ui.page_tree` |
 | `HomeLayout` | [A route](./customize/pages.md) |
 | MDX components | [Components written in Blood](./customize/components.md) |
 | `--color-fd-*` properties | [`--bd-*` properties](../ui/theme/index.md#your-own-css) |

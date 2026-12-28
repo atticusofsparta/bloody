@@ -13,12 +13,12 @@ Download the [archive](../index.md) for your processor and put `tidy` on your `P
 Use the Windows Subsystem for Linux, and follow the steps for Linux in it.
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.tabs(bloodydocs.Props {
-    attrs: [bloodydocs.Attr { name: "group", value: "os" }],
+```blood deps=bloody
+let html = bloody.ui.tabs(bloody.Props {
+    attrs: [bloody.Attr { name: "group", value: "os" }],
     parts: [
-        bloodydocs.Part { label: "macOS", body: "<p>Run <code>brew install tidy</code>.</p>" },
-        bloodydocs.Part { label: "Linux", body: "<p>Download the archive.</p>" },
+        bloody.Part { label: "macOS", body: "<p>Run <code>brew install tidy</code>.</p>" },
+        bloody.Part { label: "Linux", body: "<p>Download the archive.</p>" },
     ],
 })
 ```

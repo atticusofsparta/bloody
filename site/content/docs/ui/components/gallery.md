@@ -12,9 +12,9 @@ description: Pictures that belong together, as a grid to look through.
 ![The same disc in large square pixels](/img/cell-coarse.png "Coarse")
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.gallery(bloodydocs.Props {
-    attrs: [bloodydocs.Attr { name: "cols", value: "2" }],
+```blood deps=bloody
+let html = bloody.ui.gallery(bloody.Props {
+    attrs: [bloody.Attr { name: "cols", value: "2" }],
     body: "<p><img src=\"/img/one.png\" alt=\"One\"></p>\n<p><img src=\"/img/two.png\" alt=\"Two\"></p>",
 })
 ```

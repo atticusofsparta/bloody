@@ -66,13 +66,13 @@ page when a file it includes changes.
 
 State a value once, in the site:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     vars: [
-        bloodydocs.Attr { name: "version", value: "2.1.0" },
-        bloodydocs.Attr { name: "edition", value: "free" },
+        bloody.Attr { name: "version", value: "2.1.0" },
+        bloody.Attr { name: "edition", value: "free" },
     ],
 }
 ```

@@ -5,7 +5,7 @@ description: The row across the window, with the site's title, its links, search
 
 :::frame[Header]{site=window part=".bd-header" width=960 height=400 ground}
 ```blood nocheck
-bloodydocs.ui.header(site, src, bloodydocs.Spot { url: "/", docs: false })
+bloody.ui.header(site, src, bloody.Spot { url: "/", docs: false })
 ```
 :::
 
@@ -26,15 +26,15 @@ It stands over the pages of [the home layout](./home.md) and, with the parts of 
 
 A link takes its shape from its fields:
 
-```blood deps=bloodydocs
+```blood deps=bloody
 let links = [
-    bloodydocs.Link { text: "Changes", url: "/docs/changes" },
-    bloodydocs.Link { text: "Learn", items: [
-        bloodydocs.Link { text: "Guide", url: "/docs/guide", icon: "book", description: "From the start" },
-        bloodydocs.Link { text: "Examples", url: "/docs/examples", icon: "code", description: "To copy from" },
+    bloody.Link { text: "Changes", url: "/docs/changes" },
+    bloody.Link { text: "Learn", items: [
+        bloody.Link { text: "Guide", url: "/docs/guide", icon: "book", description: "From the start" },
+        bloody.Link { text: "Examples", url: "/docs/examples", icon: "code", description: "To copy from" },
     ] },
-    bloodydocs.Link { text: "Chat", url: "https://chat.example.com", icon: "globe", icon_only: true },
-    bloodydocs.Link { text: "Start", url: "/docs", button: true },
+    bloody.Link { text: "Chat", url: "https://chat.example.com", icon: "globe", icon_only: true },
+    bloody.Link { text: "Start", url: "/docs", button: true },
 ]
 ```
 
@@ -57,18 +57,18 @@ rows, and :kbd[Esc] closes it.
 
 `Options.header` takes a function of yours, which can call this one:
 
-```blood deps=bloodydocs title="docs/header.blood"
+```blood deps=bloody title="docs/header.blood"
 namespace docs
 
-pub fn header(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    let brand = bloodydocs.ui.brand(site, src, at)
-    let search = bloodydocs.ui.search_button(site, src, at)
-    let theme = bloodydocs.ui.theme_switch(site, src, at)
+pub fn header(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> str {
+    let brand = bloody.ui.brand(site, src, at)
+    let search = bloody.ui.search_button(site, src, at)
+    let theme = bloody.ui.theme_switch(site, src, at)
     "<header class=\"mine\">$brand$search$theme</header>"
 }
 
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.ui.with(bloodydocs.ui.Options { header: .Some(docs.header) })
+pub fn theme() -> bloody.Theme {
+    bloody.ui.with(bloody.ui.Options { header: .Some(docs.header) })
 }
 ```
 

@@ -16,11 +16,11 @@ pnpm add tidy
 bun add tidy
 ```
 ::blood
-```blood deps=bloodydocs
+```blood deps=bloody
 let out = std.bytes.Bytes.new()
-bloodydocs.highlight.push_tabs(mut out, [
-    bloodydocs.highlight.Code { tab: "npm", text: "npm install tidy", lang: "sh", group: "manager" },
-    bloodydocs.highlight.Code { tab: "pnpm", text: "pnpm add tidy", lang: "sh", group: "manager" },
+bloody.highlight.push_tabs(mut out, [
+    bloody.highlight.Code { tab: "npm", text: "npm install tidy", lang: "sh", group: "manager" },
+    bloody.highlight.Code { tab: "pnpm", text: "pnpm add tidy", lang: "sh", group: "manager" },
 ], "install")
 ```
 :::
@@ -116,4 +116,4 @@ curl -fsSLO https://example.com/tidy.sh
 ## Replace it
 
 The framework writes them, as it does [code blocks](./code-block.md#replace-it). To draw tabs of code in a component of your own, call
-`bloodydocs.highlight.push_tabs`.
+`bloody.highlight.push_tabs`.

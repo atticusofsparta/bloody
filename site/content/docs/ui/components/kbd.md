@@ -6,8 +6,8 @@ description: A shortcut, with each key in a cap of its own.
 :::demo{center}
 Press :kbd[Mod+K] to search, and :kbd[Esc] to leave.
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.kbd(bloodydocs.Props { label: "Mod+K" })
+```blood deps=bloody
+let html = bloody.ui.kbd(bloody.Props { label: "Mod+K" })
 ```
 :::
 

@@ -1,0 +1,33 @@
+/// Serving a built site the way a static host does, to look at it before it is published.
+namespace bloody
+
+/// Answers a `GET` for `target` from the built site in the folder `out`, whose addresses start
+/// with `root`.
+pub fn respond_built(out: str, root: str, target: str) -> Reply needs { std.sys.Fs } {
+    let query = bloody.html.find_or_end(target, "?", 0)
+    let path = decode_address(target[0..query].clone())
+    let local = path.clone()
+    let inside = true
+    if root.len() > 0 {
+        inside = path == root || path.starts_with("$root/")
+        if inside { local = path[root.len()..].clone() }
+        if path == "/" {
+            let reply = text_reply(302, HTML, redirect("$root/"))
+            reply.location = "$root/"
+            return reply
+        }
+    }
+    if inside && !local.contains("..") {
+        let name = if local.len() > 1 { local[1..].clone() } else { "" }
+        let file = join_path(out, name)
+        while file.len() > 1 && file.ends_with("/") { file = file[0..file.len() - 1].clone() }
+        for path in [file.clone(), "$file/index.html"] {
+            if file_bytes(path) is .Some(bytes) {
+                // An address that names its version never changes what it holds.
+                let versioned = target[query..].contains("v=")
+                return Reply { status: 200, kind: content_type(path), body: bytes, cache: if versioned { "public, max-age=31536000, immutable" } else { "no-cache" } }
+            }
+        }
+    }
+    Reply { status: 404, kind: HTML, body: file_bytes(join_path(out, "404.html")) ?? [], cache: "no-cache" }
+}

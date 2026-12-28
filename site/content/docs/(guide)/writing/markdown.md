@@ -120,10 +120,10 @@ The first `n{:math}` numbers add up to:
 
 For `$...$` in a line and `$$...$$` around a block, turn on `math` for the site:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     math: true,
 }
 ```

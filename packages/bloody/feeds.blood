@@ -1,0 +1,198 @@
+/// Feeds: the newest pages of a site for feed readers, as Atom and as JSON Feed.
+namespace bloody
+
+/// A feed of the pages that have a `date` in their frontmatter, newest first, such as the posts of a
+/// blog or the entries of a changelog. `Site { feeds: [Feed {}] }` is one of the whole site. Each is
+/// written twice, as Atom at `<path>.xml` and as JSON Feed at `<path>.json`, in every language of
+/// the site, and is linked from the head of every page. Feeds hold whole addresses, so `Site.origin`
+/// has to be set. A page with `index: false` is in none.
+pub struct Feed {
+    /// Its address without the ending.
+    pub path: str = "/feed"
+    /// Its name in feed readers. Empty for the site's title.
+    pub title: str = ""
+    /// Empty for the site's description.
+    pub description: str = ""
+    /// The folder its pages are in, relative to the content folder, such as `blog`. Empty for all.
+    pub folder: str = ""
+    /// How many pages it holds at most.
+    pub limit: u64 = 50
+}
+
+/// The places in `Source.pages` of what `feed` holds, newest first.
+pub fn Source.feed_pages(s: Source, feed: Feed) -> Vec<u64> {
+    let inside = if feed.folder.len() == 0 || feed.folder.ends_with("/") { feed.folder.clone() } else { "${feed.folder}/" }
+    let out: Vec<u64> = []
+    for i in 0..s.pages.len() {
+        let page = s.pages[i]
+        if page.date.len() > 0 && page.index && !page.fallback && page.path.starts_with(inside) { out.push(i) }
+    }
+    // Pages of one day stay in reading order.
+    out.sort_by { a, b => if s.pages[a].date == s.pages[b].date { a.cmp(b) } else { std.text.cmp(s.pages[b].date, s.pages[a].date) } }
+    out.truncate(std.num.min(out.len(), feed.limit))
+    out
+}
+
+/// The name of `feed` in the site's current language.
+priv fn feed_title(site: Site, feed: Feed) -> str {
+    if feed.title.len() > 0 { feed.title.clone() } else { site.title.clone() }
+}
+
+priv fn feed_about(site: Site, feed: Feed) -> str {
+    if feed.description.len() > 0 { feed.description.clone() } else { site.description.clone() }
+}
+
+/// The last day the page changed: `date` when nothing says that it did since.
+priv fn day_of(page: Page) -> str {
+    if std.text.cmp(page.updated, page.date) is .Greater { page.updated.clone() } else { page.date.clone() }
+}
+
+/// `feed` as Atom, in the language of `src`.
+pub fn Site.atom(site: Site, src: Source, feed: Feed) -> str {
+    let pages = src.feed_pages(feed)
+    let newest = "1970-01-01"
+    for i in pages {
+        let day = day_of(src.pages[i])
+        if std.text.cmp(day, newest) is .Greater { newest = day }
+    }
+    let own = site.full_url(site.route_url("${feed.path}.xml"))
+    let home = site.full_url(site.home_url())
+    let out = std.bytes.Bytes.with_capacity(1024 + pages.len() * 512)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\" xml:lang=\"")
+    bloody.html.push_escaped(mut out, site.lang)
+    out.push_str("\">\n")
+    push_element(mut out, "title", feed_title(site, feed))
+    if feed_about(site, feed).len() > 0 { push_element(mut out, "subtitle", feed_about(site, feed)) }
+    push_element(mut out, "id", own)
+    push_atom_link(mut out, "self", own)
+    push_atom_link(mut out, "alternate", home)
+    push_element(mut out, "updated", "${newest}T00:00:00Z")
+    out.push_str("<author>")
+    push_element(mut out, "name", site.title)
+    out.push_str("</author>\n")
+    for i in pages {
+        let page = src.pages[i]
+        let url = site.full_url(page.url)
+        out.push_str("<entry>\n")
+        push_element(mut out, "title", page.title)
+        push_element(mut out, "id", url)
+        push_atom_link(mut out, "alternate", url)
+        push_element(mut out, "published", "${page.date}T00:00:00Z")
+        push_element(mut out, "updated", "${day_of(page)}T00:00:00Z")
+        if page.description.len() > 0 { push_element(mut out, "summary", page.description) }
+        for tag in page.tags {
+            out.push_str("<category term=\"")
+            bloody.html.push_escaped(mut out, tag)
+            out.push_str("\"/>\n")
+        }
+        out.push_str("</entry>\n")
+    }
+    out.push_str("</feed>\n")
+    out.to_str() ?? ""
+}
+
+priv fn push_element(mut out: std.bytes.Bytes, name: str, text: str) {
+    out.push_str("<$name>")
+    bloody.html.push_escaped(mut out, text)
+    out.push_str("</$name>\n")
+}
+
+priv fn push_atom_link(mut out: std.bytes.Bytes, rel: str, url: str) {
+    out.push_str("<link rel=\"$rel\" href=\"")
+    bloody.html.push_escaped(mut out, url)
+    out.push_str("\"/>\n")
+}
+
+/// `feed` as JSON Feed 1.1, in the language of `src`.
+pub fn Site.json_feed(site: Site, src: Source, feed: Feed) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("{\n\"version\":\"https://jsonfeed.org/version/1.1\"")
+    push_field(mut out, "title", feed_title(site, feed))
+    if feed_about(site, feed).len() > 0 { push_field(mut out, "description", feed_about(site, feed)) }
+    push_field(mut out, "home_page_url", site.full_url(site.home_url()))
+    push_field(mut out, "feed_url", site.full_url(site.route_url("${feed.path}.json")))
+    push_field(mut out, "language", site.lang)
+    out.push_str(",\n\"items\":[")
+    let first = true
+    for i in src.feed_pages(feed) {
+        let page = src.pages[i]
+        let url = site.full_url(page.url)
+        out.push_str(if first { "\n{\"id\":" } else { ",\n{\"id\":" })
+        first = false
+        bloody.html.push_json(mut out, url)
+        push_field(mut out, "url", url)
+        push_field(mut out, "title", page.title)
+        // An item has to have a text.
+        push_field(mut out, "content_text", if page.description.len() > 0 { page.description } else { page.title })
+        push_field(mut out, "date_published", "${page.date}T00:00:00Z")
+        push_field(mut out, "date_modified", "${day_of(page)}T00:00:00Z")
+        if page.image.len() > 0 { push_field(mut out, "image", if is_external(page.image) { page.image.clone() } else { site.full_url(page.image) }) }
+        if page.tags.len() > 0 {
+            out.push_str(",\n\"tags\":[")
+            for t in 0..page.tags.len() {
+                if t > 0 { out.push_byte(',') }
+                bloody.html.push_json(mut out, page.tags[t])
+            }
+            out.push_byte(']')
+        }
+        out.push_byte('}')
+    }
+    out.push_str("\n]}\n")
+    out.to_str() ?? "{}"
+}
+
+priv fn push_field(mut out: std.bytes.Bytes, name: str, text: str) {
+    out.push_str(",\n\"$name\":")
+    bloody.html.push_json(mut out, text)
+}
+
+/// The text of the feed at the address `path`, or nothing when there is none.
+priv fn feed_at(site: Site, src: Source, path: str) -> Option<str> {
+    for feed in site.feeds {
+        if path == site.route_url("${feed.path}.xml") { return .Some(site.atom(src, feed)) }
+        if path == site.route_url("${feed.path}.json") { return .Some(site.json_feed(src, feed)) }
+    }
+    .None
+}
+
+/// Appends the links by which a browser or a feed reader finds the site's feeds.
+priv fn push_feed_links(mut out: std.bytes.Bytes, site: Site) {
+    for feed in site.feeds {
+        for kind in [("atom+xml", ".xml"), ("feed+json", ".json")] {
+            out.push_str("<link rel=\"alternate\" type=\"application/${kind.0}\" title=\"")
+            bloody.html.push_escaped(mut out, feed_title(site, feed))
+            out.push_str("\" href=\"")
+            bloody.html.push_escaped(mut out, site.route_url("${feed.path}${kind.1}"))
+            out.push_str("\">\n")
+        }
+    }
+}
+
+/// What is wrong with `Site.feeds`.
+priv fn feed_problems(site: Site) -> Vec<Error> {
+    let out: Vec<Error> = []
+    let seen: Vec<str> = []
+    for feed in site.feeds {
+        let path = feed.path
+        if !path.starts_with("/") || path.ends_with("/") || path.ends_with(".xml") || path.ends_with(".json") {
+            out.push(Error { path: "Site.feeds", message: "`path` should be an address without an ending, such as `/feed`, not `$path`" })
+        }
+        if seen.contains(path) { out.push(Error { path: "Site.feeds", message: "two feeds are at `$path`: give one of them another `path`" }) }
+        seen.push(path.clone())
+    }
+    if site.feeds.len() > 0 && site.origin.len() == 0 {
+        out.push(Error { path: "Site.feeds", message: "a feed holds whole addresses, so it needs `Site.origin`, such as `https://example.com`" })
+    }
+    out
+}
+
+/// The feeds of the site that hold no page in `src`.
+priv fn feed_notes(site: Site, src: Source) -> Vec<Error> {
+    let out: Vec<Error> = []
+    for feed in site.feeds {
+        if src.feed_pages(feed).len() > 0 { continue }
+        let place = if feed.folder.len() > 0 { " in `${feed.folder}`" } else { "" }
+        out.push(Error { path: "Site.feeds", message: "`${feed.path}` is empty: no page$place has a `date` in its frontmatter" })
+    }
+    out
+}

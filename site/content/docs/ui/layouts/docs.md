@@ -5,8 +5,8 @@ full: true
 ---
 
 :::frame[Docs layout]{site=window page="/docs/guide/install" height=680}
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.theme()
+```blood deps=bloody
+let theme = bloody.ui.theme()
 ```
 :::
 
@@ -71,10 +71,10 @@ rest cannot be reached. In a language that is written from right to left, the la
 `docs_layout` answers a whole document with what you hand it in the place of the panel. `docs_page` is that panel for a
 page.
 
-```blood deps=bloodydocs
-fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.ui.docs_page(site, src, view)
-    bloodydocs.ui.docs_layout(site, src, view.spot(src), panel)
+```blood deps=bloody
+fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
+    let panel = bloody.ui.docs_page(site, src, view)
+    bloody.ui.docs_layout(site, src, view.spot(src), panel)
 }
 ```
 

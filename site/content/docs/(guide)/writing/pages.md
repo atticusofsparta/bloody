@@ -61,7 +61,7 @@ A key that is close to one of these stops the build, because it is likely a typo
 
 ```console
 $ ./docs check
-bloodydocs: content/docs/install.md:3: `descripton` is not a setting; did you mean `description`?
+bloody: content/docs/install.md:3: `descripton` is not a setting; did you mean `description`?
 ```
 
 Any other key is kept, for [a layout of your own](../customize/pages.md) to read from `Page.extra`.
@@ -106,7 +106,7 @@ file that is not there stops `build`, and `dev` prints it in the terminal.
 
 ```console
 $ ./docs check
-bloodydocs: content/docs/index.md:11: links to `/docs/writting`, but there is no page or file at `/docs/writting`; did you mean `/docs/writing`?
+bloody: content/docs/index.md:11: links to `/docs/writting`, but there is no page or file at `/docs/writting`; did you mean `/docs/writing`?
 ```
 
 Links to other sites are not checked. They open in a new tab.
@@ -136,10 +136,10 @@ days out. On GitHub Actions, ask `actions/checkout` for `fetch-depth: 0`.
 
 State where the content folder is on the web, and every page links to its own source, for readers to edit it on GitHub:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     edit_url: "https://github.com/you/tidy/edit/main/docs/content/docs",
 }
 ```
@@ -148,10 +148,10 @@ let site = bloodydocs.Site {
 
 `feedback` puts the question "Was this page helpful?" at the end of each page, with room for a message:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     github: "https://github.com/you/tidy",
     feedback: .Issue { label: "docs" },
 }
@@ -169,12 +169,12 @@ let site = bloodydocs.Site {
 `Site.files` adds pages that your program writes. Each has a path, as if it were a file in the content folder, and
 its text:
 
-```blood deps=bloodydocs
+```blood deps=bloody
 /// A page for each command of the program.
-fn command_pages() -> Vec<bloodydocs.File> {
-    let files: Vec<bloodydocs.File> = []
+fn command_pages() -> Vec<bloody.File> {
+    let files: Vec<bloody.File> = []
     for name in ["sort", "undo"] {
-        files.push(bloodydocs.File {
+        files.push(bloody.File {
             path: "commands/$name.md",
             text: "---\ntitle: tidy $name\n---\n\nRun `tidy $name --help`.\n",
         })

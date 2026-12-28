@@ -4,7 +4,7 @@ description: Make API pages from the comments and signatures in your code, show 
 icon: hash
 ---
 
-If your project is a Blood library, much of its reference is written already, in the `///` comments. Bloodydocs has four ways to use
+If your project is a Blood library, much of its reference is written already, in the `///` comments. Bloody has four ways to use
 your code in the docs:
 
 | To show | Use |
@@ -16,8 +16,8 @@ your code in the docs:
 
 ## API pages
 
-The package `bloodydocs.reference` makes one page for each topic you choose. It has every type and function with its comment, what it
-needs, how it can fail, and a link to its line in the source. [The API of Bloodydocs](/docs/api) is made by it, and
+The package `bloody.reference` makes one page for each topic you choose. It has every type and function with its comment, what it
+needs, how it can fail, and a link to its line in the source. [The API of Bloody](/docs/api) is made by it, and
 `site/reference/plan.json` in the repository is the plan behind it.
 
 It works in two steps. A script asks the compiler what your packages declare, and saves that as JSON files, which you commit. The
@@ -26,10 +26,10 @@ site draws pages from those files, so building it needs neither the compiler nor
 :::steps
 ### Get the script
 
-It is in the Bloodydocs repository. Copy the `scripts` folder into your project, beside `workspace.blood`:
+It is in the Bloody repository. Copy the `scripts` folder into your project, beside `workspace.blood`:
 
 ```sh
-cp -R ../bloodydocs/scripts .
+cp -R ../bloody/scripts .
 ```
 
 The packages you document have to be in the same workspace: `members: ["tidy", "packages/*", "docs"]`.
@@ -88,25 +88,25 @@ With `--left` it lists the public names that are on no page.
 Add one more line to `deps` in the site's `package.blood`:
 
 ```text title="docs/package.blood"
-Dep { name: "bloodydocs.reference", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
+Dep { name: "bloody.reference", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
 ```
 
 Then hand what the package makes to the site:
 
-```blood title="docs/main.blood" deps=bloodydocs
+```blood title="docs/main.blood" deps=bloody
 namespace docs
 
-pub fn main() -> u8 needs { bloodydocs.System } {
-    let site = bloodydocs.Site {
+pub fn main() -> u8 needs { bloody.System } {
+    let site = bloody.Site {
         title: "Tidy",
-        theme: bloodydocs.ui.theme(),
+        theme: bloody.ui.theme(),
     }
-    let reference = bloodydocs.reference.load("reference", "/docs/reference")
+    let reference = bloody.reference.load("reference", "/docs/reference")
     site.files = reference.files("reference")
     site.components = reference.components()
-    site.theme.script.push(bloodydocs.reference.SCRIPT)
-    site.style.push(bloodydocs.reference.STYLE)
-    bloodydocs.run(site)
+    site.theme.script.push(bloody.reference.SCRIPT)
+    site.style.push(bloody.reference.STYLE)
+    bloody.run(site)
 }
 ```
 
@@ -119,18 +119,18 @@ with the second. Name the folder in `meta.json`, or leave it to `"..."`.
 Your comments are shown as they are. The headings and marks around them are in `Labels`. Set those before the calls of `files` and
 `components`, which use them:
 
-```blood title="docs/main.blood" deps=bloodydocs
+```blood title="docs/main.blood" deps=bloody
 namespace docs
 
-pub fn main() -> u8 needs { bloodydocs.System } {
-    let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.ui.theme(), lang: "de" }
-    let reference = bloodydocs.reference.load("reference", "/docs/reference")
-    reference.labels = bloodydocs.reference.Labels { types: "Typen", functions: "Funktionen", fields: "Felder" }
+pub fn main() -> u8 needs { bloody.System } {
+    let site = bloody.Site { title: "Tidy", theme: bloody.ui.theme(), lang: "de" }
+    let reference = bloody.reference.load("reference", "/docs/reference")
+    reference.labels = bloody.reference.Labels { types: "Typen", functions: "Funktionen", fields: "Felder" }
     site.files = reference.files("reference")
     site.components = reference.components()
-    site.theme.script.push(bloodydocs.reference.SCRIPT)
-    site.style.push(bloodydocs.reference.STYLE)
-    bloodydocs.run(site)
+    site.theme.script.push(bloody.reference.SCRIPT)
+    site.style.push(bloody.reference.STYLE)
+    bloody.run(site)
 }
 ```
 
@@ -161,7 +161,7 @@ The plan's settings are the fields of [`Plan`, `Section`, `Group` and
 in the plan.
 
 :::demo
-::type[bloodydocs.Link]{only="text, url, icon"}
+::type[bloody.Link]{only="text, url, icon"}
 :::
 
 | Setting | What it does |

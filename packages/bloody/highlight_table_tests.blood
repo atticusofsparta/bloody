@@ -1,0 +1,79 @@
+namespace bloody.highlight
+
+/// The words of `code` that are set off, each after the class it is given, but for signs.
+priv fn toned(code: str, lang: str) -> str {
+    let html = lines(code, lang)
+    let out = ""
+    let at = bloody.html.find_or_end(html, "<span class=\"tk-", 0)
+    while at < html.len() {
+        let end = bloody.html.find_or_end(html, "\"", at + 16)
+        let close = bloody.html.find_or_end(html, "</span>", end)
+        let class = html[at + 16..end]
+        if class != "x" && class != "u" {
+            if out.len() > 0 { out.push(" ") }
+            out.push("$class:${bloody.html.unescape(html[end + 2..close])}")
+        }
+        at = bloody.html.find_or_end(html, "<span class=\"tk-", close)
+    }
+    out
+}
+
+test "the table reads the words of each language" {
+    let cases = [
+        ("go", "func Add(a int) error { return fmt.Errorf(`x`, nil) } // y", "k:func f:Add t:int t:error k:return f:Errorf s:`x` o:nil c:// y"),
+        ("ruby", "def empty?(x) = @items.any? { |i| i == :none } # y", "k:def f:empty? p:@items p:any? o::none c:# y"),
+        ("php", "public function get(string $$class): ?Foo { return $$this->make('a', 1); }", "k:public k:function f:get t:string t:Foo k:return f:make s:'a' n:1"),
+        ("lua", "local function on_key(key) return #key > 0x1F and nil end -- y", "k:local k:function f:on_key k:return n:0x1F k:and o:nil k:end c:-- y"),
+        ("csharp", "public async Task<int> Run(string s) => await client.GetAsync(@\"C:\\\");", "k:public k:async t:Task t:int f:Run t:string k:await f:GetAsync s:@\"C:\\\""),
+        ("java", "@Override public int size() { return new Box<>('\\'').count; }", "p:@Override k:public t:int f:size k:return k:new t:Box s:'\\'' p:count"),
+        ("kotlin", "fun main() { val x: Int? = list.first { it > 1.5 } }", "k:fun f:main k:val t:Int p:first o:it n:1.5"),
+        ("swift", "@State private var on = false; let n = Text(\"a\\\"b\").bold()", "p:@State k:private k:var o:false k:let t:Text s:\"a\\\"b\" f:bold"),
+        ("zig", "const std = @import(\"std\"); pub fn main() !void {}", "k:const f:@import s:\"std\" k:pub k:fn f:main t:void"),
+        ("graphql", "type User @key(fields: \"id\") { id: ID! name: String # y", "k:type t:User p:@key p:fields s:\"id\" p:id t:ID p:name t:String c:# y"),
+        ("nix", "{ pkgs, ... }: let my-app = pkgs.hello; in with pkgs; my-app", "k:let p:hello k:in k:with"),
+        ("elixir", "def run(%User{name: n}), do: IO.puts(\"hi\") |> Enum.map(&(&1 + 1)) # y", "k:def f:run t:User p:name p:do t:IO f:puts s:\"hi\" t:Enum f:map n:1 n:1 c:# y"),
+        ("wgsl", "@vertex fn main(a: vec4f) -> f32 { return a.x; }", "p:@vertex k:fn f:main t:vec4f t:f32 k:return p:x"),
+        ("proto", "repeated string names = 1; // y", "k:repeated t:string n:1 c:// y"),
+    ]
+    for (lang, code, wanted) in cases { assert toned(code, lang) == wanted }
+}
+
+test "names that a fence may use lead to the same language" {
+    assert toned("func f() {}", "Golang") == "k:func f:f"
+    for lang in ["rb", "cs", "c#", "kt", "gql", "ex", "Dockerfile", "make", "protobuf", "dart", "cpp", "sql", "objc", "TEXT", "plain", "html", "ini", "nix"] { assert knows(lang) }
+    for lang in ["nope", "bloods", "golan", ""] { assert !knows(lang) }
+}
+
+test "comments and long strings go on over lines" {
+    assert toned("/* a\n b */ func\n x := `y\n func` + 1", "go") == "c:/* a c: b */ k:func s:`y s: func` n:1"
+    assert toned("--[[ a\nb ]] local x = [[\nend]] -- c", "lua") == "c:--[[ a c:b ]] k:local s:[[ s:end]] c:-- c"
+    assert toned("val s = \"\"\"\n  fun\n\"\"\".trim()", "kotlin") == "k:val s:\"\"\" s:  fun s:\"\"\" f:trim"
+    assert toned("s = ''\n  let $${x}\n'';", "nix") == "s:'' s:  let $${x} s:''"
+    assert toned("const s =\n    \\\\line fn\n;", "zig") == "k:const s:\\\\line fn"
+    assert toned("=begin\nx\n=end\nputs 1", "ruby") == "c:=begin c:x c:=end n:1"
+}
+
+test "C++ is not read as C" {
+    assert toned("#include <vector>\ntemplate <typename T>\nclass Box : public Base { std::vector<T> v; }; // y", "c++") == "k:#include k:template k:typename t:T k:class t:Box k:public t:Base t:T c:// y"
+    assert toned("auto s = R\"(a\nfor)\";", "cpp") == "k:auto s:R\"(a s:for)\""
+}
+
+test "the languages that syntax reads are read by it" {
+    assert toned("int main(void) { return 0; }", "c").contains("k:return")
+    assert toned("SELECT id FROM users -- y", "sql").contains("c:-- y")
+    assert toned("+ a\n- b", "diff").contains("add:")
+}
+
+test "a Dockerfile's commands go on in the shell's language" {
+    assert toned("FROM --platform=linux debian:12 AS build\nRUN apt-get update && \\\n    apt-get install -y \"curl\"\nENV A=1 B=two\nCMD [\"blood\", \"run\"]\n# y", "dockerfile") == "k:FROM p:--platform=linux k:AS k:RUN f:apt-get f:apt-get p:-y s:\"curl\" k:ENV p:A p:B k:CMD s:\"blood\" s:\"run\" c:# y"
+}
+
+test "a Makefile has variables, rules and shell lines" {
+    assert toned("CC := gcc\nbuild: main.o\n\t@$$(CC) -o app \"x\"\ninclude rules.mk # y", "makefile") == "p:CC f:build f:CC p:-o s:\"x\" k:include c:# y"
+}
+
+test "every name in the table is in the list of its names" {
+    let names: Vec<str> = []
+    for g in GRAMMARS { names.push(g.names.clone()) }
+    assert std.text.join(names, " ") == TABLE_NAMES
+}

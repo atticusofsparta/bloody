@@ -62,7 +62,7 @@ docs/
     kit/                Views that share a module
       button.blood
       dialog.blood
-  .bloodydocs/ui/         The compiled views
+  .bloody/ui/         The compiled views
 :::
 
 ```blood title="docs/ui/package.blood"
@@ -104,7 +104,7 @@ Views are compiled to WebAssembly by a script, apart from the site itself.
 scripts/ui-views.sh docs
 ```
 
-It compiles what changed and writes the result to `.bloodydocs/ui` in the site's
+It compiles what changed and writes the result to `.bloody/ui` in the site's
 folder. `build` copies that into the built site, and `dev` serves it and reloads the page
 when a view is compiled again.
 

@@ -9,20 +9,20 @@ keywords: [i18n, rtl, internationalization]
 
 Set the language, and the words the interface uses:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     lang: "de",
-    labels: bloodydocs.Labels.of("de"),
+    labels: bloody.Labels.of("de"),
 }
 ```
 
 `Labels.of` has the words in German, French, Spanish, Portuguese, Chinese, Japanese, Korean and Arabic. For another language, or to say
 something differently, write them yourself:
 
-```blood deps=bloodydocs
-let words = bloodydocs.Labels {
+```blood deps=bloody
+let words = bloody.Labels {
     search: "Cerca",
     on_this_page: "In questa pagina",
     day: "{day} {month} {year}",
@@ -36,14 +36,14 @@ What you leave out stays in English. [`Labels`](../reference/site.md#words) list
 
 Name the languages in `locales`, the default one first:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     locales: [
-        bloodydocs.Locale.of("en"),
-        bloodydocs.Locale.of("de"),
-        bloodydocs.Locale { code: "it", name: "Italiano", labels: bloodydocs.Labels { search: "Cerca" } },
+        bloody.Locale.of("en"),
+        bloody.Locale.of("de"),
+        bloody.Locale { code: "it", name: "Italiano", labels: bloody.Labels { search: "Cerca" } },
     ],
 }
 ```
@@ -52,11 +52,11 @@ let site = bloodydocs.Site {
 
 A language can have a title, a description, links, a banner and a footer of its own. What you leave out is what the site has:
 
-```blood deps=bloodydocs
-let german = bloodydocs.Locale {
+```blood deps=bloody
+let german = bloody.Locale {
     description: "Räumt Ordner auf.",
-    links: [bloodydocs.Link { text: "Doku", url: "/de/docs", icon: "book" }],
-    ..bloodydocs.Locale.of("de")
+    links: [bloody.Link { text: "Doku", url: "/de/docs", icon: "book" }],
+    ..bloody.Locale.of("de")
 }
 ```
 
@@ -88,13 +88,13 @@ the current one in `site.lang`.
 
 These are settings of the site and not of a page, so a translation of them goes in the language:
 
-```blood deps=bloodydocs
-let german = bloodydocs.Locale {
+```blood deps=bloody
+let german = bloody.Locale {
     title: "Tidy auf Deutsch",
     description: "Sortiert Ordner.",
-    links: [bloodydocs.Link { text: "Doku", url: "/de/docs", icon: "book" }],
+    links: [bloody.Link { text: "Doku", url: "/de/docs", icon: "book" }],
     banner: "Tidy 2 ist da.",
-    ..bloodydocs.Locale.of("de")
+    ..bloody.Locale.of("de")
 }
 ```
 

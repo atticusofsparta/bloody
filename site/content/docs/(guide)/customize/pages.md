@@ -7,20 +7,20 @@ keywords: [landing page]
 
 A route is an address whose HTML comes from a function, not from Markdown. A home page is one.
 
-```blood title="docs/home.blood" deps=bloodydocs
+```blood title="docs/home.blood" deps=bloody
 namespace docs
 
 /// The page at `/`.
-pub fn home(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
+pub fn home(site: bloody.Site, src: bloody.Source) -> str {
     let docs = site.docs_url()
     let out = std.bytes.Bytes.new()
     out.push_str("<section class=\"home\">\n<h1>Sort any folder in one command</h1>\n")
     out.push_str("<a class=\"bd-button\" href=\"$docs\">Read the docs</a>\n<ul>\n")
     for page in src.pages {
         out.push_str("<li><a href=\"")
-        bloodydocs.html.push_escaped(mut out, page.url)
+        bloody.html.push_escaped(mut out, page.url)
         out.push_str("\">")
-        bloodydocs.html.push_escaped(mut out, page.title)
+        bloody.html.push_escaped(mut out, page.title)
         out.push_str("</a></li>\n")
     }
     out.push_str("</ul>\n</section>\n")
@@ -31,11 +31,11 @@ pub fn home(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
 ```blood title="docs/main.blood" cont
 namespace docs
 
-pub fn main() -> u8 needs { bloodydocs.System } {
-    bloodydocs.run(bloodydocs.Site {
+pub fn main() -> u8 needs { bloody.System } {
+    bloody.run(bloody.Site {
         title: "Tidy",
-        theme: bloodydocs.ui.theme(),
-        routes: [bloodydocs.Route {
+        theme: bloody.ui.theme(),
+        routes: [bloody.Route {
             url: "/",
             title: "Tidy",
             description: "Sorts folders.",
@@ -52,7 +52,7 @@ a route for `/`, that address leads to the docs.
 The function is given the site and every loaded page, so the page can list or count them. Its links are checked
 like those of any page. [This site's home page](/) is a route.
 
-To write a part of it in Markdown, call `bloodydocs.markdown.render` and use the `html` it answers.
+To write a part of it in Markdown, call `bloody.markdown.render` and use the `html` it answers.
 
 ## Pages from data
 

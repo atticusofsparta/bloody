@@ -1,0 +1,1070 @@
+/// The last steps of rendering a page: names its headings, calls its components, and writes the
+/// parser's HTML out with highlighted code, resolved links and everything that is collected on
+/// the way.
+namespace bloody.markdown
+
+/// Text gathered from HTML, with runs of whitespace folded to one space.
+priv struct Words {
+    out: std.bytes.Bytes
+    /// Whether what comes next is apart from what is there.
+    gap: bool
+    /// The name of the element being left out, and how many of that name are open inside it.
+    off: str = ""
+    inside: u64 = 0
+}
+
+/// The elements that do not part the words around them.
+priv fn is_inline_tag(name: str) -> bool {
+    match name {
+        "a" | "abbr" | "b" | "code" | "del" | "em" | "i" | "kbd" | "mark" | "s" | "samp" | "small" | "span" | "strong" | "sub" | "sup" | "u" | "wbr" => true
+        _ => false
+    }
+}
+
+/// The name of the tag at `at`, opening or closing.
+priv fn tag_name(html: str, at: u64) -> view str {
+    let from = at + 1
+    if from < html.len() && html.byte(from) == '/' { from += 1 }
+    let to = from
+    while to < html.len() && is_word(html.byte(to)) { to += 1 }
+    html[from..to]
+}
+
+/// Adds the text a reader sees in `html`. Drawings and scripts have none, and a component can keep
+/// what it writes out of search with `data-search="off"` on an element.
+priv fn push_words(mut w: Words, html: str) {
+    let s: [u8] = html
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i]
+        if c == '<' {
+            if bloody.html.starts_at(html, i, "<!--") {
+                i = bloody.html.find_or_end(html, "-->", i) + 3
+                continue
+            }
+            let name = tag_name(html, i)
+            if !is_inline_tag(name) { w.gap = true }
+            if w.off.len() > 0 {
+                if name == w.off { if s[i + 1] == '/' { w.inside -= 1 } else { w.inside += 1 } }
+                if w.inside == 0 { w.off = "" }
+                i = bloody.html.find_or_end(html, ">", i) + 1
+                continue
+            }
+            if name == "svg" || name == "script" || name == "style" || name == "noscript" {
+                if s[i + 1] != '/' { i = bloody.html.find_or_end(html, "</$name", i) }
+            }
+            let gt = bloody.html.find_or_end(html, ">", i)
+            if i + 1 < s.len() && s[i + 1] != '/' && attr_at(html, i, gt, "data-search") is .Some(set) && html[set.start..set.end] == "off" {
+                w.off = name.to_owned()
+                w.inside = 1
+                // The number of a note is no word, and parts none.
+                if name != "sup" { w.gap = true }
+            }
+            i = gt + 1
+            continue
+        }
+        if w.off.len() > 0 {
+            i = bloody.html.find_or_end(html, "<", i)
+            continue
+        }
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' {
+            w.gap = true
+            i += 1
+            continue
+        }
+        if w.gap {
+            if w.out.len() > 0 { w.out.push_byte(' ') }
+            w.gap = false
+        }
+        let end = i + 1
+        if c == '&' {
+            let semi = bloody.html.find_or_end(html, ";", i)
+            if semi < s.len() && semi - i < 8 { end = semi + 1 }
+            w.out.push_str(bloody.html.unescape(html[i..end]))
+        } else {
+            while end < s.len() && s[end] != '<' && s[end] != '&' && s[end] != ' ' && s[end] != '\n' && s[end] != '\t' && s[end] != '\r' { end += 1 }
+            w.out.push_bytes(s[i..end])
+        }
+        i = end
+    }
+}
+
+/// Where the language written at the end of inline code starts, as in `let x = 1{:blood}`, or the
+/// length of `code` when there is none. With nothing before it, it is the code, and shown as it is.
+priv fn inline_lang(code: str) -> u64 {
+    if !code.ends_with("}") { return code.len() }
+    let at = code.rfind("{:") ?? code.len()
+    if at >= code.len() || at + 3 >= code.len() || code[0..at].trim().len() == 0 { return code.len() }
+    for i in at + 2..code.len() - 1 {
+        let b = code.byte(i)
+        if !is_word(b) && b != '-' && b != '+' { return code.len() }
+    }
+    at
+}
+
+/// The text of a heading whose HTML is `html`.
+priv fn heading_text(html: str) -> str {
+    let w = Words { out: std.bytes.Bytes.with_capacity(html.len()), gap: false }
+    let at: u64 = 0
+    while at < html.len() {
+        let open = bloody.html.find_or_end(html, "<code>", at)
+        push_words(mut w, html[at..open])
+        if open >= html.len() { break }
+        let close = bloody.html.find_or_end(html, "</code>", open)
+        let code = html[open + 6..close]
+        push_words(mut w, code[0..inline_lang(code)])
+        at = close
+    }
+    w.out.to_str() ?? ""
+}
+
+/// The anchor for a heading that reads `text`: its letters and digits in lower case, with a dash
+/// between words. Letters outside ASCII are kept, and the marks of inline components are not.
+priv fn slug(text: str) -> str {
+    let s: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let dash = false
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s[i]
+        if b >= 0x80 {
+            let n: u64 = if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else { 2 }
+            let end = if i + n < s.len() { i + n } else { s.len() }
+            // Private use, punctuation and symbols are not letters.
+            let next = if i + 1 < s.len() { s[i + 1] } else { 0 }
+            let letter = !(b == 0xC2 || (b == 0xE2 && next < 0xB0) || (b == 0xE3 && next == 0x80) || (b == 0xEE && next == 0x80))
+            if letter {
+                if dash { out.push_byte('-') }
+                dash = false
+                out.push_bytes(s[i..end])
+            }
+            i = end
+            continue
+        }
+        if is_word(b) || b == '_' {
+            if dash { out.push_byte('-') }
+            dash = false
+            out.push_byte(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+        } else if b == ' ' || b == '-' {
+            dash = out.len() > 0
+        }
+        i += 1
+    }
+    if out.len() == 0 { return "section" }
+    out.to_str() ?? "section"
+}
+
+/// `base`, or `base-1`, `base-2` and so on when that is taken.
+priv fn free_id(mut taken: Map<str, u64>, base: str) -> str {
+    if taken.get_view(base) is .None {
+        taken.insert(base.clone(), 1)
+        return base.clone()
+    }
+    let n = taken.get(base) ?? 1
+    let id = "$base-$n"
+    while taken.get_view(id) is .Some(_) {
+        n += 1
+        id = "$base-$n"
+    }
+    taken.insert(base.clone(), n + 1)
+    taken.insert(id.clone(), 1)
+    id
+}
+
+/// What a heading's markers ask for: `[#id]`, `[!toc]`, `[toc]` and `[step]` at its end.
+priv struct Markers {
+    /// Where the heading's own text ends.
+    end: u64
+    id: str
+    unlisted: bool
+    only_listed: bool
+    step: bool
+}
+
+priv fn read_markers(inner: str) -> Markers {
+    let m = Markers { end: inner.trim_end().len(), id: "", unlisted: false, only_listed: false, step: false }
+    while m.end > 0 {
+        let text = inner[0..m.end].clone()
+        if !text.ends_with("]") { break }
+        let open = text.rfind("[") ?? m.end
+        if open >= m.end || (open > 0 && text.byte(open - 1) == '\\') { break }
+        let mark = text[open + 1..m.end - 1]
+        if mark == "!toc" {
+            m.unlisted = true
+        } else if mark == "toc" {
+            m.only_listed = true
+        } else if mark == "step" {
+            m.step = true
+        } else if mark.starts_with("#") && mark.len() > 1 && !mark.contains(" ") && !mark.contains("<") {
+            m.id = mark[1..].clone()
+        } else {
+            break
+        }
+        m.end = text[0..open].trim_end().len()
+    }
+    m
+}
+
+/// Gives every heading the parser wrote its `id`, and takes its markers out of its text. What
+/// they ask for is left in a `data-bd` attribute for `write` to read, and with it the line of a
+/// heading whose anchor is taken, from `named`.
+priv fn name_headings(html: str, named: Vec<Named>) -> str {
+    let out = std.bytes.Bytes.with_capacity(html.len() + html.len() / 8)
+    let taken: Map<str, u64> = Map.new()
+    let guard = std.bytes.Bytes.new()
+    push_private(mut guard, GUARD)
+    let guarded = guard.to_str() ?? ""
+    let copied: u64 = 0
+    let at: u64 = 0
+    while at < html.len() {
+        let open = bloody.html.find_or_end(html, "<h", at)
+        if open + 4 > html.len() { break }
+        at = open + 2
+        let level = html.byte(open + 2)
+        if level < '1' || level > '6' || html.byte(open + 3) != '>' { continue }
+        let close = bloody.html.find_or_end(html, "</h", open)
+        if close >= html.len() { break }
+        let inner = html[open + 4..close].clone()
+        let m = read_markers(inner)
+        out.push_str(html[copied..open + 3])
+        out.push_str(" id=\"")
+        let twice = m.id.len() > 0 && taken.get_view(m.id) is .Some(_)
+        let base = if m.id.len() > 0 { m.id.clone() } else { slug(heading_text(inner[0..m.end])) }
+        out.push_str(free_id(mut taken, base))
+        out.push_byte('"')
+        if m.unlisted || m.only_listed || m.step || twice {
+            out.push_str(" data-bd=\"")
+            if m.unlisted { out.push_byte('h') }
+            if m.only_listed { out.push_byte('o') }
+            if m.step { out.push_byte('s') }
+            if twice {
+                out.push_byte('d')
+                out.push_u64(second_line(html[0..open], named, m.id))
+            }
+            out.push_byte('"')
+        }
+        out.push_byte('>')
+        let text = inner[0..m.end].clone()
+        if text.contains(guarded) { out.push_str(text.replace(guarded, "")) } else { out.push_str(text) }
+        copied = close
+        at = close
+    }
+    out.push_str(html[copied..])
+    out.to_str() ?? ""
+}
+
+/// The line of the heading after `before` that names its anchor `id`, which one there has already.
+priv fn second_line(before: str, named: Vec<Named>, id: str) -> u64 {
+    let nth: u64 = 0
+    let at = bloody.html.find_or_end(before, "[#$id]", 0)
+    while at < before.len() {
+        nth += 1
+        at = bloody.html.find_or_end(before, "[#$id]", at + 1)
+    }
+    for one in named {
+        if one.id != id { continue }
+        if nth == 0 { return one.line }
+        nth -= 1
+    }
+    0
+}
+
+/// `html` with `line` on every problem in it that has none, for `take_problems`.
+priv fn on_line(html: str, line: u64) -> str {
+    if !html.contains(PROBLEM) { return html.clone() }
+    html.replace("$PROBLEM>", "$PROBLEM data-line=\"$line\">")
+}
+
+/// What use `id` becomes in the page.
+priv fn call(mut st: Pre, opts: Options, id: u64) -> str {
+    if id >= st.uses.len() { return "" }
+    match st.uses[id].kind {
+        .Reference => return reference_html(st.notes[st.uses[id].owner], st.uses[id].nth)
+        .Notes => return notes_html(st.notes, st.uses[id].props.parts)
+        .Formula => return on_line(formula_html(st.uses[id].props.source, false), st.uses[id].line)
+        .Equation => return on_line(formula_html(st.uses[id].props.source, true), st.uses[id].line)
+        _ => ()
+    }
+    let title = st.uses[id].props.title.clone()
+    st.uses[id].props.title = fill_title(title, mut st, opts)
+    on_line(call_component(st, opts, id), st.uses[id].line)
+}
+
+/// Whether `at` is inside a tag of `html`: in the address of a link or what stands for an image.
+priv fn in_tag(html: str, at: u64) -> bool {
+    let i = at
+    while i > 0 {
+        i -= 1
+        if html.byte(i) == '>' { return false }
+        if html.byte(i) == '<' { return true }
+    }
+    false
+}
+
+/// Use `id` as text, for a place that can hold no element: as the page writes it, or the label
+/// alone of a component.
+priv fn written(st: Pre, id: u64) -> str {
+    if id >= st.uses.len() { return "" }
+    match st.uses[id].kind {
+        .Reference => "[^${st.notes[st.uses[id].owner].name}]"
+        .Formula => "$$${st.uses[id].props.source}$$"
+        .Equation => "$$$$${st.uses[id].props.source}$$$$"
+        _ => st.uses[id].props.label.clone()
+    }
+}
+
+/// `title` with the inline components in it called.
+priv fn fill_title(title: str, mut st: Pre, opts: Options) -> str {
+    if !title.contains(inline_open()) { return title.clone() }
+    let at = st.at
+    let next_block = st.next_block
+    let next_inline = st.next_inline
+    st.at = 0
+    st.next_block = title.len()
+    st.next_inline = bloody.html.find_or_end(title, inline_open(), 0)
+    let filled = expand(title, mut st, opts, 0)
+    st.at = at
+    st.next_block = next_block
+    st.next_inline = next_inline
+    filled
+}
+
+/// Calls the component of use `id` with what was gathered for it.
+priv fn call_component(st: Pre, opts: Options, id: u64) -> str {
+    let found = st.uses[id].component
+    if found >= opts.components.len() {
+        let name = st.uses[id].props.name
+        let body = st.uses[id].props.body
+        let report = bloody.problem(no_component(name, block_names(opts)))
+        return "$report$body"
+    }
+    if opts.components[found].view {
+        let called = st.uses[id].props.name
+        let name = st.uses[id].props.label
+        if name.len() == 0 {
+            return bloody.problem("`::$called` needs the name of a live view, such as `::$called[switches]`.")
+        }
+        let at: u64 = 0
+        while at < opts.views.len() && opts.views[at].name != name { at += 1 }
+        if at >= opts.views.len() {
+            return bloody.problem("There is no live view named `$name`. Add `ui/$name.blood` to the site.")
+        }
+        if !opts.views[at].built {
+            return bloody.problem("The live view `$name` has not been compiled. Run `scripts/ui-views.sh`.")
+        }
+        let props = st.uses[id].props.clone()
+        props.source = opts.views[at].source.clone()
+        return ask(found, props, opts)
+    }
+    // A component that takes its own content as it is written draws from the data only when asked
+    // to with `from`.
+    let from = st.uses[id].props.attr("from")
+    if opts.components[found].data.len() > 0 && (from.len() > 0 || !opts.components[found].raw) {
+        let called = st.uses[id].props.name
+        let name = if from.len() > 0 { from } else { st.uses[id].props.label.clone() }
+        for one in opts.components[found].data {
+            if one.name != name { continue }
+            let props = st.uses[id].props.clone()
+            props.source = one.value.clone()
+            return ask(found, props, opts)
+        }
+        return bloody.problem("`::$called` knows no `$name`.")
+    }
+    ask(found, st.uses[id].props, opts)
+}
+
+/// What the component at `found` makes of `props` and the words of the page's language. Every call
+/// for a page goes through here.
+priv fn ask(found: u64, props: bloody.Props, opts: Options) -> str {
+    let render = opts.components[found].render
+    let given = props.clone()
+    given.labels = opts.labels.clone()
+    let html = render(given)
+    html.clone()
+}
+
+/// Calls the component of use `id`, or marks its place when it waits for the page's headings.
+priv fn call_or_wait(mut st: Pre, opts: Options, id: u64) -> str {
+    let found = st.uses[id].component
+    if st.uses[id].kind is .Component && found < opts.components.len() && opts.components[found].contents { return "$CONTENTS_MARK$id-->" }
+    call(mut st, opts, id)
+}
+
+/// Calls the components. Copies `html` from where the step is reading up to the mark that closes
+/// the container being read, `depth` containers deep, with every component on the way replaced
+/// by what it renders.
+priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let open = inline_open()
+    while st.at < html.len() {
+        if st.next_block < st.at { st.next_block = bloody.html.find_or_end(html, BLOCK_MARK, st.at) }
+        if st.next_inline < st.at { st.next_inline = bloody.html.find_or_end(html, open, st.at) }
+        let m = if st.next_block < st.next_inline { st.next_block } else { st.next_inline }
+        out.push_str(html[st.at..m])
+        if m >= html.len() {
+            st.at = html.len()
+            break
+        }
+        if m == st.next_inline {
+            let p = m + 3
+            let id: u64 = 0
+            while p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) >= 0x90 && html.byte(p + 2) <= 0x99 {
+                id = id * 10 + (html.byte(p + 2) - 0x90).to_u64()
+                p += 3
+            }
+            if p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) == 0x81 { p += 3 }
+            st.at = p
+            if in_tag(html, m) { bloody.html.push_escaped(mut out, written(st, id)) } else { out.push_str(call(mut st, opts, id)) }
+            continue
+        }
+        let end = bloody.html.find_or_end(html, "-->", m)
+        if end >= html.len() || m + 9 > end {
+            st.at = m + 1
+            out.push_str("<")
+            continue
+        }
+        let kind = html.byte(m + 7)
+        let id = std.num.parse_u64(html[m + 9..end]) ?? st.uses.len()
+        st.at = end + 3
+        if id >= st.uses.len() { continue }
+        if kind == 'c' {
+            if depth > 0 { break }
+            continue
+        }
+        if kind == 'l' {
+            out.push_str(call_or_wait(mut st, opts, id))
+            continue
+        }
+        let body = expand(html, mut st, opts, depth + 1)
+        if st.uses[id].kind is .Part {
+            let owner = st.uses[id].owner
+            let part = bloody.Part {
+                label: st.uses[id].props.label.clone(),
+                title: fill_title(st.uses[id].props.title.clone(), mut st, opts),
+                target: st.uses[id].props.target.clone(),
+                attrs: st.uses[id].props.attrs.clone(),
+                body,
+            }
+            st.uses[owner].props.parts.push(part)
+        } else {
+            st.uses[id].props.body = body
+            out.push_str(call_or_wait(mut st, opts, id))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// How the HTML of `bloody.problem` starts, up to where a line can be added.
+priv const PROBLEM: str = "<div class=\"bd-problem\" role=\"alert\""
+
+/// Adds what every problem box in `html` says to `problems` and its line to `lines`. Answers the
+/// HTML without the lines.
+priv fn take_problems(html: str, mut problems: Vec<str>, mut lines: Vec<u64>) -> str {
+    if !html.contains(PROBLEM) { return html.clone() }
+    let out = std.bytes.Bytes.with_capacity(html.len())
+    let at: u64 = 0
+    while at < html.len() {
+        let from = bloody.html.find_or_end(html, PROBLEM, at)
+        if from >= html.len() { break }
+        let gt = bloody.html.find_or_end(html, ">", from)
+        let end = bloody.html.find_or_end(html, "</div>", gt)
+        let line: u64 = 0
+        if attr_at(html, from, gt, "data-line") is .Some(at_line) { line = std.num.parse_u64(html[at_line.start..at_line.end]) ?? 0 }
+        out.push_str(html[at..from + PROBLEM.len()])
+        out.push_str(html[gt..end])
+        let inner = html[gt + 1..end].clone()
+        let opened = inner.replace("<code>", "`")
+        let ticked = opened.replace("</code>", "`")
+        problems.push(bloody.html.unescape(bloody.html.strip_tags(ticked)))
+        lines.push(line)
+        at = end
+    }
+    out.push_str(html[at..])
+    out.to_str() ?? ""
+}
+
+/// A run of `[step]` headings being written: their level, how deep in the page's blocks they
+/// are, and how many there have been.
+@derive(Copy)
+priv struct Steps {
+    level: u64
+    depth: u64
+    count: u64
+}
+
+/// The page being written.
+priv struct Page {
+    out: std.bytes.Bytes
+    toc: Vec<Heading>
+    sections: Vec<Section>
+    links: Vec<str>
+    linked: Set<str>
+    anchors: Vec<str>
+    /// The section being gathered.
+    id: str
+    heading: str
+    words: Words
+    /// How much of the HTML has been written, and how much has been gathered as text.
+    copied: u64
+    read: u64
+    steps: Vec<Steps>
+    /// How many blocks that can hold headings are open.
+    depth: u64
+    in_link: bool
+    /// The depth of the open block that is marked `data-example`, or 0 outside of one. What such a
+    /// block shows is not what the page says: its headings are not the page's, and search does not
+    /// find its text.
+    example: u64
+    /// Where headings that are only listed would have stood, with their anchors.
+    listed: Vec<Listed>
+}
+
+priv struct Listed {
+    at: u64
+    id: str
+}
+
+/// Turns the parser's HTML into the finished page.
+priv fn write(parsed: str, mut st: Pre, opts: Options) -> Rendered {
+    st.next_block = bloody.html.find_or_end(parsed, BLOCK_MARK, 0)
+    st.next_inline = bloody.html.find_or_end(parsed, inline_open(), 0)
+    let html = expand(parsed, mut st, opts, 0)
+    let w = Page {
+        out: std.bytes.Bytes.with_capacity(html.len() * 2 + 64),
+        toc: [],
+        sections: [],
+        links: [],
+        linked: Set.new(),
+        anchors: [],
+        id: "",
+        heading: "",
+        words: Words { out: std.bytes.Bytes.new(), gap: false },
+        copied: 0,
+        read: 0,
+        steps: [],
+        depth: 0,
+        in_link: false,
+        example: 0,
+        listed: [],
+    }
+    walk(mut w, html, 0, html.len(), st, opts)
+    copy_to(mut w, html, html.len())
+    gather_to(mut w, html, html.len())
+    end_steps(mut w, 0, 0)
+    end_section(mut w)
+    let done = w.out.to_str() ?? ""
+    if w.listed.len() > 0 { done = with_listed(done, w.listed, mut w.anchors) }
+    if done.contains(CONTENTS_MARK) { done = with_contents(done, w.toc, mut st, opts) }
+    let problems: Vec<str> = []
+    let problem_lines: Vec<u64> = []
+    let shown = take_problems(done, mut problems, mut problem_lines)
+    Rendered { html: shown, toc: w.toc, sections: w.sections, problems, problem_lines, warnings: st.warnings.clone(), links: w.links, anchors: w.anchors }
+}
+
+/// What stands in the page for a component that waits for the headings, before its number.
+priv const CONTENTS_MARK: str = "<!--bd:t:"
+
+/// `html` with the components that waited for the page's headings, `toc`, called.
+priv fn with_contents(html: str, toc: Vec<Heading>, mut st: Pre, opts: Options) -> str {
+    let out = std.bytes.Bytes.with_capacity(html.len() + 1024)
+    let at: u64 = 0
+    while at < html.len() {
+        let start = bloody.html.find_or_end(html, CONTENTS_MARK, at)
+        out.push_str(html[at..start])
+        if start >= html.len() { break }
+        let end = bloody.html.find_or_end(html, "-->", start)
+        let id = std.num.parse_u64(html[start + CONTENTS_MARK.len()..end]) ?? st.uses.len()
+        if id < st.uses.len() {
+            st.uses[id].props.headings = toc.clone()
+            out.push_str(call(mut st, opts, id))
+        }
+        at = end + 3
+    }
+    out.to_str() ?? ""
+}
+
+/// `html` with an empty anchor for each heading that is only listed, unless something in the
+/// page has its `id`.
+priv fn with_listed(html: str, listed: Vec<Listed>, mut anchors: Vec<str>) -> str {
+    let out = std.bytes.Bytes.with_capacity(html.len() + 64)
+    let copied: u64 = 0
+    for item in listed {
+        if contains_str(anchors, item.id) { continue }
+        out.push_str(html[copied..item.at])
+        copied = item.at
+        out.push_str("<span id=\"")
+        out.push_str(item.id)
+        out.push_str("\"></span>")
+        anchors.push(item.id.clone())
+    }
+    out.push_str(html[copied..])
+    out.to_str() ?? ""
+}
+
+priv fn contains_str(list: Vec<str>, wanted: str) -> bool {
+    for item in list {
+        if item == wanted { return true }
+    }
+    false
+}
+
+/// Writes the HTML up to `to` that has not been written.
+priv fn copy_to(mut w: Page, html: str, to: u64) {
+    if to > w.copied { w.out.push_str(html[w.copied..to]) }
+    w.copied = to
+}
+
+/// Gathers the text up to `to` that has not been gathered.
+priv fn gather_to(mut w: Page, html: str, to: u64) {
+    if to <= w.read { return }
+    if w.example > 0 {
+        w.read = to
+        return
+    }
+    push_words(mut w.words, html[w.read..to])
+    w.read = to
+}
+
+priv fn end_section(mut w: Page) {
+    if w.words.out.len() > 0 || w.heading.len() > 0 {
+        w.sections.push(Section { id: w.id.clone(), heading: w.heading.clone(), text: w.words.out.to_str() ?? "" })
+    }
+    w.words.out.clear()
+    w.words.gap = false
+}
+
+/// Closes the runs of steps at `depth` or deeper whose level is `level` or below it.
+priv fn end_steps(mut w: Page, depth: u64, level: u64) {
+    while w.steps.len() > 0 {
+        let top = w.steps[w.steps.len() - 1]
+        if top.depth < depth || (top.depth == depth && top.level < level) { return }
+        w.steps.truncate(w.steps.len() - 1)
+        w.out.push_str("</div>")
+    }
+}
+
+/// The blocks that can hold headings.
+priv fn holds_blocks(name: str) -> bool {
+    match name {
+        "div" | "li" | "blockquote" | "details" | "section" | "article" | "aside" | "figure" | "td" => true
+        _ => false
+    }
+}
+
+/// The value of the attribute `name` in the tag between `from` and `to`, as it is written.
+priv fn attr_at(html: str, from: u64, to: u64, name: str) -> Option<Span> {
+    let needle = " $name=\""
+    let at = bloody.html.find_or_end(html, needle, from)
+    if at >= to { return .None }
+    let start = at + needle.len()
+    let end = bloody.html.find_or_end(html, "\"", start)
+    if end > to { return .None }
+    .Some(Span { start, end })
+}
+
+@derive(Copy)
+priv struct Span {
+    start: u64
+    end: u64
+}
+
+/// Writes `html` from `from` to `to`, tag by tag. Text and tags that need nothing done are copied
+/// when the next that does is reached, or by the caller.
+priv fn walk(mut w: Page, html: str, from: u64, to: u64, st: Pre, opts: Options) {
+    let at = from
+    while at < to {
+        let lt = bloody.html.find_or_end(html, "<", at)
+        if lt + 1 >= to { break }
+        let next = html.byte(lt + 1)
+        if next == '/' {
+            let name = tag_name(html, lt)
+            if name == "table" {
+                copy_to(mut w, html, lt + 8)
+                w.out.push_str("</div>")
+            } else if name == "a" {
+                w.in_link = false
+            } else if holds_blocks(name) && w.depth > 0 {
+                if w.steps.len() > 0 && w.steps[w.steps.len() - 1].depth >= w.depth {
+                    copy_to(mut w, html, lt)
+                    end_steps(mut w, w.depth, 0)
+                }
+                if w.example == w.depth {
+                    gather_to(mut w, html, lt)
+                    w.example = 0
+                }
+                w.depth -= 1
+            }
+            at = lt + 2
+            continue
+        }
+        if is_heading(html, lt) {
+            at = write_heading(mut w, html, lt, st, opts)
+            continue
+        }
+        if next == 'p' && bloody.html.starts_at(html, lt, "<pre><code") {
+            at = write_code(mut w, html, lt, st, opts)
+            continue
+        }
+        if next == 'c' && bloody.html.starts_at(html, lt, "<code>") {
+            at = write_inline_code(mut w, html, lt)
+            continue
+        }
+        if next == 'p' && bloody.html.starts_at(html, lt, "<p><img src=\"") {
+            let end = write_figure(mut w, html, lt, opts)
+            if end > lt {
+                at = end
+                continue
+            }
+        }
+        if !is_word(next) {
+            at = lt + 1
+            continue
+        }
+        let gt = bloody.html.find_or_end(html, ">", lt)
+        let name = tag_name(html, lt)
+        if name == "img" {
+            at = write_image(mut w, html, lt, opts)
+            continue
+        }
+        if name == "table" {
+            copy_to(mut w, html, lt)
+            w.out.push_str("<div class=\"bd-table\">")
+        } else if name == "a" {
+            write_link(mut w, html, lt, gt, opts)
+        } else if holds_blocks(name) {
+            if name == "section" && bloody.html.starts_at(html, lt, NOTES) {
+                // The notes belong to the page, and not to its last step.
+                copy_to(mut w, html, lt)
+                end_steps(mut w, 0, 0)
+            }
+            w.depth += 1
+            if w.example == 0 && html[lt..gt].contains(" data-example") {
+                gather_to(mut w, html, lt)
+                w.words.gap = true
+                w.example = w.depth
+            }
+        }
+        if attr_at(html, lt, gt, "id") is .Some(id) { w.anchors.push(html[id.start..id.end].clone()) }
+        at = lt + 1
+    }
+}
+
+/// Whether `html` holds `<hN id="` at `at`: a heading of the page, or one a component wrote that
+/// wants to be listed.
+priv fn is_heading(html: str, at: u64) -> bool {
+    if at + 8 > html.len() || html.byte(at + 1) != 'h' { return false }
+    let level = html.byte(at + 2)
+    level >= '1' && level <= '6' && bloody.html.starts_at(html, at + 3, " id=\"")
+}
+
+priv fn write_heading(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -> u64 {
+    let digit = html.byte(lt + 2)
+    let level = (digit - '0').to_u64()
+    let id_end = bloody.html.find_or_end(html, "\"", lt + 8)
+    let gt = bloody.html.find_or_end(html, ">", id_end)
+    let close = bloody.html.find_or_end(html, "</h", gt)
+    if close + 5 > html.len() { return lt + 1 }
+    let id = html[lt + 8..id_end]
+    let flags = ""
+    let rest = id_end + 1
+    if bloody.html.starts_at(html, rest, " data-bd=\"") {
+        let end = bloody.html.find_or_end(html, "\"", rest + 10)
+        flags = html[rest + 10..end].clone()
+        rest = end + 1
+    }
+    let title = heading_text(html[gt + 1..close])
+    let own = w.example == 0
+    copy_to(mut w, html, lt)
+    gather_to(mut w, html, lt)
+    if own {
+        end_section(mut w)
+        w.id = id.clone()
+        w.heading = title.clone()
+    }
+
+    if flags.contains("o") {
+        if own {
+            w.toc.push(Heading { depth: level, id: id.clone(), text: title })
+            w.listed.push(Listed { at: w.out.len(), id: id.clone() })
+        }
+        w.copied = close + 5
+        w.read = close + 5
+        return close + 5
+    }
+
+    let step: u64 = 0
+    if flags.contains("s") {
+        end_steps(mut w, w.depth, level + 1)
+        let n = w.steps.len()
+        if n > 0 && w.steps[n - 1].depth == w.depth && w.steps[n - 1].level == level {
+            w.steps[n - 1].count += 1
+        } else {
+            w.out.push_str("<div class=\"bd-steps\" data-from=\"headings\">")
+            w.steps.push(Steps { level, depth: w.depth, count: 1 })
+        }
+        step = w.steps[w.steps.len() - 1].count
+    } else {
+        end_steps(mut w, w.depth, level)
+    }
+
+    if own { w.anchors.push(id.clone()) }
+    if own && level >= 2 && level <= 4 && !flags.contains("h") { w.toc.push(Heading { depth: level, id: id.clone(), text: title, step }) }
+    w.out.push_str(html[lt..if own { id_end + 1 } else { lt + 3 }])
+    if step > 0 {
+        w.out.push_str(" class=\"bd-step\" data-step=\"")
+        w.out.push_u64(step)
+        w.out.push_byte('"')
+    }
+    w.copied = rest
+    copy_to(mut w, html, gt + 1)
+    w.read = close
+    walk(mut w, html, gt + 1, close, st, opts)
+    copy_to(mut w, html, close)
+    if !own { return close + 5 }
+    w.out.push_str("<a class=\"bd-anchor\" href=\"#")
+    w.out.push_str(id)
+    w.out.push_str("\" aria-label=\"Link to this section\">#</a>")
+    let twice = bloody.html.find_or_end(flags, "d", 0)
+    if twice < flags.len() {
+        copy_to(mut w, html, close + 5)
+        w.out.push_str(on_line(bloody.problem("Two headings have the anchor `$id`."), std.num.parse_u64(flags[twice + 1..]) ?? 0))
+    }
+    close + 5
+}
+
+/// Where the code block at `lt` has its language, its text, and its end.
+@derive(Copy)
+priv struct Block {
+    lang: Span
+    text: Span
+    end: u64
+}
+
+priv fn block_at(html: str, lt: u64) -> Option<Block> {
+    if !bloody.html.starts_at(html, lt, "<pre><code") { return .None }
+    let open_end = bloody.html.find_or_end(html, ">", lt + 10)
+    let close = bloody.html.find_or_end(html, "</code></pre>", open_end)
+    if close >= html.len() { return .None }
+    let lang = Span { start: open_end, end: open_end }
+    if bloody.html.starts_at(html, lt + 10, " class=\"language-") { lang = Span { start: lt + 27, end: open_end - 1 } }
+    .Some(Block { lang, text: Span { start: open_end + 1, end: close }, end: close + 13 })
+}
+
+/// The fence the block `b` was written as, or the number of fences when it had nothing after its
+/// backticks or a component wrote it.
+priv fn fence_of(html: str, b: Block, fences: Vec<Fence>) -> u64 {
+    let lang = html[b.lang.start..b.lang.end]
+    if !lang.starts_with("bdcode-") { return fences.len() }
+    std.num.parse_u64(lang[7..]) ?? fences.len()
+}
+
+priv fn write_code(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -> u64 {
+    if block_at(html, lt) is .Some(b) {
+        copy_to(mut w, html, lt)
+        gather_to(mut w, html, lt)
+        w.words.gap = true
+        let end = b.end
+        let text = bloody.html.unescape(html[b.text.start..b.text.end])
+        let index = fence_of(html, b, st.fences)
+        if index >= st.fences.len() {
+            bloody.highlight.push_block(mut w.out, text, html[b.lang.start..b.lang.end], "")
+        } else if st.fences[index].component < opts.components.len() {
+            if !text.ends_with("\n") { text.push("\n") }
+            let drawn = ask(st.fences[index].component, bloody.Props { name: st.fences[index].code.lang.clone(), attrs: st.fences[index].attrs.clone(), source: text }, opts)
+            w.out.push_str(on_line(drawn, st.fences[index].line))
+        } else if st.fences[index].code.lang == "math" {
+            w.out.push_str(on_line(formula_html(text, true), st.fences[index].line))
+        } else if st.fences[index].code.lang == "add" {
+            bloody.highlight.push_tabs(mut w.out, bloody.highlight.add_versions(text), "bd-code-$index")
+        } else if st.fences[index].code.tab.len() > 0 {
+            let versions: Vec<bloody.highlight.Code> = [code_of(st.fences[index], text)]
+            // The blocks right after this one that have a tab too are versions of it.
+            while true {
+                let next = end
+                while next < html.len() && (html.byte(next) == '\n' || html.byte(next) == ' ') { next += 1 }
+                if block_at(html, next) is .Some(other) {
+                    let which = fence_of(html, other, st.fences)
+                    if which >= st.fences.len() || st.fences[which].code.tab.len() == 0 { break }
+                    versions.push(code_of(st.fences[which], bloody.html.unescape(html[other.text.start..other.text.end])))
+                    end = other.end
+                } else {
+                    break
+                }
+            }
+            bloody.highlight.push_tabs(mut w.out, versions, "bd-code-$index")
+        } else {
+            bloody.highlight.push_code(mut w.out, code_of(st.fences[index], text))
+        }
+        w.copied = end
+        w.read = end
+        return end
+    }
+    lt + 1
+}
+
+priv fn code_of(fence: Fence, text: str) -> bloody.highlight.Code {
+    let code = fence.code.clone()
+    code.text = text.clone()
+    code
+}
+
+/// Highlights inline code that names its language, as in `let x = 1{:blood}`.
+priv fn write_inline_code(mut w: Page, html: str, lt: u64) -> u64 {
+    let close = bloody.html.find_or_end(html, "</code>", lt)
+    if close >= html.len() { return lt + 1 }
+    let code = html[lt + 6..close]
+    let end = inline_lang(code)
+    if end < code.len() {
+        let lang = code[end + 2..code.len() - 1]
+        copy_to(mut w, html, lt)
+        gather_to(mut w, html, lt + 6 + end)
+        if lang == "math" {
+            w.out.push_str(formula_html(bloody.html.unescape(code[0..end]), false))
+            w.copied = close + 7
+            if w.read < close { w.read = close }
+            return close + 7
+        }
+        w.out.push_str("<code class=\"bd-inline-code\" data-lang=\"$lang\">")
+        bloody.highlight.push_inline(mut w.out, bloody.html.unescape(code[0..end]), lang)
+        w.copied = close
+        if w.read < close { w.read = close }
+    }
+    close + 7
+}
+
+priv fn write_link(mut w: Page, html: str, lt: u64, gt: u64, opts: Options) {
+    if attr_at(html, lt, gt, "href") is .Some(span) {
+        let href = bloody.html.unescape(html[span.start..span.end])
+        let url = link_target(href, opts)
+        w.in_link = true
+        copy_to(mut w, html, span.start)
+        bloody.html.push_escaped(mut w.out, url)
+        w.out.push_byte('"')
+        w.copied = span.end + 1
+        if (href.starts_with("http://") || href.starts_with("https://")) && attr_at(html, lt, gt, "target") is .None {
+            w.out.push_str(" target=\"_blank\" rel=\"noreferrer noopener\"")
+        }
+        if url.len() > 0 && !url.starts_with("mailto:") && !url.starts_with("tel:") && !w.linked.contains(url) {
+            w.linked.insert(url.clone())
+            w.links.push(url)
+        }
+    }
+}
+
+/// An image the parser wrote, with what stands in braces after it.
+priv struct Image {
+    /// Where the image and its braces end.
+    end: u64
+    attrs: Vec<bloody.Attr>
+    caption: str
+}
+
+/// Reads the image whose tag is at `lt`. Braces after it that ask for something an image does not
+/// have are left as text.
+priv fn read_image(html: str, lt: u64) -> Image {
+    let gt = bloody.html.find_or_end(html, ">", lt)
+    let image = Image { end: if gt < html.len() { gt + 1 } else { gt }, attrs: [], caption: "" }
+    if attr_at(html, lt, gt, "title") is .Some(t) { image.caption = html[t.start..t.end].clone() }
+    if image.end >= html.len() || html.byte(image.end) != '{' { return image }
+    let close = bloody.html.find_or_end(html, "}", image.end)
+    if close >= html.len() { return image }
+    let attrs = parse_attrs(bloody.html.unescape(html[image.end + 1..close]))
+    for a in attrs {
+        if !(a.name == "width" || a.name == "height" || a.name == "class" || a.name == "id" || a.name == "zoom") { return image }
+    }
+    image.attrs = attrs
+    image.end = close + 1
+    image
+}
+
+/// Writes the image at `lt`, read as `image`. Only an image written in Markdown, which has nothing
+/// but a source, a description and a title, is given more attributes.
+priv fn push_image(mut w: Page, html: str, lt: u64, image: Image, captioned: bool, opts: Options) {
+    let gt = bloody.html.find_or_end(html, ">", lt)
+    if attr_at(html, lt, gt, "src") is .Some(src) {
+        copy_to(mut w, html, src.start)
+        let url = resolve_file(bloody.html.unescape(html[src.start..src.end]), opts.file, opts.base_url)
+        bloody.html.push_escaped(mut w.out, url)
+        w.copied = src.end
+        if !bloody.html.starts_at(html, src.end, "\" alt=\"") {
+            copy_to(mut w, html, image.end)
+            return
+        }
+        let alt = bloody.html.find_or_end(html, "\"", src.end + 7)
+        copy_to(mut w, html, alt + 1)
+        if !captioned && image.caption.len() > 0 {
+            w.out.push_str(" title=\"")
+            w.out.push_str(image.caption)
+            w.out.push_byte('"')
+        }
+        for a in image.attrs {
+            if a.name == "zoom" { continue }
+            if (a.name == "width" || a.name == "height") && (std.num.parse_u64(a.value) ?? 0) == 0 { continue }
+            w.out.push_byte(' ')
+            w.out.push_str(a.name)
+            w.out.push_str("=\"")
+            bloody.html.push_escaped(mut w.out, a.value)
+            w.out.push_byte('"')
+        }
+        if opts.sizes.lookup(url) is .Some(size) { push_size(mut w.out, size, image.attrs) }
+        w.out.push_str(" loading=\"lazy\" decoding=\"async\"")
+        let zoom = attr_value(image.attrs, "zoom") ?? ""
+        if zoom == "off" || zoom == "false" {
+            w.out.push_str(" data-zoom=\"off\"")
+        } else if !w.in_link {
+            w.out.push_str(" data-zoom")
+        }
+        w.out.push_byte('>')
+        w.copied = image.end
+    }
+}
+
+/// Appends the `width` and `height` of an image whose file is `size`, but for what `attrs` gives. A
+/// page that gives one of the two gets the other in proportion.
+priv fn push_size(mut out: std.bytes.Bytes, size: bloody.Size, attrs: Vec<bloody.Attr>) {
+    let width = std.num.parse_u64(attr_value(attrs, "width") ?? "") ?? 0
+    let height = std.num.parse_u64(attr_value(attrs, "height") ?? "") ?? 0
+    if size.width == 0 || size.height == 0 || (width > 0 && height > 0) { return }
+    if width == 0 {
+        out.push_str(" width=\"")
+        out.push_u64(if height > 0 { (height * size.width + size.height / 2) / size.height } else { size.width })
+        out.push_byte('"')
+    }
+    if height == 0 {
+        out.push_str(" height=\"")
+        out.push_u64(if width > 0 { (width * size.height + size.width / 2) / size.width } else { size.height })
+        out.push_byte('"')
+    }
+}
+
+priv fn write_image(mut w: Page, html: str, lt: u64, opts: Options) -> u64 {
+    let image = read_image(html, lt)
+    gather_to(mut w, html, lt)
+    push_image(mut w, html, lt, image, false, opts)
+    if w.read < image.end { w.read = image.end }
+    image.end
+}
+
+/// Writes the paragraph at `lt` when it holds one image and nothing else: as a figure when the
+/// image has a caption. Answers where that ends, or `lt` when it is a paragraph like any other.
+priv fn write_figure(mut w: Page, html: str, lt: u64, opts: Options) -> u64 {
+    let image = read_image(html, lt + 3)
+    if !bloody.html.starts_at(html, image.end, "</p>") { return lt }
+    copy_to(mut w, html, lt)
+    gather_to(mut w, html, lt)
+    let captioned = image.caption.len() > 0
+    w.out.push_str(if captioned { "<figure class=\"bd-figure\">" } else { "<p class=\"bd-image\">" })
+    w.copied = lt + 3
+    push_image(mut w, html, lt + 3, image, captioned, opts)
+    if captioned {
+        w.out.push_str("<figcaption>")
+        w.out.push_str(image.caption)
+        w.out.push_str("</figcaption></figure>")
+        w.words.gap = true
+        push_words(mut w.words, image.caption)
+        w.copied = image.end + 4
+    }
+    w.words.gap = true
+    w.read = image.end + 4
+    image.end + 4
+}

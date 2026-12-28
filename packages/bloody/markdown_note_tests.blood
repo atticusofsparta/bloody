@@ -1,0 +1,53 @@
+namespace bloody.markdown
+
+test "a note stands at the end and leads back" {
+    let page = page_of("One[^a] and two[^b], one again[^a].\n\n[^b]: Second *note*.\n[^a]: First.\n\nLast.\n")
+    assert page.problems.len() == 0
+    assert page.html.contains("One<sup class=\"bd-note-ref\" data-search=\"off\"><a id=\"fnref-1\" href=\"#fn-1\" role=\"doc-noteref\" aria-label=\"Footnote 1\">1</a></sup> and two<sup")
+    assert page.html.contains("<a id=\"fnref-2\" href=\"#fn-2\"")
+    assert page.html.contains("<a id=\"fnref-1-2\" href=\"#fn-1\"")
+    let notes = page.html[bloody.html.find_or_end(page.html, "<section class=\"bd-notes\"", 0)..].clone()
+    assert notes.contains("<li id=\"fn-1\">\n<p>First. <a class=\"bd-note-back\" data-search=\"off\" href=\"#fnref-1\" role=\"doc-backlink\" aria-label=\"Back to reference 1\">")
+    assert notes.contains("href=\"#fnref-1-2\" role=\"doc-backlink\" aria-label=\"Back to reference 1.2\">")
+    assert notes.contains("<li id=\"fn-2\">\n<p>Second <em>note</em>. <a")
+    assert notes.split("<li").len() == 3
+    assert page.sections[0].text == "One and two, one again. Last. First. Second note."
+    for id in ["fnref-1", "fnref-2", "fnref-1-2", "fn-1", "fn-2"] { assert contains_str(page.anchors, id) }
+}
+
+test "a note can go on for lines and hold blocks" {
+    let page = page_of("Text[^long].\n\n[^long]: Starts here\n  and goes on.\n\n    ```sh\n    ls\n    ```\n\n    - x\n\nAfter[^2].\n\n[^2]: See [this](b.md) and note[^3].\n[^3]: Deep.\n")
+    assert page.problems.len() == 0
+    let end = bloody.html.find_or_end(page.html, "<section class=\"bd-notes\"", 0)
+    assert page.html[0..end].contains("<p>After<sup")
+    assert page.html[end..].contains("Starts here\nand goes on.</p>")
+    assert page.html[end..].contains("data-lang=\"sh\"") && page.html[end..].contains("<li>x</li>")
+    assert page.html[end..].contains("<li id=\"fn-3\">\n<p>Deep.")
+    assert page.html[end..].contains("<a href=\"/docs/guide/b\">")
+}
+
+test "notes that miss their other half are problems" {
+    let lost = page_of("A[^x] b.\n")
+    assert lost.problems.len() == 1 && lost.problems[0].starts_with("There is no note `[^x]`.") && lost.problem_lines[0] == 1
+    assert lost.html.contains("A[^x] b.")
+    let unused = page_of("A.\n\n[^y]: Never.\n")
+    assert unused.problems[0] == "Nothing refers to the note `[^y]`, so it is not shown." && unused.problem_lines[0] == 3
+    let twice = page_of("A[^z].\n\n[^z]: One.\n[^z]: Two.\n")
+    assert twice.problems.len() == 1 && twice.problems[0].starts_with("The note `[^z]` is written twice.") && twice.problem_lines[0] == 4
+}
+
+test "what only looks like a note is text" {
+    let page = page_of("`[^a]` \\[^b] [^c](/x) [^d e] [^]\n\n```\n[^f]: x\n```\n")
+    assert page.problems.len() == 0
+    assert !page.html.contains("bd-note") && page.html.contains("<a href=\"/x\">^c</a>")
+}
+
+test "notes end the steps before them" {
+    let page = page_of("### One [step]\n\nA[^a].\n\n[^a]: Note.\n")
+    assert page.html.contains("</div><section class=\"bd-notes\"")
+    assert page.html.split("<div").len() == page.html.split("</div>").len()
+}
+
+test "notes come last in Markdown for programs" {
+    assert plainly("A[^a] b[^b].\n\n[^a]: One :kbd[K].\n\n    More.\n\nEnd.\n\n[^b]: Two.\n") == "A[^a] b[^b].\n\nEnd.\n\n[^a]: One K.\n\n    More.\n[^b]: Two.\n"
+}

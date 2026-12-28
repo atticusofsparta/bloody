@@ -1,11 +1,11 @@
 /// What opens in place: details, accordions, the contents of the page. Steps are here too.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 /// `:::steps`: numbers the `###` headings inside it.
-pub fn steps(p: bloodydocs.Props) -> str {
+pub fn steps(p: bloody.Props) -> str {
     let wrong = unknown_setting(p.attrs, "", ":::steps")
     if wrong.len() > 0 { return wrong }
-    if !p.body.contains("<h3") { return bloodydocs.problem("`:::steps` has no steps. Start each one with a `###` heading.") }
+    if !p.body.contains("<h3") { return bloody.problem("`:::steps` has no steps. Start each one with a `###` heading.") }
     "<div class=\"bd-steps\">\n${p.body}\n</div>\n"
 }
 
@@ -26,11 +26,11 @@ priv fn push_details(mut out: std.bytes.Bytes, row: Row, summary: str, body: str
     put(mut out, "name", row.group)
     if row.open { out.push_str(" open") }
     out.push_str("><summary>")
-    out.push_str(bloodydocs.icon(row.icon))
+    out.push_str(bloody.icon(row.icon))
     out.push_str("<span class=\"bd-summary\">")
     show(mut out, row.title, summary)
     out.push_str("</span>")
-    out.push_str(bloodydocs.icon("chevron-right"))
+    out.push_str(bloody.icon("chevron-right"))
     out.push_str("</summary><div class=\"bd-details-body\">\n")
     out.push_str(body)
     out.push_str("\n</div></details>\n")
@@ -38,7 +38,7 @@ priv fn push_details(mut out: std.bytes.Bytes, row: Row, summary: str, body: str
 
 /// `:::details[Summary]`: content the reader opens. `{open}` starts it open, `{#id}` lets a link
 /// open it, and `{icon=book}` puts an icon before the summary.
-pub fn details(p: bloodydocs.Props) -> str {
+pub fn details(p: bloody.Props) -> str {
     let wrong = unknown_setting(p.attrs, "open icon", ":::details")
     if wrong.len() > 0 { return wrong }
     let icon = p.attr("icon")
@@ -51,10 +51,10 @@ pub fn details(p: bloodydocs.Props) -> str {
 
 /// `:::accordion` with `::item[Summary]` parts: a run of rows that open. `{single}` keeps one
 /// open at a time. An item takes `{#id}`, which a link can open, `{open}` and `{icon=book}`.
-pub fn accordion(p: bloodydocs.Props) -> str {
+pub fn accordion(p: bloody.Props) -> str {
     let wrong = unknown_setting(p.attrs, "single name", ":::accordion")
     if wrong.len() > 0 { return wrong }
-    if p.parts.len() == 0 { return bloodydocs.problem("`:::accordion` has no items. Start each one with an `::item[Summary]` line.") }
+    if p.parts.len() == 0 { return bloody.problem("`:::accordion` has no items. Start each one with an `::item[Summary]` line.") }
     // Rows close one another by sharing a name, which has to differ between two accordions on a
     // page: it is made from the labels.
     let group = if p.has("name") { p.attr("name") } else { "bd" }
@@ -62,7 +62,7 @@ pub fn accordion(p: bloodydocs.Props) -> str {
     for part in p.parts {
         let wrong_item = unknown_setting(part.attrs, "open icon", "::item")
         if wrong_item.len() > 0 { return wrong_item }
-        if part.label.trim().len() == 0 { return bloodydocs.problem("An `::item` in `:::accordion` has no label. Write one in brackets: `::item[Is it free?]`.") }
+        if part.label.trim().len() == 0 { return bloody.problem("An `::item` in `:::accordion` has no label. Write one in brackets: `::item[Is it free?]`.") }
         if !icon_fits(part.attr("icon")) { return no_icon(part.attr("icon")) }
         if part.has("open") { opened += 1 }
         if !p.has("name") && group.len() < 60 {
@@ -70,7 +70,7 @@ pub fn accordion(p: bloodydocs.Props) -> str {
             group.push(slug(part.label))
         }
     }
-    if p.has("single") && opened > 1 { return bloodydocs.problem("`:::accordion{single}` keeps one item open, but $opened items say `{open}`. Leave it on one.") }
+    if p.has("single") && opened > 1 { return bloody.problem("`:::accordion{single}` keeps one item open, but $opened items say `{open}`. Leave it on one.") }
     if !p.has("single") { group = "" }
     let out = std.bytes.Bytes.new()
     out.push_str("<div class=\"bd-accordion\">\n")
@@ -83,11 +83,11 @@ pub fn accordion(p: bloodydocs.Props) -> str {
 
 /// `::toc`: the page's own headings, as a row that opens. The label is its title, `{open}`
 /// starts it open, and `{depth=2}` leaves out headings below that level.
-pub fn toc(p: bloodydocs.Props) -> str {
+pub fn toc(p: bloody.Props) -> str {
     let wrong = unknown_setting(p.attrs, "open depth", "::toc")
     if wrong.len() > 0 { return wrong }
     let .Some(deepest) = whole(if p.has("depth") { p.attr("depth") } else { "4" }, 2, 4) else {
-        return bloodydocs.problem("`depth` is the lowest heading level to list, from 2 to 4, such as `{depth=2}`.")
+        return bloody.problem("`depth` is the lowest heading level to list, from 2 to 4, such as `{depth=2}`.")
     }
     let top: u64 = 6
     for h in p.headings {
@@ -103,7 +103,7 @@ pub fn toc(p: bloodydocs.Props) -> str {
         esc(mut list, h.text)
         list.push_str("</a></li>\n")
     }
-    if list.len() == 0 { return bloodydocs.problem("`::toc` found no headings to list on this page.") }
+    if list.len() == 0 { return bloody.problem("`::toc` found no headings to list on this page.") }
     let title = if p.label.len() > 0 { p.label.clone() } else { p.labels.on_this_page.clone() }
     let items = list.to_str() ?? ""
     let out = std.bytes.Bytes.new()

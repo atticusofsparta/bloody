@@ -1,0 +1,311 @@
+/// The content source: Markdown files with frontmatter, ordered by each folder's `meta.json`,
+/// loaded into a flat list of pages and the page tree a sidebar shows. `source_load.blood` does the
+/// loading.
+namespace bloody
+
+/// Why content could not be loaded or a site could not be written: the path and what went wrong.
+@derive(Eq, Show)
+pub struct Error {
+    pub path: str
+    pub message: str
+}
+
+/// One Markdown file.
+pub struct Page {
+    /// Where the page is served, such as `/docs/guide/install`.
+    pub url: str
+    /// The file, relative to the content directory, such as `guide/install.md`.
+    pub file: str
+    pub title: str
+    pub description: str
+    pub icon: str
+    /// Whether the page asked for the full width, without a table of contents.
+    pub full: bool
+    /// The Markdown after the frontmatter.
+    pub body: str
+    /// The day the page last changed, as `2026-12-28`, or empty when it is not known.
+    pub updated: str = ""
+    /// The day the page was published, as `2026-12-28`, when its frontmatter says so.
+    pub date: str = ""
+    /// Whether the page shows its table of contents.
+    pub toc: bool = true
+    /// Words the page is also found by.
+    pub tags: Vec<str> = []
+    /// Other words for what the page is about, for search.
+    pub keywords: Vec<str> = []
+    /// Whether search, the sitemap, feeds, `llms.txt` and search engines see the page.
+    pub index: bool = true
+    /// The picture social cards show for the page: its address on the site, or a whole one
+    /// elsewhere. Empty for the site's.
+    pub image: str = ""
+    /// The rest of the page's frontmatter.
+    pub extra: Vec<Attr> = []
+    /// The file without its language and its `.md`, such as `guide/install`.
+    pub path: str = ""
+    /// The names of the folders that hold the page, outermost first.
+    pub trail: Vec<str> = []
+    /// The `tag` of the root folder the page is in, or empty.
+    pub root: str = ""
+    /// Whether the page is in the tree. A page that a `meta.json` leaves out is still served.
+    pub listed: bool = true
+    /// Whether the page was made by the program (`Site.files`) and has no file to edit.
+    pub generated: bool = false
+    /// The language of the site the page is part of.
+    pub lang: str = ""
+    /// Whether the page is shown in the default language, for want of a translation.
+    pub fallback: bool = false
+    /// The languages the page is written in.
+    pub languages: Vec<str> = []
+}
+
+/// One of the parts a reader switches between at the top of the sidebar: a root folder.
+pub struct Tab {
+    pub title: str
+    pub description: str = ""
+    /// Its first page. For a root folder with a type, the page that matches the one being shown.
+    pub url: str
+    pub icon: str = ""
+    /// Whether the page being shown is in it.
+    pub active: bool = false
+    /// The type of its root folder, such as `version`. Empty for the usual one.
+    pub kind: str = ""
+    /// How many root folders it is inside. Tabs with the same `level` and `kind` belong together.
+    pub level: u64 = 0
+    /// Names the root folder, to search in it alone.
+    pub tag: str = ""
+}
+
+/// A page in one of the site's languages.
+pub struct Alternate {
+    /// The language's code.
+    pub lang: str
+    /// The language's name in itself.
+    pub name: str
+    /// The page in that language, or that language's first page when it lacks this one.
+    pub url: str
+    /// Whether it is the language being shown.
+    pub current: bool = false
+    /// Whether the page is written in that language, not shown in the default one.
+    pub translated: bool = false
+}
+
+/// One entry of the page tree.
+pub enum Node {
+    /// A link to a page, or to another site when `external` is set. `badge` is a word beside the
+    /// name, from the `badge` in the page's frontmatter.
+    Page { name: str, url: str, icon: str, external: bool, badge: str = "" }
+    /// A folder. `url` is its index page, or empty when it has none. `root` is `true` for a root
+    /// folder, or its type.
+    Folder {
+        name: str
+        url: str
+        icon: str
+        open: bool
+        children: Vec<Node>
+        collapsible: bool = true
+        root: str = ""
+        description: str = ""
+    }
+    /// A label between groups of entries. A `name` that is empty asks for a plain line.
+    Separator { name: str, icon: str = "" }
+}
+
+/// A root folder: a part of the site with a sidebar of its own.
+pub struct Root {
+    /// The folder, relative to the content folder.
+    pub tag: str
+    pub title: str
+    pub description: str = ""
+    pub icon: str = ""
+    /// Its index page, or its first one.
+    pub url: str = ""
+    /// Its type, such as `version`. Empty for the usual one.
+    pub kind: str = ""
+    /// The `tag` of the root folder around it, or empty.
+    pub parent: str = ""
+    /// How many root folders it is inside: 0 for one that is in none.
+    pub level: u64 = 0
+    /// What its sidebar shows.
+    pub nodes: Vec<Node> = []
+}
+
+/// Every page under a content directory, in reading order, and the tree that orders them.
+pub struct Source {
+    /// The address the pages are served under, such as `/docs`, with the site's `root` and the
+    /// language in it. Empty when they are served from the top.
+    pub base_url: str
+    /// Every page, in reading order. Those no `meta.json` lists come last.
+    pub pages: Vec<Page>
+    /// What the sidebar shows, before it is narrowed to one root folder: see `Source.sidebar`.
+    pub tree: Vec<Node>
+    /// The site's live views. `Site.load` fills it in.
+    pub views: Vec<LiveView> = []
+    /// The files beside the pages, such as pictures, by the address they are served at.
+    pub media: Map<str, str> = Map.new()
+    /// The size of the pictures the pages show, by address.
+    pub sizes: Map<str, Size> = Map.new()
+    /// Files the pages include. They may be outside the content folder.
+    pub included: Vec<str> = []
+    /// The root folders, outer ones before those inside them.
+    pub roots: Vec<Root> = []
+    /// The language of these pages, for a site in several.
+    pub lang: str = ""
+    /// Every language of the site, with the address of its docs.
+    pub languages: Vec<Alternate> = []
+    /// The sections of `Site.tabs`, with their addresses in this language.
+    pub stated: Vec<Tab> = []
+    /// What is worth knowing and is not wrong, such as a file that is not read: `check`, `build` and
+    /// `dev` print it.
+    pub notes: Vec<Error> = []
+    /// The icons that pages and `meta.json` files name, each with the file that does.
+    pub icons: Vec<Attr> = []
+    /// Where each address and each `Page.path` is in `pages`.
+    pub by_url: Map<str, u64> = Map.new()
+    pub by_path: Map<str, u64> = Map.new()
+}
+
+/// The place in `roots` of the root folder called `tag`.
+priv fn find_root(s: Source, tag: str) -> Option<u64> {
+    if tag.len() == 0 { return .None }
+    for i in 0..s.roots.len() {
+        if s.roots[i].tag == tag { return .Some(i) }
+    }
+    .None
+}
+
+/// The part of the tree the sidebar shows beside the page at `url`: what the innermost root folder
+/// around the page holds, or the whole tree when the page is in none.
+pub fn Source.sidebar(s: Source, url: str) -> Vec<Node> {
+    if s.find(url) is .Some(i) {
+        if find_root(s, s.pages[i].root) is .Some(r) { return s.roots[r].nodes.clone() }
+    }
+    s.tree.clone()
+}
+
+/// The root folders a reader at `url` can switch between: those beside each root folder around the
+/// page, outermost first. On a page in none, the outermost ones with no type. Empty when the site
+/// has no root folders. A site that states its sections in `Site.tabs` has those.
+pub fn Source.tabs(s: Source, url: str) -> Vec<Tab> {
+    if s.stated.len() > 0 { return stated_tabs(s.stated, url) }
+    let around: Vec<u64> = []
+    let page = s.find(url)
+    if page is .Some(i) {
+        let at = find_root(s, s.pages[i].root)
+        while at is .Some(r) {
+            around.push(r)
+            at = find_root(s, s.roots[r].parent)
+        }
+    }
+    around.reverse()
+    let tabs: Vec<Tab> = []
+    if around.len() == 0 {
+        for root in s.roots {
+            if root.level == 0 && root.kind.len() == 0 { tabs.push(root_tab(root, root.url, false)) }
+        }
+        return tabs
+    }
+    for r in around {
+        let here = s.roots[r].tag.clone()
+        for root in s.roots {
+            if root.parent != s.roots[r].parent || root.kind != s.roots[r].kind { continue }
+            let to = root.url.clone()
+            // Root folders with a type hold the same pages, such as those of another version.
+            if root.kind.len() > 0 && root.tag != here && page is .Some(i) {
+                let twin = root.tag.clone()
+                twin.push(s.pages[i].path[here.len()..])
+                if s.by_path.lookup(twin) is .Some(j) { to = s.pages[j].url.clone() }
+            }
+            tabs.push(root_tab(root, to, root.tag == here))
+        }
+    }
+    tabs
+}
+
+/// `stated` with the one around `url` active in each group: of two that both hold it, the one with
+/// the longer address.
+priv fn stated_tabs(stated: Vec<Tab>, url: str) -> Vec<Tab> {
+    let tabs: Vec<Tab> = []
+    for tab in stated {
+        let active = is_under(url, tab.url)
+        for other in stated {
+            if other.kind == tab.kind && other.level == tab.level && other.url.len() > tab.url.len() && is_under(url, other.url) { active = false }
+        }
+        tabs.push(Tab { active, ..tab.clone() })
+    }
+    tabs
+}
+
+/// Whether `url` is `top` or an address under it. Everything is under `/`.
+priv fn is_under(url: str, top: str) -> bool {
+    if url == top { return true }
+    let folder = if top.ends_with("/") { top.clone() } else { "$top/" }
+    url.starts_with(folder)
+}
+
+priv fn root_tab(root: Root, url: str, active: bool) -> Tab {
+    Tab {
+        title: root.title.clone(),
+        description: root.description.clone(),
+        url: url.clone(),
+        icon: root.icon.clone(),
+        active,
+        kind: root.kind.clone(),
+        level: root.level,
+        tag: root.tag.clone(),
+    }
+}
+
+/// The places in `pages` of the pages before and after the one at `index`, in reading order. Both
+/// are in the same root folder as the page.
+pub fn Source.neighbors(s: Source, index: u64) -> (Option<u64>, Option<u64>) {
+    let before: Option<u64> = .None
+    let after: Option<u64> = .None
+    if !s.pages[index].listed { return (before, after) }
+    let i = index
+    while i > 0 && before is .None {
+        i -= 1
+        if s.pages[i].listed && s.pages[i].root == s.pages[index].root { before = .Some(i) }
+    }
+    i = index + 1
+    while i < s.pages.len() && after is .None {
+        if s.pages[i].listed && s.pages[i].root == s.pages[index].root { after = .Some(i) }
+        i += 1
+    }
+    (before, after)
+}
+
+/// The position in `pages` of the page served at `url`.
+pub fn Source.find(s: Source, url: str) -> Option<u64> {
+    if s.by_url.len() == s.pages.len() { return s.by_url.lookup(url) }
+    for i in 0..s.pages.len() {
+        if s.pages[i].url == url { return .Some(i) }
+    }
+    .None
+}
+
+/// The names of the folders that hold the page at `url`, outermost first.
+pub fn Source.trail(s: Source, url: str) -> Vec<str> {
+    if s.find(url) is .Some(i) { return s.pages[i].trail.clone() }
+    []
+}
+
+/// The page at `index` in each of the site's languages, in the order of `Site.locales`. Empty for a
+/// site in one language.
+pub fn Source.alternates(s: Source, index: u64) -> Vec<Alternate> {
+    let out: Vec<Alternate> = []
+    if s.languages.len() < 2 { return out }
+    let page = s.pages[index]
+    let default = s.languages[0].lang.clone()
+    // The address after that of the docs: the same in every language.
+    let base = if s.base_url == "/" { "" } else { s.base_url.clone() }
+    let rest = page.url[std.num.min(base.len(), page.url.len())..].clone()
+    for language in s.languages {
+        let translated = page.languages.contains(language.lang)
+        let url = language.url.clone()
+        if translated || page.languages.contains(default) {
+            if rest.len() > 0 && rest != "/" { url = if url == "/" { rest.clone() } else { "$url$rest" } }
+        }
+        out.push(Alternate { lang: language.lang.clone(), name: language.name.clone(), url, current: language.lang == s.lang, translated })
+    }
+    out
+}

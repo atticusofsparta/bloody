@@ -10,14 +10,14 @@ fn page_count(rows: u64) -> u64 {
 }
 ```
 ::blood
-```blood deps=bloodydocs
+```blood deps=bloody
 let out = std.bytes.Bytes.new()
-bloodydocs.highlight.push_code(mut out, bloodydocs.highlight.Code {
+bloody.highlight.push_code(mut out, bloody.highlight.Code {
     text: "fn page_count(rows: u64) -> u64 {\n    (rows + 24) / 25\n}",
     lang: "blood",
     title: "pages.blood",
     numbered: true,
-    marked: [bloodydocs.highlight.LineRange { first: 2, last: 2 }],
+    marked: [bloody.highlight.LineRange { first: 2, last: 2 }],
 })
 ```
 :::
@@ -86,7 +86,7 @@ moved 48 files back
 
 From Blood, the same settings are fields:
 
-::type[bloodydocs.highlight.Code]
+::type[bloody.highlight.Code]
 
 ## Keyboard and screen readers
 

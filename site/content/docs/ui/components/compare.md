@@ -16,17 +16,17 @@ greet(user.name)
 ```
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.compare(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.compare(bloody.Props {
     parts: [
-        bloodydocs.Part {
+        bloody.Part {
             label: "Avoid",
-            attrs: [bloodydocs.Attr { name: "tone", value: "danger" }],
+            attrs: [bloody.Attr { name: "tone", value: "danger" }],
             body: "<p>A copy that nothing needs.</p>",
         },
-        bloodydocs.Part {
+        bloody.Part {
             label: "Prefer",
-            attrs: [bloodydocs.Attr { name: "tone", value: "tip" }],
+            attrs: [bloody.Attr { name: "tone", value: "tip" }],
             body: "<p>The value itself.</p>",
         },
     ],

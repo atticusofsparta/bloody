@@ -6,14 +6,14 @@ icon: folder
 
 A `Source` is the content in memory: every page in reading order, and the tree that orders them.
 
-```blood deps=bloodydocs
+```blood deps=bloody
 test "a folder becomes pages" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/content/guides")?
         std.sys.Fs.write_atomic("/content/index.md", std.bytes.of_str("# Welcome\n\nHello.\n"))?
         std.sys.Fs.write_atomic("/content/guides/sorting.md", std.bytes.of_str("---\ntitle: Sorting\nlevel: easy\n---\n\nSort it.\n"))?
 
-        let source = bloodydocs.Source.load("/content", "/docs")?
+        let source = bloody.Source.load("/content", "/docs")?
         assert source.pages.len() == 2
         let page = source.pages[source.find("/docs/guides/sorting") ?? 0]
         assert page.title == "Sorting"
@@ -25,13 +25,13 @@ test "a folder becomes pages" {
 
 `Source.load` takes a folder and an address. `site.load()` does the same with the settings of a site: its folder, its languages, and the
 pages it makes itself. A folder that cannot be read, a wrong line of frontmatter and two pages with one address are errors,
-`bloodydocs.Error`, with the file and the reason.
+`bloody.Error`, with the file and the reason.
 
 The rules for files and addresses are those of [the guides](../(guide)/writing/pages.md), whichever UI you use.
 
 ## A page
 
-::type[bloodydocs.Page]{only="url, file, title, description, icon, body, updated, tags, toc, full, index, extra"}
+::type[bloody.Page]{only="url, file, title, description, icon, body, updated, tags, toc, full, index, extra"}
 
 `extra` holds the keys of the frontmatter that the core does not know, as text. Use it for settings of your own UI.
 
@@ -40,15 +40,15 @@ The rules for files and addresses are those of [the guides](../(guide)/writing/p
 Pages do not have to be files. `Site.files` takes texts with a path, and loads them as if they were in the folder. They can come from a
 list in your program, a database or another format:
 
-```blood deps=bloodydocs
+```blood deps=bloody
 /// A page for each release, and the names of the folder.
-fn releases(all: Vec<(str, str)>) -> Vec<bloodydocs.File> {
-    let files: Vec<bloodydocs.File> = [bloodydocs.File {
+fn releases(all: Vec<(str, str)>) -> Vec<bloody.File> {
+    let files: Vec<bloody.File> = [bloody.File {
         path: "releases/meta.json",
         text: "{\"title\": \"Releases\", \"pages\": [\"z...a\"]}",
     }]
     for (version, notes) in all {
-        files.push(bloodydocs.File {
+        files.push(bloody.File {
             path: "releases/$version.md",
             text: "---\ntitle: Version $version\n---\n\n$notes\n",
         })
@@ -63,9 +63,9 @@ fn releases(all: Vec<(str, str)>) -> Vec<bloodydocs.File> {
 
 | Function | What it does |
 |---|---|
-| `bloodydocs.split_frontmatter(text)` | One file, as its frontmatter and its Markdown |
+| `bloody.split_frontmatter(text)` | One file, as its frontmatter and its Markdown |
 | `site.read_content()` | Reads the files, and puts in what pages include |
-| `bloodydocs.load_language(site, content)` | Makes the source from them, for one language |
-| `bloodydocs.read_history(folder)` | The day of the last commit of each file, from Git |
+| `bloody.load_language(site, content)` | Makes the source from them, for one language |
+| `bloody.read_history(folder)` | The day of the last commit of each file, from Git |
 
 [The API](/docs/api/content) has all of them.

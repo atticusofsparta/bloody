@@ -9,14 +9,14 @@ The [built-in components](../writing/components.md) are ordinary ones, and a cus
 
 ## Write one
 
-A component takes a `bloodydocs.Props` and answers HTML.
+A component takes a `bloody.Props` and answers HTML.
 
-```blood title="docs/components.blood" deps=bloodydocs
+```blood title="docs/components.blood" deps=bloody
 namespace docs
 
 /// `:pkg[md]`: the name of one of Blood's packages, linked to its source.
-pub fn pkg(p: bloodydocs.Props) -> str {
-    let name = bloodydocs.html.escape(p.label)
+pub fn pkg(p: bloody.Props) -> str {
+    let name = bloody.html.escape(p.label)
     let root = "https://github.com/anomalyco/blood/tree/v0.0.19/pkg"
     "<a href=\"$root/$name\"><code>$name</code></a>"
 }
@@ -27,17 +27,17 @@ Give it a name in the site:
 ```blood title="docs/main.blood" cont
 namespace docs
 
-pub fn site() -> bloodydocs.Site {
-    bloodydocs.Site {
+pub fn site() -> bloody.Site {
+    bloody.Site {
         title: "Tidy",
-        theme: bloodydocs.ui.theme(),
+        theme: bloody.ui.theme(),
         components: [
-            bloodydocs.Component { name: "pkg", render: docs.pkg, inline: true },
+            bloody.Component { name: "pkg", render: docs.pkg, inline: true },
         ],
     }
 }
 
-pub fn main() -> u8 needs { bloodydocs.System } { bloodydocs.run(docs.site()) }
+pub fn main() -> u8 needs { bloody.System } { bloody.run(docs.site()) }
 ```
 
 Now every page can call it. This site does:
@@ -62,7 +62,7 @@ Pages are parsed by :pkg[md], and code is colored by :pkg[syntax].
 | `p.parts` | The content divided into [parts](#parts), each with a `title`, a `label`, a `target`, a `body`, and `attr` and `has` |
 | `p.name` | The name it was called by, for one function with several names |
 
-`label`, `target` and the settings are text. Pass them through `bloodydocs.html.escape` on their way into HTML.
+`label`, `target` and the settings are text. Pass them through `bloody.html.escape` on their way into HTML.
 `title` and `body` are HTML already.
 
 What a component answers is finished like the rest of the page: a `<pre><code class="language-blood">` block gets
@@ -89,11 +89,11 @@ its colors, headings get addresses, and a link to a `.md` file becomes the page'
 
 This one puts its content in a frame, with the label over it:
 
-```blood title="docs/components.blood" deps=bloodydocs
+```blood title="docs/components.blood" deps=bloody
 namespace docs
 
 /// `:::frame[Title]`: its content in a box.
-pub fn frame(p: bloodydocs.Props) -> str {
+pub fn frame(p: bloody.Props) -> str {
     "<section class=\"frame\"><p class=\"frame-title\">${p.title}</p>\n${p.body}</section>\n"
 }
 ```
@@ -102,11 +102,11 @@ pub fn frame(p: bloodydocs.Props) -> str {
 
 Each `::part[Label]` line in the block starts a part. What comes before the first one is in `p.body`.
 
-```blood title="docs/components.blood" deps=bloodydocs
+```blood title="docs/components.blood" deps=bloody
 namespace docs
 
 /// `:::timeline` with `::on[2026-12-28]` lines: what happened, day by day.
-pub fn timeline(p: bloodydocs.Props) -> str {
+pub fn timeline(p: bloody.Props) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("<dl class=\"timeline\">\n")
     for part in p.parts {
@@ -120,8 +120,8 @@ pub fn timeline(p: bloodydocs.Props) -> str {
     out.to_str() ?? ""
 }
 
-pub fn components() -> Vec<bloodydocs.Component> {
-    [bloodydocs.Component { name: "timeline", render: docs.timeline, part: "on" }]
+pub fn components() -> Vec<bloody.Component> {
+    [bloody.Component { name: "timeline", render: docs.timeline, part: "on" }]
 }
 ```
 
@@ -132,27 +132,27 @@ pub fn components() -> Vec<bloodydocs.Component> {
 With `raw` and `fence`, a component takes over a language. The code is in `p.source`, and what follows the language is in the
 settings. `mermaid` is one of these: a drawing in place of the code.
 
-```blood title="docs/components.blood" deps=bloodydocs
+```blood title="docs/components.blood" deps=bloody
 namespace docs
 
 /// A block of `keys` code: one shortcut in each line, as `Ctrl+K  Search`.
-pub fn keys(p: bloodydocs.Props) -> str {
+pub fn keys(p: bloody.Props) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("<ul class=\"keys\">\n")
     for line in p.source.trim().split("\n") {
         let gap = line.find("  ") ?? line.len()
         out.push_str("<li><kbd>")
-        bloodydocs.html.push_escaped(mut out, line[..gap].clone())
+        bloody.html.push_escaped(mut out, line[..gap].clone())
         out.push_str("</kbd>")
-        bloodydocs.html.push_escaped(mut out, line[gap..].trim())
+        bloody.html.push_escaped(mut out, line[gap..].trim())
         out.push_str("</li>\n")
     }
     out.push_str("</ul>\n")
     out.to_str() ?? ""
 }
 
-pub fn components() -> Vec<bloodydocs.Component> {
-    [bloodydocs.Component { name: "keys", render: docs.keys, raw: true, fence: true }]
+pub fn components() -> Vec<bloody.Component> {
+    [bloody.Component { name: "keys", render: docs.keys, raw: true, fence: true }]
 }
 ```
 
@@ -165,36 +165,36 @@ address, and search leaves its text out.
 
 A component of yours with the name of a built-in one is used in its place, on every page:
 
-```blood title="docs/components.blood" deps=bloodydocs
+```blood title="docs/components.blood" deps=bloody
 namespace docs
 
-pub fn note(p: bloodydocs.Props) -> str { "<aside>${p.body}</aside>" }
+pub fn note(p: bloody.Props) -> str { "<aside>${p.body}</aside>" }
 
-pub fn components() -> Vec<bloodydocs.Component> {
-    [bloodydocs.Component { name: "note", render: docs.note }]
+pub fn components() -> Vec<bloody.Component> {
+    [bloody.Component { name: "note", render: docs.note }]
 }
 ```
 
 ## Report a mistake
 
-When a page calls a component in a way that cannot work, answer `bloodydocs.problem` in place of the HTML.
+When a page calls a component in a way that cannot work, answer `bloody.problem` in place of the HTML.
 
-```blood title="docs/components.blood" deps=bloodydocs
+```blood title="docs/components.blood" deps=bloody
 namespace docs
 
 /// `::video[Title](/clip.mp4)`
-pub fn video(p: bloodydocs.Props) -> str {
+pub fn video(p: bloody.Props) -> str {
     if p.target.len() == 0 {
-        return bloodydocs.problem("`::video` needs an address: `::video[Title](/clip.mp4)`.")
+        return bloody.problem("`::video` needs an address: `::video[Title](/clip.mp4)`.")
     }
-    let src = bloodydocs.html.escape(p.target)
-    let title = bloodydocs.html.escape(p.label)
+    let src = bloody.html.escape(p.target)
+    let title = bloody.html.escape(p.label)
     "<video controls src=\"$src\" title=\"$title\"></video>"
 }
 
 test "a video without an address is a problem" {
-    let page = bloodydocs.markdown.render("::video[Intro]\n", bloodydocs.markdown.Options {
-        components: [bloodydocs.Component { name: "video", render: docs.video }],
+    let page = bloody.markdown.render("::video[Intro]\n", bloody.markdown.Options {
+        components: [bloody.Component { name: "video", render: docs.video }],
     })
     assert page.problems.len() == 1
 }
@@ -209,15 +209,15 @@ Pages are also published [as Markdown](../language-models.md) for programs. Ther
 content, or by what its `markdown` function answers. That one is given the content and the parts as Markdown, and not
 as HTML:
 
-```blood title="docs/components.blood" deps=bloodydocs
+```blood title="docs/components.blood" deps=bloody
 namespace docs
 
-pub fn frame(p: bloodydocs.Props) -> str { "<section>${p.body}</section>" }
+pub fn frame(p: bloody.Props) -> str { "<section>${p.body}</section>" }
 
-pub fn frame_markdown(p: bloodydocs.Props) -> str { "**${p.label}**\n\n${p.body}" }
+pub fn frame_markdown(p: bloody.Props) -> str { "**${p.label}**\n\n${p.body}" }
 
-pub fn components() -> Vec<bloodydocs.Component> {
-    [bloodydocs.Component {
+pub fn components() -> Vec<bloody.Component> {
+    [bloody.Component {
         name: "frame",
         render: docs.frame,
         markdown: .Some(docs.frame_markdown),
@@ -237,8 +237,8 @@ properties](../../ui/theme/index.md#your-own-css), it follows light and dark:
 
 A component that needs a script can add one to the theme's, which runs on every page:
 
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.theme()
+```blood deps=bloody
+let theme = bloody.ui.theme()
 theme.script.push("\ndocument.querySelectorAll('.frame').forEach(function (el) { el.tabIndex = 0; });\n")
 ```
 
@@ -246,13 +246,13 @@ theme.script.push("\ndocument.querySelectorAll('.frame').forEach(function (el) {
 
 A component is a function, so a test can call it:
 
-```blood title="docs/components_tests.blood" deps=bloodydocs
+```blood title="docs/components_tests.blood" deps=bloody
 namespace docs
 
-fn frame(p: bloodydocs.Props) -> str { "<section>${p.body}</section>" }
+fn frame(p: bloody.Props) -> str { "<section>${p.body}</section>" }
 
 test "a frame holds its content" {
-    let html = frame(bloodydocs.Props { label: "Note", body: "<p>Hi</p>" })
+    let html = frame(bloody.Props { label: "Note", body: "<p>Hi</p>" })
     assert html == "<section><p>Hi</p></section>"
 }
 ```

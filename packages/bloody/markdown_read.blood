@@ -1,0 +1,1162 @@
+/// The first step of rendering a page: reads it line by line, takes out what the Markdown parser
+/// must not see, and leaves marks where the components go.
+namespace bloody.markdown
+
+/// A fence with something after its opening backticks.
+priv struct Fence {
+    code: bloody.highlight.Code
+    /// What followed the language, for a fence that calls a component.
+    attrs: Vec<bloody.Attr>
+    /// The place of the component the fence calls, or the number of components when it is code.
+    component: u64
+    line: u64
+}
+
+/// What a mark in the page stands for.
+@derive(Copy, Eq)
+priv enum Kind {
+    Component
+    /// A part of a component, or of the list of notes.
+    Part
+    /// A reference to a note.
+    Reference
+    /// The notes, at the end of the page.
+    Notes
+    /// A formula in a line of text, and one that stands alone.
+    Formula
+    Equation
+}
+
+/// A use of a component found by the first step, filled in when the page is written.
+priv struct Use {
+    kind: Kind = .Component
+    props: bloody.Props
+    /// The component's place in the list, or the list's length when none has that name.
+    component: u64
+    /// For a part: the use it belongs to. For a reference: the note's place in `notes`.
+    owner: u64
+    /// For a reference: which of the note's it is, from 1.
+    nth: u64 = 0
+    line: u64
+}
+
+/// A container that has been opened and not yet closed.
+@derive(Copy)
+priv struct Open {
+    id: u64
+    /// The part being filled, when `has_part`.
+    part: u64
+    has_part: bool
+    raw: bool
+    /// For a raw container: the containers opened inside it and not yet closed.
+    nested: u64
+    /// Opened by a `> [!NOTE]` line and not by `:::`.
+    alert: bool
+    /// A `:::show`, which is no component: its content belongs to the container around it, or,
+    /// when it is also `raw`, to nothing.
+    show: bool
+}
+
+/// A heading that names its anchor, as `[#id]`.
+priv struct Named {
+    id: str
+    line: u64
+}
+
+/// What the first step leaves for the others.
+priv struct Pre {
+    out: std.bytes.Bytes
+    fences: Vec<Fence>
+    uses: Vec<Use>
+    stack: Vec<Open>
+    notes: Vec<Note>
+    /// Problems with no place of their own, which are shown at the end of the page, and the line
+    /// each is on.
+    reports: Vec<str>
+    report_lines: Vec<u64>
+    /// The headings that name their anchor.
+    named: Vec<Named>
+    warnings: Vec<Remark>
+    has_inline: bool
+    /// The number of the line being read, and where it stands.
+    line: u64
+    place: Place
+    /// The list marker or quote mark the line starts with, until something is written after it.
+    marker: str
+    /// Whether the line before is a list marker and nothing else, which a blank line would end.
+    bare: bool
+    /// How many of the open containers the line being read leaves open.
+    low: u64
+    /// Whether the line being read is no part of the page: a `:::show` line, or one it hides.
+    hidden: bool
+    fence_char: u8
+    fence_len: u64
+    /// How many quotes and list items the open fence or equation is in.
+    fence_level: u64
+    /// The use the open equation is, plus one, or 0.
+    in_math: u64
+    /// What ends the raw HTML being read, such as `</script>`, or empty.
+    html_end: str
+    /// The place in `notes` of the note being read, plus one, or 0.
+    in_note: u64
+    /// Where the step that calls the components is reading, and where the next mark of each kind
+    /// is.
+    at: u64
+    next_block: u64
+    next_inline: u64
+}
+
+priv struct Directive {
+    name: str
+    label: str
+    target: str
+    attrs: Vec<bloody.Attr>
+    /// Where what was parsed ends.
+    end: u64
+}
+
+/// A component with content is marked by HTML comments around it, which the parser passes
+/// through: `<!--bd:o:N-->` and `<!--bd:c:N-->`, or `<!--bd:l:N-->` for one with nothing to
+/// render. `N` is the use's place in `uses`.
+priv const BLOCK_MARK: str = "<!--bd:"
+
+/// An inline component is marked by private-use characters, which the parser treats as text:
+/// U+E000, the use's number in the digits U+E010 to U+E019, U+E001. A heading's anchor is made
+/// without them, so a mark in a heading leaves the anchor alone.
+priv fn inline_open() -> str {
+    let mark = std.bytes.Bytes.new()
+    push_private(mut mark, 0x80)
+    mark.to_str() ?? ""
+}
+
+/// Appends the private-use character U+E000 plus the low six bits of `last`.
+priv fn push_private(mut out: std.bytes.Bytes, last: u8) {
+    out.push_byte(0xEE)
+    out.push_byte(0x80)
+    out.push_byte(last)
+}
+
+/// U+E002 follows a bracket that a heading escaped, so that `\[toc]` is not taken for a marker.
+priv const GUARD: u8 = 0x82
+
+priv fn read(src: str, opts: Options) -> Pre {
+    let has_inline = false
+    for c in opts.components {
+        if c.inline { has_inline = true }
+    }
+    let st = Pre {
+        out: std.bytes.Bytes.with_capacity(src.len() + 256),
+        fences: [],
+        uses: [],
+        stack: [],
+        notes: [],
+        reports: [],
+        report_lines: [],
+        named: [],
+        warnings: [],
+        has_inline,
+        line: 0,
+        place: new_place(),
+        marker: "",
+        bare: false,
+        low: 0,
+        hidden: false,
+        fence_char: 0,
+        fence_len: 0,
+        fence_level: 0,
+        in_math: 0,
+        html_end: "",
+        in_note: 0,
+        at: 0,
+        next_block: 0,
+        next_inline: 0,
+    }
+    let at: u64 = 0
+    while at < src.len() {
+        let nl = bloody.html.find_or_end(src, "\n", at)
+        let end = if nl > at && src.byte(nl - 1) == '\r' { nl - 1 } else { nl }
+        st.line += 1
+        feed(mut st, opts, src[at..end])
+        at = nl + 1
+    }
+    end_page(mut st)
+    write_notes(mut st, opts)
+    for i in 0..st.reports.len() {
+        st.out.push_str("\n\n")
+        st.out.push_str(on_line(bloody.problem(st.reports[i]), st.report_lines[i]))
+    }
+    st
+}
+
+/// Notes a problem with the line being read.
+priv fn report(mut st: Pre, text: str) {
+    st.reports.push(text.clone())
+    st.report_lines.push(st.line)
+}
+
+/// Closes what is open where the page ends.
+priv fn end_page(mut st: Pre) {
+    cut_math(mut st)
+    st.marker = ""
+    if st.stack.len() > 0 && (st.fence_len > 0 || st.html_end.len() > 0) {
+        // Code or a comment that is never closed would take the ends of the containers in.
+        push_holds(mut st.out, st.place, 0, if st.fence_len > 0 { st.fence_level } else { st.place.holds.len() })
+        for _ in 0..st.fence_len { st.out.push_byte(st.fence_char) }
+        st.out.push_str(st.html_end)
+        st.out.push_byte('\n')
+    }
+    st.fence_len = 0
+    st.html_end = ""
+    st.in_note = 0
+    let open = st.stack.len()
+    leave(mut st, open)
+    st.place = new_place()
+}
+
+/// Closes the innermost `count` containers, and reports those that a `:::` should have closed.
+priv fn leave(mut st: Pre, count: u64) {
+    for _ in 0..count {
+        let top = st.stack[st.stack.len() - 1]
+        if !top.alert {
+            let name = st.uses[top.id].props.name.clone()
+            st.reports.push("`:::$name` is never closed. End it with a line that holds only `:::`.")
+            st.report_lines.push(st.uses[top.id].line)
+        }
+        close_top(mut st)
+    }
+}
+
+/// Reads one line of the page, then adds it to the source of every container it leaves open.
+priv fn feed(mut st: Pre, opts: Options, line: str) {
+    if starts_with_tab(st.place, line) {
+        feed(mut st, opts, without_tabs(st.place, line))
+        return
+    }
+    st.low = st.stack.len()
+    st.hidden = top_raw(st) && st.stack[st.low - 1].show
+    st.marker = ""
+    feed_line(mut st, opts, line)
+    while st.report_lines.len() < st.reports.len() { st.report_lines.push(st.line) }
+    st.bare = st.marker.len() > 0 && st.place.at >= line.len()
+    if st.hidden { return }
+    for i in 0..st.low {
+        let id = st.stack[i].id
+        let from = start_in(st.place, st.place.boxes[i])
+        st.uses[id].props.source.push(line[from..])
+        st.uses[id].props.source.push("\n")
+    }
+}
+
+priv fn feed_line(mut st: Pre, opts: Options, line: str) {
+    let ended = enter(mut st.place, line)
+    if st.place.depth < st.fence_level {
+        // The quote or list item that a fence or an equation is in has ended, and so has that.
+        st.fence_len = 0
+        cut_math(mut st)
+    }
+    leave(mut st, ended)
+    if !st.place.lazy { st.place.holds.truncate(st.place.depth) }
+    if st.fence_len > 0 {
+        feed_fence(mut st, line)
+        return
+    }
+    if st.in_math > 0 {
+        feed_math(mut st, line[st.place.at..])
+        return
+    }
+    if st.html_end.len() > 0 {
+        pass_on(mut st, line, line[st.place.at..])
+        if line.contains(st.html_end) { st.html_end = "" }
+        return
+    }
+    if top_raw(st) {
+        feed_raw(mut st, line[st.place.at..])
+        return
+    }
+    if st.in_note > 0 {
+        if feed_note(mut st, line[st.place.at..]) { return }
+        st.in_note = 0
+    }
+    let known = st.place.holds.len()
+    if !st.place.lazy { open_holds(mut st.place, line) }
+    let count = st.place.holds.len()
+    if count > known {
+        let from = start_in(st.place, st.place.depth)
+        let last = st.place.starts[count - 1]
+        if st.place.holds[count - 1] == QUOTE {
+            let tone = alert_kind(mut st, line[st.place.at..])
+            if tone.len() > 0 {
+                st.place.holds[count - 1] = ALERT
+                // The quote's mark is not written: what stands before it may be a list's.
+                if count > known + 1 { st.marker = line[from..last].clone() }
+                open_use(mut st, opts, Directive { name: tone, label: "", target: "", attrs: [], end: 0 }, true)
+                st.place.prose = false
+                return
+            }
+        }
+        st.marker = line[from..st.place.at].clone()
+    }
+    feed_text(mut st, opts, line)
+}
+
+/// Writes `text`, the end of `line`, for the parser as it is.
+priv fn pass_on(mut st: Pre, line: str, text: str) {
+    push_lead(mut st.out, st.place, line)
+    st.out.push_str(text)
+    st.out.push_byte('\n')
+}
+
+priv fn top_raw(st: Pre) -> bool {
+    let n = st.stack.len()
+    n > 0 && st.stack[n - 1].raw
+}
+
+/// The length of the fence `text` opens, or 0 when it opens none.
+priv fn fence_run(text: str) -> u64 {
+    let ticks = leading(text, '`')
+    if ticks >= 3 { return if text[ticks..].contains("`") { 0 } else { ticks } }
+    let waves = leading(text, '~')
+    if waves >= 3 { waves } else { 0 }
+}
+
+/// Whether `text` closes a fence of `len` times `mark`.
+priv fn closes_fence(text: str, mark: u8, len: u64) -> bool {
+    let start = text.trim_start()
+    let run = leading(start, mark)
+    run >= len && start[run..].trim().len() == 0
+}
+
+/// Reads a line inside a fence.
+priv fn feed_fence(mut st: Pre, line: str) {
+    let text = line[st.place.at..]
+    if closes_fence(text, st.fence_char, st.fence_len) { st.fence_len = 0 }
+    if !top_raw(st) { pass_on(mut st, line, text) }
+}
+
+/// Notes the fence that `text` opens for the lines after it. Answers whether it opens one.
+priv fn start_fence(mut st: Pre, text: str) -> bool {
+    let run = fence_run(text)
+    if run == 0 { return false }
+    st.fence_char = text.byte(0)
+    st.fence_len = run
+    st.fence_level = st.place.holds.len()
+    true
+}
+
+/// Reads a line inside a raw container, where only its own closing line counts.
+priv fn feed_raw(mut st: Pre, text: str) {
+    let indent = leading(text, ' ')
+    let own = text[indent..]
+    if start_fence(mut st, own) || indent > 3 { return }
+    let colons = leading(own, ':')
+    if colons < 3 { return }
+    let n = st.stack.len()
+    if own[colons..].trim().len() > 0 {
+        st.stack[n - 1].nested += 1
+    } else if st.stack[n - 1].nested > 0 {
+        st.stack[n - 1].nested -= 1
+    } else {
+        close_top(mut st)
+    }
+}
+
+/// Reads a line that is in no fence and no raw container. Its place is known.
+priv fn feed_text(mut st: Pre, opts: Options, line: str) {
+    let indent = gap_at(line, st.place.at)
+    let from = st.place.at + indent
+    let text = line[from..]
+    if text.len() == 0 || (indent > 3 && !st.place.prose) {
+        // Blank, or code by its indent.
+        pass_on(mut st, line, line[st.place.at..])
+        st.place.prose = false
+        return
+    }
+    let first = text.byte(0)
+    if indent <= 3 {
+        if (first == '`' || first == '~') && start_fence(mut st, text) {
+            let run = st.fence_len
+            let info = text[run..].trim()
+            push_lead(mut st.out, st.place, line)
+            st.out.push_str(line[st.place.at..from + run])
+            if info.len() > 0 {
+                st.out.push_str("bdcode-")
+                st.out.push_u64(st.fences.len())
+                let fence = read_info(mut st.reports, info, opts)
+                fence.line = st.line
+                if fence.component >= opts.components.len() { check_language(mut st, fence.code.lang) }
+                st.fences.push(fence)
+            }
+            st.out.push_byte('\n')
+            st.place.prose = false
+            return
+        }
+        if first == '[' && start_note(mut st, text) { return }
+        if first == '$' && opts.math && start_math(mut st, text) { return }
+        if first == '<' && start_html(mut st, line, text) { return }
+    }
+    if text.contains(":var[") {
+        let filled = fill_vars(mut st.reports, text, opts.vars, !text.starts_with("::"))
+        feed_words(mut st, opts, line, from, filled)
+    } else {
+        feed_words(mut st, opts, line, from, text)
+    }
+}
+
+/// Reads `text`, what `line` says from `from`: a component's line, a heading or prose.
+priv fn feed_words(mut st: Pre, opts: Options, line: str, from: u64, text: str) {
+    let indent = from - st.place.at
+    if indent <= 3 && text.starts_with("::") && directive(mut st, opts, text) {
+        st.place.prose = false
+        return
+    }
+    push_lead(mut st.out, st.place, line)
+    st.out.push_str(line[st.place.at..from])
+    let heading = indent <= 3 && text.starts_with("#")
+    if heading && text.contains("\\[") {
+        let guarded = std.bytes.Bytes.new()
+        guarded.push_byte('[')
+        push_private(mut guarded, GUARD)
+        push_inline(mut st, opts, text.replace("\\[", guarded.to_str() ?? "["))
+    } else {
+        push_inline(mut st, opts, text)
+    }
+    st.out.push_byte('\n')
+    if text.contains("[#") {
+        let id = read_markers(text).id
+        if id.len() > 0 { st.named.push(Named { id, line: st.line }) }
+    }
+    st.place.prose = !heading
+}
+
+/// Starts a stretch of HTML that is passed on as it is: a report left by an include, or a script,
+/// a style, a comment or preformatted text, up to where it ends.
+priv fn start_html(mut st: Pre, line: str, text: str) -> bool {
+    if text.starts_with(PROBLEM) {
+        pass_on(mut st, line, on_line(text, st.line))
+        st.place.prose = false
+        return true
+    }
+    let end = html_end_of(text)
+    if end.len() == 0 { return false }
+    pass_on(mut st, line, line[st.place.at..])
+    if !text[1..].contains(end) { st.html_end = end }
+    st.place.prose = false
+    true
+}
+
+/// What ends the HTML that `text` starts, when nothing in it is Markdown, or empty.
+priv fn html_end_of(text: str) -> str {
+    if text.starts_with("<!--") { return "-->" }
+    match tag_name(text, 0) {
+        "script" => "</script>"
+        "style" => "</style>"
+        "pre" => "</pre>"
+        "textarea" => "</textarea>"
+        _ => ""
+    }
+}
+
+/// How many times `c` repeats at the start of `s`.
+priv fn leading(s: str, c: u8) -> u64 {
+    let b: [u8] = s
+    let n: u64 = 0
+    while n < b.len() && b[n] == c {
+        n += 1
+    }
+    n
+}
+
+/// Reads `1,3-5` as ranges of lines.
+priv fn read_ranges(text: str) -> Vec<bloody.highlight.LineRange> {
+    let ranges: Vec<bloody.highlight.LineRange> = []
+    let parts = text.split(",")
+    for part in parts {
+        let one = part.trim()
+        let dash = bloody.html.find_or_end(one, "-", 0)
+        let first = std.num.parse_u64(one[0..dash]) ?? 0
+        let last = if dash < one.len() { std.num.parse_u64(one[dash + 1..].trim()) ?? 0 } else { first }
+        if first > 0 && last >= first { ranges.push(bloody.highlight.LineRange { first, last }) }
+    }
+    ranges
+}
+
+priv fn is_ranges(text: str) -> bool {
+    let b: [u8] = text
+    for c in b {
+        if !((c >= '0' && c <= '9') || c == ',' || c == '-' || c == ' ') { return false }
+    }
+    b.len() > 0
+}
+
+/// What a fence can say about its code, in the order they are listed to an author.
+priv const FENCE_SETTINGS: str = "title icon tab tab-group lineNumbers highlight noCopy"
+
+/// Reads what follows a fence's backticks: a language, then `{1,3-5}` and `key="value"` in any
+/// order.
+priv fn read_info(mut reports: Vec<str>, info: str, opts: Options) -> Fence {
+    let n: u64 = 0
+    while n < info.len() && info.byte(n) != ' ' && info.byte(n) != '{' && info.byte(n) != '=' { n += 1 }
+    if n < info.len() && info.byte(n) == '=' { n = 0 }
+    let code = bloody.highlight.Code { lang: info[0..n].clone() }
+    let component = find(opts.components, code.lang)
+    if component < opts.components.len() && !opts.components[component].fence { component = opts.components.len() }
+    let rest = ""
+    let at = n
+    while at < info.len() {
+        let open = bloody.html.find_or_end(info, "{", at)
+        let close = bloody.html.find_or_end(info, "}", open)
+        let quotes: u64 = 0
+        for i in at..open {
+            if info.byte(i) == '"' { quotes += 1 }
+        }
+        if close < info.len() && quotes % 2 == 0 && is_ranges(info[open + 1..close]) {
+            rest.push(info[at..open])
+            code.marked = read_ranges(info[open + 1..close])
+            at = close + 1
+        } else {
+            rest.push(info[at..])
+            break
+        }
+    }
+    let attrs = parse_attrs(rest)
+    let known = component < opts.components.len()
+    for a in attrs {
+        match a.name {
+            "title" => { code.title = a.value.clone() }
+            "icon" => {
+                code.icon = a.value.clone()
+                if !known && bloody.icon(a.value).len() == 0 { reports.push("There is no icon named `${a.value}`${meant(a.value, bloody.ICONS)}") }
+            }
+            "tab" => { code.tab = a.value.clone() }
+            "tab-group" => { code.group = a.value.clone() }
+            "noCopy" => { code.copy = false }
+            "highlight" => { code.marked = read_ranges(a.value) }
+            "lineNumbers" => {
+                code.numbered = true
+                code.start = std.num.parse_u64(if a.value.len() > 0 { a.value } else { "1" }) ?? 0
+                if code.start == 0 && a.value != "0" { reports.push("`lineNumbers=${a.value}` does not name a line. Write a number, such as `lineNumbers=10`.") }
+            }
+            _ => {
+                let report = no_setting(a.name)
+                if !known && report.len() > 0 { reports.push(report) }
+            }
+        }
+    }
+    Fence { code, attrs, component, line: 0 }
+}
+
+/// The report that a fence has no setting `name`, when it was meant to be one of ours. Any other
+/// word is left alone, because programs that check the code of a page put their own there.
+priv fn no_setting(name: str) -> str {
+    if name.starts_with("{") { return "A code block cannot show the lines `$name`. Write numbers, such as `{1,3-5}`." }
+    let ours = match bloody.html.lower(name) {
+        "filename" | "caption" => "title"
+        "linenos" | "linenums" => "lineNumbers"
+        "hl_lines" => "highlight"
+        "copy" => "noCopy"
+        _ => near(name, FENCE_SETTINGS.split(" "))
+    }
+    if ours.len() == 0 { return "" }
+    "A code block has no setting `$name`; did you mean `$ours`? It takes `${FENCE_SETTINGS.replace(" ", "`, `")}`."
+}
+
+/// How a sentence about `name` ends: with the one of `names` it was likely meant to be, if any is
+/// close.
+priv fn meant(name: str, names: [str]) -> str {
+    let best = near(name, names)
+    if best.len() > 0 { "; did you mean `$best`?" } else { "." }
+}
+
+/// The one of `names` that is close to `name`, or empty.
+priv fn near(name: str, names: [str]) -> str {
+    let best = ""
+    let room = std.num.min(name.len() / 3, 3) + 1
+    for known in names {
+        // Another tool's name for the same thing often has ours in it.
+        if known.len() > 4 && bloody.html.lower(name).contains(bloody.html.lower(known)) { return known.clone() }
+        if std.text.damerau_levenshtein(name, known, room - 1) is .Some(d) {
+            if d < room {
+                room = d
+                best = known.clone()
+                if room == 0 { break }
+            }
+        }
+    }
+    best
+}
+
+/// Warns about a language that cannot be highlighted.
+priv fn check_language(mut st: Pre, lang: str) {
+    if lang.len() == 0 || lang == "add" || lang == "math" || bloody.highlight.knows(lang) { return }
+    let hint = meant(lang, bloody.highlight.LANGUAGES.split(" "))
+    st.warnings.push(Remark { line: st.line, text: "Code in `$lang` is shown without colors: the language is not known$hint Write `text` for code in none." })
+}
+
+/// The callout that `text`, the first line of a quote, makes of it, or empty when it makes none.
+priv fn alert_kind(mut st: Pre, text: str) -> str {
+    if !text.starts_with("[!") { return "" }
+    let tone = alert_tone(text)
+    if tone.len() > 0 { return tone }
+    let name = text.trim()
+    let end = 2
+    while end < name.len() && name.byte(end) >= 'A' && name.byte(end) <= 'Z' { end += 1 }
+    if end > 3 && end + 1 == name.len() && name.byte(end) == ']' {
+        report(mut st, "There is no callout `$name`. GitHub's are `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]`.")
+    }
+    ""
+}
+
+/// The callout GitHub writes as `text` at the start of a quote, or empty.
+priv fn alert_tone(text: str) -> str {
+    match text.trim() {
+        "[!NOTE]" => "note"
+        "[!TIP]" => "tip"
+        "[!IMPORTANT]" => "important"
+        "[!WARNING]" => "warning"
+        "[!CAUTION]" => "caution"
+        _ => ""
+    }
+}
+
+/// Whether `b` can follow the first letter of a component's name.
+priv fn is_name(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+}
+
+priv fn is_word(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+/// Where the component name that starts at `from` ends: `from` itself when there is none.
+priv fn name_end(s: str, from: u64) -> u64 {
+    if from >= s.len() || s.byte(from) < 'a' || s.byte(from) > 'z' { return from }
+    let n = from + 1
+    while n < s.len() && is_name(s.byte(n)) {
+        n += 1
+    }
+    n
+}
+
+/// Where the bracket opened at `from` is closed, or the length of `s` when it is not.
+priv fn matching(s: str, from: u64, open: u8, close: u8) -> u64 {
+    let depth: u64 = 0
+    let i = from
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == open {
+            depth += 1
+        } else if b == close {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+        i += 1
+    }
+    s.len()
+}
+
+/// Reads what is written in a component's braces: `key=value`, `key="two words"`, a bare
+/// `flag`, `.class` and `#id`.
+priv fn parse_attrs(text: str) -> Vec<bloody.Attr> {
+    let attrs: Vec<bloody.Attr> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == ' ' {
+            i += 1
+            continue
+        }
+        let start = i
+        while i < text.len() && text.byte(i) != ' ' && text.byte(i) != '=' {
+            i += 1
+        }
+        let key = text[start..i]
+        let value = ""
+        if i < text.len() && text.byte(i) == '=' {
+            i += 1
+            if i < text.len() && (text.byte(i) == '"' || text.byte(i) == '\'') {
+                let quote = text.byte(i)
+                let from = i + 1
+                i = from
+                while i < text.len() && text.byte(i) != quote {
+                    i += 1
+                }
+                value = text[from..i].clone()
+                if i < text.len() { i += 1 }
+            } else {
+                let from = i
+                while i < text.len() && text.byte(i) != ' ' {
+                    i += 1
+                }
+                value = text[from..i].clone()
+            }
+        }
+        if key.len() > 1 && key.starts_with(".") {
+            let class = key[1..].clone()
+            add_class(mut attrs, class)
+        } else if key.len() > 1 && key.starts_with("#") {
+            attrs.push(bloody.Attr { name: "id", value: key[1..].clone() })
+        } else if key.len() > 0 {
+            attrs.push(bloody.Attr { name: key.clone(), value })
+        }
+    }
+    attrs
+}
+
+priv fn add_class(mut attrs: Vec<bloody.Attr>, class: str) {
+    for i in 0..attrs.len() {
+        if attrs[i].name == "class" {
+            attrs[i].value.push(" ")
+            attrs[i].value.push(class)
+            return
+        }
+    }
+    attrs.push(bloody.Attr { name: "class", value: class.clone() })
+}
+
+/// The value of the first of `attrs` called `name`.
+priv fn attr_value(attrs: Vec<bloody.Attr>, name: str) -> Option<str> {
+    for a in attrs {
+        if a.name == name { return .Some(a.value.clone()) }
+    }
+    .None
+}
+
+/// Reads `[label](target){attrs}` in `s` from `from`, each of them optional, into `d`.
+priv fn parse_args(s: str, from: u64, mut d: Directive) {
+    let at = from
+    if at < s.len() && s.byte(at) == '[' {
+        let close = matching(s, at, '[', ']')
+        if close >= s.len() {
+            d.end = from
+            return
+        }
+        d.label = s[at + 1..close].clone()
+        at = close + 1
+    }
+    if at < s.len() && s.byte(at) == '(' {
+        let close = matching(s, at, '(', ')')
+        if close < s.len() {
+            d.target = s[at + 1..close].clone()
+            at = close + 1
+        }
+    }
+    if at < s.len() && s.byte(at) == '{' {
+        let close = bloody.html.find_or_end(s, "}", at)
+        if close < s.len() {
+            let inner = s[at + 1..close].clone()
+            d.attrs = parse_attrs(inner)
+            at = close + 1
+        }
+    }
+    d.end = at
+}
+
+/// Reads the text after a directive's colons: `name[label](target){attrs}`, or `name label`.
+/// The name is empty when the text is not a directive.
+priv fn parse_directive(rest: str) -> Directive {
+    let n = name_end(rest, 0)
+    let d = Directive { name: rest[0..n].clone(), label: "", target: "", attrs: [], end: n }
+    if n == 0 || n == rest.len() { return d }
+    let next = rest.byte(n)
+    if next == ' ' {
+        d.label = rest[n..].trim().clone()
+        d.end = rest.len()
+        return d
+    }
+    if next != '[' && next != '(' && next != '{' {
+        d.name = ""
+        return d
+    }
+    parse_args(rest, n, mut d)
+    if rest[d.end..].trim().len() > 0 { d.name = "" }
+    d
+}
+
+/// The place in `components` of the one called `name`, or their number when there is none.
+priv fn find(components: Vec<bloody.Component>, name: str) -> u64 {
+    for i in 0..components.len() {
+        if components[i].name == name { return i }
+    }
+    components.len()
+}
+
+priv fn props_of(d: Directive) -> bloody.Props {
+    bloody.Props { name: d.name.clone(), label: d.label.clone(), target: d.target.clone(), attrs: d.attrs.clone() }
+}
+
+/// Records a use of the component at `found` and answers its number.
+priv fn add_use(mut st: Pre, opts: Options, d: Directive, found: u64) -> u64 {
+    let props = props_of(d)
+    props.title = title_of(mut st, opts, d.label)
+    let id = st.uses.len()
+    st.uses.push(Use { props, component: found, owner: id, line: st.line })
+    id
+}
+
+/// The label of a component as HTML, with its Markdown rendered and marks where it has inline
+/// components.
+priv fn title_of(mut st: Pre, opts: Options, label: str) -> str {
+    let s: [u8] = label
+    let plain = true
+    for b in s {
+        if b == '*' || b == '_' || b == '`' || b == '[' || b == '\\' || b == '~' || b == '$' || b == '&' { plain = false }
+    }
+    if plain { return bloody.html.escape(label) }
+    let from = st.out.len()
+    // With something before it, no text is a list or a heading.
+    push_private(mut st.out, GUARD)
+    st.out.push_byte(' ')
+    push_inline(mut st, opts, label)
+    let text = st.out.to_str_range(from, st.out.len()) ?? ""
+    st.out.truncate(from)
+    let md_opts = md.Options.plain()
+    md_opts.heading_ids = false
+    let html = md.to_html_with(text, md_opts)
+    let end = html.rfind("</p>") ?? 0
+    // `<p>`, the mark of three bytes and the space.
+    if end < 7 { return bloody.html.escape(label) }
+    html[7..end].clone()
+}
+
+/// Writes the block mark of `kind` for use `id`, on a line of its own in the first `level` quotes
+/// and list items.
+priv fn mark(mut st: Pre, kind: u8, id: u64, level: u64) {
+    if st.marker.len() > 0 && level == st.place.holds.len() {
+        push_holds(mut st.out, st.place, 0, st.place.depth)
+        st.out.push_str(st.marker)
+    } else {
+        if !st.bare { push_blank(mut st.out, st.place, 0, level) }
+        push_holds(mut st.out, st.place, 0, level)
+    }
+    st.marker = ""
+    st.bare = false
+    st.out.push_str(BLOCK_MARK)
+    st.out.push_byte(kind)
+    st.out.push_byte(':')
+    st.out.push_u64(id)
+    st.out.push_str("-->\n")
+    push_blank(mut st.out, st.place, 0, level)
+}
+
+/// Opens a container for the component `d` names. One with no such component is opened all
+/// the same, so that its closing line is its own, and is reported when it is called.
+priv fn open_use(mut st: Pre, opts: Options, d: Directive, alert: bool) {
+    let found = find(opts.components, d.name)
+    let raw = found < opts.components.len() && opts.components[found].raw
+    let id = add_use(mut st, opts, d, found)
+    let level = st.place.holds.len()
+    mark(mut st, if raw { 'l' } else { 'o' }, id, level)
+    st.stack.push(Open { id, part: 0, has_part: false, raw, nested: 0, alert, show: false })
+    st.place.boxes.push(level)
+}
+
+/// Opens a `:::show`, whose content is read when the variable it names has the value it asks for.
+priv fn open_show(mut st: Pre, opts: Options, d: Directive) {
+    let shown = is_shown(mut st.reports, d.attrs, opts.vars)
+    let id = add_use(mut st, opts, d, opts.components.len())
+    st.stack.push(Open { id, part: 0, has_part: false, raw: !shown, nested: 0, alert: false, show: true })
+    st.place.boxes.push(st.place.holds.len())
+    st.hidden = true
+}
+
+priv fn close_top(mut st: Pre) {
+    let n = st.stack.len()
+    if n == 0 { return }
+    let top = st.stack[n - 1]
+    let level = st.place.boxes[n - 1]
+    if top.show {
+        st.hidden = true
+    } else if !top.raw {
+        if top.has_part { mark(mut st, 'c', top.part, level) }
+        mark(mut st, 'c', top.id, level)
+    }
+    if !top.show { st.place.holds.truncate(level) }
+    st.stack.truncate(n - 1)
+    st.place.boxes.truncate(n - 1)
+    if st.stack.len() < st.low { st.low = st.stack.len() }
+}
+
+/// The place in `stack` of the innermost container that is a component's, or the length of the
+/// stack when there is none.
+priv fn holder(st: Pre) -> u64 {
+    let n = st.stack.len()
+    while n > 0 {
+        n -= 1
+        if !st.stack[n].show { return n }
+    }
+    st.stack.len()
+}
+
+/// Starts the next part of the container at `at` in the stack.
+priv fn start_part(mut st: Pre, opts: Options, d: Directive, at: u64) {
+    let top = st.stack[at]
+    let level = st.place.boxes[at]
+    if top.has_part { mark(mut st, 'c', top.part, level) }
+    let id = add_use(mut st, opts, d, opts.components.len())
+    st.uses[id].kind = .Part
+    st.uses[id].owner = top.id
+    mark(mut st, 'o', id, level)
+    st.stack[at].part = id
+    st.stack[at].has_part = true
+}
+
+/// Handles a line that starts with `::`. Answers false when it is not a directive after all.
+priv fn directive(mut st: Pre, opts: Options, text: str) -> bool {
+    let colons = leading(text, ':')
+    let rest = text[colons..].trim()
+    let n = st.stack.len()
+    if colons >= 3 && rest.len() == 0 {
+        if n == 0 { return false }
+        close_top(mut st)
+        return true
+    }
+    let d = parse_directive(rest)
+    if d.name.len() == 0 { return false }
+    if colons >= 3 {
+        if d.name == "show" {
+            open_show(mut st, opts, d)
+        } else {
+            open_use(mut st, opts, d, false)
+        }
+        return true
+    }
+    let at = holder(st)
+    if at < n {
+        let owner = st.uses[st.stack[at].id].component
+        if owner < opts.components.len() && opts.components[owner].part == d.name {
+            start_part(mut st, opts, d, at)
+            return true
+        }
+    }
+    let found = find(opts.components, d.name)
+    if d.name == "include" && found >= opts.components.len() {
+        let path = if d.target.len() > 0 { d.target } else { d.label }
+        report(mut st, "`::include($path)` was not read: this page was rendered without its files.")
+        return true
+    }
+    if found >= opts.components.len() || opts.components[found].inline {
+        // Prose may start with two colons, but not go on like a call.
+        let called = found < opts.components.len() || d.name.len() == rest.len() || rest.byte(d.name.len()) != ' '
+        if !called && near(d.name, block_names(opts)).len() == 0 { return false }
+        report(mut st, no_leaf(opts, d.name))
+        return true
+    }
+    let id = add_use(mut st, opts, d, found)
+    mark(mut st, 'l', id, st.place.holds.len())
+    true
+}
+
+/// The names that can start a line: those of components and of their parts.
+priv fn block_names(opts: Options) -> Vec<str> {
+    let names: Vec<str> = []
+    for c in opts.components {
+        if !c.inline { names.push(c.name.clone()) }
+        if c.part.len() > 0 { names.push(c.part.clone()) }
+    }
+    names
+}
+
+/// The report that `name` cannot be called on a line of its own.
+priv fn no_leaf(opts: Options, name: str) -> str {
+    for c in opts.components {
+        if c.part == name { return "`::$name` belongs in a `:::${c.name}` block." }
+        if c.name == name { return "`$name` stands in a line of text, and is written with one colon: `:$name[...]`." }
+    }
+    no_component(name, block_names(opts))
+}
+
+/// The report that no component is called `name`, when `names` are those there are.
+priv fn no_component(name: str, names: [str]) -> str {
+    let best = near(name, names)
+    if best.len() > 0 { return "This site has no component `$name`; did you mean `$best`?" }
+    "This site has no component `$name`, so make it, or say it in Markdown."
+}
+
+/// The report that `name` cannot be called in a line of text.
+priv fn no_inline(opts: Options, name: str) -> str {
+    let names: Vec<str> = []
+    for c in opts.components {
+        if c.part == name { return "`$name` starts a line of its own, in a `:::${c.name}` block: `::$name[...]`." }
+        if c.name == name { return "`$name` is a block, and starts a line of its own: `:::$name`." }
+        if c.inline { names.push(c.name.clone()) }
+    }
+    "${no_component(name, names)} Write `\\:$name[` if it is meant as text."
+}
+
+/// Where the code span that opens with `run` backticks at `from` ends, or just past the
+/// backticks when nothing closes it.
+priv fn code_span_end(line: str, from: u64, run: u64) -> u64 {
+    let j = from + run
+    while j < line.len() {
+        if line.byte(j) == '`' {
+            let r = leading(line[j..], '`')
+            if r == run { return j + r }
+            j += r
+        } else {
+            j += 1
+        }
+    }
+    from + run
+}
+
+/// Whether the inline component `name` starts at the colon at `i`, outside a word and not after a
+/// backslash. Answers where its name ends, or `i`.
+priv fn inline_name(line: str, i: u64) -> u64 {
+    if line.byte(i) != ':' { return i }
+    if i > 0 && (is_word(line.byte(i - 1)) || line.byte(i - 1) == ':' || line.byte(i - 1) == '\\') { return i }
+    let end = name_end(line, i + 1)
+    if end > i + 1 && end < line.len() && line.byte(end) == '[' { end } else { i }
+}
+
+/// Appends `value` as text that Markdown shows as it is.
+priv fn push_literal(mut out: std.bytes.Bytes, value: str) {
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == '*' || b == '_' || b == '[' || b == ']' || b == '<' || b == '`' || b == '\\' || b == '&' { out.push_byte('\\') }
+        out.push_byte(b)
+    }
+}
+
+/// `line` with each `:var[name]` outside its code spans replaced by the variable's value, as
+/// Markdown text when `prose` and as it is otherwise.
+priv fn fill_vars(mut reports: Vec<str>, line: str, vars: Vec<bloody.Attr>, prose: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(line.len() + 16)
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        if line.byte(i) == '`' {
+            i = code_span_end(line, i, leading(line[i..], '`'))
+            continue
+        }
+        let escaped = i > 0 && (line.byte(i - 1) == ':' || line.byte(i - 1) == '\\')
+        let end = i + 4
+        let close = if !escaped && bloody.html.starts_at(line, i, ":var[") { bloody.html.find_or_end(line, "]", end) } else { line.len() }
+        if close >= line.len() {
+            i += 1
+            continue
+        }
+        let name = line[end + 1..close]
+        out.push_str(line[copied..i])
+        if attr_value(vars, name) is .Some(value) {
+            if prose { push_literal(mut out, value) } else { out.push_str(value) }
+        } else {
+            reports.push("There is no variable named `$name`. Add it to `Site.vars`.")
+            out.push_str(name)
+        }
+        copied = close + 1
+        i = copied
+    }
+    out.push_str(line[copied..])
+    out.to_str() ?? ""
+}
+
+/// Whether `:::show` with these attributes shows its content: `when=name is=value`,
+/// `when=name not=value`, or `when=name` alone for a variable that is set to something.
+priv fn is_shown(mut reports: Vec<str>, attrs: Vec<bloody.Attr>, vars: Vec<bloody.Attr>) -> bool {
+    let name = attr_value(attrs, "when") ?? ""
+    if name.len() == 0 {
+        reports.push("`:::show` needs the name of a variable, such as `:::show{when=os is=linux}`.")
+        return false
+    }
+    let value = ""
+    if attr_value(vars, name) is .Some(v) {
+        value = v
+    } else {
+        reports.push("There is no variable named `$name`. Add it to `Site.vars`.")
+        return false
+    }
+    if attr_value(attrs, "is") is .Some(wanted) { return value == wanted }
+    if attr_value(attrs, "not") is .Some(refused) { return value != refused }
+    value.len() > 0 && value != "false"
+}
+
+/// Writes the mark of inline use `id`.
+priv fn push_inline_mark(mut st: Pre, id: u64) {
+    push_private(mut st.out, 0x80)
+    let digits = "$id"
+    for i in 0..digits.len() { push_private(mut st.out, digits.byte(i) + 0x60) }
+    push_private(mut st.out, 0x81)
+}
+
+/// Notes a `{:math}` in backticks of `line` that has no formula before it.
+priv fn note_no_formula(mut st: Pre, line: str) {
+    let i: u64 = 0
+    while i < line.len() {
+        let ticks = leading(line[i..], '`')
+        if ticks == 0 {
+            i += if line.byte(i) == '\\' { 2 } else { 1 }
+            continue
+        }
+        let end = code_span_end(line, i, ticks)
+        if end >= i + 2 * ticks && line[i + ticks..end - ticks].trim() == "{:math}" {
+            st.warnings.push(Remark { line: st.line, text: "`{:math}` has no formula before it, so it is shown as it is. Write the formula in the same backticks: `x^2{:math}`." })
+            return
+        }
+        i = end
+    }
+}
+
+/// Writes `line` to the output with each inline component, reference to a note and formula in it
+/// replaced by its mark. Code spans are left alone, and so is what follows a backslash.
+priv fn push_inline(mut st: Pre, opts: Options, line: str) {
+    let s: [u8] = line
+    if line.contains("{:math}") { note_no_formula(mut st, line) }
+    let calls = (line.contains("[") && (line.contains(":") || line.contains("[^"))) || (opts.math && line.contains("$$"))
+    if !calls {
+        st.out.push_str(line)
+        return
+    }
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s[i]
+        if b == '`' {
+            i = code_span_end(line, i, leading(line[i..], '`'))
+            continue
+        }
+        if b == '\\' {
+            i += 2
+            continue
+        }
+        let end = i
+        if b == ':' {
+            let name = inline_name(line, i)
+            if name > i {
+                let found = find(opts.components, line[i + 1..name])
+                let d = Directive { name: line[i + 1..name].clone(), label: "", target: "", attrs: [], end: name }
+                parse_args(line, name, mut d)
+                if d.end > name {
+                    if found < opts.components.len() && opts.components[found].inline {
+                        end = d.end
+                        // The label may hold marks of its own, so it is read before this one is written.
+                        st.out.push_str(line[copied..i])
+                        let id = add_use(mut st, opts, d, found)
+                        push_inline_mark(mut st, id)
+                    } else if st.has_inline {
+                        report(mut st, no_inline(opts, d.name))
+                    }
+                }
+            }
+        } else if b == '[' && i + 1 < s.len() && s[i + 1] == '^' {
+            let close = note_ref_end(line, i)
+            if close > i {
+                end = close
+                st.out.push_str(line[copied..i])
+                refer(mut st, line[i + 2..close - 1].clone())
+            }
+        } else if b == '$' && opts.math {
+            let close = formula_end(line, i)
+            if close > i {
+                end = close
+                st.out.push_str(line[copied..i])
+                push_formula(mut st, line[i..close])
+            }
+        }
+        if end > i {
+            copied = end
+            i = end
+        } else {
+            i += 1
+        }
+    }
+    if copied < s.len() { st.out.push_str(line[copied..]) }
+}

@@ -13,13 +13,13 @@ A folder, as it looks on disk.
 A link to another site says so with an arrow.
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.cards(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.cards(bloody.Props {
     parts: [
-        bloodydocs.Part {
+        bloody.Part {
             label: "Tabs",
             target: "/docs/tabs",
-            attrs: [bloodydocs.Attr { name: "icon", value: "tabs" }],
+            attrs: [bloody.Attr { name: "icon", value: "tabs" }],
             body: "<p>One of several versions of the same thing.</p>",
         },
     ],

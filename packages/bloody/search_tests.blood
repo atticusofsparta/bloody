@@ -1,0 +1,154 @@
+namespace bloody.search
+
+// The index of `sample()`, as Blood writes it. `scripts/search-test.mjs` reads both texts from this
+// file and runs the browser's half against them, so the two halves are tested on the same bytes.
+priv const INDEX: str = r#"{"version":1,"text":"search-text.json","docs":14,"tags":[["std","Standard library",-1]],"trails":[["Library"],[],["Language","Basics"]],"pages":[
+["/docs/std/vec","std.vec",0,0,3],
+["/docs/std/text","std.text",0,0,2],
+["/docs/install","Installation",1,-1,2],
+["/docs/errors","Error handling",2,-1,2],
+["/docs/ja","日本語の文書",1,-1,0]],
+"heads":["std-vec-push","std.vec.push","std-vec-pop","std.vec.pop",0,"push_all","std-text-push","std.text.push","splitwords","splitWords","requirements","Requirements","install-the-compiler","Install the compiler","the-fails-row","The fails row","catch","Catch"],
+"lengths":"FNHGDGGJGKISLJ",
+"words":"A16AallBnotherCswersBppendsAcafeCnCtchBharactersCeckFedBlangBompilerAendBrrorFsBveryAfailEsBullCnctionIsAgrowableEingAhandleFingBowAinstallHationHerBtemAlastBeftBinuxCstAmacDosAneedCwerBoAosApopBushE_allAremovesCquirementsBowBunAsaidCysBpacesClitFsFwordsBtdD.textI.pushEvecH.popJushAtextBheBoolchainBryAuseAvaluesBecCrsionAwordsAの文B検AエンAジンAンジA京都A文書A日本A本語A東京A検索A索エA語のA都の",
+"places":"Q HC G E CG Y W ZG I S W Q TGC C VB W G UA XG C W U A C U VBA VI ODC PB S EA E Y O AE O O Q Q Y O FC DCDGDC HC E RC XG S Y W M NC M NC BBBCBCDBBC JB LC BB FC DC JFBGA TCDC O Y Y A BBBCBC S NC bB a a a a a bB bB bB a a a bB a"}
+"#
+
+// The index of `reference()`, which the browser loads after the first.
+priv const MORE: str = r#"{"version":1,"weight":0.05,"docs":4,"tags":[["std","Standard library",-1]],"trails":[["Library"]],"pages":[
+["/docs/api/sort","std.sort",0,0,2],
+["/docs/api/install","std.install",0,0,0]],
+"heads":["std.sort.by","sort.by","order","Order"],
+"texts":["Sorting lists.",
+"Puts v in the order that less gives.",
+"What comparing two items answers",
+"Installs the compiler."]}
+"#
+
+priv const TEXT: str = r#"["A growable list of values.",
+"Appends x to the end of v, growing it when it is full.",
+"Removes the last item and answers it.",
+"Push every item of another list.",
+"Text and characters.",
+"Appends x to the text s.",
+"Splits a text at its spaces.",
+"Install the toolchain on Linux and macOS.",
+"You need Clang 16 or newer.",
+"Run the installer, then check the version of the compiler.",
+"How functions fail and how to handle it.",
+"A function that can fail says so with a fails row. Handling errors is checked by the compiler.",
+"Use try and catch. The café said \u003cb>no\u003c/b> & left.",
+"東京都の検索エンジン"]
+"#
+
+priv fn page(url: str, title: str, root: str, trail: Vec<str>, lead: str, sections: Vec<bloody.markdown.Section>) -> (bloody.Page, bloody.markdown.Rendered) {
+    let all: Vec<bloody.markdown.Section> = [bloody.markdown.Section { id: "", heading: "", text: lead.clone() }]
+    for s in sections { all.push(s.clone()) }
+    let made = bloody.Page { url: url.clone(), file: "", title: title.clone(), description: "", icon: "", full: false, body: "", root: root.clone(), trail: trail.clone() }
+    (made, bloody.markdown.Rendered { html: "", toc: [], sections: all })
+}
+
+priv fn section(id: str, heading: str, text: str) -> bloody.markdown.Section {
+    bloody.markdown.Section { id: id.clone(), heading: heading.clone(), text: text.clone() }
+}
+
+/// A small site with names, prose, markup, accents and Japanese.
+priv fn sample() -> Index {
+    let ix = Index.new()
+    ix.add_tag("std", "Standard library", "")
+    for (made, body) in [
+        page("/docs/std/vec", "std.vec", "std", ["Library"], "A growable list of values.", [
+            section("std-vec-push", "std.vec.push", "Appends x to the end of v, growing it when it is full."),
+            section("std-vec-pop", "std.vec.pop", "Removes the last item and answers it."),
+            section("push_all", "push_all", "Push every item of another list."),
+        ]),
+        page("/docs/std/text", "std.text", "std", ["Library"], "Text and characters.", [
+            section("std-text-push", "std.text.push", "Appends x to the text s."),
+            section("splitwords", "splitWords", "Splits a text at its spaces."),
+        ]),
+        page("/docs/install", "Installation", "", [], "Install the toolchain on Linux and macOS.", [
+            section("requirements", "Requirements", "You need Clang 16 or newer."),
+            section("install-the-compiler", "Install the compiler", "Run the installer, then check the version of the compiler."),
+        ]),
+        page("/docs/errors", "Error handling", "", ["Language", "Basics"], "How functions fail and how to handle it.", [
+            section("the-fails-row", "The fails row", "A function that can fail says so with a fails row. Handling errors is checked by the compiler."),
+            section("catch", "Catch", "Use try and catch. The café said <b>no</b> & left."),
+        ]),
+        page("/docs/ja", "日本語の文書", "", [], "東京都の検索エンジン", [
+        ]),
+    ] { ix.add(made, body) }
+    ix
+}
+
+test "the index has the words of every section and where they are" {
+    let ix = sample()
+    assert ix.len() == 14
+    assert ix.finish("search-text.json") == INDEX
+    assert ix.text() == TEXT
+}
+
+/// Pages that are looked up, of the same site.
+priv fn reference() -> Index {
+    let ix = Index.new_brief()
+    ix.add_tag("std", "Standard library", "")
+    let (sort, body) = page("/docs/api/sort", "std.sort", "std", ["Library"], "Sorting lists. It is stable, unlike the installer.", [
+        section("std.sort.by", "sort.by", "Puts v in the order that less gives. Slow on Linux when the compiler is old."),
+        section("order", "Order", "What comparing two items answers"),
+    ])
+    ix.add(sort, body)
+    let (install, lines) = page("/docs/api/install", "std.install", "std", ["Library"], "Used by the installer to install.", [])
+    install.description = "Installs the compiler."
+    ix.add(install, lines)
+    ix
+}
+
+test "a brief index has headings and first sentences, and no list of words" {
+    let ix = reference()
+    assert ix.len() == 4
+    assert ix.finish("") == MORE
+    assert sample().finish("a", "b").starts_with("{\"version\":1,\"text\":\"a\",\"more\":\"b\",\"docs\":14")
+}
+
+test "the first sentence ends at its stop, or at a word when it is long" {
+    assert first_sentence("Reads std.fs files. Then more.") == "Reads std.fs files."
+    assert first_sentence("Is it? Yes.") == "Is it?"
+    assert first_sentence("No stop at all") == "No stop at all"
+    let long = "word ".repeat(100)
+    assert first_sentence(long).len() <= 120 && first_sentence(long).ends_with("word")
+    let dense = "本".repeat(100)
+    assert first_sentence(dense) == "本".repeat(40)
+}
+
+test "a name counts whole, by its words and by their parts" {
+    let ix = Index.new()
+    let (made, body) = page("/a", "std::vec.pushAll make_dir HTTPServer2", "", [], "", [])
+    ix.add(made, body)
+    let words = ix.terms.keys()
+    words.sort()
+    assert std.text.join(words, " ") == "all dir http httpserver2 make make_dir push pushall server2 std std.vec.pushall vec"
+}
+
+test "common words are left out of the text and kept in headings" {
+    let ix = Index.new()
+    let (made, body) = page("/a", "The", "", [], "It is on the way", [])
+    ix.add(made, body)
+    let words = ix.terms.keys()
+    words.sort()
+    assert std.text.join(words, " ") == "the way"
+}
+
+priv fn uses_of(ix: Index, word: str) -> Uses { ix.uses[ix.terms.lookup(word) ?? 0] }
+
+test "a page is found by its description, its file's name and its keywords" {
+    let ix = Index.new()
+    let (made, body) = page("/docs/races-and-timeouts", "Races", "", [], "Opening words.", [])
+    made.path = "tasks/races-and-timeouts"
+    made.description = "Take the first of several answers."
+    made.keywords = ["deadline"]
+    ix.add(made, body)
+    assert uses_of(ix, "timeouts").heading && !uses_of(ix, "timeouts").title && uses_of(ix, "timeouts").text == 0
+    assert uses_of(ix, "answers").heading && uses_of(ix, "answers").text == 1
+    assert uses_of(ix, "deadline").title
+    assert !uses_of(ix, "opening").heading && uses_of(ix, "opening").text == 1
+    assert last_part("guide/index") == "guide" && last_part("index") == "" && last_part("a/b") == "b"
+}

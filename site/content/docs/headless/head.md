@@ -38,7 +38,7 @@ their names. These functions know:
 |---|---|
 | `site.docs_url()` | Where the docs start, in the current language |
 | `site.route_url("/")` | Where a route is served |
-| `site.asset_url("bloodydocs.css")` | The stylesheet, the script or the index |
+| `site.asset_url("bloody.css")` | The stylesheet, the script or the index |
 | `site.in_root("/logo.svg")` | A file of `public` |
 | `site.markdown_url(url)` | A page as Markdown |
 | `site.full_url(url)` | The whole address, with the `origin` |

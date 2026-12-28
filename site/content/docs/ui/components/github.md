@@ -6,10 +6,10 @@ description: A link to a repository, with what it is and, if you like, its stars
 :::demo
 ::github[anomalyco/blood]{description="A systems language"}
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.github(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.github(bloody.Props {
     label: "anomalyco/blood",
-    attrs: [bloodydocs.Attr { name: "description", value: "A systems language" }],
+    attrs: [bloody.Attr { name: "description", value: "A systems language" }],
 })
 ```
 :::

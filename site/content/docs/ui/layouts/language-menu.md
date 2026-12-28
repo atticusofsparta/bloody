@@ -5,17 +5,17 @@ description: The same page in every language of the site.
 
 :::frame[Language menu]{site=window page="/docs/guide/install" part=".bd-sidebar .bd-languages" open=".bd-sidebar .bd-languages" height=500}
 ```blood nocheck
-bloodydocs.ui.language_menu(site, src, view.spot(src))
+bloody.ui.language_menu(site, src, view.spot(src))
 ```
 :::
 
 It shows once `Site.locales` has two languages. The example's guide is written in both, so choose the other one.
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
-    locales: [bloodydocs.Locale.of("en"), bloodydocs.Locale.of("de")],
+    theme: bloody.ui.theme(),
+    locales: [bloody.Locale.of("en"), bloody.Locale.of("de")],
 }
 ```
 

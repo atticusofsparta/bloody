@@ -6,10 +6,10 @@ description: The pages of the site and the links between them, to look around in
 :::demo
 ::graph[This site]{height=440}
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.graph(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.graph(bloody.Props {
     label: "This site",
-    attrs: [bloodydocs.Attr { name: "height", value: "440" }],
+    attrs: [bloody.Attr { name: "height", value: "440" }],
 })
 ```
 :::

@@ -143,8 +143,8 @@ The usual short names work too, such as `rs`, `py`, `rb`, `kt` and `yml`. Code i
 
 ```console
 $ ./docs check
-bloodydocs: note: content/docs/install.md:39: Code in `swfit` is shown without colors: the language is not known; did you mean `swift`? Write `text` for code in none.
-bloodydocs: 4 pages, and nothing wrong with them, in 1 ms
+bloody: note: content/docs/install.md:39: Code in `swfit` is shown without colors: the language is not known; did you mean `swift`? Write `text` for code in none.
+bloody: 4 pages, and nothing wrong with them, in 1 ms
 ```
 
 Highlighting happens when the page is built, and the reader's browser does no work for it.

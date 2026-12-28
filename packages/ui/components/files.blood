@@ -1,5 +1,5 @@
 /// File trees.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 /// One line of a file tree.
 priv struct Entry {
@@ -52,7 +52,7 @@ priv fn read_flag(mut entry: Entry, flag: str) {
         "open" => entry.closed = false
         "closed" => entry.closed = true
         "highlight" => entry.highlight = true
-        _ => entry.name = bloodydocs.problem("A line of `:::files` has no setting `$flag`. It takes `open`, `closed`, `highlight` and `icon`.")
+        _ => entry.name = bloody.problem("A line of `:::files` has no setting `$flag`. It takes `open`, `closed`, `highlight` and `icon`.")
     }
 }
 
@@ -78,7 +78,7 @@ priv fn read_entry(line: str, closed: bool) -> Entry {
         end = brace
     }
     let row = line[indent..if end < indent { indent } else { end }].trim()
-    let gap = bloodydocs.html.find_or_end(row, "  ", 0)
+    let gap = bloody.html.find_or_end(row, "  ", 0)
     let name = row[0..gap]
     entry.folder = name.ends_with("/")
     entry.name = if entry.folder && name.len() > 1 { name[0..name.len() - 1].clone() } else { name.clone() }
@@ -89,12 +89,12 @@ priv fn read_entry(line: str, closed: bool) -> Entry {
 /// Appends an entry's icon, name and note.
 priv fn push_entry(mut out: std.bytes.Bytes, entry: Entry) {
     if entry.icon.len() > 0 {
-        out.push_str(bloodydocs.icon(entry.icon))
+        out.push_str(bloody.icon(entry.icon))
     } else if entry.folder {
-        out.push_str(bloodydocs.icon("folder"))
-        out.push_str(bloodydocs.icon("folder-open"))
+        out.push_str(bloody.icon("folder"))
+        out.push_str(bloody.icon("folder-open"))
     } else {
-        out.push_str(bloodydocs.icon(file_icon(entry.name)))
+        out.push_str(bloody.icon(file_icon(entry.name)))
     }
     out.push_str("<span class=\"bd-file-name\">")
     esc(mut out, entry.name)
@@ -185,15 +185,15 @@ priv fn only_wanted(entries: Vec<Entry>, only: str) -> Vec<Entry> {
 ///
 /// `::files{from="site/ui"}` draws a folder of the project, one that the site gives to
 /// `files_from`. `{only=".blood .md"}` keeps the files with those endings.
-pub fn files(p: bloodydocs.Props) -> str {
+pub fn files(p: bloody.Props) -> str {
     let wrong = unknown_setting(p.attrs, "open closed from only", ":::files")
     if wrong.len() > 0 { return wrong }
     let from = p.attr("from")
     if p.has("from") && p.source.trim().len() == 0 {
-        if from.len() == 0 { return bloodydocs.problem("`from` names a folder, such as `::files{from=\"src\"}`.") }
-        return bloodydocs.problem("`::files` cannot list `$from`. Give that folder to `bloodydocs.ui.files_from` in the site's program, and see that it exists and is not empty.")
+        if from.len() == 0 { return bloody.problem("`from` names a folder, such as `::files{from=\"src\"}`.") }
+        return bloody.problem("`::files` cannot list `$from`. Give that folder to `bloody.ui.files_from` in the site's program, and see that it exists and is not empty.")
     }
-    if p.has("only") && !p.has("from") { return bloodydocs.problem("`only` goes with `from`, such as `::files{from=\"src\" only=\".blood\"}`.") }
+    if p.has("only") && !p.has("from") { return bloody.problem("`only` goes with `from`, such as `::files{from=\"src\" only=\".blood\"}`.") }
     let entries: Vec<Entry> = []
     let lines = p.source.split("\n")
     for written in lines {
@@ -205,11 +205,11 @@ pub fn files(p: bloodydocs.Props) -> str {
         if entries.len() > 0 && entry.indent < entries[0].indent { entry.indent = entries[0].indent }
         entries.push(entry)
     }
-    if entries.len() == 0 { return bloodydocs.problem("`:::files` is empty. List one file or folder on each line, indented under its folder.") }
+    if entries.len() == 0 { return bloody.problem("`:::files` is empty. List one file or folder on each line, indented under its folder.") }
     if p.has("only") {
         let only = p.attr("only")
         entries = only_wanted(entries, only)
-        if entries.len() < 2 { return bloodydocs.problem("No file in `$from` ends in `$only`.") }
+        if entries.len() < 2 { return bloody.problem("No file in `$from` ends in `$only`.") }
     }
     let out = std.bytes.Bytes.new()
     out.push_str("<div class=\"bd-files\"")
@@ -245,8 +245,8 @@ priv fn push_folder(mut out: std.bytes.Bytes, dir: str, indent: str, mut left: u
 /// `Site.components`, and `::files{from="site/ui"}` draws the folder `site/ui`. Only the folders
 /// in `dirs` can be shown. They are read here, once, relative to where the program runs, and
 /// hidden files are left out.
-pub fn files_from(dirs: Vec<str>) -> bloodydocs.Component needs { std.sys.Fs } {
-    let data: Vec<bloodydocs.Attr> = []
+pub fn files_from(dirs: Vec<str>) -> bloody.Component needs { std.sys.Fs } {
+    let data: Vec<bloody.Attr> = []
     for dir in dirs {
         let path = if dir.ends_with("/") && dir.len() > 1 { dir[0..dir.len() - 1].clone() } else { dir.clone() }
         let out = std.bytes.Bytes.new()
@@ -255,7 +255,7 @@ pub fn files_from(dirs: Vec<str>) -> bloodydocs.Component needs { std.sys.Fs } {
         let listed = out.to_str() ?? ""
         let parts = path.split("/")
         let name = parts[parts.len() - 1]
-        data.push(bloodydocs.Attr { name: dir.clone(), value: if listed.len() > 0 { "$name/\n$listed" } else { "" } })
+        data.push(bloody.Attr { name: dir.clone(), value: if listed.len() > 0 { "$name/\n$listed" } else { "" } })
     }
-    bloodydocs.Component { name: "files", render: bloodydocs.ui.files, raw: true, data }
+    bloody.Component { name: "files", render: bloody.ui.files, raw: true, data }
 }

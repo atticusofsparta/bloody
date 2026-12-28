@@ -7,10 +7,10 @@ description: A word or two about the thing beside it, such as a version or a sta
 Search :badge[New]{tone=tip} works offline :badge[Beta]{tone=warning},
 and the old index :badge[Removed]{tone=danger icon=x} is gone. :badge[v2.1]
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.badge(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.badge(bloody.Props {
     label: "Beta",
-    attrs: [bloodydocs.Attr { name: "tone", value: "warning" }],
+    attrs: [bloody.Attr { name: "tone", value: "warning" }],
 })
 ```
 :::

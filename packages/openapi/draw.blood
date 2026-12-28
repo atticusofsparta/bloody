@@ -1,26 +1,26 @@
 /// Draws the parts of a page about an API. Each component reads one line of JSON, which the page
 /// has from the file, and has a form in plain Markdown for a reader that is a program.
-namespace bloodydocs.openapi
+namespace bloody.openapi
 
 /// The components the pages are made of. `add` puts them on a site.
-pub fn components() -> Vec<bloodydocs.Component> {
+pub fn components() -> Vec<bloody.Component> {
     [
-        bloodydocs.Component { name: "api-operation", render: api_operation, part: "part", markdown: .Some(operation_markdown) },
-        bloodydocs.Component { name: "api-list", render: api_list },
-        bloodydocs.Component { name: "api-text", render: api_text, raw: true, markdown: .Some(text_markdown) },
-        bloodydocs.Component { name: "api-facts", render: api_facts, raw: true, markdown: .Some(facts_markdown) },
-        bloodydocs.Component { name: "api-problems", render: api_problems, raw: true },
-        bloodydocs.Component { name: "api-request", render: api_request, raw: true, markdown: .Some(request_markdown) },
-        bloodydocs.Component { name: "api-fields", render: api_fields, raw: true, markdown: .Some(fields_markdown) },
-        bloodydocs.Component { name: "api-auth", render: api_auth, raw: true, markdown: .Some(auth_markdown) },
-        bloodydocs.Component { name: "api-body", render: api_body, raw: true, markdown: .Some(body_markdown) },
-        bloodydocs.Component { name: "api-responses", render: api_responses, raw: true, markdown: .Some(responses_markdown) },
-        bloodydocs.Component { name: "api-try", render: api_try, raw: true, markdown: .Some(nothing) },
+        bloody.Component { name: "api-operation", render: api_operation, part: "part", markdown: .Some(operation_markdown) },
+        bloody.Component { name: "api-list", render: api_list },
+        bloody.Component { name: "api-text", render: api_text, raw: true, markdown: .Some(text_markdown) },
+        bloody.Component { name: "api-facts", render: api_facts, raw: true, markdown: .Some(facts_markdown) },
+        bloody.Component { name: "api-problems", render: api_problems, raw: true },
+        bloody.Component { name: "api-request", render: api_request, raw: true, markdown: .Some(request_markdown) },
+        bloody.Component { name: "api-fields", render: api_fields, raw: true, markdown: .Some(fields_markdown) },
+        bloody.Component { name: "api-auth", render: api_auth, raw: true, markdown: .Some(auth_markdown) },
+        bloody.Component { name: "api-body", render: api_body, raw: true, markdown: .Some(body_markdown) },
+        bloody.Component { name: "api-responses", render: api_responses, raw: true, markdown: .Some(responses_markdown) },
+        bloody.Component { name: "api-try", render: api_try, raw: true, markdown: .Some(nothing) },
     ]
 }
 
 priv fn unreadable(name: str) -> str {
-    bloodydocs.problem("`:::$name` is written by `bloodydocs.openapi`, and what is in this one cannot be read.")
+    bloody.problem("`:::$name` is written by `bloody.openapi`, and what is in this one cannot be read.")
 }
 
 /// `name` as a part of an anchor.
@@ -46,7 +46,7 @@ priv fn prose_parts(doc: str) -> (str, str) {
     let html = prose(doc)
     let text = html.trim()
     if !text.starts_with("<p>") { return ("", text.clone()) }
-    let end = bloodydocs.html.find_or_end(text, "</p>", 0)
+    let end = bloody.html.find_or_end(text, "</p>", 0)
     if end >= text.len() { return ("", text.clone()) }
     let rest = text[end + 4..].trim().clone()
     (text[3..end].clone(), rest)
@@ -58,13 +58,13 @@ priv fn push_marked(mut out: std.bytes.Bytes, text: str) {
     for i in 0..parts.len() {
         let code = i % 2 == 1
         if code { out.push_str("<code>") }
-        bloodydocs.html.push_escaped(mut out, parts[i])
+        bloody.html.push_escaped(mut out, parts[i])
         if code { out.push_str("</code>") }
     }
 }
 
 /// `:::api-operation`: what the operation is, its examples beside that, and its parts under it.
-priv fn api_operation(p: bloodydocs.Props) -> str {
+priv fn api_operation(p: bloody.Props) -> str {
     let out = std.bytes.Bytes.with_capacity(p.body.len() + 256)
     out.push_str("<div class=\"bd-oa\">\n")
     for i in 0..p.parts.len() {
@@ -82,7 +82,7 @@ priv fn api_operation(p: bloodydocs.Props) -> str {
     out.to_str() ?? ""
 }
 
-priv fn operation_markdown(p: bloodydocs.Props) -> str {
+priv fn operation_markdown(p: bloody.Props) -> str {
     let out = ""
     for part in p.parts {
         if part.body.trim().len() > 0 { out.push("${part.body.trim()}\n\n") }
@@ -91,45 +91,45 @@ priv fn operation_markdown(p: bloodydocs.Props) -> str {
 }
 
 /// `:::api-list`: operations, each with its method, its page and its path.
-priv fn api_list(p: bloodydocs.Props) -> str {
+priv fn api_list(p: bloody.Props) -> str {
     "<div class=\"bd-oa-list\">\n${p.body}\n</div>\n"
 }
 
 /// `:::api-text`: a comment of the file.
-priv fn api_text(p: bloodydocs.Props) -> str {
+priv fn api_text(p: bloody.Props) -> str {
     let text = read_value<str>(p.source) ?? return unreadable(p.name)
     "<div class=\"bd-oa-text\">\n${prose(text)}</div>\n"
 }
 
-priv fn text_markdown(p: bloodydocs.Props) -> str {
+priv fn text_markdown(p: bloody.Props) -> str {
     read_value<str>(p.source) ?? ""
 }
 
-priv fn nothing(_p: bloodydocs.Props) -> str { "" }
+priv fn nothing(_p: bloody.Props) -> str { "" }
 
-priv fn api_problems(p: bloodydocs.Props) -> str {
+priv fn api_problems(p: bloody.Props) -> str {
     let found = read_value<Vec<str>>(p.source) ?? return unreadable(p.name)
     let out = ""
-    for problem in found { out.push(bloodydocs.problem(problem)) }
+    for problem in found { out.push(bloody.problem(problem)) }
     out
 }
 
 /// `:::api-facts`: the version, the addresses and who to ask.
-priv fn api_facts(p: bloodydocs.Props) -> str {
+priv fn api_facts(p: bloody.Props) -> str {
     let facts = read_value<Vec<Choice>>(p.source) ?? return unreadable(p.name)
     let out = std.bytes.Bytes.new()
     out.push_str("<dl class=\"bd-oa-facts\">\n")
     for fact in facts {
         let (line, _) = prose_parts(fact.doc)
         out.push_str("<div><dt>")
-        bloodydocs.html.push_escaped(mut out, fact.value)
+        bloody.html.push_escaped(mut out, fact.value)
         out.push_str("</dt><dd>$line</dd></div>\n")
     }
     out.push_str("</dl>\n")
     out.to_str() ?? ""
 }
 
-priv fn facts_markdown(p: bloodydocs.Props) -> str {
+priv fn facts_markdown(p: bloody.Props) -> str {
     let facts = read_value<Vec<Choice>>(p.source) ?? return ""
     let out = ""
     for fact in facts { out.push("- ${fact.value}: ${fact.doc}\n") }
@@ -153,12 +153,12 @@ priv fn push_path(mut out: std.bytes.Bytes, path: str) {
 
 priv fn push_method(mut out: std.bytes.Bytes, method: str) {
     out.push_str(if method == "delete" { "<span class=\"bd-oa-method bd-oa-delete\">" } else { "<span class=\"bd-oa-method\">" })
-    bloodydocs.html.push_escaped(mut out, std.text.upper(method))
+    bloody.html.push_escaped(mut out, std.text.upper(method))
     out.push_str("</span>")
 }
 
 /// `:::api-request`: the method and the path of an operation, and the address it is at.
-priv fn api_request(p: bloodydocs.Props) -> str {
+priv fn api_request(p: bloody.Props) -> str {
     let line = read_value<RequestLine>(p.source) ?? return unreadable(p.name)
     let l = labels_in(p.source)
     let out = std.bytes.Bytes.new()
@@ -171,21 +171,21 @@ priv fn api_request(p: bloodydocs.Props) -> str {
         push_path(mut out, server)
         out.push_str("</span>")
     }
-    if line.hook { bloodydocs.html.push_escaped(mut out, line.path) } else { push_path(mut out, line.path) }
+    if line.hook { bloody.html.push_escaped(mut out, line.path) } else { push_path(mut out, line.path) }
     out.push_str("</code>")
-    if line.deprecated { out.push_str("<span class=\"bd-oa-mark\">${bloodydocs.html.escape(l.deprecated)}</span>") }
+    if line.deprecated { out.push_str("<span class=\"bd-oa-mark\">${bloody.html.escape(l.deprecated)}</span>") }
     if !line.hook {
         out.push_str("<button type=\"button\" class=\"bd-oa-copy\"")
         push_attr(mut out, "aria-label", l.copy_address)
         push_attr(mut out, "data-copy", "$server${line.path}")
-        out.push_str(">${bloodydocs.icon("copy")}${bloodydocs.icon("check")}</button>")
+        out.push_str(">${bloody.icon("copy")}${bloody.icon("check")}</button>")
     }
     out.push_str("</div>\n")
     if line.hook { push_hint(mut out, l.hook) }
     out.to_str() ?? ""
 }
 
-priv fn request_markdown(p: bloodydocs.Props) -> str {
+priv fn request_markdown(p: bloody.Props) -> str {
     let line = read_value<RequestLine>(p.source) ?? return ""
     let server = if line.servers.len() > 0 { line.servers[0].url.clone() } else { "" }
     let out = "`${std.text.upper(line.method)} $server${line.path}`"
@@ -212,12 +212,12 @@ priv fn push_line(mut out: std.bytes.Bytes, row: Row, l: Labels) {
     let name = if row.role == "others" && row.name.len() == 0 { l.other_names.clone() } else { row.name.clone() }
     if name.len() > 0 {
         out.push_str(if row.role.len() > 0 { "<span class=\"bd-oa-name bd-oa-said\">" } else { "<span class=\"bd-oa-name\">" })
-        bloodydocs.html.push_escaped(mut out, name)
+        bloody.html.push_escaped(mut out, name)
         out.push_str("</span>")
     }
     if row.kind.len() > 0 || row.limits.len() > 0 {
         out.push_str("<span class=\"bd-oa-kind\">")
-        bloodydocs.html.push_escaped(mut out, row.kind)
+        bloody.html.push_escaped(mut out, row.kind)
         for i in 0..row.limits.len() {
             if i > 0 || row.kind.len() > 0 { out.push_str(", ") }
             push_marked(mut out, row.limits[i])
@@ -225,9 +225,9 @@ priv fn push_line(mut out: std.bytes.Bytes, row: Row, l: Labels) {
         out.push_str("</span>")
     }
     for mark in row.marks {
-        if mark != "required" { out.push_str("<span class=\"bd-oa-mark\">${bloodydocs.html.escape(mark_name(mark, l))}</span>") }
+        if mark != "required" { out.push_str("<span class=\"bd-oa-mark\">${bloody.html.escape(mark_name(mark, l))}</span>") }
     }
-    out.push_str(if row.marks.contains("required") { "<span class=\"bd-oa-must\">${bloodydocs.html.escape(l.required)}</span>" } else { "" })
+    out.push_str(if row.marks.contains("required") { "<span class=\"bd-oa-must\">${bloody.html.escape(l.required)}</span>" } else { "" })
 }
 
 /// The values a field can have, its default and its example.
@@ -240,16 +240,16 @@ priv fn push_values(mut out: std.bytes.Bytes, row: Row, l: Labels) {
             for choice in row.choices {
                 let (line, _) = prose_parts(choice.doc)
                 out.push_str("<div><dt><code>")
-                bloodydocs.html.push_escaped(mut out, choice.value)
+                bloody.html.push_escaped(mut out, choice.value)
                 out.push_str("</code></dt><dd>$line</dd></div>")
             }
             out.push_str("</dl>")
         } else {
-            out.push_str("<p class=\"bd-oa-values\"><span>${bloodydocs.html.escape(if row.choices.len() > 1 { l.one_of } else { l.always })}</span> ")
+            out.push_str("<p class=\"bd-oa-values\"><span>${bloody.html.escape(if row.choices.len() > 1 { l.one_of } else { l.always })}</span> ")
             for i in 0..row.choices.len() {
                 if i > 0 { out.push_byte(' ') }
                 out.push_str("<code>")
-                bloodydocs.html.push_escaped(mut out, row.choices[i].value)
+                bloody.html.push_escaped(mut out, row.choices[i].value)
                 out.push_str("</code>")
             }
             out.push_str("</p>")
@@ -257,8 +257,8 @@ priv fn push_values(mut out: std.bytes.Bytes, row: Row, l: Labels) {
     }
     for (label, value) in [(l.default.clone(), row.default.clone()), (l.example.clone(), row.example.clone())] {
         if value.len() == 0 { continue }
-        out.push_str("<p class=\"bd-oa-values\"><span>${bloodydocs.html.escape(label)}</span> <code>")
-        bloodydocs.html.push_escaped(mut out, value)
+        out.push_str("<p class=\"bd-oa-values\"><span>${bloody.html.escape(label)}</span> <code>")
+        bloody.html.push_escaped(mut out, value)
         out.push_str("</code></p>")
     }
 }
@@ -266,7 +266,7 @@ priv fn push_values(mut out: std.bytes.Bytes, row: Row, l: Labels) {
 /// One row. It opens when there is something inside it.
 priv fn push_row(mut out: std.bytes.Bytes, row: Row, id: str, open: bool, l: Labels) {
     let (line, rest) = prose_parts(row.doc)
-    let here = bloodydocs.html.escape(id)
+    let here = bloody.html.escape(id)
     if row.rows.len() == 0 {
         out.push_str("<div class=\"bd-oa-row\" id=\"$here\"><div class=\"bd-oa-line\">")
         push_line(mut out, row, l)
@@ -289,7 +289,7 @@ priv fn push_row(mut out: std.bytes.Bytes, row: Row, id: str, open: bool, l: Lab
 }
 
 priv fn push_label(mut out: std.bytes.Bytes, text: str) {
-    out.push_str("<p class=\"bd-oa-label\">${bloodydocs.html.escape(text)}</p>\n")
+    out.push_str("<p class=\"bd-oa-label\">${bloody.html.escape(text)}</p>\n")
 }
 
 /// Rows under one another. The forms something can have come after its fields, under a line that
@@ -316,7 +316,7 @@ priv fn push_rows(mut out: std.bytes.Bytes, rows: Vec<Row>, id: str, l: Labels) 
 }
 
 /// `:::api-fields`: the parameters of one place.
-priv fn api_fields(p: bloodydocs.Props) -> str {
+priv fn api_fields(p: bloody.Props) -> str {
     let table = read_value<Table>(p.source) ?? return unreadable(p.name)
     let out = std.bytes.Bytes.with_capacity(4096)
     push_rows(mut out, table.rows, table.id, labels_in(p.source))
@@ -330,7 +330,7 @@ priv fn push_forms(mut out: std.bytes.Bytes, forms: Vec<Form>, id: str, l: Label
         let own = if i == 0 { "$id" } else { "$id.${i + 1}" }
         let head = std.bytes.Bytes.new()
         head.push_str("<span class=\"bd-oa-media\">")
-        bloodydocs.html.push_escaped(mut head, forms[i].media)
+        bloody.html.push_escaped(mut head, forms[i].media)
         head.push_str("</span>")
         push_line(mut head, row, l)
         let text = head.to_str() ?? ""
@@ -354,7 +354,7 @@ priv fn push_hint(mut out: std.bytes.Bytes, text: str) {
 }
 
 /// `:::api-body`: what the request carries.
-priv fn api_body(p: bloodydocs.Props) -> str {
+priv fn api_body(p: bloody.Props) -> str {
     let body = read_value<Body>(p.source) ?? return unreadable(p.name)
     let out = std.bytes.Bytes.with_capacity(4096)
     out.push_str(prose(body.doc))
@@ -399,7 +399,7 @@ priv fn status_name(code: str, l: Labels) -> str {
 }
 
 /// `:::api-responses`: a row for each status, the first good one open.
-priv fn api_responses(p: bloodydocs.Props) -> str {
+priv fn api_responses(p: bloody.Props) -> str {
     let given = read_value<Answers>(p.source) ?? return unreadable(p.name)
     let l = labels_in(p.source)
     let out = std.bytes.Bytes.with_capacity(8192)
@@ -407,14 +407,14 @@ priv fn api_responses(p: bloodydocs.Props) -> str {
     let opened = false
     for answer in given.answers {
         let (line, rest) = prose_parts(if answer.doc.len() > 0 { answer.doc } else { status_name(answer.code, l) })
-        let here = bloodydocs.html.escape(answer.id)
+        let here = bloody.html.escape(answer.id)
         let head = std.bytes.Bytes.new()
         head.push_str("<div class=\"bd-oa-line\"><span class=\"bd-oa-code${if answer.code.starts_with("2") { " bd-oa-good" } else { "" }}\">")
-        bloodydocs.html.push_escaped(mut head, answer.code)
+        bloody.html.push_escaped(mut head, answer.code)
         head.push_str("</span><span class=\"bd-oa-what\">$line</span>")
         if answer.forms.len() > 0 {
             head.push_str("<span class=\"bd-oa-kind\">")
-            bloodydocs.html.push_escaped(mut head, answer.forms[0].row.kind)
+            bloody.html.push_escaped(mut head, answer.forms[0].row.kind)
             head.push_str("</span>")
         }
         head.push_str("</div>")
@@ -451,7 +451,7 @@ priv fn place_of(key: Key, l: Labels) -> str {
 }
 
 /// `:::api-auth`: what a caller shows to be let in.
-priv fn api_auth(p: bloodydocs.Props) -> str {
+priv fn api_auth(p: bloody.Props) -> str {
     let access = read_value<Access>(p.source) ?? return unreadable(p.name)
     let l = labels_in(p.source)
     let out = std.bytes.Bytes.with_capacity(1024)
@@ -472,13 +472,13 @@ priv fn api_auth(p: bloodydocs.Props) -> str {
             push_marked(mut out, key.title)
             out.push_str("</span><span class=\"bd-oa-kind\">")
             push_marked(mut out, place_of(key, l))
-            out.push_str("</span>${if i > 0 { "<span class=\"bd-oa-mark\">${bloodydocs.html.escape(l.together)}</span>" } else { "" }}</div>")
+            out.push_str("</span>${if i > 0 { "<span class=\"bd-oa-mark\">${bloody.html.escape(l.together)}</span>" } else { "" }}</div>")
             out.push_str(prose(key.doc))
             if key.links.len() > 0 {
                 out.push_str("<dl class=\"bd-oa-choices\">")
                 for link in key.links {
                     let (line, _) = prose_parts("<${link.doc}>")
-                    out.push_str("<div><dt>${bloodydocs.html.escape(link.value)}</dt><dd>$line</dd></div>")
+                    out.push_str("<div><dt>${bloody.html.escape(link.value)}</dt><dd>$line</dd></div>")
                 }
                 out.push_str("</dl>")
             }
@@ -514,7 +514,7 @@ priv fn push_list(mut out: str, rows: Vec<Row>, depth: u64, l: Labels) {
     }
 }
 
-priv fn fields_markdown(p: bloodydocs.Props) -> str {
+priv fn fields_markdown(p: bloody.Props) -> str {
     let table = read_value<Table>(p.source) ?? return ""
     let out = ""
     push_list(mut out, table.rows, 0, labels_in(p.source))
@@ -532,14 +532,14 @@ priv fn push_forms_markdown(mut out: str, forms: Vec<Form>, l: Labels) {
     }
 }
 
-priv fn body_markdown(p: bloodydocs.Props) -> str {
+priv fn body_markdown(p: bloody.Props) -> str {
     let body = read_value<Body>(p.source) ?? return ""
     let out = if body.doc.len() > 0 { "${body.doc}\n\n" } else { "" }
     push_forms_markdown(mut out, body.forms, labels_in(p.source))
     out
 }
 
-priv fn responses_markdown(p: bloodydocs.Props) -> str {
+priv fn responses_markdown(p: bloody.Props) -> str {
     let given = read_value<Answers>(p.source) ?? return ""
     let l = labels_in(p.source)
     let out = ""
@@ -556,7 +556,7 @@ priv fn responses_markdown(p: bloodydocs.Props) -> str {
     out
 }
 
-priv fn auth_markdown(p: bloodydocs.Props) -> str {
+priv fn auth_markdown(p: bloody.Props) -> str {
     let access = read_value<Access>(p.source) ?? return ""
     let l = labels_in(p.source)
     let out = ""

@@ -6,9 +6,9 @@ description: Pictures in a page open at full size, with nothing to add.
 :::demo
 ![A red disc drawn in square pixels](/img/cell-dithered.png "Its caption.")
 ::blood
-```blood deps=bloodydocs
-let page = bloodydocs.markdown.render("![A red disc](/img/disc.png \"A caption\")\n", bloodydocs.markdown.Options {
-    components: bloodydocs.ui.components(),
+```blood deps=bloody
+let page = bloody.markdown.render("![A red disc](/img/disc.png \"A caption\")\n", bloody.markdown.Options {
+    components: bloody.ui.components(),
 })
 let html = page.html
 ```

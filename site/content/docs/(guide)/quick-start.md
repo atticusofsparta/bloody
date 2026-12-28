@@ -27,13 +27,13 @@ Do all of this inside WSL, in a folder under your Linux home such as `~/code`. U
 package cache cannot set the file permissions it needs.
 :::
 
-### Get Bloodydocs
+### Get Bloody
 
-You need a copy of the Bloodydocs repository. Build its command once, from the repository's folder:
+You need a copy of the Bloody repository. Build its command once, from the repository's folder:
 
 ```console
-$ blood build bloodydocs.cli.main -o bloodydocs
-ok: built bloodydocs.cli.main -> bloodydocs
+$ blood build bloody.cli.main -o bloody
+ok: built bloody.cli.main -> bloody
 ```
 
 ### Start a site
@@ -41,8 +41,8 @@ ok: built bloodydocs.cli.main -> bloodydocs
 `new` writes a site to a folder that is new or empty.
 
 ```console
-$ ./bloodydocs new ../my-docs --title "My project"
-bloodydocs: wrote a site to ../my-docs/. To see it:
+$ ./bloody new ../my-docs --title "My project"
+bloody: wrote a site to ../my-docs/. To see it:
 
   cd ../my-docs
   blood build docs.main -o docs/docs
@@ -60,8 +60,8 @@ $ blood build docs.main -o docs/docs
 ok: built docs.main -> docs/docs
 $ cd docs
 $ ./docs dev
-bloodydocs: serving http://localhost:3000/docs
-bloodydocs: pages reload when content changes; press Ctrl+C to stop
+bloody: serving http://localhost:3000/docs
+bloody: pages reload when content changes; press Ctrl+C to stop
 ```
 
 The first build downloads the packages of Blood that the framework uses. Open the address it prints.
@@ -90,9 +90,9 @@ Stop the server with :kbd[Ctrl+C]. `check` looks for mistakes, and `build` write
 
 ```console
 $ ./docs check
-bloodydocs: 4 pages, and nothing wrong with them, in 0 ms
+bloody: 4 pages, and nothing wrong with them, in 0 ms
 $ ./docs build
-bloodydocs: wrote 4 pages and 8 search records to out/ in 2 ms
+bloody: wrote 4 pages and 8 search records to out/ in 2 ms
 ```
 
 `out` is the site. [Put it on any host](./deploy.md) that serves files.
@@ -103,7 +103,7 @@ again after a change to a `.blood` file.
 
 ## In a project you have
 
-A site needs two of the framework's packages: `bloodydocs`, and `bloodydocs.ui` unless you draw the pages
+A site needs two of the framework's packages: `bloody`, and `bloody.ui` unless you draw the pages
 yourself. Blood has no package registry, so they come from a copy or from Git.
 
 ### A copy
@@ -118,7 +118,7 @@ Workspace {
 }
 ```
 
-Run `blood pkg lock`, and carry on from [Run it](#run-it). To move to a newer Bloodydocs, copy the
+Run `blood pkg lock`, and carry on from [Run it](#run-it). To move to a newer Bloody, copy the
 packages again.
 
 ### From Git
@@ -137,10 +137,10 @@ Then add each package from inside that folder. `OWNER/REPO` stands for the repos
 public yet, and `TAG` for one of its tags:
 
 ```sh
-blood pkg add github:OWNER/REPO@TAG --path packages/bloodydocs \
-  --name bloodydocs --caps Clock,Env,Fs,Net,Process,Stdio
+blood pkg add github:OWNER/REPO@TAG --path packages/bloody \
+  --name bloody --caps Clock,Env,Fs,Net,Process,Stdio
 blood pkg add github:OWNER/REPO@TAG --path packages/ui \
-  --name bloodydocs.ui --caps Clock,Env,Fs,Net,Process,Stdio
+  --name bloody.ui --caps Clock,Env,Fs,Net,Process,Stdio
 ```
 
 `--caps` approves what they may touch: files, the network for

@@ -20,8 +20,8 @@ The upgrade rewrites files in place.
 Removing the folder removes the built site.
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.callout(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.callout(bloody.Props {
     name: "tip",
     label: "Keep it short",
     body: "<p>A callout holds any HTML.</p>",

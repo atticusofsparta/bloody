@@ -1,19 +1,19 @@
 /// The pieces of the interface alone, wrapped and replaced.
-namespace bloodydocs.ui
+namespace bloody.ui
 
-priv fn whole_site() -> bloodydocs.Site {
-    bloodydocs.Site {
+priv fn whole_site() -> bloody.Site {
+    bloody.Site {
         origin: "https://example.com", edit_url: "https://github.com/me/it/edit/main/docs", footer: "The end.",
         github: "https://github.com/me/it", banner: "News",
-        links: [bloodydocs.Link { text: "Blog", url: "/blog" }],
-        feedback: bloodydocs.Feedback.Post { url: "/say" },
+        links: [bloody.Link { text: "Blog", url: "/blog" }],
+        feedback: bloody.Feedback.Post { url: "/say" },
         ..test_site()
     }
 }
 
 /// The first page of the test site, with one heading.
-priv fn first_spot() -> bloodydocs.Spot {
-    bloodydocs.Spot { url: "/docs", page: .Some(0), toc: [bloodydocs.markdown.Heading { depth: 2, id: "first-steps", text: "First steps" }] }
+priv fn first_spot() -> bloody.Spot {
+    bloody.Spot { url: "/docs", page: .Some(0), toc: [bloody.markdown.Heading { depth: 2, id: "first-steps", text: "First steps" }] }
 }
 
 test "every piece draws itself alone, the same as on a whole page" {
@@ -33,7 +33,7 @@ test "every piece draws itself alone, the same as on a whole page" {
         ] {
             assert piece.len() > 0
             // On a page the shapes of icons are shared, so a piece is compared up to its first icon.
-            let start = piece[0..bloodydocs.html.find_or_end(piece, "<svg", 0)]
+            let start = piece[0..bloody.html.find_or_end(piece, "<svg", 0)]
             assert html.contains(start)
         }
         assert search_dialog(site, src, at).starts_with("<dialog class=\"bd-search\"")
@@ -54,29 +54,29 @@ test "a piece with nothing to show is empty" {
             assert piece == ""
         }
         // Outside the docs there is no page to say anything about.
-        let home = bloodydocs.Spot { url: "/", docs: false }
+        let home = bloody.Spot { url: "/", docs: false }
         for piece in [contents(site, src, home), page_actions(site, src, home), article_top(site, src, home), article_end(site, src, home), neighbors(site, src, home)] {
             assert piece == ""
         }
     }
 }
 
-priv fn own_end(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
+priv fn own_end(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> str {
     let usual = article_end(site, src, at)
     let title = if at.page is .Some(i) { src.pages[i].title.clone() } else { "" }
     "<p class=\"own\">$title</p>$usual"
 }
 
-priv fn own_footer(_site: bloodydocs.Site, _src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
+priv fn own_footer(_site: bloody.Site, _src: bloody.Source, at: bloody.Spot) -> str {
     "<footer class=\"own\">${at.url}</footer>"
 }
 
 test "a site wraps a piece or draws its own" {
     provide { std.sys.MemFs } {
         seed_site()?
-        let site = bloodydocs.Site {
+        let site = bloody.Site {
             theme: with(Options { article_end: .Some(own_end), footer: .Some(own_footer) }),
-            routes: [bloodydocs.Route { url: "/", title: "Home", render: hello }],
+            routes: [bloody.Route { url: "/", title: "Home", render: hello }],
             ..test_site()
         }
         let html = shown(site, "/docs")
@@ -87,13 +87,13 @@ test "a site wraps a piece or draws its own" {
     }
 }
 
-priv fn own_notice(_site: bloodydocs.Site, _src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
+priv fn own_notice(_site: bloody.Site, _src: bloody.Source, at: bloody.Spot) -> str {
     if at.url == "/docs" { "Version <b>2</b>" } else { "" }
 }
 
-priv fn own_row(site: bloodydocs.Site, src: bloodydocs.Source, node: bloodydocs.Node) -> str {
+priv fn own_row(site: bloody.Site, src: bloody.Source, node: bloody.Node) -> str {
     let usual = sidebar_row(site, src, node)
-    if node is bloodydocs.Node.Page { name: "Setup", .. } { "$usual<small>New</small>" } else { usual }
+    if node is bloody.Node.Page { name: "Setup", .. } { "$usual<small>New</small>" } else { usual }
 }
 
 test "a site says something over the page tree, and writes its rows" {
@@ -101,7 +101,7 @@ test "a site says something over the page tree, and writes its rows" {
         seed_site()?
         let theme = with(Options { sidebar_notice: .Some(own_notice), sidebar_row: .Some(own_row) })
         assert theme.style.contains(NOTICE_STYLE)
-        let site = bloodydocs.Site { theme, ..test_site() }
+        let site = bloody.Site { theme, ..test_site() }
         let html = shown(site, "/docs")
         assert in_order(html, ["id=\"bd-sidebar\"", "<div class=\"bd-notice\">Version <b>2</b></div>", "class=\"bd-side-scroll\"", "href=\"/docs/guide/setup\">Setup<small>New</small></a>"])
         assert times(html, "<small>New</small>") == 1
@@ -111,7 +111,7 @@ test "a site says something over the page tree, and writes its rows" {
     }
 }
 
-priv fn own_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
+priv fn own_page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let at = view.spot(src)
     let panel = "<main class=\"bd-panel bd-no-toc\" id=\"content\">${breadcrumb(site, src, at)}${view.body.html}</main>\n"
     notebook_layout(site, src, at, panel)
@@ -129,9 +129,9 @@ test "a page of one's own goes in the layouts" {
             "<dialog class=\"bd-search\"",
         ])
         let src = site.load()?
-        let home = home_layout(site, src, bloodydocs.Spot { url: "/", docs: false }, "<p>Inside</p>")
+        let home = home_layout(site, src, bloody.Spot { url: "/", docs: false }, "<p>Inside</p>")
         assert in_order(home, ["data-kind=\"home\"", "<title>Test docs</title>", "class=\"bd-header\"", "<main class=\"bd-route\" id=\"content\">\n<p>Inside</p></main>", "class=\"bd-footer\""])
-        let docs = docs_layout(site, src, first_spot(), docs_page(site, src, bloodydocs.View { index: 0, body: site.render(src, 0) }))
+        let docs = docs_layout(site, src, first_spot(), docs_page(site, src, bloody.View { index: 0, body: site.render(src, 0) }))
         let inside = "<main id=\"content\">Mine</main>"
         assert in_order(floating_layout(site, src, first_spot(), inside), ["data-layout=\"floating\"", "class=\"bd-topbar\"", "class=\"bd-sidebar\"", inside.clone()])
         assert in_order(dock_layout(site, src, first_spot(), inside), ["data-layout=\"dock\"", "class=\"bd-dock\"", "class=\"bd-sidebar\"", inside])
@@ -166,7 +166,7 @@ test "the question about a page says where its answer goes" {
             // Out of sight until an answer is pressed.
             "<div class=\"bd-feedback-more\" hidden><label><span>What was good", "<textarea name=\"message\"", "<span>Send</span></button></div><p role=\"status\"",
         ])
-        site.feedback = bloodydocs.Feedback.Issue { label: "docs" }
+        site.feedback = bloody.Feedback.Issue { label: "docs" }
         let open = feedback(site, src, first_spot())
         assert open.contains("data-mode=\"open\" data-url=\"https://github.com/me/it/issues/new?labels=docs&amp;title=Welcome&amp;body=\"")
         assert open.contains("<span>Continue on GitHub</span>")
@@ -176,7 +176,7 @@ test "the question about a page says where its answer goes" {
 test "a route under a root names its address once" {
     provide { std.sys.MemFs } {
         seed_site()?
-        let site = bloodydocs.Site { root: "/it", routes: [bloodydocs.Route { url: "/", title: "Home", render: hello }], ..whole_site() }
+        let site = bloody.Site { root: "/it", routes: [bloody.Route { url: "/", title: "Home", render: hello }], ..whole_site() }
         let src = site.load()?
         assert site.draw_route(src, 0, false).contains("<link rel=\"canonical\" href=\"https://example.com/it\">")
     }

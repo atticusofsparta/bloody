@@ -4,8 +4,8 @@ description: The commands of a site's program, and the one that starts a new sit
 icon: terminal
 ---
 
-A program that calls `bloodydocs.run` takes these commands. Start it in the folder that holds the content folder, `docs` in a
-project that `bloodydocs new` made.
+A program that calls `bloody.run` takes these commands. Start it in the folder that holds the content folder, `docs` in a
+project that `bloody new` made.
 
 ```console
 $ ./docs help
@@ -75,20 +75,20 @@ Serves the folder that `build` wrote, with `404.html` for addresses that lead no
 | `1` | Something is wrong with the site, or it could not be written or served |
 | `2` | The command or an option was not understood |
 
-## bloodydocs new
+## bloody new
 
-The `bloodydocs` program has one command. [The quick start](../quick-start.md) shows how to build it.
+The `bloody` program has one command. [The quick start](../quick-start.md) shows how to build it.
 
 ```console
-$ ./bloodydocs --help
-usage: bloodydocs new <folder> [options]
+$ ./bloody --help
+usage: bloody new <folder> [options]
 
 Writes a docs site into <folder>, which has to be new or empty: a Blood workspace with the
 framework's packages, a program that is the site, and its first pages.
 
 options:
   --title TEXT    the site's title (default: the folder's name)
-  --from FOLDER   the Bloodydocs checkout to copy the packages from
+  --from FOLDER   the Bloody checkout to copy the packages from
                   (default: the one this program is run in)
 ```
 

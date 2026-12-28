@@ -1,6 +1,6 @@
 ---
 title: One without the rest
-description: Take a component, or a few, into a page or a program that is not a Bloodydocs site.
+description: Take a component, or a few, into a page or a program that is not a Bloody site.
 ---
 
 A component is a function that answers HTML. It needs a stylesheet, for some things a script, and nothing else: no
@@ -8,16 +8,16 @@ site, no theme, no folder of pages.
 
 ## In a page of your own
 
-Add the package `bloodydocs.ui`, and put three constants in your page: the [tokens](./theme/tokens.md), the style of the components
+Add the package `bloody.ui`, and put three constants in your page: the [tokens](./theme/tokens.md), the style of the components
 and their script.
 
-```blood deps=bloodydocs title="help.blood"
+```blood deps=bloody title="help.blood"
 pub fn help_page() -> str {
-    let questions = bloodydocs.ui.accordion(bloodydocs.Props {
-        attrs: [bloodydocs.Attr { name: "single" }],
+    let questions = bloody.ui.accordion(bloody.Props {
+        attrs: [bloody.Attr { name: "single" }],
         parts: [
-            bloodydocs.Part { label: "How do I sign in?", body: "<p>With the link in the mail.</p>" },
-            bloodydocs.Part { label: "How do I leave?", body: "<p>In the settings, at the end.</p>" },
+            bloody.Part { label: "How do I sign in?", body: "<p>With the link in the mail.</p>" },
+            bloody.Part { label: "How do I leave?", body: "<p>In the settings, at the end.</p>" },
         ],
     })
     "<!doctype html>
@@ -25,9 +25,9 @@ pub fn help_page() -> str {
 <meta charset=\"utf-8\">
 <meta name=\"viewport\" content=\"width=device-width\">
 <title>Help</title>
-<style>${bloodydocs.ui.TOKENS}${bloodydocs.ui.COMPONENT_STYLE}</style>
+<style>${bloody.ui.TOKENS}${bloody.ui.COMPONENT_STYLE}</style>
 $questions
-<script>${bloodydocs.ui.COMPONENT_SCRIPT}</script>
+<script>${bloody.ui.COMPONENT_SCRIPT}</script>
 </html>"
 }
 ```
@@ -37,11 +37,11 @@ fetches them once.
 
 | Constant | What it holds |
 |---|---|
-| `bloodydocs.ui.TOKENS` | The custom properties, light and dark |
-| `bloodydocs.ui.COMPONENT_STYLE` | The style of all components |
-| `bloodydocs.ui.COMPONENT_SCRIPT` | What they do beyond HTML |
-| `bloodydocs.ui.CODE_STYLE` | The style of [code blocks](./components/code-block.md) |
-| `bloodydocs.ui.CODE_SCRIPT` | Their copy buttons and tabs |
+| `bloody.ui.TOKENS` | The custom properties, light and dark |
+| `bloody.ui.COMPONENT_STYLE` | The style of all components |
+| `bloody.ui.COMPONENT_SCRIPT` | What they do beyond HTML |
+| `bloody.ui.CODE_STYLE` | The style of [code blocks](./components/code-block.md) |
+| `bloody.ui.CODE_SCRIPT` | Their copy buttons and tabs |
 
 Pictures enlarge inside an element with the class `bd-prose`, so that a logo elsewhere on the page does not.
 
@@ -81,11 +81,11 @@ Most components are finished without it. These do less:
 
 The Markdown renderer takes a list of components. Give it only those you want, and it reports every other name as a mistake.
 
-```blood deps=bloodydocs
-let page = bloodydocs.markdown.render(":::tip\nSave often.\n:::\n", bloodydocs.markdown.Options {
+```blood deps=bloody
+let page = bloody.markdown.render(":::tip\nSave often.\n:::\n", bloody.markdown.Options {
     components: [
-        bloodydocs.Component { name: "tip", render: bloodydocs.ui.callout },
-        bloodydocs.Component { name: "tabs", render: bloodydocs.ui.tabs, part: "tab" },
+        bloody.Component { name: "tip", render: bloody.ui.callout },
+        bloody.Component { name: "tabs", render: bloody.ui.tabs, part: "tab" },
     ],
 })
 assert page.problems.len() == 0

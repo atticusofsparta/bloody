@@ -10,10 +10,10 @@ keywords: [seo, hosting, og image]
 Tell the site where it will be. The sitemap, the addresses given to search engines and the pictures of link previews
 have to be whole addresses, and are left out without it.
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     description: "Sorts folders.",
     origin: "https://tidy.example.com",
     image: "/card.png",
@@ -45,22 +45,22 @@ A page with `index: false` is left out.
 
 `Site.head` is HTML for the `<head>` of every page, such as the script of a service that counts visits:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     head: "<script defer src=\"https://example.com/count.js\"></script>",
 }
 ```
 
 It is written as it is, on every page. `check` reports a file of this site that it names and that is not there.
-Bloodydocs itself loads nothing from other sites and counts nobody.
+Bloody itself loads nothing from other sites and counts nobody.
 
 ## Check for broken links and mistakes [#check-it]
 
 ```console
 $ ./docs check
-bloodydocs: 4 pages, and nothing wrong with them, in 0 ms
+bloody: 4 pages, and nothing wrong with them, in 0 ms
 ```
 
 `check` renders everything and writes nothing. It finds:
@@ -81,7 +81,7 @@ It also notes what may be meant and may be a mistake: a `.mdx` file, which is no
 
 ```console
 $ ./docs build
-bloodydocs: wrote 4 pages and 8 search records to out/ in 2 ms
+bloody: wrote 4 pages and 8 search records to out/ in 2 ms
 ```
 
 A build makes the same checks first. With a problem, it prints each with its file, writes nothing and answers with status 1.
@@ -161,10 +161,10 @@ A site with [live views](./writing/live-views.md) needs `scripts/ui-views.sh doc
 
 A project's site on GitHub Pages is at `https://you.github.io/tidy/`, in a subfolder and not at the top of its host. Set `root`:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     origin: "https://you.github.io",
     root: "/tidy",
 }
@@ -178,13 +178,13 @@ change. `check` finds what you missed. The folder `out` stays as it was.
 
 To serve the docs at `/` and not at `/docs`, empty `base_url`:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     base_url: "",
 }
 ```
 
 `content/docs/install.md` is then at `/install`, and `index.md` is the home page. Take the link to `/docs`, which
-`bloodydocs new` wrote, out of `Site.links`.
+`bloody new` wrote, out of `Site.links`.

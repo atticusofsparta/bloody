@@ -8,11 +8,11 @@ description: One line of news in a page, or across the top of the site, that a r
 Version 2 is out. [Read what changed](../index.md).
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.banner(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.banner(bloody.Props {
     attrs: [
-        bloodydocs.Attr { name: "id", value: "version-2" },
-        bloodydocs.Attr { name: "icon", value: "rocket" },
+        bloody.Attr { name: "id", value: "version-2" },
+        bloody.Attr { name: "icon", value: "rocket" },
     ],
     label: "Release",
     body: "Version 2 is out. <a href=\"/changes\">Read what changed</a>.",
@@ -51,11 +51,11 @@ This page describes version 2.
 `Site.banner` is the line over every page. It is HTML, and it can be dismissed too: other text brings it back.
 `site_banner` draws it, plain or dithered.
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
     banner: "Version 2 is out. <a href=\"/docs/changes\">See what is new</a>",
-    theme: bloodydocs.ui.with(bloodydocs.ui.Options { banner: .Dithered }),
+    theme: bloody.ui.with(bloody.ui.Options { banner: .Dithered }),
 }
 ```
 

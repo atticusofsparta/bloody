@@ -1,0 +1,78 @@
+/// Where a line of a page was written. What is rendered is not what the file says: its frontmatter
+/// is gone, and other files are in it where it includes them.
+namespace bloody.markdown
+
+/// A line of a file, counted from 1, or 0 when it is not known.
+pub struct Origin {
+    pub file: str
+    pub line: u64
+}
+
+/// Where line `line` of `body` was written: `body` is the end of what `text`, the Markdown of the
+/// file at `path`, is with its includes in it.
+pub fn trace_line(text: str, path: str, body: str, line: u64) -> Origin needs { std.sys.Fs } {
+    let whole = expand_includes(text, path)
+    if line == 0 || !whole.ends_with(body) { return Origin { file: path.clone(), line: 0 } }
+    let wanted = line + count_lines(whole[0..whole.len() - body.len()])
+    if whole.len() == text.len() { return Origin { file: path.clone(), line: wanted } }
+
+    let fence: u64 = 0
+    let fence_char: u8 = 0
+    // How many lines of `whole` the lines before this one make.
+    let made: u64 = 0
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let start = lines[i].trim_start()
+        let count: u64 = 1
+        if fence > 0 {
+            if closes_fence(start, fence_char, fence) { fence = 0 }
+        } else {
+            fence = fence_run(start)
+            if fence > 0 { fence_char = start.byte(0) }
+            if start.starts_with("::include") && parse_directive(start[2..].trim()).name == "include" {
+                let piece = expand_includes("$start\n", path)
+                count = count_lines(piece)
+                if made + count >= wanted {
+                    let found = line_in_include(parse_directive(start[2..].trim()), path, piece, wanted - made)
+                    return if found.line > 0 { found } else { Origin { file: path.clone(), line: i + 1 } }
+                }
+            }
+        }
+        made += count
+        if made >= wanted { return Origin { file: path.clone(), line: i + 1 } }
+    }
+    Origin { file: path.clone(), line: 0 }
+}
+
+/// How many lines end in `text`.
+priv fn count_lines(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' { n += 1 }
+    }
+    n
+}
+
+/// Where line `line` of `piece`, what the include `d` puts in the file at `path`, is in the file it
+/// names: the line that reads the same, with as many of those before it as can be.
+priv fn line_in_include(d: Directive, path: str, piece: str, line: u64) -> Origin needs { std.sys.Fs } {
+    let target = if d.target.len() > 0 { d.target.trim() } else { d.label.trim() }
+    let written = target[0..bloody.html.find_or_end(target, "#", 0)].clone()
+    let file = std.path.normalize(if attr_value(d.attrs, "cwd") is .Some(_) { written } else { std.path.join(folder_of(path), written) })
+    let none = Origin { file: file.clone(), line: 0 }
+    if !file.ends_with(".md") { return none }
+    let text = try { bloody.read_text(file)? } catch { bloody.Error { .. } => return none }
+    let there = text.split("\n")
+    let here = piece.split("\n")
+    let best: u64 = 0
+    let found: u64 = 0
+    for i in 0..there.len() {
+        let same: u64 = 0
+        while same < line && same <= i && here[line - 1 - same].trim_end() == there[i - same].trim_end() { same += 1 }
+        if same > best {
+            best = same
+            found = i + 1
+        }
+    }
+    Origin { file, line: found }
+}

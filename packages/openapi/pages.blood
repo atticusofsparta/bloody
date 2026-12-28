@@ -1,10 +1,10 @@
 /// Makes the pages of an API: Markdown files that exist only in the program, with the `meta.json` of
 /// every folder.
-namespace bloodydocs.openapi
+namespace bloody.openapi
 
 priv fn json_text(text: str) -> str {
     let out = std.bytes.Bytes.with_capacity(text.len() + 8)
-    bloodydocs.html.push_json(mut out, text)
+    bloody.html.push_json(mut out, text)
     out.to_str() ?? ""
 }
 
@@ -26,7 +26,7 @@ priv fn front_text(text: str) -> str {
 /// follows it. A paragraph with Markdown in it stays where it is.
 priv fn split_lead(doc: str) -> (str, str) {
     let text = doc.replace("\r\n", "\n").trim().clone()
-    let end = bloodydocs.html.find_or_end(text, "\n\n", 0)
+    let end = bloody.html.find_or_end(text, "\n\n", 0)
     if end > 280 { return ("", text) }
     for i in 0..end {
         match text.byte(i) {
@@ -540,14 +540,14 @@ priv fn Api.title(api: Api) -> str {
     if title.len() > 0 { title } else { "API" }
 }
 
-priv fn push_meta(mut files: Vec<bloodydocs.File>, folder: str, lines: Vec<str>, pages: Vec<str>) {
+priv fn push_meta(mut files: Vec<bloody.File>, folder: str, lines: Vec<str>, pages: Vec<str>) {
     let all = std.text.join(lines, ",\n  ")
-    files.push(bloodydocs.File { path: "$folder/meta.json", text: "{\n  $all,\n  \"pages\": ${json_list(pages)}\n}\n" })
+    files.push(bloody.File { path: "$folder/meta.json", text: "{\n  $all,\n  \"pages\": ${json_list(pages)}\n}\n" })
 }
 
 /// The pages of the API and the `meta.json` of each of its folders, for `Site.files`.
-pub fn Api.files(api: Api) -> Vec<bloodydocs.File> {
-    let files: Vec<bloodydocs.File> = []
+pub fn Api.files(api: Api) -> Vec<bloody.File> {
+    let files: Vec<bloody.File> = []
     let folder = api.folder
     let groups = groups_of(api.tree, api.options.labels)
     // A folder in a folder says nothing when there is only one.
@@ -555,18 +555,18 @@ pub fn Api.files(api: Api) -> Vec<bloodydocs.File> {
     // The folder's own row leads to the first page, unless the folder is a part of the site with no
     // row of its own.
     let names: Vec<str> = if api.options.root { ["index"] } else { [] }
-    files.push(bloodydocs.File { path: "$folder/index.md", text: api.front(groups, flat) })
+    files.push(bloody.File { path: "$folder/index.md", text: api.front(groups, flat) })
     for group in groups {
         if api.options.per == .Tag {
             names.push(group.slug.clone())
-            files.push(bloodydocs.File { path: "$folder/${group.slug}.md", text: api.group_page(group) })
+            files.push(bloody.File { path: "$folder/${group.slug}.md", text: api.group_page(group) })
             continue
         }
         let inside = if flat { "$folder" } else { "$folder/${group.slug}" }
         let pages: Vec<str> = []
         for op in group.operations {
             pages.push(op.id.clone())
-            files.push(bloodydocs.File { path: "$inside/${op.id}.md", text: api.operation_page(op) })
+            files.push(bloody.File { path: "$inside/${op.id}.md", text: api.operation_page(op) })
         }
         if flat {
             for page in pages { names.push(page.clone()) }

@@ -1,26 +1,26 @@
 /// The parts every document of the theme shares: its head, the banner, the switches, the menus
 /// and the scripts at its end.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 /// What the parts of one document need to know.
 priv struct Frame {
     /// The address being drawn.
     url: str
-    words: bloodydocs.Labels
+    words: bloody.Labels
     lang: str
     /// The root folders the reader can switch between, by the choice they belong to.
-    tabs: Vec<Vec<bloodydocs.Tab>>
+    tabs: Vec<Vec<bloody.Tab>>
     /// The site's links that belong on this page.
-    links: Vec<bloodydocs.Link> = []
+    links: Vec<bloody.Link> = []
     /// The page's place in the source, and its headings.
     page: Option<u64> = .None
-    toc: Vec<bloodydocs.markdown.Heading> = []
+    toc: Vec<bloody.markdown.Heading> = []
     /// Off for pages the program draws, such as the home page.
     docs: bool = true
     dev: bool
 }
 
-priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> Frame {
+priv fn frame_for(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> Frame {
     Frame {
         url: at.url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tab_groups(at.url), links: site.links_on(at.docs),
         page: at.page, toc: at.toc.clone(), docs: at.docs, dev: at.dev,
@@ -28,7 +28,7 @@ priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.
 }
 
 /// The outermost root folders.
-priv fn main_tabs(f: Frame) -> Vec<bloodydocs.Tab> {
+priv fn main_tabs(f: Frame) -> Vec<bloody.Tab> {
     if f.tabs.len() == 0 { return [] }
     f.tabs[0].clone()
 }
@@ -46,11 +46,11 @@ priv fn fingerprint(text: str) -> str {
 
 /// Everything up to and including the opening of `<body>`, the skip link and the banner.
 /// `layout` is the name of one of `Layout` or, for a page outside the docs, `home` or `bare`.
-priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, layout: str, title: str, description: str) {
+priv fn push_open(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame, layout: str, title: str, description: str) {
     let words = f.words
-    let lang = bloodydocs.html.escape(f.lang)
+    let lang = bloody.html.escape(f.lang)
     out.push_str("<!doctype html>\n<html lang=\"$lang\"")
-    if bloodydocs.right_to_left(f.lang) { out.push_str(" dir=\"rtl\"") }
+    if bloody.right_to_left(f.lang) { out.push_str(" dir=\"rtl\"") }
     let kind = if f.docs { "docs" } else { layout }
     out.push_str(" data-kind=\"$kind\" data-layout=\"")
     esc(mut out, if f.docs { layout } else { setting(site, "layout") })
@@ -74,7 +74,7 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, lay
         out.push_str("\">\n")
     }
     out.push_str("<link rel=\"stylesheet\" href=\"")
-    esc(mut out, site.asset_url("bloodydocs.css"))
+    esc(mut out, site.asset_url("bloody.css"))
     out.push_str("\">\n<script>")
     out.push_str(THEME_SCRIPT)
     out.push_str("</script>\n")
@@ -88,10 +88,10 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, lay
 }
 
 /// The line across the top of every page, which a reader can close.
-priv fn push_banner(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+priv fn push_banner(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     if site.banner.len() == 0 { return }
     out.push_str("<div class=\"bd-news\" role=\"region\" aria-label=\"")
-    esc(mut out, bloodydocs.html.squash(bloodydocs.html.strip_tags(site.banner)))
+    esc(mut out, bloody.html.squash(bloody.html.strip_tags(site.banner)))
     out.push_str("\"><div class=\"bd-news-text\">")
     out.push_str(site.banner)
     out.push_str("</div><button type=\"button\" class=\"bd-tap bd-news-close bd-js\" aria-label=\"")
@@ -102,21 +102,21 @@ priv fn push_banner(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
 }
 
 /// Everything after the page's own parts: the search dialog and the scripts.
-priv fn push_close(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+priv fn push_close(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     push_search(mut out, site, f)
     out.push_str("<script src=\"")
-    esc(mut out, site.asset_url("bloodydocs.js"))
+    esc(mut out, site.asset_url("bloody.js"))
     out.push_str("\" defer></script>\n")
     if f.dev {
         out.push_str("<script>")
-        out.push_str(bloodydocs.RELOAD_SCRIPT)
+        out.push_str(bloody.RELOAD_SCRIPT)
         out.push_str("</script>\n")
     }
     out.push_str("</body>\n</html>\n")
 }
 
 /// The site's mark and title, as a link to its home page.
-priv fn push_brand(mut out: std.bytes.Bytes, site: bloodydocs.Site) {
+priv fn push_brand(mut out: std.bytes.Bytes, site: bloody.Site) {
     out.push_str("<a class=\"bd-brand\" href=\"")
     esc(mut out, site.home_url())
     out.push_str("\">")
@@ -130,7 +130,7 @@ priv fn push_brand(mut out: std.bytes.Bytes, site: bloodydocs.Site) {
 priv const SEARCH_KEYS: str = r#"<span class="bd-keys-hint" aria-hidden="true"><kbd class="bd-pc">Ctrl K</kbd><kbd class="bd-mac">⌘ K</kbd></span>"#
 
 /// The field that opens the search dialog.
-priv fn push_search_field(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+priv fn push_search_field(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     if !wants(site, "search") { return }
     out.push_str("<button type=\"button\" class=\"bd-well bd-search-open bd-js\" aria-haspopup=\"dialog\" aria-keyshortcuts=\"Control+K Meta+K /\">")
     out.push_str(glyph("search"))
@@ -152,7 +152,7 @@ priv struct Tap {
 }
 
 priv fn push_tap(mut out: std.bytes.Bytes, tap: Tap) {
-    let name = bloodydocs.html.escape(tap.label)
+    let name = bloody.html.escape(tap.label)
     out.push_str("<button type=\"button\" class=\"bd-tap ${tap.class}\" aria-label=\"$name\" title=\"$name\" ${tap.attrs}>")
     out.push_str(glyph(tap.icon))
     out.push_str("</button>")
@@ -167,7 +167,7 @@ priv fn push_theme_switch(mut out: std.bytes.Bytes, f: Frame) {
     let choices = [("light", "sun", words.theme_light.clone()), ("system", "screen", words.theme_system.clone()), ("dark", "moon", words.theme_dark.clone())]
     for choice in choices {
         let value = choice.0
-        let label = bloodydocs.html.escape(choice.2)
+        let label = bloody.html.escape(choice.2)
         out.push_str("<label title=\"$label\"><input type=\"radio\" name=\"bd-theme\" value=\"$value\"><span class=\"bd-sr\">$label</span>")
         out.push_str(glyph(choice.1))
         out.push_str("</label>")
@@ -193,10 +193,10 @@ priv fn push_href(mut out: std.bytes.Bytes, url: str, current: str) {
 }
 
 /// The project's repository and the links that are icons alone.
-priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     for link in f.links {
         if !link.icon_only || link.items.len() > 0 { continue }
-        let name = bloodydocs.html.escape(link.text)
+        let name = bloody.html.escape(link.text)
         out.push_str("<a class=\"bd-tap\" aria-label=\"$name\" title=\"$name\"")
         push_href(mut out, link.url, f.url)
         out.push_byte('>')
@@ -213,7 +213,7 @@ priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Fram
 }
 
 /// The rows of a menu: an icon, a name and what it is.
-priv fn push_menu_links(mut out: std.bytes.Bytes, links: Vec<bloodydocs.Link>, f: Frame) {
+priv fn push_menu_links(mut out: std.bytes.Bytes, links: Vec<bloody.Link>, f: Frame) {
     for link in links {
         out.push_str("<a class=\"bd-option\"")
         push_href(mut out, link.url, f.url)
@@ -237,15 +237,15 @@ priv fn push_two_lines(mut out: std.bytes.Bytes, title: str, description: str) {
 }
 
 /// The menu of the site's languages, for a site with more than one: this page in each of them.
-priv fn push_languages(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
+priv fn push_languages(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, f: Frame) {
     let places = site.language_choices(src, f.url)
     if places.len() < 2 { return }
-    let label = bloodydocs.html.escape(f.words.language)
+    let label = bloody.html.escape(f.words.language)
     out.push_str("<details class=\"bd-menu bd-languages\"><summary class=\"bd-tap\" aria-label=\"$label\" title=\"$label\">")
     out.push_str(glyph("globe"))
     out.push_str("</summary><div class=\"bd-sheet\">")
     for place in places {
-        let code = bloodydocs.html.escape(place.lang)
+        let code = bloody.html.escape(place.lang)
         out.push_str("<a class=\"bd-option\" lang=\"$code\" hreflang=\"$code\" href=\"")
         esc(mut out, place.url)
         out.push_str(if place.current { "\" aria-current=\"true\"><span>" } else { "\"><span>" })

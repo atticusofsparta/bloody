@@ -2,21 +2,21 @@
 namespace site
 
 /// The custom properties `options` sets, without the usual ones.
-priv fn vars_of(options: bloodydocs.ui.Options) -> str {
-    let style = bloodydocs.ui.with(options).style
-    let rest = style[bloodydocs.ui.TOKENS.len()..]
+priv fn vars_of(options: bloody.ui.Options) -> str {
+    let style = bloody.ui.with(options).style
+    let rest = style[bloody.ui.TOKENS.len()..]
     if !rest.starts_with(":root { --bd-") { return "" }
-    rest[8..bloodydocs.html.find_or_end(rest, " }", 0)].clone()
+    rest[8..bloody.html.find_or_end(rest, " }", 0)].clone()
 }
 
 /// What the usual look sets for the properties a sample is drawn with. Without it the sample of the
 /// usual choice would take the color of the one that is chosen.
 priv fn usual(names: Vec<str>) -> str {
-    let tokens = bloodydocs.ui.TOKENS
+    let tokens = bloody.ui.TOKENS
     let out = ""
     for name in names {
-        let at = bloodydocs.html.find_or_end(tokens, "$name:", 0)
-        out.push(tokens[at..bloodydocs.html.find_or_end(tokens, ";", at)])
+        let at = bloody.html.find_or_end(tokens, "$name:", 0)
+        out.push(tokens[at..bloody.html.find_or_end(tokens, ";", at)])
         out.push(";")
     }
     out
@@ -29,25 +29,25 @@ priv struct Choice {
 }
 
 priv fn palettes_of() -> Vec<Choice> {
-    let all: Vec<(str, bloodydocs.ui.Palette)> = [
+    let all: Vec<(str, bloody.ui.Palette)> = [
         ("Blood", .Blood), ("Ink", .Ink), ("Blue", .Blue), ("Teal", .Teal), ("Green", .Green), ("Amber", .Amber), ("Violet", .Violet), ("Pink", .Pink),
     ]
     let out: Vec<Choice> = []
-    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloodydocs.ui.Options { palette: one.1 }) }) }
+    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloody.ui.Options { palette: one.1 }) }) }
     out
 }
 
 priv fn neutrals_of() -> Vec<Choice> {
-    let all: Vec<(str, bloodydocs.ui.Neutral)> = [("Gray", .Gray), ("Cool", .Cool), ("Warm", .Warm)]
+    let all: Vec<(str, bloody.ui.Neutral)> = [("Gray", .Gray), ("Cool", .Cool), ("Warm", .Warm)]
     let out: Vec<Choice> = []
-    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloodydocs.ui.Options { neutral: one.1 }) }) }
+    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloody.ui.Options { neutral: one.1 }) }) }
     out
 }
 
 priv fn corners_of() -> Vec<Choice> {
-    let all: Vec<(str, bloodydocs.ui.Radius)> = [("Round", .Round), ("Small", .Small), ("Square", .Square)]
+    let all: Vec<(str, bloody.ui.Radius)> = [("Round", .Round), ("Small", .Small), ("Square", .Square)]
     let out: Vec<Choice> = []
-    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloodydocs.ui.Options { radius: one.1 }) }) }
+    for one in all { out.push(Choice { name: one.0.clone(), vars: vars_of(bloody.ui.Options { radius: one.1 }) }) }
     out
 }
 
@@ -55,32 +55,32 @@ priv fn push_choices(mut out: std.bytes.Bytes, legend: str, option: str, choices
     out.push_str("<fieldset><legend>$legend</legend>")
     for i in 0..choices.len() {
         let name = choices[i].name
-        let vars = bloodydocs.html.escape(choices[i].vars)
+        let vars = bloody.html.escape(choices[i].vars)
         let code = std.bytes.Bytes.new()
-        bloodydocs.highlight.push_inline(mut code, "$option: .$name", "blood")
-        let written = bloodydocs.html.escape(code.to_str() ?? "")
+        bloody.highlight.push_inline(mut code, "$option: .$name", "blood")
+        let written = bloody.html.escape(code.to_str() ?? "")
         out.push_str("<label><input type=\"radio\" name=\"try-$option\" value=\"$name\" data-vars=\"$vars\" data-code=\"${if i > 0 { written } else { "" }}\"${if i == 0 { " checked" } else { "" }}>")
-        out.push_str("<span class=\"$sample\" style=\"${bloodydocs.html.escape(base)}$vars\"></span>$name</label>")
+        out.push_str("<span class=\"$sample\" style=\"${bloody.html.escape(base)}$vars\"></span>$name</label>")
     }
     out.push_str("</fieldset>\n")
 }
 
 /// `::palettes`: the palettes, the neutrals and the corners. A choice changes the whole page, and
 /// the line under them is how it is written.
-pub fn palettes(_p: bloodydocs.Props) -> str {
+pub fn palettes(_p: bloody.Props) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("<div class=\"demo try\">\n<div class=\"try-choices\">\n")
     push_choices(mut out, "Palette", "palette", palettes_of(), "try-accent", usual(["--bd-accent-fill"]))
     push_choices(mut out, "Neutral", "neutral", neutrals_of(), "try-neutral", usual(["--bd-panel", "--bd-active", "--bd-line-strong"]))
     push_choices(mut out, "Radius", "radius", corners_of(), "try-corner", usual(["--bd-radius-card"]))
     out.push_str("</div>\n<div class=\"bd-code\"><pre tabindex=\"0\"><code class=\"language-blood\"><span class=\"bd-line\">")
-    bloodydocs.highlight.push_inline(mut out, "bloodydocs.ui.Options {}", "blood")
+    bloody.highlight.push_inline(mut out, "bloody.ui.Options {}", "blood")
     out.push_str("</span></code></pre></div>\n</div>\n")
     out.to_str() ?? ""
 }
 
 /// The same choices in plain Markdown.
-pub fn palettes_text(_p: bloodydocs.Props) -> str {
+pub fn palettes_text(_p: bloody.Props) -> str {
     let out = ""
     for group in [("palette", palettes_of()), ("neutral", neutrals_of()), ("radius", corners_of())] {
         let names: Vec<str> = []

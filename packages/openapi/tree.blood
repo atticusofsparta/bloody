@@ -1,7 +1,7 @@
 /// An OpenAPI file as a tree of nodes, the same whether it was JSON or YAML. A node is a number;
 /// `0` is the node that is not there, and asking it for anything answers `0`, an empty text or an
 /// empty list, so a file that leaves something out needs no special care.
-namespace bloodydocs.openapi
+namespace bloody.openapi
 
 /// What a node of a `Tree` is.
 @derive(Copy, Eq, Show)
@@ -311,7 +311,7 @@ priv fn add_yaml(mut t: Tree, parent: u64, last: u64, key: str, doc: yaml.Doc, g
 }
 
 /// Reads `text` as JSON when it starts like it, and as YAML otherwise.
-priv fn read_tree(text: str) -> Tree fails { bloodydocs.Error } {
+priv fn read_tree(text: str) -> Tree fails { bloody.Error } {
     let t = new_tree()
     let bare = text.trim_start()
     if bare.starts_with("{") {
@@ -321,16 +321,16 @@ priv fn read_tree(text: str) -> Tree fails { bloodydocs.Error } {
                 for i in 0..text.len() {
                     if i < at && text.byte(i) == '\n' { line += 1 }
                 }
-                fail bloodydocs.Error { path: "", message: "is not JSON: something is wrong in line $line" }
+                fail bloody.Error { path: "", message: "is not JSON: something is wrong in line $line" }
             }
         }
         let _ = add_json(mut t, 0, 0, "", value, 0)
         return t
     }
     let doc = try { yaml.parse(text)? } catch {
-        yaml.Error { line, msg, .. } => fail bloodydocs.Error { path: "", message: "is not YAML: $msg in line $line" }
+        yaml.Error { line, msg, .. } => fail bloody.Error { path: "", message: "is not YAML: $msg in line $line" }
     }
-    let .Some(root) = doc.root_id() else { fail bloodydocs.Error { path: "", message: "is empty" } }
+    let .Some(root) = doc.root_id() else { fail bloody.Error { path: "", message: "is empty" } }
     let _ = add_yaml(mut t, 0, 0, "", doc, root, 0)
     t
 }
@@ -340,7 +340,7 @@ priv fn push_json(mut out: std.bytes.Bytes, t: Tree, at: u64, depth: u64) {
     match t.nodes[at].kind {
         .Nothing => out.push_str("null")
         .Flag | .Number => out.push_str(t.nodes[at].text)
-        .Text => bloodydocs.html.push_json(mut out, t.nodes[at].text)
+        .Text => bloody.html.push_json(mut out, t.nodes[at].text)
         .List | .Object => {
             let object = t.nodes[at].kind == .Object
             let items = items_in(t, at)
@@ -364,7 +364,7 @@ priv fn push_json(mut out: std.bytes.Bytes, t: Tree, at: u64, depth: u64) {
                     for _ in 0..depth + 1 { out.push_str("  ") }
                 }
                 if object {
-                    bloodydocs.html.push_json(mut out, t.nodes[items[i]].key)
+                    bloody.html.push_json(mut out, t.nodes[items[i]].key)
                     out.push_str(": ")
                 }
                 push_json(mut out, t, items[i], depth + 1)

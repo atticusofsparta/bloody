@@ -1,5 +1,5 @@
 /// Tests for capturing: a small package goes in, and the files of a small plan come out.
-namespace bloodydocs.reference
+namespace bloody.reference
 
 priv const SOURCE: str = "/// Shapes.
 namespace shop
@@ -123,7 +123,7 @@ test "a page's file has one declaration on each line and reads back the same" {
     assert std.json.encode(back.items[2]) == std.json.encode(r.sheets[0].items[2])
 }
 
-priv fn file_of(files: Vec<bloodydocs.File>, path: str) -> str {
+priv fn file_of(files: Vec<bloody.File>, path: str) -> str {
     for f in files {
         if f.path == path { return f.text.clone() }
     }
@@ -151,10 +151,10 @@ test "a page groups what is declared on a type and links what it mentions" {
 }
 
 /// The HTML of the page `path`, drawn with the reference's own components.
-priv fn drawn(r: Reference, path: str) -> bloodydocs.markdown.Rendered {
-    let body = try { bloodydocs.split_frontmatter(file_of(r.files("reference"), path))?.body } catch { bloodydocs.BadFrontmatter { .. } => "no page" }
-    let options = bloodydocs.markdown.Options { components: r.components() }
-    bloodydocs.markdown.render(body, options)
+priv fn drawn(r: Reference, path: str) -> bloody.markdown.Rendered {
+    let body = try { bloody.split_frontmatter(file_of(r.files("reference"), path))?.body } catch { bloody.BadFrontmatter { .. } => "no page" }
+    let options = bloody.markdown.Options { components: r.components() }
+    bloody.markdown.render(body, options)
 }
 
 test "a name leads to its page, and a field to its place there" {
@@ -183,12 +183,12 @@ priv fn jump_in(html: str) -> str {
     let before: u64 = 1
     let at: u64 = 0
     while at < html.len() {
-        at = bloodydocs.html.find_or_end(html, "<h", at)
+        at = bloody.html.find_or_end(html, "<h", at)
         if at + 3 >= html.len() { break }
         let digit = html.byte(at + 2)
         if digit >= '1' && digit <= '6' {
             let level = (digit - '0').to_u64()
-            if level > before + 1 { return html[at..bloodydocs.html.find_or_end(html, ">", at)].clone() }
+            if level > before + 1 { return html[at..bloody.html.find_or_end(html, ">", at)].clone() }
             before = level
         }
         at += 3
@@ -217,19 +217,19 @@ test "a reference speaks the site's words" {
     // What `::type` reads has them too, for a page someone wrote.
     let struct_code = "```blood\nstruct A {\n    b: bool\n}\n```\n"
     let words = std.json.encode<Labels>(Labels { required: "muss" })
-    assert type_table(bloodydocs.Props { label: "A", source: "words: $words\nlinks: /docs \n$struct_code" }).contains(">muss<")
-    assert type_table(bloodydocs.Props { label: "A", source: "links: /docs \n$struct_code" }).contains(">required<")
+    assert type_table(bloody.Props { label: "A", source: "words: $words\nlinks: /docs \n$struct_code" }).contains(">muss<")
+    assert type_table(bloody.Props { label: "A", source: "links: /docs \n$struct_code" }).contains(">required<")
     assert !drawn(shop(), "reference/shop/(all)/crate.md").html.contains("words")
 }
 
 test "a type table shows fields from the source, and says so when there are none" {
     let r = shop()
-    let options = bloodydocs.markdown.Options { components: r.components() }
-    let table = bloodydocs.markdown.render("::type[shop.Crate]", options)
+    let options = bloody.markdown.Options { components: r.components() }
+    let table = bloody.markdown.render("::type[shop.Crate]", options)
     assert table.html.contains("<span class=\"bd-api-name\">price</span>")
     assert table.html.contains("What it costs, in cents.")
     assert !table.html.contains("<h5")
-    let wrong = bloodydocs.markdown.render("::type[shop.Missing]", options)
+    let wrong = bloody.markdown.render("::type[shop.Missing]", options)
     assert wrong.html.contains("knows no")
 }
 
@@ -247,7 +247,7 @@ test "a field that shares its name with a function leaves it the anchor" {
     let r = reference_of(plan_of([]), [sheet], "/docs/reference")
     let page = page_text(r, r.sheets[0])
     assert page.contains(" taken=\"lit\"")
-    let html = bloodydocs.markdown.render(page, bloodydocs.markdown.Options { components: r.components() }).html
+    let html = bloody.markdown.render(page, bloody.markdown.Options { components: r.components() }).html
     assert html.split("id=\"Lamp.lit\"").len() == 2
     assert html.contains("<h5 id=\"Lamp.lit\">")
     assert html.contains("id=\"Lamp.watts\"")

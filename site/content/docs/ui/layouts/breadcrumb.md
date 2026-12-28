@@ -5,7 +5,7 @@ description: The way to the page, from the part of the site it is in.
 
 :::frame[Breadcrumb]{site=window page="/docs/guide/folders/downloads" part=".bd-crumbs" height=400}
 ```blood nocheck
-bloodydocs.ui.breadcrumb(site, src, view.spot(src))
+bloody.ui.breadcrumb(site, src, view.spot(src))
 ```
 :::
 
@@ -38,16 +38,16 @@ To do without it:
 `src.breadcrumb(at.url)` answers the entries as values, each with a `title`, a `url` and an `icon`. Draw them over the title in
 `Options.article_top`:
 
-```blood deps=bloodydocs title="docs/article.blood"
+```blood deps=bloody title="docs/article.blood"
 namespace docs
 
-pub fn article_top(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
+pub fn article_top(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> str {
     let way = ""
-    for step in src.breadcrumb(at.url) { way.push("${bloodydocs.html.escape(step.title)} / ") }
-    "<p class=\"way\">$way</p>${bloodydocs.ui.article_top(site, src, at)}"
+    for step in src.breadcrumb(at.url) { way.push("${bloody.html.escape(step.title)} / ") }
+    "<p class=\"way\">$way</p>${bloody.ui.article_top(site, src, at)}"
 }
 
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.ui.with(bloodydocs.ui.Options { article_top: .Some(docs.article_top) })
+pub fn theme() -> bloody.Theme {
+    bloody.ui.with(bloody.ui.Options { article_top: .Some(docs.article_top) })
 }
 ```

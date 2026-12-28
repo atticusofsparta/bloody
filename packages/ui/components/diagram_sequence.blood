@@ -1,5 +1,5 @@
 /// Sequence diagrams: who says what to whom, in order.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 priv struct Actor {
     key: str
@@ -88,7 +88,7 @@ priv fn read_sequence(text: DiagramText) -> Sequence fails { Misread } {
                     person = rest[0..kind] == "actor"
                     rest = rest[kind..].trim()
                 }
-                let name = bloodydocs.html.find_or_end(rest, " as ", 0)
+                let name = bloody.html.find_or_end(rest, " as ", 0)
                 let at = actor_at(mut s, rest[0..name])
                 if name < rest.len() { s.actors[at].lines = wrap_words(label_text(rest[name + 4..]), TEXT_SIZE, 140.0) }
                 s.actors[at].person = person
@@ -159,8 +159,8 @@ priv fn read_sequence(text: DiagramText) -> Sequence fails { Misread } {
 
 /// The title of a frame, without the color that may stand before it.
 priv fn frame_title(written: str) -> str {
-    if written.starts_with("rgb") { return label_text(written[std.num.min(bloodydocs.html.find_or_end(written, ")", 0) + 1, written.len())..]) }
-    let end = bloodydocs.html.find_or_end(written, " ", 0)
+    if written.starts_with("rgb") { return label_text(written[std.num.min(bloody.html.find_or_end(written, ")", 0) + 1, written.len())..]) }
+    let end = bloody.html.find_or_end(written, " ", 0)
     let first = written[0..end]
     if written.starts_with("#") { return label_text(written[end..]) }
     for color in ["transparent", "aqua", "black", "blue", "gray", "grey", "green", "lightblue", "lightgreen", "lightgrey", "lightgray", "lightyellow", "orange", "pink", "purple", "red", "teal", "white", "yellow"] {
@@ -172,7 +172,7 @@ priv fn frame_title(written: str) -> str {
 priv fn read_sequence_note(mut s: Sequence, rest: str, line: u64) fails { Misread } {
     let side: NoteSide = if rest.starts_with("left of ") { .Left } else if rest.starts_with("right of ") { .Right } else { .Over }
     let skip: u64 = match side { .Left => 8, .Right => 9, .Over => 5 }
-    let colon = bloodydocs.html.find_or_end(rest, ":", 0)
+    let colon = bloody.html.find_or_end(rest, ":", 0)
     if (side is .Over && !rest.starts_with("over ")) || colon == rest.len() || colon <= skip {
         fail Misread { line, message: "a note is written `Note right of Name: text`, `Note left of Name: text` or `Note over Name: text`" }
     }
@@ -184,10 +184,10 @@ priv fn read_sequence_note(mut s: Sequence, rest: str, line: u64) fails { Misrea
 }
 
 priv fn read_message(mut s: Sequence, t: str, line: u64, number: u64) fails { Misread } {
-    let colon = bloodydocs.html.find_or_end(t, ":", 0)
+    let colon = bloody.html.find_or_end(t, ":", 0)
     for at in 1..colon {
         for arrow in ARROWS {
-            if !bloodydocs.html.starts_at(t, at, arrow.0) { continue }
+            if !bloody.html.starts_at(t, at, arrow.0) { continue }
             let next = skip_spaces(t, at + arrow.0.len())
             let mark = if next < colon { t.byte(next) } else { ' ' }
             if mark == '+' || mark == '-' { next += 1 }
@@ -378,13 +378,13 @@ priv fn draw_sequence(source: DiagramText, mut said: Said) -> str fails { Misrea
                 // Work that starts with this message is there to receive it.
                 let starts = i + 1 < s.steps.len() && s.steps[i + 1] is .Begin(who) && who == to
                 draw_message(mut stage, s, from, to, text, MessageLook { dashed, first, last, number, starts })
-                let line = bloodydocs.fill_in(said.words.to, actor_name(s, from), actor_name(s, to))
+                let line = bloody.fill_in(said.words.to, actor_name(s, from), actor_name(s, to))
                 say_out(mut said, "$line${said_after(text)}.")
             }
             .Note { from, to, side, text } => {
                 draw_remark(mut stage, from, to, side, text)
-                let about = if to != from { bloodydocs.fill_in(said.words.and, actor_name(s, from), actor_name(s, to)) } else { actor_name(s, from) }
-                let line = bloodydocs.fill_in(said.words.note, about, text)
+                let about = if to != from { bloody.fill_in(said.words.and, actor_name(s, from), actor_name(s, to)) } else { actor_name(s, from) }
+                let line = bloody.fill_in(said.words.note, about, text)
                 say_out(mut said, "$line.")
             }
             .Begin(actor) => {
@@ -450,7 +450,7 @@ priv fn draw_sequence(source: DiagramText, mut said: Said) -> str fails { Misrea
 priv fn actor_name(s: Sequence, at: u64) -> str { std.text.join(s.actors[at].lines, " ") }
 
 /// What a word that starts a block, or a part of one, means.
-priv fn block_name(kind: str, words: bloodydocs.DiagramLabels) -> str {
+priv fn block_name(kind: str, words: bloody.DiagramLabels) -> str {
     match kind {
         "loop" => words.repeated.clone(),
         "alt" => words.either.clone(),

@@ -1,0 +1,69 @@
+/// When each page last changed, from the history of the Git repository the content is in.
+namespace bloody
+
+/// What the history says about a content folder.
+pub struct History {
+    /// The day each file last changed, as `2026-12-28`, by its path in the folder.
+    pub days: Map<str, str> = Map.new()
+    /// Whether the repository was cloned without its whole history, so that no day is known.
+    pub shallow: bool = false
+}
+
+/// The day each file under `dir` was last committed. Empty when `dir` is in no repository, when
+/// Git is not installed, or when the clone lacks the history: then every file would seem to have
+/// changed with the last commit. Git runs twice, however many files there are.
+pub fn read_history(dir: str) -> History needs { std.sys.Process } {
+    let .Some(shallow) = git(dir, ["rev-parse", "--is-shallow-repository"]) else { return History {} }
+    if shallow.trim() == "true" { return History { shallow: true } }
+    let .Some(log) = git(dir, ["-c", "core.quotepath=off", "log", "--format=format:%x01%cs", "--name-only", "--no-renames", "--relative", "--", "."]) else { return History {} }
+    History { days: parse_history(log) }
+}
+
+/// What Git printed for `args` in the folder `dir`, when it ran and all went well.
+priv fn git(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = dir.clone()
+    cmd.args = args.clone()
+    cmd.timeout_ns = 20_000_000_000
+    try {
+        Option.Some(std.sys.Process.run(cmd)?.stdout)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+        std.sys.Nonzero { .. } => Option.None,
+    }
+}
+
+/// Reads the log: a line `\u{1}2026-12-28` for each commit, newest first, then the files it
+/// touched. The first mention of a file is its last change.
+priv fn parse_history(log: str) -> Map<str, str> {
+    let days: Map<str, str> = Map.new()
+    let day = ""
+    let at: u64 = 0
+    while at < log.len() {
+        let nl = bloody.html.find_or_end(log, "\n", at)
+        if nl > at {
+            if log.byte(at) == 1 {
+                day = log[at + 1..nl].clone()
+            } else {
+                let file = log[at..nl].clone()
+                if !days.contains(file) { days.insert(file, day.clone()) }
+            }
+        }
+        at = nl + 1
+    }
+    days
+}
+
+test "the newest commit that touched a file dates it" {
+    let days = parse_history("\u{1}2026-03-02\nguide/a.md\nindex.md\n\n\u{1}2026-01-05\nguide/a.md\nold name.md\n")
+    assert days.lookup("guide/a.md") is .Some(a) && a == "2026-03-02"
+    assert days.lookup("old name.md") is .Some(b) && b == "2026-01-05"
+    assert days.len() == 3
+}
+
+test "no Git gives no days" {
+    provide { std.sys.Process.Test } {
+        let history = read_history("/nowhere")
+        assert history.days.len() == 0 && !history.shallow
+    }
+}

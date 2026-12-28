@@ -5,10 +5,10 @@ icon: sliders
 keywords: [dark mode]
 ---
 
-`bloodydocs.ui.theme()` is the usual look. `with` takes options:
+`bloody.ui.theme()` is the usual look. `with` takes options:
 
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
+```blood deps=bloody
+let theme = bloody.ui.with(bloody.ui.Options {
     layout: .Notebook,
     radius: .Small,
     accent: "light-dark(#0a7a4b, #3ddc97)",
@@ -50,10 +50,10 @@ Three functions give a set of options at once:
 
 A preset is a value like any other, so you can go on from one:
 
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
+```blood deps=bloody
+let theme = bloody.ui.with(bloody.ui.Options {
     open_level: 1,
-    ..bloodydocs.ui.Options.ink()
+    ..bloody.ui.Options.ink()
 })
 ```
 
@@ -78,10 +78,10 @@ White text stands on `accent_fill`, for which a deeper color may be better. With
 The theme uses what the reader's system has, and asks no other server for anything. To bring your own, put
 a variable WOFF2 file in `public` and name it:
 
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.with(bloodydocs.ui.Options {
-    sans: bloodydocs.ui.Face.geist("/fonts/Geist.woff2"),
-    mono: bloodydocs.ui.Face { name: "Commit Mono", file: "/fonts/CommitMono.woff2" },
+```blood deps=bloody
+let theme = bloody.ui.with(bloody.ui.Options {
+    sans: bloody.ui.Face.geist("/fonts/Geist.woff2"),
+    mono: bloody.ui.Face { name: "Commit Mono", file: "/fonts/CommitMono.woff2" },
 })
 ```
 
@@ -93,15 +93,15 @@ file itself is yours to add. For another typeface, `stand_in` holds such rules.
 `Site.style` comes after the theme's stylesheet. The theme draws with custom properties, so setting one again changes it
 everywhere:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     style: ":root { --bd-article: 48rem; --bd-panel: light-dark(#fffdf8, #161412); }",
 }
 ```
 
-These are the ones to know. `bloodydocs.ui.TOKENS` has them all, with their values.
+These are the ones to know. `bloody.ui.TOKENS` has them all, with their values.
 
 | Property | What it colors or measures |
 |---|---|
@@ -135,10 +135,10 @@ hides the switch:
 theme. 
 `Site.favicon` names the icons for browser tabs and bookmarks, from `public`. With several, a browser takes the one that suits it:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     favicon: ["/favicon.svg", "/apple-icon.png"],
 }
 ```

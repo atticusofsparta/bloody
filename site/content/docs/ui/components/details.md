@@ -8,8 +8,8 @@ description: A row that opens in place, for what most readers can skip.
 It fetches and compiles the packages. They are kept, so the next one takes a second.
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.details(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.details(bloody.Props {
     label: "Why is the first build slower?",
     body: "<p>It fetches and compiles the packages.</p>",
 })

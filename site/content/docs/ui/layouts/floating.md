@@ -5,8 +5,8 @@ full: true
 ---
 
 :::frame[Floating layout]{site=floating page="/docs/guide/install" height=680}
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.with(bloodydocs.ui.Options { layout: .Floating })
+```blood deps=bloody
+let theme = bloody.ui.with(bloody.ui.Options { layout: .Floating })
 ```
 :::
 
@@ -32,10 +32,10 @@ On small screens the bar with the title and the one with the headings are one pa
 
 ## From Blood
 
-```blood deps=bloodydocs
-fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.ui.docs_page(site, src, view)
-    bloodydocs.ui.floating_layout(site, src, view.spot(src), panel)
+```blood deps=bloody
+fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
+    let panel = bloody.ui.docs_page(site, src, view)
+    bloody.ui.floating_layout(site, src, view.spot(src), panel)
 }
 ```
 

@@ -1,17 +1,17 @@
 ---
-title: Bloodydocs
+title: Bloody
 description: The docs framework built on Blood. Write Markdown, state what your site is in a few lines of Blood, and publish a folder of static files.
 ---
 
-Your docs site is a small Blood program. It describes the site and hands it to `bloodydocs.run`:
+Your docs site is a small Blood program. It describes the site and hands it to `bloody.run`:
 
-```blood title="docs/main.blood" deps=bloodydocs
+```blood title="docs/main.blood" deps=bloody
 namespace docs
 
-pub fn main() -> u8 needs { bloodydocs.System } {
-    bloodydocs.run(bloodydocs.Site {
+pub fn main() -> u8 needs { bloody.System } {
+    bloody.run(bloody.Site {
         title: "Tidy",
-        theme: bloodydocs.ui.theme(),
+        theme: bloody.ui.theme(),
         github: "https://github.com/you/tidy",
     })
 }
@@ -36,12 +36,12 @@ any host. This site is made the same way.
 
 ## Two layers
 
-- **The core**, `bloodydocs`, loads the content, renders it, makes the search index and builds the site. It draws nothing. [The headless
+- **The core**, `bloody`, loads the content, renders it, makes the search index and builds the site. It draws nothing. [The headless
   core](../headless/index.md) describes it.
 - **The docs UI** draws the pages. It has the layouts, the search dialog, and the components that pages call, such as tabs and
   callouts. [The UI](../ui/index.md) has a section of its own.
 
-`bloodydocs.ui.theme()` is our UI. Take it as it is, change its options, or [bring your own](../headless/own-ui.md) in under ninety
+`bloody.ui.theme()` is our UI. Take it as it is, change its options, or [bring your own](../headless/own-ui.md) in under ninety
 lines.
 
 ## Where to look
@@ -81,15 +81,15 @@ off.
 
 | Package | What it is |
 |---|---|
-| `bloodydocs` | Loads the content, renders Markdown, builds the search index, serves and builds the site |
-| `bloodydocs.ui` | [The docs UI](../ui/index.md): layouts, the [components](./writing/components.md) that pages call, and the theme that joins them |
-| `bloodydocs.reference` | [API pages](./blood-code.md) made from Blood code |
-| `bloodydocs.openapi` | [API pages](./openapi/index.md) made from an OpenAPI file |
-| `bloodydocs.cli` | The program that [starts a new site](./quick-start.md) |
+| `bloody` | Loads the content, renders Markdown, builds the search index, serves and builds the site |
+| `bloody.ui` | [The docs UI](../ui/index.md): layouts, the [components](./writing/components.md) that pages call, and the theme that joins them |
+| `bloody.reference` | [API pages](./blood-code.md) made from Blood code |
+| `bloody.openapi` | [API pages](./openapi/index.md) made from an OpenAPI file |
+| `bloody.cli` | The program that [starts a new site](./quick-start.md) |
 
 ## Before you build on it
 
-- Bloodydocs is at version 0.1.0, and names may still change.
+- Bloody is at version 0.1.0, and names may still change.
 - Blood has no package registry, so a site carries a copy of the framework or
   [points to its Git repository](./quick-start.md#in-a-project-you-have).
 - The repository does not state a license yet. Ask its owner before you ship the code as part of yours.

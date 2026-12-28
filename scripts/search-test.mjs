@@ -16,7 +16,7 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 
-const core = path.join(path.dirname(fileURLToPath(import.meta.url)), '../packages/bloodydocs')
+const core = path.join(path.dirname(fileURLToPath(import.meta.url)), '../packages/bloody')
 function constant(file, name) {
   const text = fs.readFileSync(path.join(core, file), 'utf8')
   const from = text.indexOf(`const ${name}: str = r#"`)
@@ -34,7 +34,7 @@ async function open(files, url, asked = []) {
     return name in files ? { ok: true, status: 200, json: async () => JSON.parse(files[name]) } : { ok: false, status: 404 }
   }
   new Function('window', 'fetch', constant('search_script.blood', 'SCRIPT'))(window, fetch)
-  return window.bloodydocsSearch(url)
+  return window.bloodySearch(url)
 }
 
 const LEAST_FIRST = 28, LEAST_THREE = 29

@@ -17,14 +17,14 @@ pub base_url: str = "/docs"
 pub github: str = ""
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.field_list("Site", "site", [
-    bloodydocs.ui.Field {
+```blood deps=bloody
+let html = bloody.ui.field_list("Site", "site", [
+    bloody.ui.Field {
         name: "title",
         kind: "str",
         doc: "The site's name, shown in the sidebar and in every page's title.",
     },
-    bloodydocs.ui.Field {
+    bloody.ui.Field {
         name: "base_url",
         kind: "str",
         default: "\"/docs\"",
@@ -57,7 +57,7 @@ line of its own, the way Markdown defines a link.
 /// Turns one use of the component into HTML.
 ///
 /// Param use: What the page wrote: the label, the settings and the content.
-/// Returns: The HTML, or what `bloodydocs.problem` answers.
+/// Returns: The HTML, or what `bloody.problem` answers.
 pub render: fn(use: Props) -> str
 
 [Props]: /docs/api/components#Props
@@ -81,7 +81,7 @@ pub render: fn(use: Props) -> str
 
 From Blood, a row is a `Field`:
 
-::type[bloodydocs.ui.Field]
+::type[bloody.ui.Field]
 
 ## Keyboard and screen readers
 

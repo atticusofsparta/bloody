@@ -38,11 +38,11 @@ done
 
 plan="$root/$site/reference/plan.json"
 out="${REFERENCE_OUT:-$root/$site/reference}"
-work="$root/.bloodydocs/reference"
+work="$root/.bloody/reference"
 [[ -f "$plan" ]] || { echo "reference: there is no $plan" >&2; exit 1; }
 mkdir -p "$work"
 
-(cd "$root" && "$blood" build bloodydocs.reference.main -o "$work/tool" >/dev/null)
+(cd "$root" && "$blood" build bloody.reference.main -o "$work/tool" >/dev/null)
 
 "$work/tool" origins "$plan" > "$work/origins"
 for one in ${given[@]+"${given[@]}"}; do

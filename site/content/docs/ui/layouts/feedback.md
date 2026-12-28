@@ -5,7 +5,7 @@ description: Asks under each page whether it helped, and takes the answer to whe
 
 :::frame[Feedback]{site=window page="/docs/guide/install" part=".bd-feedback" height=1800 phone}
 ```blood nocheck
-bloodydocs.ui.feedback(site, src, view.spot(src))
+bloody.ui.feedback(site, src, view.spot(src))
 ```
 :::
 
@@ -21,10 +21,10 @@ Press an answer to see the rest of the form. Nothing is sent before the reader p
 | `.Discussion { category: "ideas" }` | Opens a new discussion there |
 | `.Post { url: "/feedback" }` | Sends JSON to an address of yours |
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     github: "https://github.com/example/tidy",
     feedback: .Issue { label: "docs" },
 }

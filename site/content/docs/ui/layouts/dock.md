@@ -5,8 +5,8 @@ full: true
 ---
 
 :::frame[Dock layout]{site=dock page="/docs/guide/install" height=680}
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.with(bloodydocs.ui.Options { layout: .Dock })
+```blood deps=bloody
+let theme = bloody.ui.with(bloody.ui.Options { layout: .Dock })
 ```
 :::
 
@@ -52,10 +52,10 @@ opens it too.
 
 `dock` is the bar alone. `dock_layout` is the whole document.
 
-```blood deps=bloodydocs
-fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.ui.docs_page(site, src, view)
-    bloodydocs.ui.dock_layout(site, src, view.spot(src), panel)
+```blood deps=bloody
+fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
+    let panel = bloody.ui.docs_page(site, src, view)
+    bloody.ui.dock_layout(site, src, view.spot(src), panel)
 }
 ```
 

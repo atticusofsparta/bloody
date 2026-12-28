@@ -21,19 +21,19 @@ Tidy can now take back what it did.
 
 A feed lists the pages that have a date, newest first, for feed readers and other programs. State each one in `Site.feeds`:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     origin: "https://tidy.example.com",
-    feeds: [bloodydocs.Feed { path: "/blog", title: "News about Tidy", folder: "blog" }],
+    feeds: [bloody.Feed { path: "/blog", title: "News about Tidy", folder: "blog" }],
 }
 ```
 
 This writes `blog.xml`, an Atom feed, and `blog.json`, a JSON Feed. Every page of the site links to both in its `<head>`, where feed readers
 look. With `folder` left out, the feed holds the dated pages of the whole site.
 
-::type[bloodydocs.Feed]
+::type[bloody.Feed]
 
 A feed needs `Site.origin`, because its addresses have to be whole. It has the title, the description and the dates of each post, in JSON its
 picture too, and not its text. A site in several languages has a feed for each.

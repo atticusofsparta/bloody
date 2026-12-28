@@ -13,8 +13,8 @@ flowchart LR
   html -.-> index[(Search index)]
 ```
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.diagram(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.diagram(bloody.Props {
     label: "From a file to a page",
     source: "flowchart LR\n  md[Markdown] --> html[HTML]\n",
 })

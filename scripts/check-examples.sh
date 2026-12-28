@@ -14,7 +14,7 @@
 #                  The site does not show it, and the compiler does not load it with the site. A name
 #                  that ends in .blood only works too, for a site that keeps its pages out of a package.
 #   deps=A,B       the project depends on these packages of Blood's own, with the access they ask for.
-#   deps=bloodydocs   the project is a docs site: it depends on the packages of this repository.
+#   deps=bloody   the project is a docs site: it depends on the packages of this repository.
 #   fails=CODE     `blood check` must refuse the fence, and only with this code. A list with commas
 #                  names several. The fence is left out of what later `cont` fences continue.
 #   traps=CODE     the fence checks, and its tests or its `main` stop with this trap or message.
@@ -40,16 +40,16 @@
 # holds N build folders and not one for each example. They are deleted at the end. What stays are the
 # results, the fetched packages, and the source of the examples that failed.
 #
-# BLOODYDOCS_EXAMPLES       where the projects are made (default ~/.cache/bloodydocs/examples). Runs
+# BLOODY_EXAMPLES       where the projects are made (default ~/.cache/bloody/examples). Runs
 #                           that share a folder wait for each other.
-# BLOODYDOCS_SLOTS          a folder of lock files slot1, slot2, ... that limits how much is built at
+# BLOODY_SLOTS          a folder of lock files slot1, slot2, ... that limits how much is built at
 #                           once on this machine. A project takes one of them while it is checked.
 # BLOOD_PKG_OFFICIAL_REPO   a copy of Blood's repository to take packages from, instead of GitHub
 set -u
 export PATH="$HOME/.blood/bin:$PATH" LC_ALL=C
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-work="${BLOODYDOCS_EXAMPLES:-$HOME/.cache/bloodydocs/examples}"
+work="${BLOODY_EXAMPLES:-$HOME/.cache/bloody/examples}"
 jobs=4 verbose=0 fresh=0
 while getopts "vkj:" opt; do
     case "$opt" in
@@ -271,22 +271,22 @@ add_packages() {
 }
 export -f add_packages
 
-# What `deps=bloodydocs` compiles against, for the results that are remembered.
+# What `deps=bloody` compiles against, for the results that are remembered.
 framework="$(find "$root/packages" -name '*.blood' -not -name '*_tests.blood' -print0 | sort -z | xargs -0 cat | cksum | tr ' ' '-')"
 export framework root
 
 # Makes this folder a workspace with the packages of this repository in it, which its package may use.
 add_framework() {
     local d file lines=""
-    for d in bloodydocs openapi reference ui; do
+    for d in bloody openapi reference ui; do
         (cd "$root/packages" && find "$d" -name '*.blood' -not -name '*_tests.blood') | while read -r file; do
             mkdir -p "framework/$(dirname "$file")"; cp "$root/packages/$file" "framework/$file"
         done
-        [ "$d" = bloodydocs ] || d="bloodydocs.$d"
+        [ "$d" = bloody ] || d="bloody.$d"
         lines="$lines        Dep { name: \"$d\", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }"$'\n'
     done
     [ -f workspace.blood ] || echo 'Workspace { members: [".", "framework/*"] }' > workspace.blood
-    if ! grep -q '"bloodydocs"' package.blood; then awk -v deps="$lines" '
+    if ! grep -q '"bloody"' package.blood; then awk -v deps="$lines" '
         /^}/ && !done { print "    deps: ["; printf "%s", deps; print "    ]"; done = 1 }
         { print }' package.blood > package.next && mv package.next package.blood; fi
     cp "$root/package.lock" . 2>/dev/null
@@ -315,21 +315,21 @@ check_unit() {
             echo "}"
         } > package.blood
     fi
-    [ "$deps" != bloodydocs ] || echo "$framework" > framework.sum
+    [ "$deps" != bloody ] || echo "$framework" > framework.sum
     key="$({ echo "$code$expect$deps"; command blood --version; cat "$script"; cat "$unit/output" "$unit/output.lang" 2>/dev/null
         find . -type f -not -path './.blood/*' | sort | while read -r f; do echo "$f"; cat "$f"; done; } | cksum | tr ' ' '-')"
     if [ "$fresh" = 0 ] && [ -f "$work/passed/$key" ]; then echo "ok $where (remembered)" > "$unit/result"; exit 0; fi
-    if [ -n "${BLOODYDOCS_SLOTS-}" ]; then
+    if [ -n "${BLOODY_SLOTS-}" ]; then
         slot=""
         while [ -z "$slot" ]; do
-            for lock in "$BLOODYDOCS_SLOTS"/slot[0-9]*; do
+            for lock in "$BLOODY_SLOTS"/slot[0-9]*; do
                 exec 9> "$lock"; if flock -n 9; then slot="$lock"; break; fi; exec 9>&-
             done
             [ -n "$slot" ] || sleep 0.5
         done
     fi
     # Fetched packages are kept between runs, one copy for each set of them.
-    if [ "$deps" = bloodydocs ]; then
+    if [ "$deps" = bloody ]; then
         rm framework.sum
         add_framework > "$unit/log" 2>&1 || say "$where" "this repository's packages could not be added" "$(cat "$unit/log")"
     elif [ -n "$deps" ]; then

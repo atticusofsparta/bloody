@@ -9,18 +9,18 @@ anything.
 
 ## In the browser
 
-`bloodydocs.search.SCRIPT` defines `bloodydocsSearch`. Put it into your theme's script, before your own:
+`bloody.search.SCRIPT` defines `bloodySearch`. Put it into your theme's script, before your own:
 
-```blood deps=bloodydocs
-let ui = bloodydocs.Theme.plain()
-ui.script.push(bloodydocs.search.SCRIPT)
+```blood deps=bloody
+let ui = bloody.Theme.plain()
+ui.script.push(bloody.search.SCRIPT)
 ui.script.push("/* your own */")
 ```
 
 Give it the address of the index, which your page gets from `site.asset_url("search.json")`:
 
 ```js
-const search = bloodydocsSearch(address)
+const search = bloodySearch(address)
 await search.load()
 const hits = search.query('install', { limit: 8 })
 ```
@@ -48,13 +48,13 @@ A hit is an object:
 
 `dev` and `build` write the index for you. To make one for pages of your own:
 
-```blood deps=bloodydocs
+```blood deps=bloody
 test "pages are put in the index" {
-    let page = bloodydocs.Page {
+    let page = bloody.Page {
         url: "/docs/install", file: "install.md", title: "Install", description: "", icon: "", full: false, body: "",
     }
-    let body = bloodydocs.markdown.render("Get it.\n\n## On Linux\n\nUse the script.\n", bloodydocs.markdown.Options {})
-    let index = bloodydocs.search.Index.new()
+    let body = bloody.markdown.render("Get it.\n\n## On Linux\n\nUse the script.\n", bloody.markdown.Options {})
+    let index = bloody.search.Index.new()
     index.add(page, body)
     assert index.len() == 2
     let json = index.finish("search-text.json")

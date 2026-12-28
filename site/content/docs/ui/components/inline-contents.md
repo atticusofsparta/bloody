@@ -6,11 +6,11 @@ description: A table of contents inside the page, for one that is read by jumpin
 :::demo
 ::toc[Contents]{open depth=2}
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.toc(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.toc(bloody.Props {
     headings: [
-        bloodydocs.markdown.Heading { depth: 2, id: "install", text: "Install" },
-        bloodydocs.markdown.Heading { depth: 2, id: "use", text: "Use" },
+        bloody.markdown.Heading { depth: 2, id: "install", text: "Install" },
+        bloody.markdown.Heading { depth: 2, id: "use", text: "Use" },
     ],
 })
 ```

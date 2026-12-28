@@ -9,10 +9,10 @@ is not published, and its
 :term[slug](../index.md){def="The last part of an address."}
 is free to change.
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.term(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.term(bloody.Props {
     label: "draft",
-    attrs: [bloodydocs.Attr { name: "def", value: "A page that dev shows and build leaves out." }],
+    attrs: [bloody.Attr { name: "def", value: "A page that dev shows and build leaves out." }],
 })
 ```
 :::

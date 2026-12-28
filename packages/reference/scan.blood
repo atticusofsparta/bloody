@@ -1,6 +1,6 @@
 /// Reads the declarations of a Blood source file: what each states, the comment above it and the
 /// line it is on. It does not check or resolve anything, and it skips the bodies of functions.
-namespace bloodydocs.reference
+namespace bloody.reference
 
 /// Something declared inside a type, trait or service.
 priv struct Member {
@@ -60,7 +60,7 @@ priv fn line_end(s: str, at: u64) -> u64 {
 
 /// Where the string that opens at `at` ends, just past its last quote.
 priv fn skip_string(s: str, at: u64) -> u64 {
-    let long = bloodydocs.html.starts_at(s, at, "\"\"\"")
+    let long = bloody.html.starts_at(s, at, "\"\"\"")
     let i = if long { at + 3 } else { at + 1 }
     while i < s.len() {
         let b = s.byte(i)
@@ -72,7 +72,7 @@ priv fn skip_string(s: str, at: u64) -> u64 {
             i = skip_group(s, i + 1)
         } else if b == '"' {
             if !long { return i + 1 }
-            if bloodydocs.html.starts_at(s, i, "\"\"\"") { return i + 3 }
+            if bloody.html.starts_at(s, i, "\"\"\"") { return i + 3 }
             i += 1
         } else {
             i += 1
@@ -271,7 +271,7 @@ priv fn head_end(s: str, at: u64) -> u64 {
             word = ""
         } else if b == ';' || b == '}' || b == '@' {
             return i
-        } else if b == '/' && bloodydocs.html.starts_at(s, i, "///") {
+        } else if b == '/' && bloody.html.starts_at(s, i, "///") {
             return i
         } else if b == '=' {
             let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { ' ' }
@@ -304,7 +304,7 @@ priv fn statement_end(s: str, at: u64) -> u64 {
         if b == '\n' {
             let next = i
             while next < s.len() && is_space(s.byte(next)) { next += 1 }
-            let more = bloodydocs.html.starts_at(s, next, "&&") || bloodydocs.html.starts_at(s, next, "||") || bloodydocs.html.starts_at(s, next, "where ") || bloodydocs.html.starts_at(s, next, ".")
+            let more = bloody.html.starts_at(s, next, "&&") || bloody.html.starts_at(s, next, "||") || bloody.html.starts_at(s, next, "where ") || bloody.html.starts_at(s, next, ".")
             if !(more || last == '=' || last == '&' || last == '|' || last == '+' || last == '*' || last == ',') { return i }
             i = next
         } else if b == '(' || b == '[' || b == '{' {
@@ -360,7 +360,7 @@ priv fn read_lead(s: str, at: u64) -> Lead {
         let b = s.byte(i)
         if is_space(b) || b == ',' || b == ';' {
             i += 1
-        } else if bloodydocs.html.starts_at(s, i, "///") {
+        } else if bloody.html.starts_at(s, i, "///") {
             let end = line_end(s, i)
             if fresh { lead.doc = "" }
             fresh = false
@@ -370,7 +370,7 @@ priv fn read_lead(s: str, at: u64) -> Lead {
             i = end + 1
             // A blank line ends the comment: one that comes after it starts another.
             if i < s.len() && s.byte(i) == '\n' { fresh = true }
-        } else if bloodydocs.html.starts_at(s, i, "//") {
+        } else if bloody.html.starts_at(s, i, "//") {
             i = line_end(s, i)
         } else if b == '@' {
             let end = i + 1
@@ -421,9 +421,9 @@ priv fn read_fields(s: str, at: u64, limit: u64, mut decl: Decl) {
         i = lead.at
         if i >= limit || s.byte(i) == '}' { break }
         let hidden = false
-        if bloodydocs.html.starts_at(s, i, "pub ") {
+        if bloody.html.starts_at(s, i, "pub ") {
             i = skip_space(s, i + 4)
-        } else if bloodydocs.html.starts_at(s, i, "priv ") {
+        } else if bloody.html.starts_at(s, i, "priv ") {
             hidden = true
             decl.sealed = true
             i = skip_space(s, i + 5)
@@ -474,10 +474,10 @@ priv fn read_ops(s: str, at: u64, limit: u64, mut decl: Decl) {
         let lead = read_lead(s, i)
         i = lead.at
         if i >= limit || s.byte(i) == '}' { break }
-        let hidden = bloodydocs.html.starts_at(s, i, "priv ")
+        let hidden = bloody.html.starts_at(s, i, "priv ")
         if hidden { i = skip_space(s, i + 5) }
-        if bloodydocs.html.starts_at(s, i, "pub ") { i = skip_space(s, i + 4) }
-        if !bloodydocs.html.starts_at(s, i, "fn ") {
+        if bloody.html.starts_at(s, i, "pub ") { i = skip_space(s, i + 4) }
+        if !bloody.html.starts_at(s, i, "fn ") {
             i = statement_end(s, i) + 1
             continue
         }

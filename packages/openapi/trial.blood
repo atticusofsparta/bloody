@@ -1,6 +1,6 @@
 /// The panel that sends a request: a plain form the page holds, which the script fills in, sends and
 /// answers. Without the script it is not there.
-namespace bloodydocs.openapi
+namespace bloody.openapi
 
 /// The field for one value, from its schema.
 priv fn input_of(t: Tree, name: str, place: str, schema: u64, required: bool) -> Input {
@@ -50,7 +50,7 @@ priv fn trial_of(t: Tree, op: Operation, servers: Vec<Server>, prefix: str, l: L
         if p.place == "path" && (style == "label" || style == "matrix") { input.list = style }
         if worth_showing(t, p) {
             let value = parameter_value(t, p)
-            input.value = if input.kind == "json" || p.media.len() > 0 { bloodydocs.html.squash(json_at(value, 1)) } else { joined_value(value, 1, ",") }
+            input.value = if input.kind == "json" || p.media.len() > 0 { bloody.html.squash(json_at(value, 1)) } else { joined_value(value, 1, ",") }
         }
         trial.inputs.push(input)
     }
@@ -70,7 +70,7 @@ priv fn trial_of(t: Tree, op: Operation, servers: Vec<Server>, prefix: str, l: L
                 let input = input_of(t, name, "body", field, is_required(t, s, name))
                 if samples.len() > 0 && !input.file {
                     let at = child(samples[0].value, 1, name)
-                    if at > 0 { input.value = if input.kind == "json" { bloodydocs.html.squash(json_at(samples[0].value, at)) } else { joined_value(samples[0].value, at, ",") } }
+                    if at > 0 { input.value = if input.kind == "json" { bloody.html.squash(json_at(samples[0].value, at)) } else { joined_value(samples[0].value, at, ",") } }
                 }
                 trial.inputs.push(input)
             }
@@ -85,7 +85,7 @@ priv fn trial_of(t: Tree, op: Operation, servers: Vec<Server>, prefix: str, l: L
 
 priv fn push_attr(mut out: std.bytes.Bytes, name: str, value: str) {
     out.push_str(" $name=\"")
-    bloodydocs.html.push_escaped(mut out, value)
+    bloody.html.push_escaped(mut out, value)
     out.push_byte('"')
 }
 
@@ -95,8 +95,8 @@ priv fn push_input(mut out: std.bytes.Bytes, input: Input, id: str, l: Labels) {
     out.push_str("<div class=\"bd-oa-field\"><label")
     push_attr(mut out, "for", field)
     out.push_byte('>')
-    bloodydocs.html.push_escaped(mut out, input.name)
-    if input.required { out.push_str(" <span>${bloodydocs.html.escape(l.required)}</span>") }
+    bloody.html.push_escaped(mut out, input.name)
+    if input.required { out.push_str(" <span>${bloody.html.escape(l.required)}</span>") }
     out.push_str("</label>")
     let shared = std.bytes.Bytes.new()
     push_attr(mut shared, "id", field)
@@ -110,10 +110,10 @@ priv fn push_input(mut out: std.bytes.Bytes, input: Input, id: str, l: Labels) {
         out.push_str("<input type=\"file\"$attrs${if input.kind == "list" { " multiple" } else { "" }}>")
     } else if input.choices.len() > 0 && input.kind != "list" {
         out.push_str("<select$attrs>")
-        if !input.required || input.value.len() == 0 { out.push_str("<option value=\"\">${bloodydocs.html.escape(if input.required { l.panel.choose } else { l.panel.not_sent })}</option>") }
+        if !input.required || input.value.len() == 0 { out.push_str("<option value=\"\">${bloody.html.escape(if input.required { l.panel.choose } else { l.panel.not_sent })}</option>") }
         for choice in input.choices {
             out.push_str(if choice == input.value { "<option selected>" } else { "<option>" })
-            bloodydocs.html.push_escaped(mut out, choice)
+            bloody.html.push_escaped(mut out, choice)
             out.push_str("</option>")
         }
         out.push_str("</select>")
@@ -134,7 +134,7 @@ priv fn push_secret(mut out: std.bytes.Bytes, key: Key, label: str, part: str, i
     out.push_str("<div class=\"bd-oa-field\"><label")
     push_attr(mut out, "for", id)
     out.push_byte('>')
-    bloodydocs.html.push_escaped(mut out, label)
+    bloody.html.push_escaped(mut out, label)
     out.push_str("</label><input")
     out.push_str(if part == "user" { " type=\"text\"" } else { " type=\"password\"" })
     push_attr(mut out, "id", id)
@@ -145,26 +145,26 @@ priv fn push_secret(mut out: std.bytes.Bytes, key: Key, label: str, part: str, i
 }
 
 /// `:::api-try`: the panel, closed until a reader opens it.
-priv fn api_try(p: bloodydocs.Props) -> str {
+priv fn api_try(p: bloody.Props) -> str {
     let trial = read_value<Trial>(p.source) ?? return unreadable(p.name)
     let l = labels_in(p.source)
-    let id = bloodydocs.html.escape(trial.id)
+    let id = bloody.html.escape(trial.id)
     let out = std.bytes.Bytes.with_capacity(4096)
-    out.push_str("<details class=\"bd-oa-try\" id=\"$id\" data-search=\"off\"><summary>${bloodydocs.icon("play")}${bloodydocs.html.escape(l.panel.try_it)}</summary>\n<form novalidate")
+    out.push_str("<details class=\"bd-oa-try\" id=\"$id\" data-search=\"off\"><summary>${bloody.icon("play")}${bloody.html.escape(l.panel.try_it)}</summary>\n<form novalidate")
     push_attr(mut out, "data-method", trial.method)
     push_attr(mut out, "data-path", trial.path)
     push_attr(mut out, "data-media", trial.media)
     push_attr(mut out, "data-words", script_labels(l))
     out.push_str(">\n")
 
-    out.push_str("<div class=\"bd-oa-field\"><label for=\"$id-server\">${bloodydocs.html.escape(l.server)}</label>")
+    out.push_str("<div class=\"bd-oa-field\"><label for=\"$id-server\">${bloody.html.escape(l.server)}</label>")
     if trial.servers.len() > 1 {
         out.push_str("<select id=\"$id-server\" data-server>")
         for server in trial.servers {
             out.push_str("<option")
             push_attr(mut out, "value", server.url)
             out.push_byte('>')
-            bloodydocs.html.push_escaped(mut out, if server.doc.len() > 0 { "${server.url} (${server.doc})" } else { server.url })
+            bloody.html.push_escaped(mut out, if server.doc.len() > 0 { "${server.url} (${server.doc})" } else { server.url })
             out.push_str("</option>")
         }
         out.push_str("</select>")
@@ -180,13 +180,13 @@ priv fn api_try(p: bloodydocs.Props) -> str {
     for way in trial.ways { locked += way.keys.len() }
     if locked > 0 {
         if trial.ways.len() > 1 {
-            out.push_str("<div class=\"bd-oa-field\"><label for=\"$id-way\">${bloodydocs.html.escape(l.authorization)}</label><select id=\"$id-way\" data-way>")
+            out.push_str("<div class=\"bd-oa-field\"><label for=\"$id-way\">${bloody.html.escape(l.authorization)}</label><select id=\"$id-way\" data-way>")
             for i in 0..trial.ways.len() {
                 let names: Vec<str> = []
                 for key in trial.ways[i].keys { names.push(plain_title(key)) }
                 out.push_str("<option value=\"$i\">")
                 if names.len() == 0 { names.push("${l.no_key}") }
-                bloodydocs.html.push_escaped(mut out, std.text.join(names, " ${l.and} "))
+                bloody.html.push_escaped(mut out, std.text.join(names, " ${l.and} "))
                 out.push_str("</option>")
             }
             out.push_str("</select></div>\n")
@@ -219,13 +219,13 @@ priv fn api_try(p: bloodydocs.Props) -> str {
         }
     }
     if trial.body.len() > 0 {
-        out.push_str("<div class=\"bd-oa-field bd-oa-wide\"><label for=\"$id-text\">${bloodydocs.html.escape(l.body)} <span>")
-        bloodydocs.html.push_escaped(mut out, trial.media)
+        out.push_str("<div class=\"bd-oa-field bd-oa-wide\"><label for=\"$id-text\">${bloody.html.escape(l.body)} <span>")
+        bloody.html.push_escaped(mut out, trial.media)
         out.push_str("</span></label><textarea id=\"$id-text\" data-body rows=\"${lines_in(trial.body)}\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\">\n")
-        bloodydocs.html.push_escaped(mut out, trial.body)
+        bloody.html.push_escaped(mut out, trial.body)
         out.push_str("</textarea></div>\n")
     }
-    out.push_str("<div class=\"bd-oa-send\"><button type=\"button\">${bloodydocs.html.escape(l.panel.send)}</button><p>${bloodydocs.html.escape(l.panel.sends_for_real)}</p></div>\n")
+    out.push_str("<div class=\"bd-oa-send\"><button type=\"button\">${bloody.html.escape(l.panel.send)}</button><p>${bloody.html.escape(l.panel.sends_for_real)}</p></div>\n")
     out.push_str("<div class=\"bd-oa-result\" role=\"status\"></div>\n</form></details>\n")
     out.to_str() ?? ""
 }

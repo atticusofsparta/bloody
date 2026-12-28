@@ -1,5 +1,5 @@
 /// One request to an operation, filled in with examples: what the code on its page sends.
-namespace bloodydocs.openapi
+namespace bloody.openapi
 
 /// A field of a form. A file's value is the name of one.
 priv struct Part {
@@ -24,7 +24,7 @@ priv struct Request {
     /// In capitals.
     method: str
     url: str
-    headers: Vec<bloodydocs.Attr>
+    headers: Vec<bloody.Attr>
     payload: Payload
     /// What a good answer holds: `json`, `text`, `file`, or `none`.
     answer: str
@@ -57,7 +57,7 @@ priv fn joined_value(t: Tree, at: u64, by: str) -> str {
     let words: Vec<str> = []
     for item in items_in(t, at) {
         if t.nodes[at].kind == .Object { words.push(t.nodes[item].key.clone()) }
-        words.push(if is_leaf(t, item) { t.nodes[item].text.clone() } else { bloodydocs.html.squash(json_at(t, item)) })
+        words.push(if is_leaf(t, item) { t.nodes[item].text.clone() } else { bloody.html.squash(json_at(t, item)) })
     }
     std.text.join(words, by)
 }
@@ -136,7 +136,7 @@ priv fn form_parts(t: Tree, media: Media, value: Tree) -> Vec<Part> {
         if value.nodes[item].kind == .List {
             for one in items_in(value, item) { found.push(Part { name: name.clone(), value: joined_value(value, one, ",") }) }
         } else {
-            found.push(Part { name, value: if is_leaf(value, item) { value.nodes[item].text.clone() } else { bloodydocs.html.squash(json_at(value, item)) } })
+            found.push(Part { name, value: if is_leaf(value, item) { value.nodes[item].text.clone() } else { bloody.html.squash(json_at(value, item)) } })
         }
     }
     found
@@ -188,7 +188,7 @@ priv fn answer_of(t: Tree, op: Operation) -> str {
 priv fn request_of(t: Tree, op: Operation, server: str, media: Option<Media>, sample: Option<Tree>) -> Request {
     let path = op.path.clone()
     let query: Vec<Part> = []
-    let headers: Vec<bloodydocs.Attr> = []
+    let headers: Vec<bloody.Attr> = []
     let cookies: Vec<str> = []
     for p in parameters_of(t, op) {
         if !worth_showing(t, p) { continue }
@@ -197,7 +197,7 @@ priv fn request_of(t: Tree, op: Operation, server: str, media: Option<Media>, sa
         let name = p.name
         if p.media.len() > 0 {
             // Written as a document of its own, which is one text here.
-            let text = bloodydocs.html.squash(json_at(value, 1))
+            let text = bloody.html.squash(json_at(value, 1))
             value = new_tree()
             let _ = add_node(mut value, 0, 0, .Text, "", text)
         }
@@ -212,7 +212,7 @@ priv fn request_of(t: Tree, op: Operation, server: str, media: Option<Media>, sa
             "query" => {
                 for part in pairs_of(name, value, style, explodes(t, p.node, "query")) { query.push(part.clone()) }
             }
-            "header" => headers.push(bloodydocs.Attr { name: name.clone(), value: one })
+            "header" => headers.push(bloody.Attr { name: name.clone(), value: one })
             "cookie" => cookies.push("$name=${url_encoded(one, false)}")
             _ => ()
         }
@@ -227,21 +227,21 @@ priv fn request_of(t: Tree, op: Operation, server: str, media: Option<Media>, sa
                 match text_at(t, need.node, "in") {
                     "query" => query.push(Part { name, value: secret })
                     "cookie" => cookies.push("$name=$secret")
-                    _ => headers.push(bloodydocs.Attr { name, value: secret })
+                    _ => headers.push(bloody.Attr { name, value: secret })
                 }
             } else if kind == "http" && std.text.lower(text_at(t, need.node, "scheme")) == "basic" {
-                headers.push(bloodydocs.Attr { name: "Authorization", value: "Basic YOUR_CREDENTIALS" })
+                headers.push(bloody.Attr { name: "Authorization", value: "Basic YOUR_CREDENTIALS" })
             } else if kind != "mutualTLS" {
-                headers.push(bloodydocs.Attr { name: "Authorization", value: "Bearer $secret" })
+                headers.push(bloody.Attr { name: "Authorization", value: "Bearer $secret" })
             }
         }
     }
-    if cookies.len() > 0 { headers.push(bloodydocs.Attr { name: "Cookie", value: std.text.join(cookies, "; ") }) }
+    if cookies.len() > 0 { headers.push(bloody.Attr { name: "Cookie", value: std.text.join(cookies, "; ") }) }
     let payload: Payload = .None
     if media is .Some(form) {
         payload = payload_of(t, form, sample)
         // A form with files makes its own header, which holds the text between its parts.
-        if !(payload is .Multipart(_)) { headers.push(bloodydocs.Attr { name: "Content-Type", value: if form.name == "*/*" { "application/json" } else { form.name.clone() } }) }
+        if !(payload is .Multipart(_)) { headers.push(bloody.Attr { name: "Content-Type", value: if form.name == "*/*" { "application/json" } else { form.name.clone() } }) }
     }
     let url = std.bytes.Bytes.new()
     url.push_str(server)

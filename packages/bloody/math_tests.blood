@@ -1,0 +1,114 @@
+namespace bloody.math
+
+/// The formula without the element around it.
+priv fn drawn(tex: str) -> str {
+    let d = draw(tex, true)
+    if d.problems.len() > 0 { return "PROBLEM ${d.problems[0]}" }
+    let from = bloody.html.find_or_end(d.html, ">", 0) + 1
+    d.html[from..d.html.len() - 7].clone()
+}
+
+priv fn wrong(tex: str) -> str {
+    let d = draw(tex, true)
+    if d.problems.len() == 0 { "" } else { d.problems[0].clone() }
+}
+
+test "a formula is a math element" {
+    assert draw("x", false).html == "<math data-search=\"off\"><mi>x</mi></math>"
+    assert draw(" x ", true).html == "<math display=\"block\" data-search=\"off\"><mi>x</mi></math>"
+}
+
+test "letters, numbers and signs" {
+    assert drawn("2.5x") == "<mn>2.5</mn><mi>x</mi>"
+    assert drawn("\\alpha\\Gamma\\infty") == "<mi>α</mi><mi mathvariant=\"normal\">Γ</mi><mi mathvariant=\"normal\">∞</mi>"
+    assert drawn("a < b") == "<mi>a</mi><mo>&lt;</mo><mi>b</mi>"
+    assert drawn("a \\le b \\to c") == "<mi>a</mi><mo stretchy=\"false\">≤</mo><mi>b</mi><mo stretchy=\"false\">→</mo><mi>c</mi>"
+    assert drawn("50\\% \\& x % a comment\n y").contains("%</mi><mi mathvariant=\"normal\">&amp;</mi><mi>x</mi><mi>y</mi>")
+    assert drawn("\\not= \\not\\in") == "<mo>=\u{338}</mo><mo stretchy=\"false\">∈\u{338}</mo>"
+}
+
+test "a minus is a sign of its own or stands between two" {
+    let minus = "<mo form=\"prefix\" lspace=\"0\" rspace=\"0\">−</mo>"
+    assert drawn("-x") == "$minus<mi>x</mi>"
+    assert drawn("a=-x") == "<mi>a</mi><mo>=</mo>$minus<mi>x</mi>"
+    assert drawn("a-b") == "<mi>a</mi><mo form=\"infix\">−</mo><mi>b</mi>"
+}
+
+test "scripts and primes" {
+    assert drawn("x^2") == "<msup><mi>x</mi><mn>2</mn></msup>"
+    assert drawn("x_i^{n+1}") == "<msubsup><mi>x</mi><mi>i</mi><mrow><mi>n</mi><mo form=\"infix\">+</mo><mn>1</mn></mrow></msubsup>"
+    assert drawn("x^12") == "<msup><mi>x</mi><mn>1</mn></msup><mn>2</mn>"
+    assert drawn("f'") == "<msup><mi>f</mi><mo lspace=\"0\" rspace=\"0\">′</mo></msup>"
+    assert drawn("f''_1").starts_with("<msubsup><mi>f</mi><mn>1</mn><mo")
+    assert drawn("{}^2").starts_with("<msup><mrow></mrow>")
+}
+
+test "sums have their limits under them, and integrals beside" {
+    assert drawn("\\sum_{i=1}^n i").starts_with("<munderover><mo movablelimits=\"true\">∑</mo><mrow>")
+    assert drawn("\\int_0^1").starts_with("<msubsup><mo>∫</mo><mn>0</mn>")
+    assert drawn("\\int\\limits_0^1").starts_with("<munderover><mo>∫</mo>")
+    assert drawn("\\sum\\nolimits_i").starts_with("<msub>")
+    assert drawn("\\lim_{x \\to 0}").starts_with("<munder><mo movablelimits=\"true\" lspace=\"0\" rspace=\"0\">lim</mo>")
+}
+
+test "fractions, roots and binomials" {
+    assert drawn("\\frac{a}{b}") == "<mfrac><mi>a</mi><mi>b</mi></mfrac>"
+    assert drawn("\\frac12") == "<mfrac><mn>1</mn><mn>2</mn></mfrac>"
+    assert drawn("\\sqrt{x}") == "<msqrt><mi>x</mi></msqrt>"
+    assert drawn("\\sqrt[3]{x}") == "<mroot><mi>x</mi><mn>3</mn></mroot>"
+    assert drawn("\\binom nk").contains("<mfrac linethickness=\"0\"><mi>n</mi><mi>k</mi></mfrac>")
+}
+
+test "alphabets and text" {
+    assert drawn("\\mathbb{R}\\mathbb A") == "<mi mathvariant=\"normal\">ℝ</mi><mi>𝔸</mi>"
+    assert drawn("\\mathcal{L}\\mathfrak{g}\\mathbf{v}") == "<mi mathvariant=\"normal\">ℒ</mi><mi mathvariant=\"normal\">𝔤</mi><mi mathvariant=\"normal\">𝐯</mi>"
+    assert drawn("\\mathrm{max}") == "<mi mathvariant=\"normal\">max</mi>"
+    assert drawn("x \\text{ if } y") == "<mi>x</mi><mtext>\u{A0}if\u{A0}</mtext><mi>y</mi>"
+    assert drawn("\\operatorname{rank} A") == "<mi mathvariant=\"normal\">rank</mi><mspace width=\"0.167em\"/><mi>A</mi>"
+    assert drawn("\\sin(x)") == "<mi>sin</mi><mo stretchy=\"false\" lspace=\"0\" rspace=\"0\">(</mo><mi>x</mi><mo stretchy=\"false\" lspace=\"0\" rspace=\"0\">)</mo>"
+}
+
+test "brackets grow between left and right" {
+    let html = drawn("\\left( \\frac12 \\right]")
+    assert html.starts_with("<mrow><mo stretchy=\"true\" fence=\"true\" form=\"prefix\" lspace=\"0\" rspace=\"0\">(</mo><mfrac>")
+    assert html.ends_with(">]</mo></mrow>")
+    assert drawn("\\left. x \\right|").starts_with("<mrow><mi>x</mi>")
+    assert drawn("\\bigl\\{ x").contains("minsize=\"1.2em\"")
+}
+
+test "accents, braces and arrows with text" {
+    assert drawn("\\hat{x}") == "<mover accent=\"true\"><mi>x</mi><mo stretchy=\"false\">ˆ</mo></mover>"
+    assert drawn("\\overline{ab}").contains("<mrow class=\"bd-math-over\"><mrow><mi>a</mi>")
+    assert drawn("\\underbrace{x+y}_{n}").starts_with("<munder><munder accentunder=\"true\">")
+    assert drawn("\\xrightarrow[a]{b}").starts_with("<munderover><mo stretchy=\"true\"")
+    assert drawn("a \\quad b").contains("<mspace width=\"1.000em\"/>")
+    assert drawn("a \\, b").contains("<mspace width=\"0.167em\"/>")
+}
+
+test "matrices, cases and aligned equations" {
+    assert drawn("\\begin{pmatrix} a & b \\\\ c & d \\\\ \\end{pmatrix}").contains("<mtable><mtr><mtd><mi>a</mi></mtd><mtd><mi>b</mi></mtd></mtr><mtr><mtd><mi>c</mi></mtd><mtd><mi>d</mi></mtd></mtr></mtable>")
+    let cases = drawn("f = \\begin{cases} 1 & x > 0 \\\\[2pt] 0 \\end{cases}")
+    assert cases.contains(">{</mo><mtable><mtr><mtd class=\"bd-math-left\">")
+    let aligned = drawn("\\begin{aligned} a &= b \\\\ &+ c \\end{aligned}")
+    assert aligned.contains("<mtable displaystyle=\"true\"><mtr><mtd class=\"bd-math-end\"><mi>a</mi></mtd><mtd class=\"bd-math-start\"><mo>=</mo><mi>b</mi></mtd></mtr>")
+    assert aligned.contains("<mtd class=\"bd-math-end\"></mtd><mtd class=\"bd-math-start\"><mo form=\"infix\">+</mo><mi>c</mi></mtd>")
+    assert drawn("\\begin{align*} x \\end{align*}").contains("<mtable displaystyle=\"true\">")
+    assert drawn("\\begin{array}{l|r} a & b \\\\ \\hline c & d \\end{array}").contains("<mtd class=\"bd-math-right\" style=\"border-left:1px solid;border-top:1px solid\"><mi>d</mi>")
+    assert drawn("\\sum_{\\substack{i<n \\\\ j<m}}").contains("<mtd style=\"padding:0\">")
+}
+
+test "what is wrong with a formula is said" {
+    assert wrong("\\fraq{a}{b}") == "The command `\\fraq` in a formula is not known; did you mean `\\frac`?"
+    assert wrong("\\nonesuch") == "The command `\\nonesuch` in a formula is not known."
+    assert draw("\\foo \\foo \\bar", false).problems.len() == 1 || draw("\\zzz \\zzz", false).problems.len() == 1
+    assert wrong("\\begin{matrx} a \\end{matrx}") == "The environment `matrx` in a formula is not known; did you mean `matrix`?"
+    assert wrong("{a") == "In the formula `{a`: a `{` is never closed."
+    assert wrong("a}") == "In the formula `a}`: a `}` closes nothing."
+    assert wrong("\\frac{a}") == "In the formula `\\frac{a}`: something is missing after `\\frac`."
+    assert wrong("x^") == "In the formula `x^`: something is missing after `^`."
+    assert wrong("\\left( a") == "In the formula `\\left( a`: a `\\left` has no `\\right`."
+    assert wrong("a & b").contains("parts the columns")
+    assert wrong("\\begin{matrix} a").contains("has no `\\end{matrix}`")
+    assert wrong("\\") != ""
+    for tex in ["\\left", "\\sqrt[", "\\begin", "\\text{", "\\hspace", "^", "_^", "\\substack", "\\not", "\\right", "\\end", "\\mathbb", "é漢𝔸", "\\é"] { let _ = draw(tex, true) }
+}

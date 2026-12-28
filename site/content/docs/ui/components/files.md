@@ -17,8 +17,8 @@ my-docs/
       guide.md          Becomes `/docs/guide`
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.files(bloodydocs.Props {
+```blood deps=bloody
+let html = bloody.ui.files(bloody.Props {
     source: "docs/\n  main.blood    Your site {highlight}\n  content/docs/\n    index.md\n",
 })
 ```
@@ -40,12 +40,12 @@ Text after two or more spaces is a note, and settings for one line go in braces 
 A tree can come from the disk, so that it cannot go out of date. Name the folders that pages may show in
 your program:
 
-```blood deps=bloodydocs
-pub fn main() -> u8 needs { bloodydocs.System } {
-    bloodydocs.run(bloodydocs.Site {
+```blood deps=bloody
+pub fn main() -> u8 needs { bloody.System } {
+    bloody.run(bloody.Site {
         title: "Tidy",
-        theme: bloodydocs.ui.theme(),
-        components: [bloodydocs.ui.files_from(["content/docs"])],
+        theme: bloody.ui.theme(),
+        components: [bloody.ui.files_from(["content/docs"])],
     })
 }
 ```

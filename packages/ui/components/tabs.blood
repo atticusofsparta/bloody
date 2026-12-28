@@ -1,5 +1,5 @@
 /// Tabs: panels the reader switches between.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 /// `:::tabs` with `::tab[Label]` parts. `{group=os}` switches every set of tabs of that group
 /// together and remembers the choice, and `{default=Linux}` names the tab that starts open. A tab
@@ -7,23 +7,23 @@ namespace bloodydocs.ui
 ///
 /// Without JavaScript every panel shows, each under its label. Code blocks that carry `tab="..."`
 /// are written as the same HTML, so one script and one stylesheet serve both.
-pub fn tabs(p: bloodydocs.Props) -> str {
+pub fn tabs(p: bloody.Props) -> str {
     let wrong = unknown_setting(p.attrs, "group default", ":::tabs")
     if wrong.len() > 0 { return wrong }
-    if p.parts.len() == 0 { return bloodydocs.problem("`:::tabs` has no tabs. Start each one with a `::tab[Label]` line.") }
+    if p.parts.len() == 0 { return bloody.problem("`:::tabs` has no tabs. Start each one with a `::tab[Label]` line.") }
     let wanted = p.attr("default")
     let open: u64 = 0
     let names = ""
     let matched = wanted.len() == 0
     for i in 0..p.parts.len() {
         let part = p.parts[i]
-        if part.label.trim().len() == 0 { return bloodydocs.problem("A `::tab` in `:::tabs` has no label. Write one in brackets: `::tab[Linux]`.") }
+        if part.label.trim().len() == 0 { return bloody.problem("A `::tab` in `:::tabs` has no label. Write one in brackets: `::tab[Linux]`.") }
         let wrong_tab = unknown_setting(part.attrs, "icon", "::tab")
         if wrong_tab.len() > 0 { return wrong_tab }
         if !icon_fits(part.attr("icon")) { return no_icon(part.attr("icon")) }
         let label = part.label
         for j in 0..i {
-            if p.parts[j].label == label { return bloodydocs.problem("`:::tabs` has two tabs labeled `$label`. Give each its own label.") }
+            if p.parts[j].label == label { return bloody.problem("`:::tabs` has two tabs labeled `$label`. Give each its own label.") }
         }
         if label == wanted {
             open = i
@@ -32,7 +32,7 @@ pub fn tabs(p: bloodydocs.Props) -> str {
         if i > 0 { names.push(", ") }
         names.push("`$label`")
     }
-    if !matched { return bloodydocs.problem("`default=$wanted` names none of the tabs in `:::tabs`. They are $names.") }
+    if !matched { return bloody.problem("`default=$wanted` names none of the tabs in `:::tabs`. They are $names.") }
 
     let out = std.bytes.Bytes.new()
     out.push_str("<div class=\"bd-tabs\"")
@@ -44,7 +44,7 @@ pub fn tabs(p: bloodydocs.Props) -> str {
         out.push_str(if i == open { "<button type=\"button\" class=\"bd-tab-button bd-on\"" } else { "<button type=\"button\" class=\"bd-tab-button\"" })
         put(mut out, "data-label", words_of(part.title, part.label))
         out.push_byte('>')
-        out.push_str(bloodydocs.icon(part.attr("icon")))
+        out.push_str(bloody.icon(part.attr("icon")))
         show(mut out, unlinked(part.title), part.label)
         out.push_str("</button>")
     }

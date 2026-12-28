@@ -1,28 +1,28 @@
 /// The HTML each layout writes, from whole documents down to their parts.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 /// A site that uses everything a header, a sidebar and a foot can show.
-priv fn full_site() -> bloodydocs.Site {
-    bloodydocs.Site {
+priv fn full_site() -> bloody.Site {
+    bloody.Site {
         github: "https://github.com/acme/thing",
         edit_url: "https://github.com/acme/thing/edit/main/docs",
         footer: "Made by <hand> & heart.",
         links: [
-            bloodydocs.Link { text: "Guide", url: "/docs/guide/setup" },
-            bloodydocs.Link { text: "More", items: [bloodydocs.Link { text: "Blog", url: "https://blog.example", description: "News" }] },
-            bloodydocs.Link { text: "Chat", url: "https://chat.example", icon_only: true },
-            bloodydocs.Link { text: "Start", url: "/docs", button: true },
+            bloody.Link { text: "Guide", url: "/docs/guide/setup" },
+            bloody.Link { text: "More", items: [bloody.Link { text: "Blog", url: "https://blog.example", description: "News" }] },
+            bloody.Link { text: "Chat", url: "https://chat.example", icon_only: true },
+            bloody.Link { text: "Start", url: "/docs", button: true },
         ],
         ..test_site()
     }
 }
 
-priv fn hello_route(url: str, bare: bool) -> bloodydocs.Route {
-    bloodydocs.Route { url: url.clone(), title: "Hello", render: hello, bare }
+priv fn hello_route(url: str, bare: bool) -> bloody.Route {
+    bloody.Route { url: url.clone(), title: "Hello", render: hello, bare }
 }
 
 /// The document served at `url`.
-priv fn shown(site: bloodydocs.Site, url: str) -> str needs { std.sys.Fs } {
+priv fn shown(site: bloody.Site, url: str) -> str needs { std.sys.Fs } {
     text_of(site.respond(url))
 }
 
@@ -34,19 +34,19 @@ priv fn times(text: str, part: str) -> u64 {
 priv fn in_order(text: str, parts: [str]) -> bool {
     let from: u64 = 0
     for part in parts {
-        let at = bloodydocs.html.find_or_end(text, part, from)
+        let at = bloody.html.find_or_end(text, part, from)
         if at >= text.len() { return false }
         from = at + part.len()
     }
     true
 }
 
-priv fn tab(title: str, url: str, active: bool) -> bloodydocs.Tab {
-    bloodydocs.Tab { title: title.clone(), description: "About $title", url: url.clone(), active, tag: "part-$title" }
+priv fn tab(title: str, url: str, active: bool) -> bloody.Tab {
+    bloody.Tab { title: title.clone(), description: "About $title", url: url.clone(), active, tag: "part-$title" }
 }
 
-priv fn frame(url: str, tabs: Vec<bloodydocs.Tab>) -> Frame {
-    Frame { url: url.clone(), words: bloodydocs.Labels {}, lang: "en", tabs: bloodydocs.group_tabs(tabs), dev: false }
+priv fn frame(url: str, tabs: Vec<bloody.Tab>) -> Frame {
+    Frame { url: url.clone(), words: bloody.Labels {}, lang: "en", tabs: bloody.group_tabs(tabs), dev: false }
 }
 
 priv fn made(out: std.bytes.Bytes) -> str {
@@ -65,7 +65,7 @@ test "a docs page is a sidebar, a panel with a bar, the article and its contents
             "<article class=\"bd-article\">", "<h1>Welcome</h1><p class=\"bd-lede\">Start here</p>",
             "<div class=\"bd-prose\">", "id=\"first-steps\"", "<footer class=\"bd-end\">",
             "<nav class=\"bd-toc\" aria-labelledby=\"bd-toc-title\">", "<li class=\"bd-d2\"><a href=\"#first-steps\">First steps</a></li>",
-            "</main>", "<dialog class=\"bd-search\"", "bloodydocs.js",
+            "</main>", "<dialog class=\"bd-search\"", "bloody.js",
         ])
         assert !html.contains("bd-header\"")
         // One page is marked in the tree, and only there.
@@ -92,32 +92,32 @@ test "a page without headings has no contents, and a wide one has them only in t
 test "headings deeper than the fourth level keep its step in the contents" {
     let out = std.bytes.Bytes.new()
     push_contents_list(mut out, [
-        bloodydocs.markdown.Heading { depth: 1, id: "a", text: "A" },
-        bloodydocs.markdown.Heading { depth: 3, id: "b", text: "B & C" },
-        bloodydocs.markdown.Heading { depth: 6, id: "d", text: "D" },
+        bloody.markdown.Heading { depth: 1, id: "a", text: "A" },
+        bloody.markdown.Heading { depth: 3, id: "b", text: "B & C" },
+        bloody.markdown.Heading { depth: 6, id: "d", text: "D" },
     ])
     let html = made(out)
     assert in_order(html, ["class=\"bd-d2\"><a href=\"#a\"", "class=\"bd-d3\"><a href=\"#b\">B &amp; C<", "class=\"bd-d4\"><a href=\"#d\""])
 }
 
-priv fn some_tree() -> Vec<bloodydocs.Node> {
+priv fn some_tree() -> Vec<bloody.Node> {
     [
-        bloodydocs.Node.Page { name: "Install", url: "/docs/install", icon: "", external: false },
-        bloodydocs.Node.Folder { name: "Basics", url: "", icon: "", open: false, children: [
-            bloodydocs.Node.Page { name: "Values", url: "/docs/basics/values", icon: "", external: false },
-            bloodydocs.Node.Folder { name: "Deep", url: "/docs/basics/deep", icon: "", open: false, children: [
-                bloodydocs.Node.Page { name: "Down", url: "/docs/basics/deep/down", icon: "", external: false },
+        bloody.Node.Page { name: "Install", url: "/docs/install", icon: "", external: false },
+        bloody.Node.Folder { name: "Basics", url: "", icon: "", open: false, children: [
+            bloody.Node.Page { name: "Values", url: "/docs/basics/values", icon: "", external: false },
+            bloody.Node.Folder { name: "Deep", url: "/docs/basics/deep", icon: "", open: false, children: [
+                bloody.Node.Page { name: "Down", url: "/docs/basics/deep/down", icon: "", external: false },
             ] },
         ] },
-        bloodydocs.Node.Folder { name: "Tools", url: "", icon: "", open: false, children: [
-            bloodydocs.Node.Page { name: "Site", url: "https://example.com", icon: "", external: true },
+        bloody.Node.Folder { name: "Tools", url: "", icon: "", open: false, children: [
+            bloody.Node.Page { name: "Site", url: "https://example.com", icon: "", external: true },
         ] },
-        bloodydocs.Node.Folder { name: "Kept", url: "", icon: "", open: true, children: [] },
+        bloody.Node.Folder { name: "Kept", url: "", icon: "", open: true, children: [] },
     ]
 }
 
-priv fn no_pages() -> bloodydocs.Source {
-    bloodydocs.Source { base_url: "/docs", pages: [], tree: [] }
+priv fn no_pages() -> bloody.Source {
+    bloody.Source { base_url: "/docs", pages: [], tree: [] }
 }
 
 priv fn tree_at(url: str, open_level: u64) -> str {
@@ -151,7 +151,7 @@ test "a link to another site opens beside the docs" {
 }
 
 test "the way to a page names the folders above it, and links those with a page" {
-    let trail: Vec<bloodydocs.Crumb> = [bloodydocs.Crumb { title: "Basics" }, bloodydocs.Crumb { title: "Deep", url: "/docs/basics/deep" }]
+    let trail: Vec<bloody.Crumb> = [bloody.Crumb { title: "Basics" }, bloody.Crumb { title: "Deep", url: "/docs/basics/deep" }]
     let out = std.bytes.Bytes.new()
     push_crumbs(mut out, trail, "Down", frame("/docs/basics/deep/down", []), "bd-crumbs")
     let html = made(out)
@@ -197,8 +197,8 @@ test "root folders are a menu in the sidebar, tabs in a header and sections in t
 test "versions inside a part of the site have a menu of their own" {
     let f = frame("/docs/ui/v2", [
         tab("Language", "/docs/language", false), tab("Ui", "/docs/ui", true),
-        bloodydocs.Tab { title: "Version 1", url: "/docs/ui/v1", kind: "version", level: 1 },
-        bloodydocs.Tab { title: "Version 2", url: "/docs/ui/v2", active: true, kind: "version", level: 1 },
+        bloody.Tab { title: "Version 1", url: "/docs/ui/v1", kind: "version", level: 1 },
+        bloody.Tab { title: "Version 2", url: "/docs/ui/v2", active: true, kind: "version", level: 1 },
     ])
     assert f.tabs.len() == 2
     assert main_tabs(f).len() == 2
@@ -214,11 +214,11 @@ test "versions inside a part of the site have a menu of their own" {
 test "a folder that does not close has no button, and a label may be a line" {
     let out = std.bytes.Bytes.new()
     push_tree(mut out, test_site(), no_pages(), [
-        bloodydocs.Node.Folder { name: "Always", url: "", icon: "", open: true, collapsible: false, children: [
-            bloodydocs.Node.Page { name: "In", url: "/docs/in", icon: "", external: false },
+        bloody.Node.Folder { name: "Always", url: "", icon: "", open: true, collapsible: false, children: [
+            bloody.Node.Page { name: "In", url: "/docs/in", icon: "", external: false },
         ] },
-        bloodydocs.Node.Separator { name: "" },
-        bloodydocs.Node.Separator { name: "Next" },
+        bloody.Node.Separator { name: "" },
+        bloody.Node.Separator { name: "Next" },
     ], "", 0)
     let html = made(out)
     assert html.contains("<li class=\"bd-fixed\"><span>Always</span><ul><li><a href=\"/docs/in\">")
@@ -250,7 +250,7 @@ test "a page can be copied, read as Markdown and edited" {
         // Nothing to edit: the site names no place for it, or the program wrote the page.
         assert !shown(test_site(), "/docs/guide/setup").contains("Edit this page")
         let site = full_site()
-        site.files = [bloodydocs.File { path: "guide/made.md", text: "---\ntitle: Made\n---\n\nText.\n" }]
+        site.files = [bloody.File { path: "guide/made.md", text: "---\ntitle: Made\n---\n\nText.\n" }]
         assert !shown(site, "/docs/guide/made").contains("Edit this page")
     }
 }
@@ -272,7 +272,7 @@ test "the foot of an article dates the page and leads to its neighbors" {
 
         // In another language it is written as that language writes it.
         let german = std.bytes.Bytes.new()
-        push_article_end(mut german, site, src, at, Frame { lang: "de", words: bloodydocs.Labels.of("de"), ..frame("/docs", []) })
+        push_article_end(mut german, site, src, at, Frame { lang: "de", words: bloody.Labels.of("de"), ..frame("/docs", []) })
         assert made(german).contains("<time datetime=\"2026-12-28\">28. Dezember 2026</time>")
         assert shown(site, "/docs/guide/setup").contains("<a class=\"bd-prev\" rel=\"prev\" href=\"/docs\">")
     }
@@ -345,7 +345,7 @@ test "a route has the site's header and footer, and a bare one has neither" {
 test "the notebook layout puts the header above the docs" {
     provide { std.sys.MemFs } {
         seed_site()?
-        let html = shown(bloodydocs.Site { theme: with(Options.notebook()), ..full_site() }, "/docs")
+        let html = shown(bloody.Site { theme: with(Options.notebook()), ..full_site() }, "/docs")
         assert in_order(html, ["data-layout=\"notebook\"", "<header class=\"bd-header\">", "class=\"bd-topbar\"", "id=\"bd-sidebar\"", "<main class=\"bd-panel\""])
         assert !html.contains("class=\"bd-footer\"")
     }
@@ -354,7 +354,7 @@ test "the notebook layout puts the header above the docs" {
 test "the floating layout holds what the window holds, under its own name" {
     provide { std.sys.MemFs } {
         seed_site()?
-        let floating = shown(bloodydocs.Site { theme: with(Options { layout: .Floating }), ..full_site() }, "/docs")
+        let floating = shown(bloody.Site { theme: with(Options { layout: .Floating }), ..full_site() }, "/docs")
         assert floating.contains("data-kind=\"docs\" data-layout=\"floating\"")
         let cut = "data-layout=\"window\""
         let usual = shown(full_site(), "/docs")
@@ -367,7 +367,7 @@ test "the floating layout holds what the window holds, under its own name" {
 test "the dock holds the pages, the contents, the neighbors and the search button" {
     provide { std.sys.MemFs } {
         seed_site()?
-        let site = bloodydocs.Site { theme: with(Options { layout: .Dock, folded: true }), ..full_site() }
+        let site = bloody.Site { theme: with(Options { layout: .Dock, folded: true }), ..full_site() }
         let html = shown(site, "/docs")
         assert in_order(html, [
             "data-layout=\"dock\"", "class=\"bd-skip\"", "<header class=\"bd-dock\">", "class=\"bd-brand\"",
@@ -386,7 +386,7 @@ test "the dock holds the pages, the contents, the neighbors and the search butto
         let missing = shown(site, "/docs/nope")
         assert in_order(missing, ["<header class=\"bd-dock\">", "href=\"#bd-sidebar\"", "<span>Menu</span>", "bd-search-open", "</header>", "id=\"bd-sidebar\""])
         assert !missing.contains("bd-dock-turn")
-        assert !shown(bloodydocs.Site { theme: with(Options { layout: .Dock, search: false }), ..test_site() }, "/docs").contains("bd-search-open")
+        assert !shown(bloody.Site { theme: with(Options { layout: .Dock, search: false }), ..test_site() }, "/docs").contains("bd-search-open")
     }
 }
 
@@ -395,15 +395,15 @@ test "sections that a site states are in the switcher and lead the breadcrumb on
         seed_site()?
         let site = test_site()
         site.tabs = [
-            bloodydocs.Tab { title: "Start", url: "/docs", description: "Read first" },
-            bloodydocs.Tab { title: "Guide", url: "/docs/guide" },
+            bloody.Tab { title: "Start", url: "/docs", description: "Read first" },
+            bloody.Tab { title: "Guide", url: "/docs/guide" },
         ]
         std.sys.write_text("/work/content/docs/guide/index.md", "---\ntitle: Guide\n---\n")?
         let html = shown(site, "/docs/guide/setup")
         assert in_order(html, ["class=\"bd-menu bd-switch bd-switch-main\"", "<span>Guide</span>", "href=\"/docs\"", "<small>Read first</small>", "href=\"/docs/guide\" aria-current=\"true\""])
         // The section is a folder of the tree as well, and is said once.
-        let trail = html[bloodydocs.html.find_or_end(html, "<nav class=\"bd-crumbs\"", 0)..]
-        assert times(trail[0..bloodydocs.html.find_or_end(trail, "</nav>", 0)], "Guide</span>") == 1
+        let trail = html[bloody.html.find_or_end(html, "<nav class=\"bd-crumbs\"", 0)..]
+        assert times(trail[0..bloody.html.find_or_end(trail, "</nav>", 0)], "Guide</span>") == 1
         // Search files pages under root folders, so it has no filter for these.
         assert !html.contains("bd-search-tags")
     }
@@ -416,7 +416,7 @@ test "a site with several languages has a menu of them" {
         let one = std.bytes.Bytes.new()
         push_languages(mut one, site, site.load()?, frame("/docs", []))
         assert one.len() == 0
-        site.locales = [bloodydocs.Locale { code: "en", name: "English" }, bloodydocs.Locale { code: "de", name: "Deutsch", labels: bloodydocs.Labels { on_this_page: "Auf dieser Seite" } }]
+        site.locales = [bloody.Locale { code: "en", name: "English" }, bloody.Locale { code: "de", name: "Deutsch", labels: bloody.Labels { on_this_page: "Auf dieser Seite" } }]
         let html = shown(site, "/docs")
         assert html.contains("aria-label=\"Language\"")
         assert times(html, "class=\"bd-option\" lang=") == 2
@@ -435,7 +435,7 @@ test "a site with several languages has a menu of them" {
 test "a page in a language written from right to left says so" {
     provide { std.sys.MemFs } {
         seed_site()?
-        assert shown(bloodydocs.Site { lang: "ar", ..test_site() }, "/docs").contains("<html lang=\"ar\" dir=\"rtl\"")
+        assert shown(bloody.Site { lang: "ar", ..test_site() }, "/docs").contains("<html lang=\"ar\" dir=\"rtl\"")
         assert !shown(test_site(), "/docs").contains("dir=\"rtl\"")
     }
 }
@@ -443,12 +443,12 @@ test "a page in a language written from right to left says so" {
 test "a link can keep to the docs, or to the pages around them" {
     provide { std.sys.MemFs } {
         seed_site()?
-        let site = bloodydocs.Site {
+        let site = bloody.Site {
             links: [
-                bloodydocs.Link { text: "Tour", url: "/tour", on: .Home },
-                bloodydocs.Link { text: "Changes", url: "/changes", on: .Docs },
-                bloodydocs.Link { text: "Chat", url: "https://chat.example", icon_only: true, on: .Docs },
-                bloodydocs.Link { text: "Language", url: "https://lang.example" },
+                bloody.Link { text: "Tour", url: "/tour", on: .Home },
+                bloody.Link { text: "Changes", url: "/changes", on: .Docs },
+                bloody.Link { text: "Chat", url: "https://chat.example", icon_only: true, on: .Docs },
+                bloody.Link { text: "Language", url: "https://lang.example" },
             ],
             routes: [hello_route("/", false)],
             ..test_site()
@@ -465,10 +465,10 @@ test "a link can keep to the docs, or to the pages around them" {
 
 test "a row of the tree holds nothing but its link" {
     let out = std.bytes.Bytes.new()
-    push_tree(mut out, test_site(), no_pages(), [bloodydocs.Node.Page { name: "Values & types", url: "/docs/values", icon: "", external: false }], "", 0)
+    push_tree(mut out, test_site(), no_pages(), [bloody.Node.Page { name: "Values & types", url: "/docs/values", icon: "", external: false }], "", 0)
     assert made(out) == "<ul><li><a href=\"/docs/values\">Values &amp; types</a></ul>"
     let badged = std.bytes.Bytes.new()
-    push_tree(mut badged, test_site(), no_pages(), [bloodydocs.Node.Page { name: "Add a pet", url: "/docs/add", icon: "", external: false, badge: "POST" }], "", 0)
+    push_tree(mut badged, test_site(), no_pages(), [bloody.Node.Page { name: "Add a pet", url: "/docs/add", icon: "", external: false, badge: "POST" }], "", 0)
     assert made(badged) == "<ul><li><a href=\"/docs/add\">Add a pet <small>POST</small></a></ul>"
 }
 
@@ -481,12 +481,12 @@ test "the shapes of icons are written once on a page" {
     assert share_icons("<p>none</p>") == "<p>none</p>"
     // The theme's own icons open the way the framework's do, so one pass finds both.
     let open = stroke("")
-    assert bloodydocs.icon("x").starts_with(open[..open.len() - 6])
+    assert bloody.icon("x").starts_with(open[..open.len() - 6])
 }
 
 test "the foot of a route names each place once" {
     let f = Frame {
-        links: [bloodydocs.Link { text: "Read", url: "/docs/ui" }, bloodydocs.Link { text: "Blog", url: "/blog" }],
+        links: [bloody.Link { text: "Read", url: "/docs/ui" }, bloody.Link { text: "Blog", url: "/blog" }],
         ..frame("/", [tab("Language", "/docs/language", false), tab("Ui", "/docs/ui", false)])
     }
     let foot = std.bytes.Bytes.new()
@@ -503,8 +503,8 @@ test "the foot of a route names each place once" {
 }
 
 /// Every word of the interface, replaced.
-priv fn other_words() -> bloodydocs.Labels {
-    bloodydocs.Labels {
+priv fn other_words() -> bloody.Labels {
+    bloody.Labels {
         search: "w1", search_hint: "w2", search_empty: "w3", search_start: "w4", on_this_page: "w5", previous: "w6", next: "w7",
         updated: "w8", edit: "w9", copy_page: "w10", copied: "w11", view_markdown: "w12", menu: "w13", theme: "w14", language: "w15",
         skip: "w16", missing_title: "w17", missing_text: "w18", missing_home: "w19", theme_light: "w20", theme_dark: "w21",

@@ -1,5 +1,5 @@
 /// Class diagrams and entity diagrams: boxes with rows in them, and what joins them.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 /// One member of a class.
 priv struct Member {
@@ -73,7 +73,7 @@ priv fn read_class_name(mut d: ClassDiagram, text: str, at: u64, group: Option<u
     let end = at
     if at < text.len() && text.byte(at) == '`' {
         start = at + 1
-        end = bloodydocs.html.find_or_end(text, "`", start)
+        end = bloody.html.find_or_end(text, "`", start)
     } else {
         end = id_end(text, at)
         while end + 1 < text.len() && text.byte(end) == '.' && is_id_byte(text.byte(end + 1)) { end = id_end(text, end + 1) }
@@ -83,7 +83,7 @@ priv fn read_class_name(mut d: ClassDiagram, text: str, at: u64, group: Option<u
     let which = class_at(mut d, key, group)
     if start > at { end = std.num.min(end + 1, text.len()) }
     if end < text.len() && text.byte(end) == '~' {
-        let close = bloodydocs.html.find_or_end(text, "~", end + 1)
+        let close = bloody.html.find_or_end(text, "~", end + 1)
         while close + 1 < text.len() && text.byte(close + 1) == '~' { close += 1 }
         let last = std.num.min(close + 1, text.len())
         // With a letter before it, the first `~` is not taken for a sign.
@@ -130,7 +130,7 @@ priv fn read_class_end(text: str, at: u64, before: bool) -> (LineEnd, u64) {
         [("|>", .Triangle), (">", .Open), ("*", .Solid), ("o", .Diamond), ("()", .Ring)]
     }
     for sign in signs {
-        if !bloodydocs.html.starts_at(text, at, sign.0) { continue }
+        if !bloody.html.starts_at(text, at, sign.0) { continue }
         let end = at + sign.0.len()
         // An `o` that starts a name is no diamond.
         if sign.0 == "o" && !before && end < text.len() && is_id_byte(text.byte(end)) { continue }
@@ -143,7 +143,7 @@ priv fn read_class_end(text: str, at: u64, before: bool) -> (LineEnd, u64) {
 priv fn read_quoted(text: str, at: u64) -> (str, u64) {
     let start = skip_spaces(text, at)
     if start >= text.len() || text.byte(start) != '"' { return ("", start) }
-    let close = bloodydocs.html.find_or_end(text, "\"", start + 1)
+    let close = bloody.html.find_or_end(text, "\"", start + 1)
     (label_text(text[start + 1..close]), skip_spaces(text, std.num.min(close + 1, text.len())))
 }
 
@@ -189,7 +189,7 @@ priv fn read_classes(text: DiagramText) -> ClassDiagram fails { Misread } {
             continue
         }
         if t.starts_with("<<") {
-            let close = bloodydocs.html.find_or_end(t, ">>", 0)
+            let close = bloody.html.find_or_end(t, ">>", 0)
             let start = skip_spaces(t, std.num.min(close + 2, t.len()))
             let read = read_class_name(mut d, t, start, group, l.line)?
             add_member(mut d.boxes[read.0], t[0..start])
@@ -202,11 +202,11 @@ priv fn read_classes(text: DiagramText) -> ClassDiagram fails { Misread } {
             if group is .Some(g) { d.boxes[at].group = .Some(g) }
             let rest = t[read.1..].trim()
             if rest.starts_with("[") {
-                let close = bloodydocs.html.find_or_end(rest, "]", 0)
+                let close = bloody.html.find_or_end(rest, "]", 0)
                 d.boxes[at].name = label_text(rest[1..close])
                 rest = if close < rest.len() { rest[close + 1..].trim() } else { "" }
             }
-            let brace = bloodydocs.html.find_or_end(rest, "{", 0)
+            let brace = bloody.html.find_or_end(rest, "{", 0)
             if brace == rest.len() { continue }
             let body = rest[brace + 1..].trim()
             if body.ends_with("}") {
@@ -235,14 +235,14 @@ priv fn read_relation(mut d: ClassDiagram, t: str, line: u64, group: Option<u64>
     if after == t.len() { return }
     let first_text = read_quoted(t, after)
     let first = read_class_end(t, first_text.1, true)
-    let dashed = bloodydocs.html.starts_at(t, first.1, "..")
-    if !dashed && !bloodydocs.html.starts_at(t, first.1, "--") {
+    let dashed = bloody.html.starts_at(t, first.1, "..")
+    if !dashed && !bloody.html.starts_at(t, first.1, "--") {
         fail Misread { line, message: "`$t` is not a relation, such as `Animal <|-- Dog`, or anything else that a class diagram has" }
     }
     let last = read_class_end(t, first.1 + 2, false)
     let last_text = read_quoted(t, last.1)
     let to = read_class_name(mut d, t, last_text.1, group, line)?
-    let colon = bloodydocs.html.find_or_end(t, ":", to.1)
+    let colon = bloody.html.find_or_end(t, ":", to.1)
     d.lines.push(Relation {
         from: from.0, to: to.0, first: first.0, last: last.0,
         first_text: first_text.0, last_text: last_text.0, dashed,
@@ -251,7 +251,7 @@ priv fn read_relation(mut d: ClassDiagram, t: str, line: u64, group: Option<u64>
 }
 
 /// How a relation is called out loud, from the side its sign is on.
-priv fn relation_words(end: LineEnd, dashed: bool, words: bloodydocs.DiagramLabels) -> str {
+priv fn relation_words(end: LineEnd, dashed: bool, words: bloody.DiagramLabels) -> str {
     match end {
         .Triangle => if dashed { words.implemented.clone() } else { words.extended.clone() },
         .Solid => words.made_of.clone(),
@@ -360,13 +360,13 @@ priv fn draw_classes(text: DiagramText, mut said: Said) -> str fails { Misread, 
         let from = d.boxes[l.from].name.clone()
         let to = d.boxes[l.to].name.clone()
         if l.tie {
-            let line = bloodydocs.fill_in(said.words.note, from, std.text.join(d.boxes[l.to].remark, " "))
+            let line = bloody.fill_in(said.words.note, from, std.text.join(d.boxes[l.to].remark, " "))
             say_out(mut said, "$line.")
         } else if l.first is .None && !(l.last is .None) {
-            let line = bloodydocs.fill_in(relation_words(l.last, l.dashed, said.words), to, from)
+            let line = bloody.fill_in(relation_words(l.last, l.dashed, said.words), to, from)
             say_out(mut said, "$line${said_after(l.label)}.")
         } else {
-            let line = bloodydocs.fill_in(relation_words(l.first, l.dashed, said.words), from, to)
+            let line = bloody.fill_in(relation_words(l.first, l.dashed, said.words), from, to)
             say_out(mut said, "$line${said_after(l.label)}.")
         }
     }
@@ -415,7 +415,7 @@ priv fn read_entity_name(mut d: EntityDiagram, text: str, at: u64, line: u64) ->
     for i in 0..d.boxes.len() { if d.boxes[i].key == key { which = i } }
     if which == d.boxes.len() { d.boxes.push(Entity { key: key.clone(), name: key }) }
     if end < text.len() && text.byte(end) == '[' {
-        let close = bloodydocs.html.find_or_end(text, "]", end)
+        let close = bloody.html.find_or_end(text, "]", end)
         d.boxes[which].name = label_text(text[end + 1..close])
         end = std.num.min(close + 1, text.len())
     }
@@ -434,7 +434,7 @@ priv fn read_count(sign: str) -> LineEnd {
     }
 }
 
-priv fn count_words(end: LineEnd, words: bloodydocs.DiagramLabels) -> str {
+priv fn count_words(end: LineEnd, words: bloody.DiagramLabels) -> str {
     match end {
         .One => words.one.clone(),
         .ZeroOrOne => words.zero_or_one.clone(),
@@ -477,7 +477,7 @@ priv fn read_entities(text: DiagramText) -> EntityDiagram fails { Misread } {
             fail Misread { line: l.line, message: "`$t` is not a relation, such as `CUSTOMER ||--o{ ORDER : places`; the signs for how many are `||`, `|o`, `}|` and `}o`" }
         }
         let to = read_entity_name(mut d, t, skip_spaces(t, at + 6), l.line)?
-        let colon = bloodydocs.html.find_or_end(t, ":", to.1)
+        let colon = bloody.html.find_or_end(t, ":", to.1)
         d.lines.push(Relation {
             from: from.0, to: to.0, first: read_count(sign[0..2]), last: read_count(sign[4..6]), dashed,
             label: if colon < t.len() { label_text(t[colon + 1..]) } else { "" },
@@ -491,7 +491,7 @@ priv fn read_entities(text: DiagramText) -> EntityDiagram fails { Misread } {
 
 /// Reads `string name PK, FK "comment"`.
 priv fn read_attribute(t: str, line: u64) -> Attribute fails { Misread } {
-    let quote = bloodydocs.html.find_or_end(t, "\"", 0)
+    let quote = bloody.html.find_or_end(t, "\"", 0)
     let row = Attribute { kind: "", name: "", comment: label_text(t[quote..]) }
     let words = t[0..quote].clone()
     for word in words.replace(",", " ").split(" ") {
@@ -534,7 +534,7 @@ priv fn draw_entities(text: DiagramText, mut said: Said) -> str fails { Misread,
     }
     for l in d.lines {
         let from = "${d.boxes[l.from].name} (${count_words(l.first, said.words)})"
-        let line = bloodydocs.fill_in(said.words.to, from, "${d.boxes[l.to].name} (${count_words(l.last, said.words)})")
+        let line = bloody.fill_in(said.words.to, from, "${d.boxes[l.to].name} (${count_words(l.last, said.words)})")
         say_out(mut said, "$line${said_after(l.label)}.")
     }
     if d.lines.len() == 0 { for e in d.boxes { say_out(mut said, "${e.name}.") } }

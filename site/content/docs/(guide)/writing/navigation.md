@@ -69,7 +69,7 @@ It stops the build:
 
 ```console
 $ ./docs check
-bloodydocs: content/docs/meta.json: lists `instal` in `pages`, but there is no such page or folder; did you mean `install`?
+bloody: content/docs/meta.json: lists `instal` in `pages`, but there is no such page or folder; did you mean `install`?
 ```
 
 ### Hide a page from the sidebar
@@ -87,8 +87,8 @@ In a list without `"..."`, a page or folder that is not named is left out too. S
 
 ```console
 $ ./docs check
-bloodydocs: note: content/docs/hidden.md: is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `hidden` there, or `!hidden` to say that it is meant
-bloodydocs: 5 pages, and nothing wrong with them, in 1 ms
+bloody: note: content/docs/hidden.md: is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `hidden` there, or `!hidden` to say that it is meant
+bloody: 5 pages, and nothing wrong with them, in 1 ms
 ```
 
 ## The order of reading
@@ -133,13 +133,13 @@ kinds can be nested, versions inside a part of the site for example.
 
 When the parts of your site do not match its folders, state them in `Site.tabs`. The reader gets the same menu:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     tabs: [
-        bloodydocs.Tab { title: "Start", url: "/docs" },
-        bloodydocs.Tab { title: "Guides", url: "/docs/guides", icon: "book" },
+        bloody.Tab { title: "Start", url: "/docs" },
+        bloody.Tab { title: "Guides", url: "/docs/guides", icon: "book" },
     ],
 }
 ```
@@ -151,18 +151,18 @@ shows the same tree in each.
 
 `Site.links` are the links of the header and, on a docs page, above the tree of the sidebar.
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     github: "https://github.com/you/tidy",
     links: [
-        bloodydocs.Link { text: "Docs", url: "/docs", icon: "book" },
-        bloodydocs.Link { text: "Community", items: [
-            bloodydocs.Link { text: "Chat", url: "https://example.com/chat", description: "Ask a question" },
-            bloodydocs.Link { text: "Blog", url: "https://example.com/blog", description: "What is new" },
+        bloody.Link { text: "Docs", url: "/docs", icon: "book" },
+        bloody.Link { text: "Community", items: [
+            bloody.Link { text: "Chat", url: "https://example.com/chat", description: "Ask a question" },
+            bloody.Link { text: "Blog", url: "https://example.com/blog", description: "What is new" },
         ] },
-        bloodydocs.Link { text: "Download", url: "/docs/install", button: true },
+        bloody.Link { text: "Download", url: "/docs/install", button: true },
     ],
 }
 ```
@@ -174,10 +174,10 @@ A link with `items` opens a menu. `button` draws it as the site's main button, a
 
 `Site.banner` is a line of HTML across the top of every page:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
+    theme: bloody.ui.theme(),
     banner: "Tidy 2 is out. <a href=\"/docs/v2\">See what is new</a>",
 }
 ```

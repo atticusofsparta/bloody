@@ -13,12 +13,12 @@ Not with `{single}`. Leave it out, and each item opens on its own.
 Give it an id. [This link](#needs-javascript) opens the first one.
 :::
 ::blood
-```blood deps=bloodydocs
-let html = bloodydocs.ui.accordion(bloodydocs.Props {
-    attrs: [bloodydocs.Attr { name: "single" }],
+```blood deps=bloody
+let html = bloody.ui.accordion(bloody.Props {
+    attrs: [bloody.Attr { name: "single" }],
     parts: [
-        bloodydocs.Part { label: "Does it need JavaScript?", body: "<p>No.</p>" },
-        bloodydocs.Part { label: "Can two be open at once?", body: "<p>Not with single.</p>" },
+        bloody.Part { label: "Does it need JavaScript?", body: "<p>No.</p>" },
+        bloody.Part { label: "Can two be open at once?", body: "<p>Not with single.</p>" },
     ],
 })
 ```

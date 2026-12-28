@@ -5,8 +5,8 @@ full: true
 ---
 
 :::frame[Notebook layout]{site=notebook page="/docs/guide/install" height=680}
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.with(bloodydocs.ui.Options.notebook())
+```blood deps=bloody
+let theme = bloody.ui.with(bloody.ui.Options.notebook())
 ```
 :::
 
@@ -26,9 +26,9 @@ tree of pages. Everything else is as in [the docs layout](./docs.md): the option
 
 ## From Blood
 
-```blood deps=bloodydocs
-fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.ui.docs_page(site, src, view)
-    bloodydocs.ui.notebook_layout(site, src, view.spot(src), panel)
+```blood deps=bloody
+fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
+    let panel = bloody.ui.docs_page(site, src, view)
+    bloody.ui.notebook_layout(site, src, view.spot(src), panel)
 }
 ```

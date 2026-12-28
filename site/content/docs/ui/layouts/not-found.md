@@ -14,11 +14,11 @@ address without a page.
 
 They are in `Site.labels`, for each language:
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site {
+```blood deps=bloody
+let site = bloody.Site {
     title: "Tidy",
-    theme: bloodydocs.ui.theme(),
-    labels: bloodydocs.Labels {
+    theme: bloody.ui.theme(),
+    labels: bloody.Labels {
         missing_title: "There is no such page",
         missing_text: "It may have moved in version 2. Search finds the new place.",
     },
@@ -36,16 +36,16 @@ let site = bloodydocs.Site {
 
 `Theme.not_found` answers the whole document. A layout goes around yours:
 
-```blood deps=bloodydocs title="docs/missing.blood"
+```blood deps=bloody title="docs/missing.blood"
 namespace docs
 
-pub fn missing(site: bloodydocs.Site, src: bloodydocs.Source, dev: bool) -> str {
-    let at = bloodydocs.Spot { url: "", dev }
-    let search = bloodydocs.ui.search_button(site, src, at)
-    bloodydocs.ui.docs_layout(site, src, at, "<main class=\"bd-panel\" id=\"content\"><h1>Nothing here</h1>$search</main>")
+pub fn missing(site: bloody.Site, src: bloody.Source, dev: bool) -> str {
+    let at = bloody.Spot { url: "", dev }
+    let search = bloody.ui.search_button(site, src, at)
+    bloody.ui.docs_layout(site, src, at, "<main class=\"bd-panel\" id=\"content\"><h1>Nothing here</h1>$search</main>")
 }
 
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { not_found: docs.missing, ..bloodydocs.ui.theme() }
+pub fn theme() -> bloody.Theme {
+    bloody.Theme { not_found: docs.missing, ..bloody.ui.theme() }
 }
 ```

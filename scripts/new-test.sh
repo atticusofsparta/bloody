@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests `bloodydocs new`: writes a site to a temporary folder, compiles it and builds its pages.
+# Tests `bloody new`: writes a site to a temporary folder, compiles it and builds its pages.
 # Also checks that the days pages changed come from Git, when Git is installed.
 #
 #   scripts/new-test.sh
@@ -11,9 +11,9 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fail() { echo "new-test: $*" >&2; exit 1; }
 
-(cd "$root" && "$blood" build bloodydocs.cli.main -o "$work/bloodydocs")
-"$work/bloodydocs" new "$work/my-docs" --title "My project" --from "$root"
-if "$work/bloodydocs" new "$work/my-docs" --from "$root" 2>"$work/again.txt"; then fail "wrote over a site"; fi
+(cd "$root" && "$blood" build bloody.cli.main -o "$work/bloody")
+"$work/bloody" new "$work/my-docs" --title "My project" --from "$root"
+if "$work/bloody" new "$work/my-docs" --from "$root" 2>"$work/again.txt"; then fail "wrote over a site"; fi
 grep -q "not empty" "$work/again.txt" || fail "did not say that the folder is not empty"
 
 cd "$work/my-docs"

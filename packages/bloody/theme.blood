@@ -1,0 +1,185 @@
+/// What draws a site. The framework loads, renders, indexes, builds and serves; a theme turns
+/// each page into an HTML document and brings the stylesheet, the script and the components that
+/// go with it. `bloody.ui.theme()`, in the package `bloody.ui`, is the usual one.
+namespace bloody
+
+/// One page being drawn: the site it belongs to is passed beside it.
+pub struct View {
+    /// Its place in `Source.pages`.
+    pub index: u64
+    /// Its rendered Markdown.
+    pub body: bloody.markdown.Rendered
+    /// Set by the dev server: the document should include `RELOAD_SCRIPT`.
+    pub dev: bool = false
+}
+
+/// An address that is not a Markdown page, such as a home page: Blood code writes its HTML, and
+/// the theme puts the site's header and footer around it.
+pub struct Route {
+    /// Where it is served, such as `/`.
+    pub url: str
+    /// Its name, in the browser's tab and in link previews. Empty for the site's, in the language
+    /// the route is drawn in.
+    pub title: str = ""
+    /// What it is about, for search engines and link previews. Empty for the site's.
+    pub description: str = ""
+    /// The HTML of the page, without the document around it.
+    pub render: fn(Site, Source) -> str
+    /// Leaves out the theme's header and footer.
+    pub bare: bool = false
+}
+
+/// Where a piece of the interface is being drawn. Every piece a theme offers alone, such as its
+/// page tree, takes the same three things: the site, its content, and one of these.
+pub struct Spot {
+    /// The page's address, as links to it have it. Empty where an address matches nothing.
+    pub url: str
+    /// The page's place in `Source.pages`. Nothing on a `Route`, or where an address matches nothing.
+    pub page: Option<u64> = .None
+    /// The headings of the page, for its contents.
+    pub toc: Vec<bloody.markdown.Heading> = []
+    /// Whether this is in the docs, not on a `Route`.
+    pub docs: bool = true
+    /// `View.dev`.
+    pub dev: bool = false
+}
+
+/// The spot of the page `view` shows.
+pub fn View.spot(view: View, src: Source) -> Spot {
+    let page = src.pages[view.index]
+    Spot { url: page.url.clone(), page: .Some(view.index), toc: if page.toc { view.body.toc.clone() } else { [] }, dev: view.dev }
+}
+
+/// A piece of the interface that a site draws in place of its theme.
+pub struct OwnPiece {
+    /// The theme's name for it.
+    pub name: str
+    /// Answers its HTML.
+    pub draw: fn(Site, Source, Spot) -> str
+}
+
+/// How a site looks. The functions borrow what they are given and answer whole HTML documents.
+pub struct Theme {
+    /// A documentation page.
+    pub page: fn(Site, Source, View) -> str
+    /// The document around a `Route`, whose HTML is the last text; the flag is `View.dev`.
+    pub route: fn(Site, Source, Route, str, bool) -> str
+    /// What an address that matches nothing shows; the flag is `View.dev`.
+    pub not_found: fn(Site, Source, bool) -> str
+    /// Served as `assets/bloody.css`, with `Site.style` after it.
+    pub style: str = ""
+    /// Served as `assets/bloody.js`.
+    pub script: str = ""
+    /// The components every page can call. A site's own come first.
+    pub components: Vec<Component> = []
+    /// The names of the icons the theme draws besides those of `bloody.ICONS`. A page, a
+    /// `meta.json` or a link that names any other is reported.
+    pub icons: Vec<str> = []
+    /// What the theme's own functions need to know, such as which layout to draw. The framework
+    /// does not read it.
+    pub settings: Vec<Attr> = []
+    /// The pieces the site draws itself. The framework does not read these either.
+    pub pieces: Vec<OwnPiece> = []
+    /// What a row of the page tree says, when the site draws that itself. Nor does it read this.
+    pub row: Option<fn(Site, Source, Node) -> str> = .None
+}
+
+/// Added to pages by the dev server. It reloads the page when the content changes, where the reader
+/// was, and shows why the content does not load for as long as it does not. It asks only while the
+/// page is in view.
+pub const RELOAD_SCRIPT: str = r#"(function () {
+  var rev = null, box = null, shut = '', key = 'bloody-scroll';
+  function scrollers() { return document.querySelectorAll('aside, aside div, nav, nav div'); }
+  function keep() {
+    var inner = [];
+    scrollers().forEach(function (el, i) { if (el.scrollTop) inner.push([i, el.scrollTop]); });
+    try { sessionStorage.setItem(key, JSON.stringify([location.pathname, scrollX, scrollY, inner])); } catch (e) {}
+  }
+  function restore() {
+    var was = null;
+    try { was = JSON.parse(sessionStorage.getItem(key)); sessionStorage.removeItem(key); } catch (e) {}
+    if (!was || was[0] !== location.pathname) return;
+    var go = function () {
+      window.scrollTo({ left: was[1], top: was[2], behavior: 'instant' });
+      var all = scrollers();
+      was[3].forEach(function (it) { if (all[it[0]]) all[it[0]].scrollTop = it[1]; });
+    };
+    go();
+    addEventListener('load', go, { once: true });
+  }
+  function hide() { if (box) { box.remove(); box = null; } }
+  function show(errors) {
+    var text = JSON.stringify(errors);
+    if (text === shut || (box && box.text === text)) return;
+    hide();
+    box = document.createElement('div');
+    box.text = text;
+    var root = box.attachShadow({ mode: 'open' });
+    root.innerHTML = '<style>:host{all:initial}.back{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:start center;padding:12vh 16px 16px;background:rgb(0 0 0/.6);overflow:auto;box-sizing:border-box}.box{width:100%;max-width:680px;box-sizing:border-box;padding:20px 22px;border-radius:12px;background:rgb(24 24 24);color:rgb(237 237 237);font:14px/1.6 system-ui,sans-serif;outline:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}h2{margin:0;font-size:16px;font-weight:500}button{font:inherit;font-size:13px;color:inherit;background:rgb(44 44 44);border:0;border-radius:7px;padding:4px 10px;cursor:pointer}button:focus-visible{outline:2px solid rgb(255 90 95);outline-offset:2px}pre{margin:0 0 10px;padding:12px 14px;border-radius:8px;background:rgb(12 12 12);white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace}b{display:block;font-weight:400;color:rgb(255 110 115)}p{margin:12px 0 0;color:rgb(160 160 160);font-size:13px}</style><div class="back"><div class="box" role="alertdialog" aria-modal="true" aria-label="Content error" tabindex="-1"><div class="top"><h2>The content could not be loaded</h2><button type="button">Close</button></div><div class="list"></div><p>Fix the file and this goes away by itself.</p></div></div>';
+    errors.forEach(function (e) {
+      var pre = document.createElement('pre'), file = document.createElement('b');
+      file.textContent = e.path;
+      pre.append(file, e.message);
+      root.querySelector('.list').append(pre);
+    });
+    var close = function () { shut = text; hide(); };
+    root.querySelector('button').onclick = close;
+    root.querySelector('.box').onkeydown = function (e) { if (e.key === 'Escape') close(); };
+    document.body.append(box);
+    root.querySelector('.box').focus({ preventScroll: true });
+  }
+  function ask() {
+    if (document.hidden) return setTimeout(ask, 500);
+    fetch('/__bloody/rev', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (now) {
+      if (now.errors.length) show(now.errors);
+      else if (rev !== null && now.rev !== rev) { rev = now.rev; keep(); location.reload(); return; }
+      else { shut = ''; hide(); }
+      if (rev === null) rev = now.errors.length ? '' : now.rev;
+    }).catch(function () {}).then(function () { setTimeout(ask, 500); });
+  }
+  restore();
+  ask();
+})()"#
+
+/// A document that sends the reader on to `url`.
+pub fn redirect(url: str) -> str {
+    let to = bloody.html.escape(url)
+    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=$to\"><link rel=\"canonical\" href=\"$to\"><title>Redirecting</title></head><body><a href=\"$to\">Continue to the docs</a></body></html>\n"
+}
+
+priv fn plain_document(site: Site, title: str, about: PlainHead, body: str, dev: bool) -> str {
+    let name = bloody.html.escape(title)
+    let css = bloody.html.escape(site.asset_url("bloody.css"))
+    let js = bloody.html.escape(site.asset_url("bloody.js"))
+    let lang = bloody.html.escape(site.lang)
+    let dir = if right_to_left(site.lang) { " dir=\"rtl\"" } else { "" }
+    let tags = site.head_tags(title, about.description, about.url)
+    let reload = if dev { "<script>$RELOAD_SCRIPT</script>" } else { "" }
+    "<!doctype html>\n<html lang=\"$lang\"$dir><head><meta charset=\"utf-8\"><title>$name</title>$tags<link rel=\"stylesheet\" href=\"$css\"></head><body><main><h1>$name</h1>$body</main><script src=\"$js\" defer></script>$reload</body></html>\n"
+}
+
+/// What the head of a plain document says about it.
+priv struct PlainHead {
+    description: str = ""
+    /// Its address, or empty for a document that search engines leave out.
+    url: str = ""
+}
+
+priv fn plain_page(site: Site, src: Source, view: View) -> str {
+    let page = src.pages[view.index]
+    let about = PlainHead { description: page.description.clone(), url: page.url.clone() }
+    plain_document(site, "${page.title} - ${site.title}", about, view.body.html, view.dev)
+}
+
+priv fn plain_route(site: Site, _src: Source, route: Route, body: str, dev: bool) -> str {
+    plain_document(site, route.title, PlainHead { description: route.description.clone(), url: route.url.clone() }, body, dev)
+}
+
+priv fn plain_not_found(site: Site, _src: Source, dev: bool) -> str {
+    plain_document(site, site.labels.missing_title, PlainHead {}, "", dev)
+}
+
+/// A theme of bare HTML with no styles and no components: for tests, and to start one from.
+pub fn Theme.plain() -> Theme {
+    Theme { page: bloody.plain_page, route: bloody.plain_route, not_found: bloody.plain_not_found }
+}

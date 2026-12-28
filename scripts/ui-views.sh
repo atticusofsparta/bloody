@@ -9,7 +9,7 @@
 # that all of them share, so a browser fetches it once (scripts/wasm/pack.awk says how).
 # Either way pages call a view by the name of its file.
 #
-# The results go to <site>/.bloodydocs/ui: <view>/index.html for every view, with its module
+# The results go to <site>/.bloody/ui: <view>/index.html for every view, with its module
 # beside it, and host/ with what they share: the browser host from Blood's `ui.web` package and
 # the modules of the folders. A view whose `Model` has a field `theme: ui.tokens.Theme` follows
 # the page's theme.
@@ -21,10 +21,10 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
 site="$root/${1:-site}"
 views="$site/ui"
-out="$site/.bloodydocs/ui"
+out="$site/.bloody/ui"
 # Blood refuses a project that sits inside another project's .blood folder, so the staging
 # project goes beside it.
-stage="$root/.bloodydocs/ui-stage"
+stage="$root/.bloody/ui-stage"
 blood="${BLOOD:-blood}"
 
 shopt -s nullglob

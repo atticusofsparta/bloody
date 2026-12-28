@@ -1,12 +1,12 @@
 ---
 title: The headless core
-description: The package `bloodydocs` turns a folder of Markdown into pages, a tree, HTML and a search index, and has no opinion on how they look.
+description: The package `bloody` turns a folder of Markdown into pages, a tree, HTML and a search index, and has no opinion on how they look.
 icon: cpu
 ---
 
-Bloodydocs comes in two layers:
+Bloody comes in two layers:
 
-- `bloodydocs`, the core, reads the content, renders the Markdown, builds the search index, and serves, checks and builds the site.
+- `bloody`, the core, reads the content, renders the Markdown, builds the search index, and serves, checks and builds the site.
 - [The docs UI](../ui/index.md) draws all of that: layouts, a stylesheet, and the components that pages call.
 
 Most sites take both. This section is about the core alone, for when you want to [bring your own UI](./own-ui.md), or need the
@@ -28,28 +28,28 @@ content in a program that is not a website.
 
 Nothing here has to end up as HTML files. This program lists the pages of a folder:
 
-```blood title="main.blood" deps=bloodydocs
+```blood title="main.blood" deps=bloody
 namespace main
 
-pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { bloodydocs.Error, std.sys.IoError } {
-    let source = bloodydocs.Source.load("content/docs", "/docs")?
+pub fn main() needs { std.sys.Fs, std.sys.Stdio } fails { bloody.Error, std.sys.IoError } {
+    let source = bloody.Source.load("content/docs", "/docs")?
     for page in source.pages {
         std.sys.Stdio.write_out("${page.url}  ${page.title}\n")?
     }
 }
 ```
 
-The package needs only itself in `deps`: a program that depends on `bloodydocs` alone does not compile the UI.
+The package needs only itself in `deps`: a program that depends on `bloody` alone does not compile the UI.
 
 ## Without a UI
 
-`bloodydocs.Theme.plain()` is a theme with no style and no components. It is enough to see your content, and a good thing to start
+`bloody.Theme.plain()` is a theme with no style and no components. It is enough to see your content, and a good thing to start
 your own from:
 
-```blood title="docs/main.blood" deps=bloodydocs
+```blood title="docs/main.blood" deps=bloody
 namespace docs
 
-pub fn main() -> u8 needs { bloodydocs.System } {
-    bloodydocs.run(bloodydocs.Site { title: "Tidy", theme: bloodydocs.Theme.plain() })
+pub fn main() -> u8 needs { bloody.System } {
+    bloody.run(bloody.Site { title: "Tidy", theme: bloody.Theme.plain() })
 }
 ```

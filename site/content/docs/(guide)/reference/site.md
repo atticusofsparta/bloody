@@ -6,11 +6,11 @@ icon: file-code
 
 A `Site` needs a `theme`. Everything else has a default.
 
-```blood deps=bloodydocs
-let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.ui.theme() }
+```blood deps=bloody
+let site = bloody.Site { title: "Tidy", theme: bloody.ui.theme() }
 ```
 
-::type[bloodydocs.Site]{skip="history, facts, versions, shared"}
+::type[bloody.Site]{skip="history, facts, versions, shared"}
 
 `history`, `facts`, `versions` and `shared` are filled in by `run` and `build`, for the theme.
 
@@ -18,51 +18,51 @@ let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.ui.theme() }
 
 `links` holds these, and so does `items` in one of them.
 
-::type[bloodydocs.Link]
+::type[bloody.Link]
 
 ## Pages drawn by Blood [#route]
 
 [How to write one](../customize/pages.md).
 
-::type[bloodydocs.Route]
+::type[bloody.Route]
 
 ## Files made by the program [#file]
 
-::type[bloodydocs.File]
+::type[bloody.File]
 
 ## Feeds [#feed]
 
 [How to publish one](../writing/feeds.md).
 
-::type[bloodydocs.Feed]
+::type[bloody.Feed]
 
 ## Feedback [#feedback]
 
 [What each does](../writing/pages.md#ask-for-feedback).
 
-::type[bloodydocs.Feedback]
+::type[bloody.Feedback]
 
 ## Languages [#locale]
 
-::type[bloodydocs.Locale]
+::type[bloody.Locale]
 
 ## Words
 
 The texts that the theme writes itself.
 
-::type[bloodydocs.Labels]
+::type[bloody.Labels]
 
 ## Frontmatter
 
 What a page can state at its top. [Pages](../writing/pages.md#the-lines-at-the-top) explains the keys.
 
-::type[bloodydocs.Frontmatter]{skip="extra"}
+::type[bloody.Frontmatter]{skip="extra"}
 
 ## A theme [#theme]
 
-`bloodydocs.ui.theme()` and `bloodydocs.ui.with` make one. [Its options](../../ui/theme/options.md) have a page of their own.
+`bloody.ui.theme()` and `bloody.ui.with` make one. [Its options](../../ui/theme/options.md) have a page of their own.
 To write the functions yourself, [bring your own UI](../../headless/own-ui.md).
 
-::type[bloodydocs.Theme]
+::type[bloody.Theme]
 
 The functions that can be called on a `Site` are listed in [the API](/docs/api/site).

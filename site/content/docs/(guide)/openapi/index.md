@@ -5,7 +5,7 @@ icon: globe
 keywords: [swagger, rest api]
 ---
 
-`bloodydocs.openapi` reads an OpenAPI file and gives each operation a page. The page has its parameters, its body and its answers as
+`bloody.openapi` reads an OpenAPI file and gives each operation a page. The page has its parameters, its body and its answers as
 rows that open, and beside them the request as code and an example of each answer.
 
 Two examples are part of this site:
@@ -43,23 +43,23 @@ paths:
 One more line goes in `deps` in the site's `package.blood`. The access it names is that of the framework, which reads and serves files:
 
 ```text title="docs/package.blood"
-Dep { name: "bloodydocs.openapi", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
+Dep { name: "bloody.openapi", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
 ```
 
-A site that `bloodydocs new` made has the package in `packages/openapi` already.
+A site that `bloody new` made has the package in `packages/openapi` already.
 
 ### Call `add` before `run`
 
-```blood title="docs/main.blood" deps=bloodydocs
+```blood title="docs/main.blood" deps=bloody
 namespace docs
 
-pub fn main() -> u8 needs { bloodydocs.System } {
-    let site = bloodydocs.Site {
+pub fn main() -> u8 needs { bloody.System } {
+    let site = bloody.Site {
         title: "Tidy",
-        theme: bloodydocs.ui.theme(),
+        theme: bloody.ui.theme(),
     }
-    bloodydocs.openapi.add(mut site, "openapi/tidy.yaml", "api", bloodydocs.openapi.Options {})
-    bloodydocs.run(site)
+    bloody.openapi.add(mut site, "openapi/tidy.yaml", "api", bloody.openapi.Options {})
+    bloody.run(site)
 }
 ```
 
@@ -101,14 +101,14 @@ The pages are like any others: they are in `llms.txt`, they can be copied as Mar
 
 The last argument of `add` takes these:
 
-::type[bloodydocs.openapi.Options]
+::type[bloody.openapi.Options]
 
 ### One page for each tag
 
 A small API reads better on a few pages. `per: .Tag` puts all operations of a tag on one, under one another:
 
-```blood deps=bloodydocs
-let options = bloodydocs.openapi.Options { per: .Tag, samples: ["curl", "blood"] }
+```blood deps=bloody
+let options = bloody.openapi.Options { per: .Tag, samples: ["curl", "blood"] }
 ```
 
 ### Keep it below the guides in search
@@ -116,8 +116,8 @@ let options = bloodydocs.openapi.Options { per: .Tag, samples: ["curl", "blood"]
 A big API has many pages with the same few words. With `tags: ["reference"]`, search ranks them below the guides and [loads their
 index later](../writing/search.md#large-sites):
 
-```blood deps=bloodydocs
-let options = bloodydocs.openapi.Options { tags: ["reference"] }
+```blood deps=bloody
+let options = bloody.openapi.Options { tags: ["reference"] }
 ```
 
 ## Let readers try it [#let-readers-send-requests]
@@ -141,7 +141,7 @@ The request is a real one. If your API has a test server, name that one in `serv
 
 ```console
 $ ./docs check
-bloodydocs: content/docs/api/index.md: openapi/tidy.yaml: The file is not YAML: unterminated flow collection in line 3.
+bloody: content/docs/api/index.md: openapi/tidy.yaml: The file is not YAML: unterminated flow collection in line 3.
 ```
 
 In `dev`, the API's first page shows the same. The file named first is the page that would have been made, and the second is yours. It is
@@ -154,12 +154,12 @@ A `$ref` to another file is not followed. Make one file of them first, with a bu
 
 The file's texts are shown as they are. The words around them are in `Labels`, and those of the panel in its `panel`:
 
-```blood deps=bloodydocs
-let options = bloodydocs.openapi.Options {
-    labels: bloodydocs.openapi.Labels {
+```blood deps=bloody
+let options = bloody.openapi.Options {
+    labels: bloody.openapi.Labels {
         responses: "Antworten",
         request_body: "Inhalt der Anfrage",
-        panel: bloodydocs.openapi.PanelLabels { try_it: "Ausprobieren", send: "Senden" },
+        panel: bloody.openapi.PanelLabels { try_it: "Ausprobieren", send: "Senden" },
     },
 }
 ```

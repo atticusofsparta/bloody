@@ -1,20 +1,20 @@
-# Bloodydocs
+# Bloody
 
-![The word Bloodydocs over a red horizon drawn in square pixels](site/public/card.png)
+![The word Bloody over a red horizon drawn in square pixels](site/public/card.png)
 
 A docs framework built on [Blood](https://github.com/anomalyco/blood): a headless core, and a docs UI that
 you can take, change or replace. If you know Fumadocs, it is that idea without React or Node.
 
-A docs site is a small Blood program. It describes the site and hands it to `bloodydocs.run`. That program
+A docs site is a small Blood program. It describes the site and hands it to `bloody.run`. That program
 serves the pages while you write, checks them, and builds a folder of static files.
 
 ```blood
 namespace docs
 
-pub fn main() -> u8 needs { bloodydocs.System } {
-    bloodydocs.run(bloodydocs.Site {
+pub fn main() -> u8 needs { bloody.System } {
+    bloody.run(bloody.Site {
         title: "My project",
-        theme: bloodydocs.ui.theme(),
+        theme: bloody.ui.theme(),
     })
 }
 ```
@@ -33,7 +33,7 @@ What comes with it:
 - `check`, which finds broken links, missing pictures and misspelt settings before you publish
 
 This repository also holds [bloodydocs.com](https://bloodydocs.com), the documentation, which is built with it.
-Bloodydocs is a community project. For the language itself, see [blood-lang.org](https://blood-lang.org).
+Bloody is a community project. For the language itself, see [blood-lang.org](https://blood-lang.org).
 
 ## Start a site
 
@@ -41,8 +41,8 @@ You need Blood 0.0.19 and Clang 16 or newer, on Linux or macOS. On Windows, use 
 project in a folder under your Linux home.
 
 ```console
-$ blood build bloodydocs.cli.main -o bloodydocs
-$ ./bloodydocs new ../my-docs --title "My project"
+$ blood build bloody.cli.main -o bloody
+$ ./bloody new ../my-docs --title "My project"
 $ cd ../my-docs
 $ blood build docs.main -o docs/docs
 $ cd docs
@@ -73,11 +73,11 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 
 | Path | What it is |
 |---|---|
-| `packages/bloodydocs` | The headless core: content, Markdown, search, the dev server, the build |
+| `packages/bloody` | The headless core: content, Markdown, search, the dev server, the build |
 | `packages/ui` | The docs UI: `layouts`, `components`, `styles` and `scripts`, and the options of the theme |
 | `packages/reference` | API pages from Blood code |
 | `packages/openapi` | API pages from an OpenAPI file |
-| `packages/cli` | `bloodydocs new`, and the files it writes |
+| `packages/cli` | `bloody new`, and the files it writes |
 | `site` | bloodydocs.com: `main.blood`, the home page, its own components |
 | `examples/own-ui` | A docs UI in one file, on the core alone |
 | `site/content/docs` | The pages: `(guide)`, `ui` and `headless`. The API pages are made from `site/reference` |
@@ -94,11 +94,11 @@ files. It needs `rsync` and Blood inside WSL. From PowerShell, in this folder:
 ```powershell
 wsl -d Ubuntu -- bash scripts/wsl.sh blood test
 wsl -d Ubuntu -- bash scripts/wsl.sh bash scripts/ui-views.sh site
-wsl -d Ubuntu -- env BLOODYDOCS_CD=site bash scripts/wsl.sh blood run site.main -- dev
+wsl -d Ubuntu -- env BLOODY_CD=site bash scripts/wsl.sh blood run site.main -- dev
 ```
 
 The server shows the copy. After an edit on the Windows side, run the script again. A built site is in the copy too,
-at `~/.cache/bloodydocs/<name of this folder>/site/out`.
+at `~/.cache/bloody/<name of this folder>/site/out`.
 
 ## Tests
 
@@ -107,7 +107,7 @@ at `~/.cache/bloodydocs/<name of this folder>/site/out`.
 | `blood check`, `blood test`, `blood lint` | The packages and the site's own code |
 | `cd site && blood run site.main -- check` | Every page: links, pictures, components, settings. Compile the live views first |
 | `scripts/check-examples.sh` | That the Blood examples in the pages compile, pass their tests and print what the page says |
-| `scripts/new-test.sh` | That a site made by `bloodydocs new` compiles and builds |
+| `scripts/new-test.sh` | That a site made by `bloody new` compiles and builds |
 | `scripts/reference.sh --check site` | That the captured API files match the code |
 | `node scripts/search-test.mjs` | The part of search that runs in the browser |
 | `node scripts/dev-test.mjs http://localhost:3000/docs` | How a running dev server treats slow and idle connections |

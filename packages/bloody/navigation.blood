@@ -1,0 +1,146 @@
+/// What a UI asks about where the reader is: the way to the page, the menus around it and the
+/// addresses they lead to. A UI draws what these answer and works nothing out itself.
+namespace bloody
+
+/// One step on the way to a page.
+pub struct Crumb {
+    pub title: str
+    /// The page the step has of its own, or empty when it has none.
+    pub url: str = ""
+    pub icon: str = ""
+}
+
+/// The way to the page at `url`: the sections it is in, then the folders inside those, without
+/// the page itself. Empty for a page at the top and for an address that is no page.
+pub fn Source.breadcrumb(s: Source, url: str) -> Vec<Crumb> {
+    let trail: Vec<Crumb> = []
+    for tab in s.tabs(url) {
+        if tab.active { trail.push(Crumb { title: tab.title.clone(), url: tab.url.clone(), icon: tab.icon.clone() }) }
+    }
+    let inner: Vec<Crumb> = []
+    if !climb(s.sidebar(url), url, mut inner) { return trail }
+    // A section of `Site.tabs` can be a folder of the tree as well. Then the way goes on from there.
+    let from: u64 = 0
+    for i in 0..inner.len() {
+        for step in trail {
+            if step.url.len() > 0 && step.url == inner[i].url { from = i + 1 }
+        }
+    }
+    for i in from..inner.len() { trail.push(inner[i].clone()) }
+    trail
+}
+
+/// Appends the folders of `nodes` that hold the page at `url`, outermost first.
+priv fn climb(nodes: Vec<Node>, url: str, mut trail: Vec<Crumb>) -> bool {
+    for node in nodes {
+        if !node.holds(url) { continue }
+        if node is Node.Folder { name, url: own, icon, children, .. } {
+            if own == url { return true }
+            trail.push(Crumb { title: name.clone(), url: own.clone(), icon: icon.clone() })
+            let _ = climb(children, url, mut trail)
+        }
+        return true
+    }
+    false
+}
+
+/// Whether `node` is the page at `url`, or a folder with that page somewhere in it: such a folder
+/// is shown open.
+pub fn Node.holds(node: Node, url: str) -> bool {
+    if url.len() == 0 { return false }
+    match node {
+        Node.Page { url: own, external, .. } => !external && own == url
+        Node.Folder { url: own, children, .. } => {
+            if own == url { return true }
+            for child in children {
+                if child.holds(url) { return true }
+            }
+            false
+        }
+        Node.Separator { .. } => false
+    }
+}
+
+/// `Source.tabs` divided into one list for each choice the reader has: the parts of the site first,
+/// then, say, the versions of the part they are in.
+pub fn Source.tab_groups(s: Source, url: str) -> Vec<Vec<Tab>> {
+    group_tabs(s.tabs(url))
+}
+
+/// `tabs` divided by their `level` and `kind`, in the order they come.
+pub fn group_tabs(tabs: Vec<Tab>) -> Vec<Vec<Tab>> {
+    let groups: Vec<Vec<Tab>> = []
+    for tab in tabs {
+        let at = groups.len()
+        for i in 0..groups.len() {
+            if groups[i][0].level == tab.level && groups[i][0].kind == tab.kind { at = i }
+        }
+        if at == groups.len() { groups.push([]) }
+        groups[at].push(tab.clone())
+    }
+    groups
+}
+
+/// The page readers start at: the one served at the address of the docs, or else the first one.
+/// Empty when there are no pages.
+pub fn Source.start(s: Source) -> str {
+    let top = if s.base_url.len() == 0 { "/" } else { s.base_url.clone() }
+    if s.pages.len() == 0 || s.find(top) is .Some(_) { return if s.pages.len() == 0 { "" } else { top } }
+    s.pages[0].url.clone()
+}
+
+/// Where the site's title leads: its home page, or the docs when it has none.
+pub fn Site.home_url(site: Site) -> str {
+    let home = site.route_url("/")
+    if site.find_route(home) is .Some(_) { return if home.len() == 0 { "/" } else { home } }
+    site.docs_url()
+}
+
+/// The links of `Site.links` that belong on a page: one of the docs, or with `docs` off one the
+/// program draws, such as the home page. See `Link.on`. Their addresses start with `Site.root`.
+pub fn Site.links_on(site: Site, docs: bool) -> Vec<Link> {
+    let out: Vec<Link> = []
+    for link in site.links {
+        let here = match link.on {
+            .Everywhere => true
+            .Home => !docs
+            .Docs => docs
+        }
+        if here { out.push(link_in_root(site, link)) }
+    }
+    out
+}
+
+/// `link` and those under it with addresses that start with `Site.root`.
+priv fn link_in_root(site: Site, link: Link) -> Link {
+    let items: Vec<Link> = []
+    for item in link.items { items.push(link_in_root(site, item)) }
+    Link { url: site.in_root(link.url), items, ..link.clone() }
+}
+
+/// Where `page` can be edited: its file under `Site.edit_url`. Empty without one, and for a page
+/// that the program made.
+pub fn Site.edit_address(site: Site, page: Page) -> str {
+    if site.edit_url.len() == 0 || page.generated { return "" }
+    let out = std.bytes.Bytes.with_capacity(site.edit_url.len() + page.file.len() + 8)
+    out.push_str(site.edit_url)
+    for part in page.file.split("/") {
+        if out.len() == 0 || out.view_of()[out.len() - 1] != '/' { out.push_byte('/') }
+        push_encoded(mut out, part)
+    }
+    out.to_str() ?? ""
+}
+
+/// What the browser shows as the name of a page called `title`: that and the site's, or the site's
+/// alone when they are the same.
+pub fn Site.window_title(site: Site, title: str) -> str {
+    if title.len() == 0 || title == site.title { return site.title.clone() }
+    "$title - ${site.title}"
+}
+
+/// The languages the reader at `url` can switch to, each with this page in it, whether `url` is a
+/// page or a route. Empty for a site in one language.
+pub fn Site.language_choices(site: Site, src: Source, url: str) -> Vec<Alternate> {
+    if src.find(url) is .Some(i) { return src.alternates(i) }
+    site.languages(url)
+}

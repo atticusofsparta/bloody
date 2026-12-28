@@ -40,8 +40,8 @@ the pages of this section you can click in it.
 
 `Options.layout` chooses among the first four. The other two are there in every site.
 
-```blood deps=bloodydocs
-let theme = bloodydocs.ui.with(bloodydocs.ui.Options { layout: .Notebook })
+```blood deps=bloody
+let theme = bloody.ui.with(bloody.ui.Options { layout: .Notebook })
 ```
 
 ## The parts
@@ -70,9 +70,9 @@ Every part is a function of its own, with a page here.
 But for `sidebar_row`, they take the same three things and answer HTML. A part that has nothing to show answers an empty
 string. A page of the docs is drawn with a `View`, which knows its `Spot`.
 
-```blood deps=bloodydocs with=parts
-fn way_here(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.ui.breadcrumb(site, src, view.spot(src))
+```blood deps=bloody with=parts
+fn way_here(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
+    bloody.ui.breadcrumb(site, src, view.spot(src))
 }
 ```
 
@@ -94,17 +94,17 @@ These fields of `Options` take a function of yours, which can call the usual one
 | `sidebar_row` | What a row of the pages says |
 | `article_top` `article_end` | [Before](./breadcrumb.md#replace-it) and [after](./neighbors.md#replace-it) the text |
 
-```blood deps=bloodydocs title="docs/theme.blood"
+```blood deps=bloody title="docs/theme.blood"
 namespace docs
 
 /// A line over the usual foot of the sidebar.
-pub fn sidebar_end(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    let usual = bloodydocs.ui.sidebar_end(site, src, at)
+pub fn sidebar_end(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> str {
+    let usual = bloody.ui.sidebar_end(site, src, at)
     "<p class=\"ask\">Questions? <a href=\"/chat\">Ask us</a></p>$usual"
 }
 
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_end: .Some(docs.sidebar_end) })
+pub fn theme() -> bloody.Theme {
+    bloody.ui.with(bloody.ui.Options { sidebar_end: .Some(docs.sidebar_end) })
 }
 ```
 
@@ -115,22 +115,22 @@ To replace a smaller part, build the place it is in from the others. To replace 
 A page can be drawn in another layout than the site's, with that layout's function. The floating and the dock layout need their styles as well,
 which `layout_style` answers:
 
-```blood deps=bloodydocs title="docs/book.blood"
+```blood deps=bloody title="docs/book.blood"
 namespace docs
 
 /// The pages of the book have a dock, and the others the usual sidebar.
-pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let usual = bloodydocs.ui.docs_page(site, src, view)
+pub fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
+    let usual = bloody.ui.docs_page(site, src, view)
     let at = view.spot(src)
-    if at.url.starts_with("/docs/book") { return bloodydocs.ui.dock_layout(site, src, at, usual) }
-    bloodydocs.ui.docs_layout(site, src, at, usual)
+    if at.url.starts_with("/docs/book") { return bloody.ui.dock_layout(site, src, at, usual) }
+    bloody.ui.docs_layout(site, src, at, usual)
 }
 
-pub fn site() -> bloodydocs.Site {
-    bloodydocs.Site {
+pub fn site() -> bloody.Site {
+    bloody.Site {
         title: "Tidy",
-        theme: bloodydocs.Theme { page: docs.page, ..bloodydocs.ui.theme() },
-        style: bloodydocs.ui.layout_style(.Dock),
+        theme: bloody.Theme { page: docs.page, ..bloody.ui.theme() },
+        style: bloody.ui.layout_style(.Dock),
     }
 }
 ```
@@ -143,17 +143,17 @@ pub fn site() -> bloodydocs.Site {
 
 `docs_page` is the panel with the article. `docs_layout` puts a document around what you hand it.
 
-```blood deps=bloodydocs title="docs/layout.blood"
+```blood deps=bloody title="docs/layout.blood"
 namespace docs
 
 /// The usual page, with a column of news beside the article.
-pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.ui.docs_page(site, src, view)
-    bloodydocs.ui.docs_layout(site, src, view.spot(src), "$panel<aside class=\"news\">Version 2 is out.</aside>")
+pub fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
+    let panel = bloody.ui.docs_page(site, src, view)
+    bloody.ui.docs_layout(site, src, view.spot(src), "$panel<aside class=\"news\">Version 2 is out.</aside>")
 }
 
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: docs.page, ..bloodydocs.ui.theme() }
+pub fn theme() -> bloody.Theme {
+    bloody.Theme { page: docs.page, ..bloody.ui.theme() }
 }
 ```
 
@@ -161,17 +161,17 @@ pub fn theme() -> bloodydocs.Theme {
 
 The function answers the whole document, so it can also write all of it.
 
-```blood title="docs/bare.blood" deps=bloodydocs
+```blood title="docs/bare.blood" deps=bloody
 namespace docs
 
 /// A page with nothing around its text.
-pub fn bare_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
+pub fn bare_page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let page = src.pages[view.index]
-    let title = bloodydocs.html.escape(page.title)
+    let title = bloody.html.escape(page.title)
     let head = site.head_tags(page.title, page.description, page.url)
-    let css = bloodydocs.html.escape(site.asset_url("bloodydocs.css"))
-    let js = bloodydocs.html.escape(site.asset_url("bloodydocs.js"))
-    let reload = if view.dev { "<script>${bloodydocs.RELOAD_SCRIPT}</script>" } else { "" }
+    let css = bloody.html.escape(site.asset_url("bloody.css"))
+    let js = bloody.html.escape(site.asset_url("bloody.js"))
+    let reload = if view.dev { "<script>${bloody.RELOAD_SCRIPT}</script>" } else { "" }
     let out = std.bytes.Bytes.new()
     out.push_str("<!doctype html>\n<html lang=\"${site.lang}\">\n<head>\n<meta charset=\"utf-8\">\n")
     out.push_str("<title>$title</title>\n$head<link rel=\"stylesheet\" href=\"$css\">\n</head>\n<body>\n")
@@ -180,8 +180,8 @@ pub fn bare_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs
     out.to_str() ?? ""
 }
 
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: docs.bare_page, ..bloodydocs.ui.theme() }
+pub fn theme() -> bloody.Theme {
+    bloody.Theme { page: docs.bare_page, ..bloody.ui.theme() }
 }
 ```
 
@@ -198,5 +198,5 @@ These are what it has to work with:
 | `page.extra` | Settings of your own from the page's frontmatter |
 | `site.labels` | The words of the interface, in the current language |
 
-`Theme` also has `route`, the document around a route, and `not_found`. `bloodydocs.Theme.plain()` is a theme with no
+`Theme` also has `route`, the document around a route, and `not_found`. `bloody.Theme.plain()` is a theme with no
 style and no components, to start one from nothing.

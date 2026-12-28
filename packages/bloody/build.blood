@@ -1,0 +1,390 @@
+/// The static build: every page as `index.html` in its own folder and as Markdown beside it, the
+/// theme's assets, the search index, the files for search engines and language models, the
+/// compiled live views, and whatever the public folder holds.
+namespace bloody
+
+/// What a build wrote.
+pub struct Built {
+    /// The pages it wrote, those of every language counted.
+    pub pages: u64
+    /// The entries of the search index: one for each page and one for each of its headings.
+    pub records: u64
+    /// The folder it wrote to: `Site.out`.
+    pub out: str
+    /// Files of an earlier build that this one no longer has, and removed.
+    pub removed: u64 = 0
+    /// What is worth saying about the content and did not stop the build: see `Site.notes`.
+    pub notes: Vec<Error> = []
+}
+
+/// Where a build notes the files it wrote, so that the next one can remove those it no longer
+/// writes. Nothing else in the folder is ever removed.
+priv const MANIFEST: str = ".bloody-files"
+
+/// The folder a build writes to, and what it has written there.
+priv struct Output {
+    dir: str
+    written: Vec<str> = []
+    /// Folders that are known to exist.
+    dirs: Map<str, bool> = Map.new()
+}
+
+priv fn io_error(e_path: str, kind: std.sys.IoKind, what: str) -> Error {
+    let why = match kind {
+        .NotFound => "not found"
+        .Denied => "permission denied"
+        .Exists => "something else is in the way"
+        .NotDir => "not a directory"
+        .IsDir => "is a directory"
+        _ => "I/O error"
+    }
+    Error { path: e_path.clone(), message: "$what: $why" }
+}
+
+/// Writes `bytes` to `file` in the output folder, making the folders above it.
+priv fn put_bytes(mut out: Output, file: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Error } {
+    let name = if file.starts_with("/") { file[1..].clone() } else { file.clone() }
+    let path = join_path(out.dir, name)
+    let dir = parent_of(path)
+    if dir.len() > 0 && !out.dirs.contains(dir) {
+        try {
+            std.sys.Fs.make_dir_all(dir)?
+        } catch {
+            std.sys.IoError { kind, path: _ } => fail io_error(dir, kind, "could not make the folder"),
+        }
+        out.dirs.insert(dir, true)
+    }
+    try {
+        // Unlike `Fs.write`, this makes a file that a web server may read, and does not wait for
+        // the disk each time.
+        std.sys.Fs.write_atomic(path, bytes)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail io_error(path, kind, "could not write the file"),
+    }
+    out.written.push(name)
+}
+
+priv fn put(mut out: Output, file: str, text: str) needs { std.sys.Fs } fails { Error } {
+    put_bytes(mut out, file, std.bytes.of_str(text))?
+}
+
+/// Copies everything under `from` to the folder `to` of the output.
+priv fn copy_tree(mut out: Output, from: str, to: str) needs { std.sys.Fs } fails { Error } {
+    let entries = try {
+        std.sys.Fs.list(from)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail io_error(from, kind, "could not list the folder"),
+    }
+    for entry in entries {
+        let source = join_path(from, entry.name)
+        let target = join_path(to, entry.name)
+        // What a link leads to is copied, not the link.
+        let is_dir = entry.kind is .Dir || (entry.kind is .Symlink && (try { std.sys.Fs.list(source)?.len() } catch { std.sys.IoError { .. } => 0 }) > 0)
+        if is_dir {
+            copy_tree(mut out, source, target)?
+        } else {
+            let bytes = try {
+                std.sys.Fs.read(source)?
+            } catch {
+                std.sys.IoError { kind, path: _ } => fail io_error(source, kind, "could not copy the file"),
+            }
+            put_bytes(mut out, target, bytes)?
+        }
+    }
+}
+
+/// Removes what an earlier build wrote to the folder and this one did not, and the folders that
+/// leaves empty. Answers how many files went.
+priv fn sweep(mut out: Output) -> u64 needs { std.sys.Fs } fails { Error } {
+    let manifest = join_path(out.dir, MANIFEST)
+    let before = if file_exists(manifest) { read_text(manifest)? } else { "" }
+    let kept: Map<str, bool> = Map.new()
+    for name in out.written { kept.insert(name.clone(), true) }
+    let removed: u64 = 0
+    let folders: Vec<str> = []
+    for name in before.split("\n") {
+        // A path that leads out of the folder is not one a build wrote.
+        if name.len() == 0 || kept.contains(name) || name.starts_with("/") || name.starts_with("#") || name.split("/").contains("..") { continue }
+        let path = join_path(out.dir, name)
+        let stat = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => continue }
+        if !(stat.kind is .File) { continue }
+        try {
+            std.sys.Fs.remove(path)?
+            removed += 1
+        } catch {
+            std.sys.IoError { kind, path: _ } => fail io_error(path, kind, "could not remove the file of an earlier build"),
+        }
+        let folder = parent_of(name)
+        while folder.len() > 0 {
+            if !folders.contains(folder) { folders.push(folder.clone()) }
+            folder = parent_of(folder)
+        }
+    }
+    // The innermost folders first. One that still holds something stays.
+    folders.sort_by { a, b => b.len().cmp(a.len()) }
+    for folder in folders {
+        let path = join_path(out.dir, folder)
+        let held = try {
+            let listing = std.sys.Fs.list_lossless(path)?
+            listing.entries.len() + listing.invalid.len()
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+        if held == 0 { std.sys.Fs.remove(path) ?? () }
+    }
+    let list = std.bytes.Bytes.with_capacity(out.written.len() * 32)
+    list.push_str("# The files `build` wrote here. The next build removes those it no longer writes.\n")
+    for name in out.written {
+        list.push_str(name)
+        list.push_byte('\n')
+    }
+    try {
+        std.sys.Fs.write_atomic(manifest, list.view_of())?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail io_error(manifest, kind, "could not write the file"),
+    }
+    removed
+}
+
+/// A number that changes when `text` does: its FNV-1a hash.
+@overflow(wrap)
+priv fn hash_text(text: str) -> u64 {
+    let hash: u64 = 14695981039346656037
+    let bytes: [u8] = text
+    for i in 0..bytes.len() { hash = (hash ^ bytes[i].to_u64()) * 1099511628211 }
+    hash
+}
+
+/// A short name for `text` that changes when it does: 16 hexadecimal digits.
+priv fn content_hash(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(16)
+    out.push_hex(hash_text(text), 16, std.enc.Case.Lower)
+    out.to_str() ?? ""
+}
+
+/// The site's stylesheet: the theme's, then the site's own.
+pub fn Site.stylesheet(site: Site) -> str {
+    let css = site.theme.style.clone()
+    if site.style.len() > 0 {
+        css.push("\n")
+        css.push(site.style)
+        css.push("\n")
+    }
+    css
+}
+
+/// What the renderer needs to know to render the pages of `src`: everything but the page's file.
+priv fn render_options(site: Site, src: Source) -> bloody.markdown.Options {
+    bloody.markdown.Options {
+        base_url: src.base_url.clone(),
+        components: site.all_components(),
+        views: src.views.clone(),
+        vars: site.vars.clone(),
+        pages: moved_pages(src),
+        sizes: src.sizes.clone(),
+        math: site.math,
+        labels: site.labels.clone(),
+    }
+}
+
+/// The addresses of the pages that are not where their file says, because of a language or of a
+/// character an address cannot hold, by the address the renderer makes for a link to the file.
+priv fn moved_pages(src: Source) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for page in src.pages {
+        for file in [page.file[0..page.file.len() - 3].clone(), page.path.clone()] {
+            let made = bloody.markdown.resolve_link("${leaf_of(file)}.md", "$file.md", src.base_url)
+            if made != page.url && src.find(made) is .None { out.insert(made, page.url.clone()) }
+        }
+    }
+    out
+}
+
+/// Renders the Markdown of the page at `index`.
+pub fn Site.render(site: Site, src: Source, index: u64) -> bloody.markdown.Rendered {
+    let opts = render_options(site, src)
+    opts.file = src.pages[index].file.clone()
+    bloody.markdown.render(src.pages[index].body, opts)
+}
+
+/// Renders every page of `src`, in order.
+pub fn Site.render_all(site: Site, src: Source) -> Vec<bloody.markdown.Rendered> {
+    let opts = render_options(site, src)
+    let out: Vec<bloody.markdown.Rendered> = []
+    for page in src.pages {
+        opts.file = page.file.clone()
+        out.push(bloody.markdown.render(page.body, opts))
+    }
+    out
+}
+
+/// The whole document of the route at `index`.
+pub fn Site.draw_route(site: Site, src: Source, index: u64, dev: bool) -> str {
+    let route = site.routes[index].clone()
+    let render = route.render
+    let body = render(site, src)
+    let draw = site.theme.route
+    // The theme is told where the route is served.
+    route.url = site.route_url(route.url)
+    if route.title.len() == 0 { route.title = site.title.clone() }
+    if route.description.len() == 0 { route.description = site.description.clone() }
+    let html = draw(site, src, route, body, dev)
+    html.clone()
+}
+
+/// The files that search in `src`, whose pages are rendered in `bodies`, needs: the index, the text
+/// of its pages and, when there are any, the index of those that are looked up rather than read.
+/// With `versioned`, they name each other by their contents. The first is the index.
+priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>, versioned: bool) -> Vec<File> {
+    let main = bloody.search.Index.new()
+    let aside = bloody.search.Index.new_brief()
+    for root in src.roots {
+        main.add_tag(root.tag, root.title, root.parent)
+        aside.add_tag(root.tag, root.title, root.parent)
+    }
+    for i in 0..src.pages.len() {
+        if !src.pages[i].index { continue }
+        if bloody.search.is_aside(src.pages[i]) { aside.add(src.pages[i], bodies[i]) } else { main.add(src.pages[i], bodies[i]) }
+    }
+    let more = File { path: asset_file(site, "search-more.json"), text: aside.finish("") }
+    let more_name = if aside.len() > 0 { name_of(more, versioned) } else { "" }
+    let text = File { path: asset_file(site, "search-text.json"), text: main.text() }
+    let out = [File { path: asset_file(site, "search.json"), text: main.finish(name_of(text, versioned), more_name) }, text]
+    if aside.len() > 0 { out.push(more) }
+    out
+}
+
+/// The name of an asset, with a hash of its contents when `versioned`.
+priv fn name_of(file: File, versioned: bool) -> str {
+    let path = file.path
+    if versioned { "$path?v=${content_hash(file.text)}" } else { path.clone() }
+}
+
+/// How many sections of the pages search holds.
+priv fn count_records(src: Source, bodies: Vec<bloody.markdown.Rendered>) -> u64 {
+    let count: u64 = 0
+    for i in 0..src.pages.len() {
+        if !src.pages[i].index { continue }
+        count += 1
+        for section in bodies[i].sections {
+            if section.heading.len() > 0 { count += 1 }
+        }
+    }
+    count
+}
+
+/// Copies the files beside the pages of `src` that its pages, rendered in `bodies`, show or link
+/// to. Others in the content folder, such as notes, are not published.
+priv fn put_media(mut out: Output, site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>) needs { std.sys.Fs } fails { Error } {
+    if src.media.len() == 0 { return }
+    let done: Map<str, bool> = Map.new()
+    for i in 0..bodies.len() {
+        let found = links_in(bodies[i])
+        if src.pages[i].image.len() > 0 { found.media.push(src.pages[i].image.clone()) }
+        for list in [found.media.clone(), found.links.clone()] {
+            for href in list {
+                if is_external(href) || href.starts_with("#") { continue }
+                let path = decode_address(split_target(absolute(src.pages[i].url, href)).path)
+                if done.contains(path) { continue }
+                let .Some(file) = src.media.lookup(path) else { continue }
+                done.insert(path.clone(), true)
+                let from = join_path(site.content, file)
+                let bytes = try {
+                    std.sys.Fs.read(from)?
+                } catch {
+                    std.sys.IoError { kind, path: _ } => fail io_error(from, kind, "could not copy the file"),
+                }
+                put_bytes(mut out, site.local_path(path), bytes)?
+            }
+        }
+    }
+}
+
+/// Builds the whole site into `site.out`. Nothing is written when a page or a link has a problem.
+pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
+    let sources = site.load_all()?
+    let known = site.in_language(site.default_lang()).knowing(sources)
+    let rendered: Vec<Vec<bloody.markdown.Rendered>> = []
+    for src in sources { rendered.push(known.in_language(src.lang).render_all(src)) }
+    let problems = known.problems(sources, rendered)
+    if problems.len() > 0 { fail joined(problems) }
+    let notes = known.notes(sources, rendered)
+
+    let out = Output { dir: site.out.clone() }
+    let records: u64 = 0
+    let css = known.stylesheet()
+    known.versions.push(Attr { name: "bloody.css", value: content_hash(css) })
+    known.versions.push(Attr { name: "bloody.js", value: content_hash(known.theme.script) })
+    put(mut out, "assets/bloody.css", css)?
+    put(mut out, "assets/bloody.js", known.theme.script)?
+    for s in 0..sources.len() {
+        let here = known.in_language(sources[s].lang)
+        records += count_records(sources[s], rendered[s])
+        let files = search_files(here, sources[s], rendered[s], true)
+        known.versions.push(Attr { name: files[0].path.clone(), value: content_hash(files[0].text) })
+        for file in files { put(mut out, "assets/${file.path}", file.text)? }
+    }
+
+    let pages: u64 = 0
+    for s in 0..sources.len() {
+        let src = sources[s]
+        let here = known.in_language(src.lang)
+        let opts = render_options(here, src)
+        for i in 0..src.pages.len() {
+            let draw = here.theme.page
+            let html = draw(here, src, View { index: i, body: rendered[s][i].clone() })
+            let local = decode_address(here.local_path(src.pages[i].url))
+            put(mut out, if local == "/" { "index.html" } else { "$local/index.html" }, html)?
+            put(mut out, decode_address(here.local_path(here.markdown_url(src.pages[i].url))), twin_of(here, src.pages[i], mut opts))?
+            pages += 1
+        }
+        for i in 0..here.routes.len() {
+            let at = here.local_path(here.route_url(here.routes[i].url))
+            put(mut out, if at == "/" || at.len() == 0 { "index.html" } else { "$at/index.html" }, here.draw_route(src, i, false))?
+        }
+        put_media(mut out, here, src, rendered[s])?
+        let prefix = lang_prefix(here)
+        put(mut out, "$prefix/llms.txt", here.llms(src, false))?
+        put(mut out, "$prefix/llms-full.txt", here.llms(src, true))?
+        for feed in here.feeds {
+            put(mut out, "$prefix${feed.path}.xml", here.atom(src, feed))?
+            put(mut out, "$prefix${feed.path}.json", here.json_feed(src, feed))?
+        }
+        for file in starts(here, src) { put(mut out, file, redirect(src.start()))? }
+    }
+    let here = known.in_language(known.default_lang())
+    put(mut out, "assets/graph.json", graph_json(sources[0], rendered[0]))?
+    let missing = here.theme.not_found
+    put(mut out, "404.html", missing(here, sources[0], false))?
+    put(mut out, "robots.txt", here.robots())?
+    if site.origin.len() > 0 { put(mut out, "sitemap.xml", here.sitemap(sources))? }
+    if file_exists(site.ui_built) { copy_tree(mut out, site.ui_built, "assets/ui")? }
+    if file_exists(site.public_dir) { copy_tree(mut out, site.public_dir, "")? }
+    let removed = sweep(mut out)?
+    Built { pages, records, out: out.dir, removed, notes: notes }
+}
+
+/// The files that send the reader on to the first page: at the top of the site when it has no home
+/// page, and at the address of the docs when no page is there.
+priv fn starts(site: Site, src: Source) -> Vec<str> {
+    let out: Vec<str> = []
+    if src.start().len() == 0 { return out }
+    for url in [site.route_url("/"), site.docs_url()] {
+        let local = site.local_path(url)
+        let file = if local.len() <= 1 { "index.html" } else { "${local[1..]}/index.html" }
+        if src.find(if url.len() == 0 { "/" } else { url }) is .None && site.find_route(url) is .None && !out.contains(file) { out.push(file) }
+    }
+    out
+}
+
+/// All of `problems` as one error: each after the first is a line of its own.
+priv fn joined(problems: Vec<Error>) -> Error {
+    let message = problems[0].message.clone()
+    for i in 1..problems.len() {
+        message.push("\n")
+        message.push(problems[i].path)
+        message.push(": ")
+        message.push(problems[i].message)
+    }
+    Error { path: problems[0].path.clone(), message }
+}

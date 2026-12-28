@@ -17,9 +17,9 @@ decoration, and too many of them hide the few that help.
 :::demo{center}
 Open the :icon[menu] menu and choose :icon[sliders]{label="Settings"}.
 ::blood
-```blood deps=bloodydocs
-let svg = bloodydocs.icon("sliders")
-let html = bloodydocs.ui.icon(bloodydocs.Props { label: "sliders" })
+```blood deps=bloody
+let svg = bloody.icon("sliders")
+let html = bloody.ui.icon(bloody.Props { label: "sliders" })
 ```
 :::
 
@@ -45,7 +45,7 @@ Without a `label`, an icon is hidden from screen readers. With one, it is an ima
 
 ## Restyle it
 
-Icons take the color of the text. `bloodydocs.icon` answers an inline SVG, so CSS reaches its lines.
+Icons take the color of the text. `bloody.icon` answers an inline SVG, so CSS reaches its lines.
 
 :::restyle{#icon}
 ```css

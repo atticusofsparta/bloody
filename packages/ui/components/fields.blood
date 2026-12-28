@@ -1,5 +1,5 @@
 /// The fields of a struct: one row for each, which opens to what its comment says.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 /// A name and the address it leads to.
 pub struct TypeLink {
@@ -42,7 +42,7 @@ priv fn is_name_byte(b: u8) -> bool {
 }
 
 /// Appends the type `kind` as code, with the names in `links` as links. `[Link]` also covers
-/// `bloodydocs.Link`. The code stops around a link, since what is inside code is left as it is.
+/// `bloody.Link`. The code stops around a link, since what is inside code is left as it is.
 priv fn push_kind(mut out: std.bytes.Bytes, kind: str, links: Vec<TypeLink>) {
     let at: u64 = 0
     let plain: u64 = 0
@@ -92,7 +92,7 @@ priv fn push_part(mut out: std.bytes.Bytes, name: str, kind: str, doc: str, link
     }
     if kind.len() > 0 { push_kind(mut out, kind, links) }
     out.push_str("</p>")
-    if doc.len() > 0 { out.push_str(bloodydocs.markdown.to_html(linked(doc, links))) }
+    if doc.len() > 0 { out.push_str(bloody.markdown.to_html(linked(doc, links))) }
     out.push_str("</div>")
 }
 
@@ -105,7 +105,7 @@ priv fn push_fact(mut out: std.bytes.Bytes, name: str) {
 
 /// Appends what the type of `f` is, what it holds when nothing is given, and what goes in and out
 /// of it when it is a function.
-priv fn push_facts(mut out: std.bytes.Bytes, f: Field, words: bloodydocs.Labels) {
+priv fn push_facts(mut out: std.bytes.Bytes, f: Field, words: bloody.Labels) {
     out.push_str("<dl>")
     if f.kind.len() > 0 {
         push_fact(mut out, words.field_type)
@@ -146,7 +146,7 @@ priv fn push_facts(mut out: std.bytes.Bytes, f: Field, words: bloodydocs.Labels)
 /// Rows for `fields`, each of which opens in place. `title` stands above them; `prefix` starts
 /// their ids, so with `site` the field `title` is at `#site-title`; `open` starts them all open.
 /// `words` are the page's: `Props.labels`.
-pub fn field_list(title: str, prefix: str, fields: Vec<Field>, open: bool, words: bloodydocs.Labels = bloodydocs.Labels {}) -> str {
+pub fn field_list(title: str, prefix: str, fields: Vec<Field>, open: bool, words: bloody.Labels = bloody.Labels {}) -> str {
     let out = std.bytes.Bytes.with_capacity(512 + fields.len() * 512)
     out.push_str("<div class=\"bd-fields\">\n<div class=\"bd-fields-head\"><span>")
     say(mut out, if title.len() > 0 { title } else { words.field })
@@ -163,16 +163,16 @@ pub fn field_list(title: str, prefix: str, fields: Vec<Field>, open: bool, words
         out.push_str("</code> <code class=\"bd-field-type\">")
         esc(mut out, f.kind)
         out.push_str("</code>")
-        out.push_str(bloodydocs.icon("chevron-right"))
+        out.push_str(bloody.icon("chevron-right"))
         out.push_str("</summary><div class=\"bd-field-body\">\n")
         if f.deprecated.len() > 0 {
             out.push_str("<div class=\"bd-field-deprecated\">")
-            out.push_str(bloodydocs.icon("warning"))
+            out.push_str(bloody.icon("warning"))
             out.push_str("<div>")
-            out.push_str(bloodydocs.markdown.to_html(linked("${words.field_deprecated}. ${f.deprecated}", f.links)))
+            out.push_str(bloody.markdown.to_html(linked("${words.field_deprecated}. ${f.deprecated}", f.links)))
             out.push_str("</div></div>\n")
         }
-        if f.doc.len() > 0 { out.push_str(bloodydocs.markdown.to_html(linked(f.doc, f.links))) }
+        if f.doc.len() > 0 { out.push_str(bloody.markdown.to_html(linked(f.doc, f.links))) }
         push_facts(mut out, f, words)
         out.push_str("</div></details>\n")
     }
@@ -202,7 +202,7 @@ priv struct FnKind {
 /// Reads a function's type, such as `fn(page: Page, u64) -> str`. Anything else takes nothing.
 priv fn read_fn(kind: str) -> FnKind {
     let read = FnKind {}
-    let open = bloodydocs.html.find_or_end(kind, "fn(", 0)
+    let open = bloody.html.find_or_end(kind, "fn(", 0)
     if open >= kind.len() { return read }
     let from = open + 3
     let at = from
@@ -224,8 +224,8 @@ priv fn read_fn(kind: str) -> FnKind {
     let rest = kind[at + 1..].trim()
     if !rest.starts_with("->") { return read }
     let answer = rest[2..].trim()
-    let end = bloodydocs.html.find_or_end(answer, " needs ", 0)
-    let fails = bloodydocs.html.find_or_end(answer, " fails ", 0)
+    let end = bloody.html.find_or_end(answer, " needs ", 0)
+    let fails = bloody.html.find_or_end(answer, " fails ", 0)
     // An optional function closes the bracket that it stands in: `Option<fn(Page) -> str>`.
     let text = answer[0..if fails < end { fails } else { end }].trim()
     let inside = kind[0..open]
@@ -266,7 +266,7 @@ priv fn Comment.add(mut c: Comment, line: str) {
         c.returns = line[8..].trim().clone()
         return
     }
-    let colon = bloodydocs.html.find_or_end(line, ":", 0)
+    let colon = bloody.html.find_or_end(line, ":", 0)
     if line.starts_with("Param ") && colon < line.len() {
         c.part = 'p'
         let name = line[6..colon].trim().clone()
@@ -291,7 +291,7 @@ priv fn place_params(mut f: Field) -> str {
     let name = f.name
     if f.params.len() == 0 && f.returns.len() == 0 { return "" }
     if !f.kind.contains("fn(") {
-        return bloodydocs.problem("`$name` is not a function, so its comment cannot have `Param` or `Returns:` lines.")
+        return bloody.problem("`$name` is not a function, so its comment cannot have `Param` or `Returns:` lines.")
     }
     let read = read_fn(f.kind)
     for i in 0..f.params.len() {
@@ -304,7 +304,7 @@ priv fn place_params(mut f: Field) -> str {
         }
         if f.params.len() > read.takes.len() || (f.params[i].kind.len() == 0 && read.takes[0].contains(": ")) {
             let param = f.params[i].name
-            return bloodydocs.problem("The comment on `$name` explains `$param`, which its type does not take.")
+            return bloody.problem("The comment on `$name` explains `$param`, which its type does not take.")
         }
     }
     ""
@@ -313,7 +313,7 @@ priv fn place_params(mut f: Field) -> str {
 /// Reads `[Name]: address`, or nothing.
 priv fn read_type_link(line: str) -> Option<TypeLink> {
     if !line.starts_with("[") { return .None }
-    let end = bloodydocs.html.find_or_end(line, "]: ", 0)
+    let end = bloody.html.find_or_end(line, "]: ", 0)
     if end >= line.len() || end < 2 { return .None }
     let name = line[1..end].clone()
     .Some(TypeLink { name: name.replace("`", "").clone(), url: line[end + 3..].trim().clone() })
@@ -346,7 +346,7 @@ priv fn read_fields(source: str) -> Vec<Field> {
         }
         let rest = decl[colon + 1..].trim()
         let bare = if rest.ends_with(",") { rest[0..rest.len() - 1].trim() } else { rest }
-        let eq = bloodydocs.html.find_or_end(bare, " = ", 0)
+        let eq = bloody.html.find_or_end(bare, " = ", 0)
         let default = if eq < bare.len() { bare[eq + 3..].trim().clone() } else { "" }
         fields.push(Field {
             name: decl[0..colon].clone(), kind: bare[0..eq].trim().clone(), default, doc: said.doc.trim().clone(),
@@ -364,11 +364,11 @@ priv fn read_fields(source: str) -> Vec<Field> {
 /// `[Type]: address` lines link the types. The label is the struct's name; it also starts each
 /// row's id, as in `#site-title`, unless `{#id}` gives another start. `{open}` starts every row
 /// open.
-pub fn fields(p: bloodydocs.Props) -> str {
+pub fn fields(p: bloody.Props) -> str {
     let wrong = unknown_setting(p.attrs, "open", ":::fields")
     if wrong.len() > 0 { return wrong }
     let found = read_fields(p.source)
-    if found.len() == 0 { return bloodydocs.problem("`:::fields` found no fields. Paste the fields of a Blood struct, one `name: Type` on each line.") }
+    if found.len() == 0 { return bloody.problem("`:::fields` found no fields. Paste the fields of a Blood struct, one `name: Type` on each line.") }
     for i in 0..found.len() {
         let misplaced = place_params(mut found[i])
         if misplaced.len() > 0 { return misplaced }

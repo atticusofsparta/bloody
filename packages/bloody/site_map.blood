@@ -1,0 +1,202 @@
+/// The files a site gives to programs and not to people: `sitemap.xml`, `robots.txt`, `llms.txt`,
+/// and every page as Markdown.
+namespace bloody
+
+/// `sitemap.xml`: the address of every page and route, for search engines. Empty without an
+/// `origin`, because a sitemap holds whole addresses only.
+pub fn Site.sitemap(site: Site, sources: Vec<Source>) -> str {
+    if site.origin.len() == 0 { return "" }
+    let out = std.bytes.Bytes.with_capacity(16384)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n")
+    for src in sources {
+        let here = site.in_language(src.lang)
+        for route in site.routes { push_url(mut out, site.full_url(here.route_url(route.url)), "", []) }
+        for i in 0..src.pages.len() {
+            let page = src.pages[i]
+            if !page.index || page.fallback { continue }
+            let twins: Vec<Alternate> = []
+            if page.languages.len() > 1 {
+                for twin in src.alternates(i) {
+                    if twin.translated { twins.push(Alternate { lang: twin.lang.clone(), name: "", url: site.full_url(twin.url) }) }
+                }
+            }
+            push_url(mut out, site.full_url(page.url), page.updated, twins)
+        }
+    }
+    out.push_str("</urlset>\n")
+    out.to_str() ?? ""
+}
+
+priv fn push_url(mut out: std.bytes.Bytes, url: str, updated: str, twins: Vec<Alternate>) {
+    out.push_str("<url><loc>")
+    bloody.html.push_escaped(mut out, url)
+    out.push_str("</loc>")
+    if updated.len() > 0 {
+        out.push_str("<lastmod>")
+        out.push_str(updated)
+        out.push_str("</lastmod>")
+    }
+    for twin in twins {
+        out.push_str("<xhtml:link rel=\"alternate\" hreflang=\"")
+        bloody.html.push_escaped(mut out, twin.lang)
+        out.push_str("\" href=\"")
+        bloody.html.push_escaped(mut out, twin.url)
+        out.push_str("\"/>")
+    }
+    out.push_str("</url>\n")
+}
+
+/// `robots.txt`: every program is welcome, and the sitemap is named when there is one. A
+/// `robots.txt` in the public folder takes its place.
+pub fn Site.robots(site: Site) -> str {
+    let out = "User-agent: *\nAllow: /\n"
+    if site.origin.len() > 0 {
+        out.push("\nSitemap: ")
+        out.push(site.full_url(site.in_root("/sitemap.xml")))
+        out.push("\n")
+    }
+    out
+}
+
+/// `llms.txt`: the pages of `src` as a list a language model can read, under a heading for each
+/// part of the site, each linked as Markdown; pages that are looked up rather than read come last.
+/// With `full`, the text of every page follows instead, but for those.
+pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(16384)
+    out.push_str("# ")
+    out.push_str(site.title)
+    out.push_str("\n\n")
+    if site.description.len() > 0 {
+        out.push_str("> ")
+        out.push_str(bloody.html.squash(site.description))
+        out.push_str("\n\n")
+    }
+    let aside = false
+    for page in src.pages {
+        if page.index && bloody.search.is_aside(page) { aside = true }
+    }
+    if full {
+        if aside {
+            out.push_str("The reference pages are not in this file. ")
+            out.push_str(site.full_url(site.route_url("/llms.txt")))
+            out.push_str(" lists each of them as Markdown.\n\n")
+        }
+        let opts = render_options(site, src)
+        for page in src.pages {
+            if !page.index || bloody.search.is_aside(page) { continue }
+            out.push_str(twin_of(site, page, mut opts))
+            out.push_str("\n\n")
+        }
+        return out.to_str() ?? ""
+    }
+    // One heading for each folder, in the order the folders first come up.
+    let headings: Vec<str> = []
+    let lists: Vec<std.bytes.Bytes> = []
+    let at: Map<str, u64> = Map.new()
+    let guides: u64 = 0
+    for late in [false, true] {
+        guides = headings.len()
+        for page in src.pages {
+            if !page.index || bloody.search.is_aside(page) != late { continue }
+            // The top of the content folder has no name of its own.
+            let heading = if page.trail.len() > 0 { std.text.join(page.trail, " / ") } else if late { "Reference" } else { "Pages" }
+            if late && at.lookup(heading) is .Some(found) && found < guides { heading.push(" / Reference") }
+            let k = headings.len()
+            if at.lookup(heading) is .Some(found) {
+                k = found
+            } else {
+                at.insert(heading.clone(), k)
+                headings.push(heading)
+                lists.push(std.bytes.Bytes.new())
+            }
+            lists[k].push_str("- [")
+            lists[k].push_str(page.title)
+            lists[k].push_str("](")
+            lists[k].push_str(site.full_url(site.markdown_url(page.url)))
+            lists[k].push_byte(')')
+            if page.description.len() > 0 {
+                lists[k].push_str(": ")
+                lists[k].push_str(bloody.html.squash(page.description))
+            }
+            lists[k].push_byte('\n')
+        }
+    }
+    for k in 0..headings.len() {
+        if k > 0 { out.push_byte('\n') }
+        out.push_str("## ")
+        out.push_str(headings[k])
+        out.push_str("\n\n")
+        out.push_bytes(lists[k].view_of())
+    }
+    out.to_str() ?? ""
+}
+
+/// The page at `index` as Markdown: its title, its address, its description and its text, with
+/// components written out as plain Markdown.
+pub fn Site.page_markdown(site: Site, src: Source, index: u64) -> str {
+    let opts = render_options(site, src)
+    twin_of(site, src.pages[index], mut opts)
+}
+
+/// `page` as Markdown. `opts` are the same for every page of its source.
+priv fn twin_of(site: Site, page: Page, mut opts: bloody.markdown.Options) -> str {
+    let out = std.bytes.Bytes.with_capacity(page.body.len() + 256)
+    out.push_str("# ")
+    out.push_str(page.title)
+    out.push_str("\n\n")
+    if site.origin.len() > 0 {
+        out.push_str("Source: ")
+        out.push_str(site.full_url(page.url))
+        out.push_str("\n\n")
+    }
+    if page.description.len() > 0 {
+        out.push_str("> ")
+        out.push_str(bloody.html.squash(page.description))
+        out.push_str("\n\n")
+    }
+    opts.file = page.file.clone()
+    out.push_str(bloody.markdown.to_markdown(page.body, opts).trim())
+    out.push_byte('\n')
+    out.to_str() ?? ""
+}
+
+/// `assets/graph.json`: every page of `src`, and which link to each other. `bodies` are its
+/// rendered pages. A page's `trail` names the folders around it. Two pages that link to each other
+/// are one link.
+priv fn graph_json(src: Source, bodies: Vec<bloody.markdown.Rendered>) -> str {
+    let out = std.bytes.Bytes.with_capacity(src.pages.len() * 80)
+    out.push_str("{\"nodes\":[")
+    for i in 0..src.pages.len() {
+        let page = src.pages[i]
+        if i > 0 { out.push_str(",\n") }
+        out.push_str("{\"url\":")
+        bloody.html.push_json(mut out, page.url)
+        out.push_str(",\"title\":")
+        bloody.html.push_json(mut out, page.title)
+        out.push_str(",\"trail\":[")
+        for t in 0..page.trail.len() {
+            if t > 0 { out.push_byte(',') }
+            bloody.html.push_json(mut out, page.trail[t])
+        }
+        out.push_str("]}")
+    }
+    out.push_str("],\n\"links\":[")
+    let seen: Map<u64, bool> = Map.new()
+    for i in 0..bodies.len() {
+        for href in bodies[i].links {
+            if !href.starts_with("/") { continue }
+            let .Some(to) = src.find(split_target(href).path) else { continue }
+            let pair = std.num.min(i, to) * src.pages.len() + std.num.max(i, to)
+            if to == i || seen.contains(pair) { continue }
+            if seen.len() > 0 { out.push_byte(',') }
+            seen.insert(pair, true)
+            out.push_byte('[')
+            out.push_u64(i)
+            out.push_byte(',')
+            out.push_u64(to)
+            out.push_byte(']')
+        }
+    }
+    out.push_str("]}\n")
+    out.to_str() ?? "{}"
+}

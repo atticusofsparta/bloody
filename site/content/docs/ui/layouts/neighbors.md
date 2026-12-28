@@ -5,7 +5,7 @@ description: What stands under the text, from the day it changed to the pages be
 
 :::frame[Previous and next]{site=window page="/docs/guide/install" part=".bd-pager" height=1800 phone}
 ```blood nocheck
-bloodydocs.ui.neighbors(site, src, view.spot(src))
+bloody.ui.neighbors(site, src, view.spot(src))
 ```
 :::
 
@@ -15,8 +15,8 @@ The order is the sidebar's, inside one part of the site.
 
 :::frame[Last updated and edit link]{site=window page="/docs/guide/install" part=".bd-meta" height=1800 phone}
 ```blood nocheck
-bloodydocs.ui.last_updated(site, src, view.spot(src))
-bloodydocs.ui.edit_link(site, src, view.spot(src))
+bloody.ui.last_updated(site, src, view.spot(src))
+bloody.ui.edit_link(site, src, view.spot(src))
 ```
 :::
 
@@ -43,14 +43,14 @@ the way of the page's language.
 
 `Options.article_end` takes what goes under the text. This one keeps the links and leaves out the rest:
 
-```blood deps=bloodydocs title="docs/end.blood"
+```blood deps=bloody title="docs/end.blood"
 namespace docs
 
-pub fn article_end(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    bloodydocs.ui.neighbors(site, src, at)
+pub fn article_end(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> str {
+    bloody.ui.neighbors(site, src, at)
 }
 
-pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.ui.with(bloodydocs.ui.Options { article_end: .Some(docs.article_end) })
+pub fn theme() -> bloody.Theme {
+    bloody.ui.with(bloody.ui.Options { article_end: .Some(docs.article_end) })
 }
 ```

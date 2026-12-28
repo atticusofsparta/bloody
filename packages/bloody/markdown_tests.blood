@@ -1,0 +1,315 @@
+namespace bloody.markdown
+
+priv fn page_of(src: str) -> Rendered {
+    render(src, Options { base_url: "/docs", file: "guide/install.md" })
+}
+
+priv fn html_of(src: str) -> str {
+    page_of(src).html
+}
+
+test "headings get anchors and fill the table of contents" {
+    let page = render("Intro text.\n\n## First *step*\n\nBody one.\n\n### Deeper\n\nBody two.\n", Options {})
+    assert page.toc.len() == 2
+    assert page.toc[0].depth == 2 && page.toc[0].id == "first-step" && page.toc[0].text == "First step"
+    assert page.toc[1].depth == 3 && page.toc[1].id == "deeper"
+    assert page.html.contains("<h2 id=\"first-step\">First <em>step</em><a class=\"bd-anchor\" href=\"#first-step\"")
+    assert page.sections.len() == 3
+    assert page.sections[0].heading == "" && page.sections[0].text == "Intro text."
+    assert page.sections[1].id == "first-step" && page.sections[1].text == "Body one."
+    assert page.sections[2].heading == "Deeper" && page.sections[2].text == "Body two."
+}
+
+priv fn draw_example(p: bloody.Props) -> str { "<div data-example>\n${p.body}</div>\n" }
+
+test "what an example shows is not what the page says" {
+    let sample = bloody.Component { name: "sample", render: draw_example }
+    let src = "## One\n\nBefore.\n\n:::sample\n### Inside [link](./a.md)\n\n### First [step]\n\nHidden words.\n:::\n\nAfter.\n\n## Two\n"
+    let page = render(src, Options { base_url: "/docs", file: "b.md", components: [sample] })
+    assert page.toc.len() == 2 && page.toc[1].id == "two"
+    assert page.sections.len() == 2 && page.sections[0].text == "Before. After."
+    assert page.html.contains("<h3>Inside <a href=\"/docs/a\">link</a></h3>")
+    assert page.html.contains("<h3 class=\"bd-step\" data-step=\"1\">First</h3>")
+    assert !page.anchors.contains("inside-link")
+}
+
+test "the table of contents goes down to the fourth level" {
+    let page = page_of("## A\n\n### B\n\n#### C\n\n##### D\n")
+    assert page.toc.len() == 3
+    assert page.toc[2].depth == 4 && page.toc[2].text == "C"
+    assert page.sections.len() == 4
+    assert page.html.contains("<h5 id=\"d\">")
+}
+
+test "headings that read the same get anchors of their own" {
+    let page = page_of("## Usage\n\n## Usage\n\n## Usage 1\n\n## Usage\n\n## ???\n\n## !!!\n")
+    let ids = ""
+    for h in page.toc {
+        ids.push(h.id)
+        ids.push(" ")
+    }
+    assert ids == "usage usage-1 usage-1-1 usage-2 section section-1 "
+}
+
+test "an anchor is made from what a heading shows" {
+    let page = page_of("## The [`to_str`](./x.md) call\n\n## Don’t panic — really\n\n## Überblick\n\n## 安装\n\n## `let x{:blood}` here\n")
+    assert page.toc[0].id == "the-to_str-call"
+    assert page.toc[1].id == "dont-panic-really"
+    assert page.toc[2].id == "Überblick"
+    assert page.toc[3].id == "安装"
+    assert page.toc[4].id == "let-x-here" && page.toc[4].text == "let x here"
+    assert page.html.contains("<h2 id=\"the-to_str-call\">The <a href=\"/docs/guide/x\"><code>to_str</code></a> call<a class=\"bd-anchor\"")
+}
+
+test "a heading can name its anchor" {
+    let page = page_of("## Set it up [#setup]\n\nText.\n\n## Setup\n\n## Again [#setup]\n\nUnder *setext* [#under]\n---\n")
+    assert page.toc[0].id == "setup" && page.toc[0].text == "Set it up"
+    assert page.html.contains("<h2 id=\"setup\">Set it up<a class")
+    assert page.toc[1].id == "setup-1"
+    assert page.toc[2].id == "setup-2"
+    assert page.toc[3].id == "under"
+    assert page.problems.len() == 1
+    assert page.problems[0] == "Two headings have the anchor `setup-2`."
+}
+
+test "headings can be kept out of the contents, or be there alone" {
+    let page = page_of("## Shown\n\n## Hidden [!toc]\n\nText.\n\n## Made elsewhere [toc]\n\nMore.\n\n## Literal \\[toc]\n")
+    assert page.toc.len() == 3
+    assert page.toc[1].text == "Made elsewhere" && page.toc[1].id == "made-elsewhere"
+    assert page.toc[2].text == "Literal [toc]"
+    assert page.html.contains("<h2 id=\"hidden\">Hidden<a")
+    assert !page.html.contains(">Made elsewhere")
+    assert page.html.contains("<span id=\"made-elsewhere\"></span>")
+    assert page.html.contains("<h2 id=\"literal-toc\">Literal [toc]<a")
+    assert page.sections[2].heading == "Made elsewhere" && page.sections[2].text == "More."
+}
+
+test "step headings are numbered and stand together" {
+    let page = page_of("### One [step]\n\nA.\n\n#### Aside\n\n### Two [step] [#second]\n\n#### In [step]\n\n#### In again [step]\n\n### Three [step]\n\n## After\n")
+    assert page.html.contains("<div class=\"bd-steps\" data-from=\"headings\"><h3 id=\"one\" class=\"bd-step\" data-step=\"1\">One<a")
+    assert page.html.contains("<h3 id=\"second\" class=\"bd-step\" data-step=\"2\">")
+    assert page.html.contains("<div class=\"bd-steps\" data-from=\"headings\"><h4 id=\"in\" class=\"bd-step\" data-step=\"1\">")
+    assert page.html.contains("</div><h3 id=\"three\" class=\"bd-step\" data-step=\"3\">")
+    assert page.html.contains("</div><h2 id=\"after\">")
+    assert page.html.split("<div").len() == page.html.split("</div>").len()
+    assert page.toc[0].step == 1 && page.toc[1].step == 0 && page.toc[2].step == 2
+}
+
+test "steps end with the block they are in" {
+    let page = page_of("- ### One [step]\n\n  Text.\n\nAfter.\n")
+    assert page.html.contains("Text.</p>\n</div></li>") || page.html.contains("Text.</div></li>")
+    assert page.html.split("<div").len() == page.html.split("</div>").len()
+}
+
+test "fenced code is highlighted and keeps its title" {
+    let html = html_of("```blood title=\"main.blood\"\nlet x = 1\n```\n")
+    assert html.contains("<figure class=\"bd-code\" data-lang=\"blood\">")
+    assert html.contains("main.blood</span></figcaption>")
+    assert html.contains("<span class=\"tk-k\">let</span>")
+    assert !html.contains("bdcode-")
+}
+
+test "a fence says how its code is shown" {
+    let html = html_of("```sh {1,3-4} title=\"a {5} b\" lineNumbers=4 noCopy icon=check\na\nb\nc\nd\n```\n")
+    assert html.contains("data-lang=\"sh\" data-nocopy data-numbered style=\"--bd-start:3;")
+    assert html.contains("a {5} b</span></figcaption>")
+    assert html.split("bd-hl").len() == 4
+    assert html_of("```{2}\na\nb\n```\n").contains("<span class=\"bd-line\">a</span>\n<span class=\"bd-line bd-hl\">b</span>")
+    assert html_of("```title=\"x\"\na\n```\n").contains("data-lang=\"\"")
+    assert html_of("- a\n\n  ```sh title=\"in a list\"\n  x\n    y\n  ```\n").contains("<span class=\"bd-line\">  <span class=\"tk-f\">y</span></span></code>")
+}
+
+test "fences side by side with tabs become one block" {
+    let html = html_of("```sh tab=\"Linux\" tab-group=\"os\"\napt\n```\n\n```sh tab=\"macOS\"\nbrew\n```\n\nText.\n\n```sh tab=\"Alone\"\nx\n```\n\n```sh\ny\n```\n")
+    assert html.split("<div class=\"bd-code-tabs\"").len() == 3
+    assert html.contains("<div class=\"bd-code-tabs\" data-group=\"os\">")
+    assert html.contains("data-label=\"macOS\"")
+    assert html.contains("id=\"bd-code-0-1\"")
+    assert html.split("role=\"tabpanel\"").len() == 4
+}
+
+test "an add fence shows the command and the manifest" {
+    let html = html_of("```add\nhttp\n```\n")
+    assert bloody.html.strip_tags(html).contains("blood pkg add http")
+    assert bloody.html.strip_tags(html).contains("Dep { name: \"http\", source: .Blood }")
+    assert html.contains("data-group=\"blood-add\"")
+}
+
+test "inline code can name its language" {
+    let page = page_of("Use `let x = \"<\"{:blood}` and `a{:b c}` and `` `x{:sh}` ``.\n")
+    assert page.html.contains("<code class=\"bd-inline-code\" data-lang=\"blood\"><span class=\"tk-k\">let</span> x")
+    assert page.html.contains("&lt;")
+    assert page.html.contains("<code>a{:b c}</code>")
+    assert page.html.contains("<code>`x{:sh}`</code>")
+    assert page.sections[0].text == "Use let x = \"<\" and a{:b c} and `x{:sh}`."
+}
+
+test "code text stays out of the search sections" {
+    let page = render("Before.\n\n```sh\nsecret-command\n```\n\nAfter.\n", Options {})
+    assert page.sections.len() == 1
+    assert page.sections[0].text == "Before. After."
+}
+
+test "search text keeps words apart and leaves drawings out" {
+    let page = page_of("| a | b |\n|---|---|\n| 1 | 2<br>3 |\n\n<svg><title>no</title><text>nor this</text></svg>\n\n- x\n- y &amp; *z*!\n")
+    assert page.sections[0].text == "a b 1 2 3 x y & z!"
+}
+
+test "a component can keep what it writes out of search" {
+    let page = page_of("<div><h3 id=\"push\">push</h3><span data-search=\"off\">(v: <span>Vec</span>) <a href=\"/x\">see</a></span>Adds one.</div>\n<pre data-search=\"off\">nor this</pre>\n\nAfter.\n")
+    assert page.sections[0].heading == "push"
+    assert page.sections[0].text == "Adds one. After."
+    assert page.links.len() == 1
+}
+
+test "a directive inside a code fence is left alone" {
+    let html = html_of("```md\n:::note\nhi\n:::\n```\n")
+    assert bloody.html.strip_tags(html).contains(":::note\nhi\n:::")
+    assert !html.contains("bd-callout")
+}
+
+test "links to markdown files become page addresses" {
+    assert resolve_link("./usage.md", "guide/install.md", "/docs") == "/docs/guide/usage"
+    assert resolve_link("../index.md#top", "guide/install.md", "/docs") == "/docs#top"
+    assert resolve_link("deep/index.md", "guide/install.md", "/docs") == "/docs/guide/deep"
+    assert resolve_link("other.md", "index.md", "") == "/other"
+    assert resolve_link("index.md", "a.md", "") == "/"
+    assert resolve_link("other.md#a:b", "index.md", "/docs") == "/docs/other#a:b"
+    assert resolve_link("https://example.com/a.md", "index.md", "/docs") == "https://example.com/a.md"
+    assert resolve_link("/img/a.png", "index.md", "/docs") == "/img/a.png"
+    let html = html_of("[Next](usage.md) and [out](https://example.com)\n\n| a |\n|---|\n| 1 |\n")
+    assert html.contains("<a href=\"/docs/guide/usage\">Next</a>")
+    assert html.contains("<a href=\"https://example.com\" target=\"_blank\" rel=\"noreferrer noopener\">out</a>")
+    assert html.contains("<div class=\"bd-table\"><table>") && html.contains("</table></div>")
+}
+
+test "folders in parentheses are in no address" {
+    assert resolve_link("../types.md", "(blood)/language/loops.md", "/docs") == "/docs/types"
+    assert resolve_link("../../(blood)/libraries/index.md", "ui/intro/a.md", "/docs") == "/docs/libraries"
+    assert resolve_file("./img/a.png", "(blood)/language/loops.md", "/docs") == "/docs/language/img/a.png"
+}
+
+test "a page lists its links and anchors" {
+    let page = page_of("## One\n\n[a](./b.md#c) [again](b.md#c) [here](#one) [x](https://x.dev) [m](mailto:a@b.c)\n\n<div id=\"spot\"><a class=\"k\" href=\"../z.md\">z</a></div>\n\n### [In a heading](q.md)\n")
+    assert page.links.len() == 5
+    assert page.links[0] == "/docs/guide/b#c" && page.links[1] == "#one" && page.links[2] == "https://x.dev"
+    assert page.links[3] == "/docs/z" && page.links[4] == "/docs/guide/q"
+    assert page.html.contains("<a class=\"k\" href=\"/docs/z\">")
+    assert page.anchors.len() == 3
+    assert page.anchors[0] == "one" && page.anchors[1] == "spot" && page.anchors[2] == "in-a-heading"
+}
+
+test "images load late, open large and find their files" {
+    let html = html_of("![A \"b\"](./img/x.png){width=600 height=\"40\" .wide}\n\n![y](/y.png) in text {width=2}\n\n[![z](https://z.dev/z.svg)](https://z.dev)\n")
+    assert html.contains("<p class=\"bd-image\"><img src=\"/docs/guide/img/x.png\" alt=\"A &quot;b&quot;\" width=\"600\" height=\"40\" class=\"wide\" loading=\"lazy\" decoding=\"async\" data-zoom></p>")
+    assert html.contains("<img src=\"/y.png\" alt=\"y\" loading=\"lazy\" decoding=\"async\" data-zoom> in text {width=2}")
+    assert html.contains("<img src=\"https://z.dev/z.svg\" alt=\"z\" loading=\"lazy\" decoding=\"async\"></a>")
+    assert html_of("![a](/a.png){zoom=off}\n").contains("decoding=\"async\" data-zoom=\"off\"></p>")
+    assert html_of("![a](/a.png){color=red}\n").contains("data-zoom>{color=red}</p>")
+    assert html_of("<img class=\"k\" src=\"./b.png\">\n").contains("<img class=\"k\" src=\"/docs/guide/b.png\">")
+}
+
+test "an image alone with a title is a figure" {
+    let page = page_of("![a](/a.png \"What <it> shows\"){width=300}\n\nText ![b](/b.png \"Hint\") more.\n")
+    assert page.html.contains("<figure class=\"bd-figure\"><img src=\"/a.png\" alt=\"a\" width=\"300\" loading=\"lazy\" decoding=\"async\" data-zoom><figcaption>What &lt;it&gt; shows</figcaption></figure>")
+    assert page.html.contains("<img src=\"/b.png\" alt=\"b\" title=\"Hint\" loading")
+    assert page.sections[0].text == "What <it> shows Text more."
+}
+
+priv fn shout(p: bloody.Props) -> str {
+    let tone = p.attr("tone")
+    "<x-shout tone=\"$tone\">${p.source}|${p.body}</x-shout>"
+}
+
+priv fn parts_of(p: bloody.Props) -> str {
+    let out = ""
+    for part in p.parts {
+        out.push("<x-part>")
+        out.push(part.label)
+        out.push(part.body)
+        out.push("</x-part>")
+    }
+    out
+}
+
+priv fn with_vars(src: str) -> Rendered {
+    render(src, Options {
+        base_url: "/docs",
+        file: "a.md",
+        components: [
+            bloody.Component { name: "raw", render: bloody.markdown.shout, raw: true, fence: true },
+            bloody.Component { name: "box", render: bloody.markdown.shout },
+            bloody.Component { name: "tabs", render: bloody.markdown.parts_of, part: "tab" },
+        ],
+        vars: [
+            bloody.Attr { name: "version", value: "0.0.19" },
+            bloody.Attr { name: "os", value: "linux" },
+            bloody.Attr { name: "stars", value: "*a*" },
+            bloody.Attr { name: "off", value: "false" },
+        ],
+    })
+}
+
+test "a fence can call a raw component by its name" {
+    let page = with_vars("```raw tone=\"x\"\na -> b\n```\n\n```box\nc\n```\n")
+    assert page.html.contains("<x-shout tone=\"x\">a -> b\n|</x-shout>")
+    assert page.html.contains("<figure class=\"bd-code\" data-lang=\"box\">")
+}
+
+test "variables are filled in, and code is left alone" {
+    let page = with_vars("## Version :var[version]\n\nGet [v:var[version]](https://x.dev/:var[version]/) `:var[os]` \\:var[os] :var[stars]\n")
+    assert page.toc[0].id == "version-0019" && page.toc[0].text == "Version 0.0.19"
+    assert page.html.contains("<a href=\"https://x.dev/0.0.19/\" target=\"_blank\" rel=\"noreferrer noopener\">v0.0.19</a>")
+    assert page.html.contains("<code>:var[os]</code> :var[os] *a*</p>")
+    let lost = with_vars("a :var[nope] b\n")
+    assert lost.problems.len() == 1
+    assert lost.problems[0] == "There is no variable named `nope`. Add it to `Site.vars`."
+}
+
+test "content is shown by the value of a variable" {
+    let page = with_vars(":::show{when=os is=linux}\n## Linux\n:::\n\n:::show{when=os is=mac}\n## Mac\n:::tabs\n```\n:::\n```\n:::\nStill mac.\n:::\n\n:::show{when=os not=mac}\nNot mac.\n:::\n\n:::show{when=off}\nOff.\n:::\n\nEnd.\n")
+    assert page.toc.len() == 1 && page.toc[0].id == "linux"
+    assert !page.html.contains("mac.") || page.html.contains("Not mac.")
+    assert !page.html.contains("Still") && !page.html.contains("Off.")
+    assert page.sections[0].text == "Not mac. End."
+    assert page.problems.len() == 0
+    assert with_vars(":::show{when=nope}\nx\n:::\n").problems.len() == 1
+    assert with_vars(":::show\nx\n:::\n").problems.len() == 1
+}
+
+test "a shown part belongs to the component around it" {
+    let page = with_vars(":::tabs\n::tab[A]\na\n:::show{when=os is=linux}\n::tab[B]\nb\n:::\n:::show{when=os is=mac}\n::tab[C]\nc\n:::\n:::\n")
+    assert page.html.contains("<x-part>A\n<p>a</p>\n</x-part><x-part>B\n<p>b</p>\n</x-part>")
+    assert !page.html.contains("<x-part>C")
+    assert page.problems.len() == 0
+}
+
+test "an include that was never read is a problem" {
+    let page = page_of("::include(./x.md)\n")
+    assert page.problems.len() == 1
+    assert page.problems[0].contains("`::include(./x.md)` was not read")
+}
+
+priv fn outline(p: bloody.Props) -> str {
+    let n = p.headings.len()
+    let last = if n > 0 { p.headings[n - 1].text.clone() } else { "" }
+    "<x-outline n=\"$n\" last=\"$last\"></x-outline>"
+}
+
+priv fn drawing(p: bloody.Props) -> str {
+    let title = p.attr("title")
+    let text = bloody.html.escape(p.source)
+    "<x-drawing title=\"$title\">$text</x-drawing>"
+}
+
+test "a component can take code blocks and the page's headings" {
+    let own: Vec<bloody.Component> = [
+        bloody.Component { name: "outline", render: bloody.markdown.outline, contents: true },
+        bloody.Component { name: "drawing", render: bloody.markdown.drawing, raw: true, fence: true },
+    ]
+    let page = render("::outline\n\n## One\n\n```drawing title=\"A b\"\n:::x\na --> b\n```\n\n## Two\n\n```blood\nlet x = 1\n```\n", Options { components: own })
+    assert page.html.contains("<x-outline n=\"2\" last=\"Two\"></x-outline>")
+    assert page.html.contains("<x-drawing title=\"A b\">:::x\na --&gt; b\n</x-drawing>")
+    assert page.html.contains("tk-k")
+    assert page.problems.len() == 0
+}

@@ -1,5 +1,5 @@
 /// State diagrams: what a thing can be, and what makes it change.
-namespace bloodydocs.ui
+namespace bloody.ui
 
 @derive(Copy, Eq, Show)
 priv enum StateShape {
@@ -73,7 +73,7 @@ priv fn state_at(mut d: StateDiagram, key: str, group: Option<u64>) -> u64 {
 /// end after it.
 priv fn read_state_end(mut d: StateDiagram, written: str, group: Option<u64>, line: u64, starts: bool) -> str fails { Misread } {
     let text = written.trim()
-    text = text[0..bloodydocs.html.find_or_end(text, ":::", 0)].trim()
+    text = text[0..bloody.html.find_or_end(text, ":::", 0)].trim()
     if text == "[*]" {
         let place = if group is .Some(g) { "$g" } else { "" }
         let key = if starts { "[*]>$place" } else { "[*]<$place" }
@@ -156,7 +156,7 @@ priv fn read_states(text: DiagramText) -> StateDiagram fails { Misread } {
                 fail Misread { line: l.line, message: "a note starts with `note right of` or `note left of` and the name of a state" }
             }
             let rest = about[if left { 8 } else { 9 }..].trim()
-            let colon = bloodydocs.html.find_or_end(rest, ":", 0)
+            let colon = bloody.html.find_or_end(rest, ":", 0)
             let key = read_state_end(mut d, rest[0..colon], group, l.line, true)?
             if colon < rest.len() {
                 add_note(mut d, key, left, rest[colon + 1..], group)
@@ -170,13 +170,13 @@ priv fn read_states(text: DiagramText) -> StateDiagram fails { Misread } {
             read_state(mut d, t[5..], l.line, mut open, mut opened)?
             continue
         }
-        let arrow = bloodydocs.html.find_or_end(t, "-->", 0)
+        let arrow = bloody.html.find_or_end(t, "-->", 0)
         if arrow < t.len() {
             let rest = t[arrow + 3..].clone()
             // The colons of `:::name`, which gives a state a look, are not the one before a label.
-            let colon = bloodydocs.html.find_or_end(rest, ":", 0)
-            while bloodydocs.html.starts_at(rest, colon, ":::") {
-                colon = bloodydocs.html.find_or_end(rest, ":", colon + 3)
+            let colon = bloody.html.find_or_end(rest, ":", 0)
+            while bloody.html.starts_at(rest, colon, ":::") {
+                colon = bloody.html.find_or_end(rest, ":", colon + 3)
             }
             let from = read_state_end(mut d, t[0..arrow], group, l.line, true)?
             let to = read_state_end(mut d, rest[0..colon], group, l.line, false)?
@@ -184,9 +184,9 @@ priv fn read_states(text: DiagramText) -> StateDiagram fails { Misread } {
             d.lines.push(StateLine { from, to, label })
             continue
         }
-        let colon = bloodydocs.html.find_or_end(t, ":", 0)
+        let colon = bloody.html.find_or_end(t, ":", 0)
         let key = read_state_end(mut d, t[0..colon], group, l.line, true)?
-        if colon < t.len() && !bloodydocs.html.starts_at(t, colon, ":::") {
+        if colon < t.len() && !bloody.html.starts_at(t, colon, ":::") {
             if find_state(d, key) is .Some(at) { describe_state(mut d, at, t[colon + 1..]) }
         }
     }
@@ -204,7 +204,7 @@ priv fn read_state(mut d: StateDiagram, written: str, line: u64, mut open: Vec<u
     if opens { rest = rest[0..rest.len() - 1].trim() }
     let title = ""
     if rest.starts_with("\"") {
-        let close = bloodydocs.html.find_or_end(rest, "\"", 1)
+        let close = bloody.html.find_or_end(rest, "\"", 1)
         title = label_text(rest[1..close])
         let after = if close < rest.len() { rest[close + 1..].trim() } else { "" }
         if !after.starts_with("as ") { fail Misread { line, message: "a state with a description needs a name after it: `state \"$title\" as short`" } }
@@ -272,7 +272,7 @@ priv fn state_point(d: StateDiagram, key: str, drawn: Vec<u64>) -> GraphPoint {
 }
 
 /// How a state is called out loud.
-priv fn state_name(d: StateDiagram, key: str, words: bloodydocs.DiagramLabels) -> str {
+priv fn state_name(d: StateDiagram, key: str, words: bloody.DiagramLabels) -> str {
     if key.starts_with("[*]>") { return words.start.clone() }
     if key.starts_with("[*]<") { return words.end.clone() }
     if find_group(d, key) is .Some(g) { return d.groups[g].title.clone() }
@@ -311,10 +311,10 @@ priv fn draw_states(text: DiagramText, mut said: Said) -> str fails { Misread, m
             // Whichever end is the note, its text is what there is to say.
             let note = if l.from.starts_with("note ") { l.from.clone() } else { l.to.clone() }
             let about = if l.from.starts_with("note ") { l.to.clone() } else { l.from.clone() }
-            let line = bloodydocs.fill_in(said.words.note, state_name(d, about, said.words), state_name(d, note, said.words))
+            let line = bloody.fill_in(said.words.note, state_name(d, about, said.words), state_name(d, note, said.words))
             say_out(mut said, "$line.")
         } else {
-            let line = bloodydocs.fill_in(said.words.to, state_name(d, l.from, said.words), state_name(d, l.to, said.words))
+            let line = bloody.fill_in(said.words.to, state_name(d, l.from, said.words), state_name(d, l.to, said.words))
             say_out(mut said, "$line${said_after(l.label)}.")
         }
     }
