@@ -19,7 +19,7 @@ priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
     false
 }
 
-/// The icon and the name of a row.
+/// An icon and a name beside it, for the parts whose name is an element of its own.
 priv fn push_name(mut out: std.bytes.Bytes, icon: str, name: str) {
     out.push_str(glyph(icon))
     out.push_str("<span>")
@@ -27,85 +27,78 @@ priv fn push_name(mut out: std.bytes.Bytes, icon: str, name: str) {
     out.push_str("</span>")
 }
 
-/// The rows of `nodes`. `path` names the folders above them, `depth` counts those, and folders
-/// up to `open_level` deep start open.
-priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current: str, path: str, depth: u64, open_level: u64) {
+/// A row of a tree that leads to `url`. Every page of the docs holds a row for every page around
+/// it, so a row is no more than the browser needs: the stylesheet knows it by where it is.
+priv fn push_row(mut out: std.bytes.Bytes, icon: str, name: str, url: str, current: str) {
+    out.push_str("<a")
+    push_href(mut out, url, current)
+    out.push_byte('>')
+    out.push_str(glyph(icon))
+    esc(mut out, name)
+}
+
+/// The rows of `nodes`. `depth` counts the folders above them, and folders up to `open_level`
+/// deep start open. An `<li>` ends where the next one starts, so its end tag is left out.
+priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current: str, depth: u64, open_level: u64) {
     out.push_str("<ul>")
     for node in nodes {
         match node {
             bloodydocs.Node.Page { name, url, icon, external, .. } => {
-                out.push_str("<li><a class=\"bd-row\"")
+                out.push_str("<li>")
                 if external && !leaves(url) {
-                    out.push_str(" target=\"_blank\" rel=\"noreferrer noopener\"")
+                    out.push_str("<a target=\"_blank\" href=\"")
+                    esc(mut out, url)
+                    out.push_str("\">")
+                    out.push_str(glyph(icon))
+                    esc(mut out, name)
+                } else {
+                    push_row(mut out, icon, name, url, current)
                 }
-                push_href(mut out, url, current)
-                out.push_byte('>')
-                push_name(mut out, icon, name)
-                if external { out.push_str(glyph("arrow-up-right")) }
-                out.push_str("</a></li>")
+                out.push_str("</a>")
             }
             bloodydocs.Node.Folder { name, url, icon, open, children, collapsible, .. } => {
+                out.push_str(if collapsible { "<li>" } else { "<li class=\"bd-fixed\">" })
+                if url.len() > 0 {
+                    push_row(mut out, icon, name, url, current)
+                    out.push_str("</a>")
+                }
                 if !collapsible {
                     // Always open: a name over its pages, with nothing to press.
-                    out.push_str("<li class=\"bd-folder bd-fixed\">")
-                    if url.len() > 0 {
-                        out.push_str("<a class=\"bd-row\"")
-                        push_href(mut out, url, current)
-                        out.push_byte('>')
-                    } else {
-                        out.push_str("<span class=\"bd-row\">")
+                    if url.len() == 0 {
+                        out.push_str("<span>")
+                        out.push_str(glyph(icon))
+                        esc(mut out, name)
+                        out.push_str("</span>")
                     }
-                    push_name(mut out, icon, name)
-                    out.push_str(if url.len() > 0 { "</a>" } else { "</span>" })
-                    push_tree(mut out, children, current, "$path/$name", depth + 1, open_level)
-                    out.push_str("</li>")
+                } else if url.len() > 0 && children.len() == 0 {
                     continue
-                }
-                let inside = (url.len() > 0 && url == current) || holds(children, current)
-                let key = "$path/$name"
-                let state = if open || inside || depth < open_level { " open" } else { "" }
-                let kind = if icon.len() > 0 { "bd-folder bd-with-icon" } else { "bd-folder" }
-                out.push_str("<li class=\"$kind\">")
-                if url.len() > 0 && children.len() == 0 {
-                    out.push_str("<a class=\"bd-row\"")
-                    push_href(mut out, url, current)
-                    out.push_byte('>')
-                    push_name(mut out, icon, name)
-                    out.push_str("</a></li>")
-                    continue
-                }
-                if url.len() > 0 {
-                    // The folder has a page of its own: the row leads there, and the arrow beside
-                    // it opens the folder.
-                    out.push_str("<a class=\"bd-row\"")
-                    push_href(mut out, url, current)
-                    out.push_byte('>')
-                    push_name(mut out, icon, name)
-                    out.push_str("</a><details data-key=\"")
-                    esc(mut out, key)
-                    out.push_str("\"$state><summary class=\"bd-toggle\" aria-label=\"")
-                    esc(mut out, name)
-                    out.push_str("\">")
                 } else {
-                    out.push_str("<details data-key=\"")
-                    esc(mut out, key)
-                    out.push_str("\"$state><summary class=\"bd-row\">")
-                    push_name(mut out, icon, name)
+                    let inside = (url.len() > 0 && url == current) || holds(children, current)
+                    out.push_str(if open || inside || depth < open_level { "<details open><summary" } else { "<details><summary" })
+                    if url.len() > 0 {
+                        // The folder has a page of its own: the row leads there, and the arrow
+                        // beside it opens the folder.
+                        out.push_str(" class=\"bd-toggle\" aria-label=\"")
+                        esc(mut out, name)
+                        out.push_str("\">")
+                    } else {
+                        out.push_byte('>')
+                        out.push_str(glyph(icon))
+                        esc(mut out, name)
+                    }
+                    out.push_str("</summary>")
                 }
-                out.push_str(glyph("chevron-right"))
-                out.push_str("</summary>")
-                push_tree(mut out, children, current, key, depth + 1, open_level)
-                out.push_str("</details></li>")
+                push_tree(mut out, children, current, depth + 1, open_level)
+                if collapsible { out.push_str("</details>") }
             }
             bloodydocs.Node.Separator { name, icon } => {
                 if name.len() == 0 {
-                    out.push_str("<li class=\"bd-sep bd-sep-line\" role=\"separator\"></li>")
+                    out.push_str("<li class=\"bd-sep bd-sep-line\" role=\"separator\">")
                     continue
                 }
                 out.push_str("<li class=\"bd-sep\">")
                 out.push_str(glyph(icon))
                 esc(mut out, name)
-                out.push_str("</li>")
             }
         }
     }
@@ -149,40 +142,27 @@ priv fn push_switcher(mut out: std.bytes.Bytes, tabs: Vec<bloodydocs.Tab>, class
 }
 
 /// The site's links that are words, as rows above the tree. A link with links under it opens.
-priv fn push_side_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
-    let some = false
-    for link in site.links {
-        if !link.icon_only || link.items.len() > 0 { some = true }
-    }
-    if !some { return }
-    out.push_str("<nav class=\"bd-tree bd-side-links\" aria-label=\"")
-    esc(mut out, f.words.links)
-    out.push_str("\"><ul>")
-    for link in site.links {
+priv fn push_side_links(mut out: std.bytes.Bytes, f: Frame) {
+    let nodes: Vec<bloodydocs.Node> = []
+    for link in f.links {
         if link.items.len() > 0 {
-            out.push_str("<li class=\"bd-folder bd-with-icon\"><details data-key=\"links/")
-            esc(mut out, link.text)
-            out.push_str("\"><summary class=\"bd-row\">")
-            push_name(mut out, link.icon, link.text)
-            out.push_str(glyph("chevron-right"))
-            out.push_str("</summary><ul>")
-            for item in link.items {
-                out.push_str("<li><a class=\"bd-row\"")
-                push_href(mut out, item.url, f.url)
-                out.push_byte('>')
-                push_name(mut out, item.icon, item.text)
-                out.push_str("</a></li>")
-            }
-            out.push_str("</ul></details></li>")
+            let children: Vec<bloodydocs.Node> = []
+            for item in link.items { children.push(link_node(item)) }
+            nodes.push(bloodydocs.Node.Folder { name: link.text.clone(), url: "", icon: link.icon.clone(), open: false, children })
         } else if !link.icon_only {
-            out.push_str("<li><a class=\"bd-row\"")
-            push_href(mut out, link.url, f.url)
-            out.push_byte('>')
-            push_name(mut out, link.icon, link.text)
-            out.push_str("</a></li>")
+            nodes.push(link_node(link))
         }
     }
-    out.push_str("</ul></nav>\n")
+    if nodes.len() == 0 { return }
+    out.push_str("<nav class=\"bd-tree bd-side-links\" aria-label=\"")
+    esc(mut out, f.words.links)
+    out.push_str("\">")
+    push_tree(mut out, nodes, f.url, 0, 0)
+    out.push_str("</nav>\n")
+}
+
+priv fn link_node(link: bloodydocs.Link) -> bloodydocs.Node {
+    bloodydocs.Node.Page { name: link.text.clone(), url: link.url.clone(), icon: link.icon.clone(), external: false }
 }
 
 /// The whole sidebar for the page `f.url`. With `tree` off it holds only the site's links, for
@@ -203,28 +183,29 @@ priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blood
         push_search_field(mut out, site, f)
     }
     out.push_str("<div class=\"bd-side-scroll\">\n")
-    push_side_links(mut out, site, f)
+    push_side_links(mut out, f)
     if tree {
-        out.push_str("<nav class=\"bd-tree\" aria-label=\"")
-        esc(mut out, words.pages)
-        out.push_str("\">")
+        // The part names the folders in the reader's own record of which are open.
         let part = ""
         for tab in f.tabs {
             if tab.active { part = tab.title.clone() }
         }
+        out.push_str("<nav class=\"bd-tree\" data-part=\"")
+        esc(mut out, part)
+        out.push_str("\" aria-label=\"")
+        esc(mut out, words.pages)
+        out.push_str("\">")
         let level = std.num.parse_u64(setting(site, "open")) ?? 0
-        push_tree(mut out, src.sidebar(f.url), f.url, part, 0, level)
+        push_tree(mut out, src.sidebar(f.url), f.url, 0, level)
         out.push_str("</nav>\n")
     } else if main_tabs(f).len() > 0 {
         out.push_str("<nav class=\"bd-tree\" aria-label=\"")
         esc(mut out, words.pages)
         out.push_str("\"><ul>")
         for tab in main_tabs(f) {
-            out.push_str("<li><a class=\"bd-row\"")
-            push_href(mut out, tab.url, f.url)
-            out.push_byte('>')
-            push_name(mut out, tab.icon, tab.title)
-            out.push_str("</a></li>")
+            out.push_str("<li>")
+            push_row(mut out, tab.icon, tab.title, tab.url, f.url)
+            out.push_str("</a>")
         }
         out.push_str("</ul></nav>\n")
     }

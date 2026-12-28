@@ -13,42 +13,45 @@ priv const SIDEBAR_STYLE: str = r#".bd-sidebar { position: sticky; z-index: 6; i
 .bd-side-foot .bd-sheet { inset-block: auto calc(100% + 0.375rem); inset-inline: 0 auto; min-width: 11rem; }
 .bd-side-foot .bd-tap:hover { background: var(--bd-row-hover); }
 
+/* The tree. Its rows carry no classes: there can be a thousand of them on every page. */
+.bd-tree { --bd-row-h: 1.875rem; }
 .bd-tree ul { margin: 0; padding: 0; list-style: none; }
 .bd-side-links { margin-bottom: 0.875rem; }
-.bd-row { display: flex; align-items: center; gap: 0.5rem; min-height: 1.875rem; padding: 0.3125rem 0.625rem; border-radius: var(--bd-radius-control); color: var(--bd-muted); text-decoration: none; overflow-wrap: anywhere; }
-.bd-row + .bd-row, .bd-tree li + li { margin-top: 1px; }
-.bd-row > span { flex: 1; min-width: 0; }
-.bd-row > .bd-icon { align-self: flex-start; margin-block: 0.125rem; }
-.bd-row > span + .bd-icon { width: 0.875rem; height: 0.875rem; margin-block: 0.1875rem; color: var(--bd-faint); }
-.bd-row:hover { background: var(--bd-row-hover); color: var(--bd-ink); }
-.bd-row[aria-current="page"] { background: var(--bd-row); color: var(--bd-ink); }
-.bd-row[aria-current="page"] > .bd-icon:first-child { color: var(--bd-accent); }
+.bd-tree li { position: relative; }
+.bd-tree li + li { margin-top: 1px; }
+.bd-tree :where(a, summary, .bd-fixed > span) { display: block; position: relative; padding: calc((var(--bd-row-h) - 1.35em) / 2) 0.625rem; border-radius: var(--bd-radius-control); color: var(--bd-muted); text-decoration: none; overflow-wrap: anywhere; }
+/* One line of capitals in the middle of the row, whatever the typeface */
+@supports (text-box: trim-both cap alphabetic) { .bd-tree :where(a, summary, .bd-fixed > span) { padding-block: calc((var(--bd-row-h) - 1cap) / 2); text-box: trim-both cap alphabetic; } }
+.bd-tree :where(a, summary, .bd-fixed > span):has(> .bd-icon) { padding-inline-start: 2.125rem; }
+.bd-tree :where(a, summary, span) > .bd-icon { position: absolute; inset-block-start: calc((var(--bd-row-h) - 1rem) / 2); inset-inline-start: 0.625rem; }
+.bd-tree :is(a, summary):hover { background: var(--bd-row-hover); color: var(--bd-ink); }
+.bd-tree a[aria-current="page"] { background: var(--bd-row); color: var(--bd-ink); }
+.bd-tree a[aria-current="page"] > .bd-icon { color: var(--bd-accent); }
 /* The page is marked once, in the tree. */
-.bd-side-links .bd-row[aria-current="page"]:not(:hover) { background: none; }
+.bd-side-links a[aria-current="page"]:not(:hover) { background: none; }
 
-/* Folders */
-.bd-folder { position: relative; }
-.bd-folder > a.bd-row { padding-inline-end: 2.25rem; }
-.bd-toggle { position: absolute; inset-block-start: 0.125rem; inset-inline-end: 0.1875rem; display: grid; place-items: center; width: 1.75rem; height: 1.625rem; border-radius: calc(var(--bd-radius-control) - 2px); color: var(--bd-faint); }
-.bd-toggle:hover { background: var(--bd-active); color: var(--bd-ink); }
-.bd-toggle .bd-icon { width: 0.875rem; height: 0.875rem; }
-.bd-tree summary > .bd-icon:last-child { transition: transform 160ms; }
-.bd-tree details[open] > summary > .bd-icon:last-child { transform: rotate(90deg); }
-[dir="rtl"] .bd-tree summary > .bd-icon:last-child { transform: scaleX(-1); }
-[dir="rtl"] .bd-tree details[open] > summary > .bd-icon:last-child { transform: rotate(90deg); }
-.bd-tree :is(details, .bd-fixed) > ul { position: relative; margin-inline-start: 0.625rem; padding-inline-start: 0.375rem; padding-block: 1px 0.375rem; }
-.bd-tree :is(.bd-with-icon > details, .bd-fixed:has(> .bd-row > .bd-icon)) > ul { margin-inline-start: 1.125rem; padding-inline-start: 0.375rem; }
-.bd-tree :is(details, .bd-fixed) > ul::before { content: ""; position: absolute; inset-block: 0.1875rem 0.5rem; inset-inline-start: 0; width: 1px; background: var(--bd-line-strong); opacity: 0.7; }
-.bd-tree :is(details, .bd-fixed) ul .bd-row { padding-inline-start: 0.625rem; }
+/* Folders, and links to other sites: the arrow at the end is drawn here, not on every row */
+.bd-tree summary::after, .bd-tree a[target]::after { content: ""; position: absolute; inset-block-start: calc((var(--bd-row-h) - 0.875rem) / 2); inset-inline-end: 0.625rem; width: 0.875rem; height: 0.875rem; background: var(--bd-faint); mask: var(--bd-turn) center / contain no-repeat; }
+.bd-tree { --bd-turn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6.25 3.75 4.25 4.25-4.25 4.25'/%3E%3C/svg%3E"); }
+.bd-tree a[target] { --bd-turn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.25 11.75l7.25-7.25M5.75 4.25h6v6'/%3E%3C/svg%3E"); padding-inline-end: 2rem; }
+.bd-tree summary { padding-inline-end: 2rem; }
+.bd-tree summary::after { transition: transform 160ms; }
+.bd-tree [open] > summary::after { transform: rotate(90deg); }
+[dir="rtl"] .bd-tree :is(details:not([open]) > summary, a[target])::after { transform: scaleX(-1); }
+.bd-tree li:has(> details) > a { padding-inline-end: 2.25rem; }
+.bd-tree .bd-toggle { position: absolute; inset-block-start: calc((var(--bd-row-h) - 1.625rem) / 2); inset-inline-end: 0.1875rem; width: 1.75rem; height: 1.625rem; padding: 0; border-radius: calc(var(--bd-radius-control) - 2px); }
+.bd-tree .bd-toggle::after { inset: calc(50% - 0.4375rem); }
+.bd-tree .bd-toggle:hover { background: var(--bd-active); }
+.bd-tree li ul { position: relative; margin-inline-start: 0.625rem; padding-inline-start: 0.375rem; padding-block: 1px 0.375rem; }
+.bd-tree li:has(> :is(a, span) > .bd-icon, > details > summary > .bd-icon) > ul, .bd-tree li:has(> :is(a, span) > .bd-icon, > details > summary > .bd-icon) > details > ul { margin-inline-start: 1.125rem; }
+.bd-tree li ul::before { content: ""; position: absolute; inset-block: 0.1875rem 0.5rem; inset-inline-start: 0; width: 1px; background: var(--bd-line-strong); opacity: 0.7; }
 /* The cell on the line marks the page being read */
-.bd-tree :is(details, .bd-fixed) > ul > li { position: relative; }
-span.bd-row:hover { background: none; color: var(--bd-muted); }
-.bd-tree :is(details, .bd-fixed) > ul > li:has(> .bd-row[aria-current="page"])::before { content: ""; position: absolute; z-index: 1; inset-block-start: 0.75rem; inset-inline-start: calc(-0.375rem - 2px); width: 5px; height: 5px; margin-inline-start: 0; background: var(--bd-accent); }
+.bd-tree li li:has(> a[aria-current="page"])::before { content: ""; position: absolute; z-index: 1; inset-block-start: calc((var(--bd-row-h) - 5px) / 2); inset-inline-start: calc(-0.375rem - 2px); width: 5px; height: 5px; background: var(--bd-accent); }
 :root[data-ready] .bd-tree details::details-content { block-size: 0; overflow-y: clip; transition: block-size 180ms cubic-bezier(0.3, 0, 0.1, 1), content-visibility 180ms allow-discrete; }
 :root[data-ready] .bd-tree details[open]::details-content { block-size: auto; }
 .bd-sep { display: flex; align-items: center; gap: 0.5rem; padding: 1.125rem 0.625rem 0.3125rem; color: var(--bd-faint); font-size: 0.8125rem; }
 .bd-sep .bd-icon { width: 0.875rem; height: 0.875rem; }
-.bd-sep-line { height: 1px; margin: 0.625rem !important; padding: 0; background: var(--bd-line); }
+.bd-tree .bd-sep-line { height: 1px; margin: 0.625rem; padding: 0; background: var(--bd-line); }
 .bd-tree > ul > .bd-sep:first-child { padding-top: 0.125rem; }
 
 @media (max-width: 879.98px) {
@@ -63,13 +66,11 @@ span.bd-row:hover { background: none; color: var(--bd-muted); }
   .bd-drawer-close { display: inline-grid; width: 2.5rem; height: 2.5rem; margin-inline-start: auto; color: var(--bd-ink); }
   .bd-sidebar .bd-well { height: 2.5rem; background: var(--bd-inset); }
   .bd-keys-hint { display: none; }
-  .bd-row { min-height: 2.5rem; padding-block: 0.5rem; }
-  .bd-row > .bd-icon { margin-block: 0.25rem; }
-  .bd-row > span + .bd-icon { margin-block: 0.3125rem; }
-  .bd-row:hover { background: var(--bd-raised); }
-  .bd-row[aria-current="page"] { background: var(--bd-active); }
-  .bd-toggle { width: 2.25rem; height: 2.25rem; }
-  .bd-tree :is(details, .bd-fixed) > ul > li:has(> .bd-row[aria-current="page"])::before { inset-block-start: 1.0625rem; }
+  .bd-sidebar .bd-tree { --bd-row-h: 2.5rem; }
+  .bd-sidebar .bd-tree :is(a, summary):hover { background: var(--bd-raised); }
+  .bd-sidebar .bd-tree a[aria-current="page"] { background: var(--bd-active); }
+  .bd-sidebar .bd-tree li:has(> details) > a { padding-inline-end: 3rem; }
+  .bd-sidebar .bd-toggle { inset-block-start: 0; inset-inline-end: 0; width: 2.75rem; height: 2.5rem; }
   .bd-side-foot { height: 3.5rem; border-top: 1px solid var(--bd-line); margin-inline: -0.625rem; padding: 0 0.625rem; }
   .bd-side-foot .bd-tap { width: 2.5rem; height: 2.5rem; }
   .bd-seg label { width: 2.5rem; height: 2.125rem; }
