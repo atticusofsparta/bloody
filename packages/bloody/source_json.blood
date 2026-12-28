@@ -1,0 +1,120 @@
+/// What is wrong with a `meta.json` that is not JSON. The parser of the standard library says where it
+/// stopped; people want to know what to write there.
+namespace bloody
+
+/// A mistake in JSON: the byte it is at and what to do about it.
+priv struct Fault {
+    at: u64
+    message: str
+}
+
+/// The first mistake in `text`, or nothing when it has none that this finds.
+priv fn json_fault(text: str) -> Option<Fault> {
+    try {
+        let end = past_space(text, past_value(text, 0, 0)?)
+        if end >= text.len() { return .None }
+        .Some(unexpected(text, end, "nothing"))
+    } catch {
+        Fault { at, message } => .Some(Fault { at, message }),
+    }
+}
+
+priv fn past_space(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() {
+        let c = text.byte(at)
+        if c != ' ' && c != '\t' && c != '\n' && c != '\r' { break }
+        at += 1
+    }
+    at
+}
+
+/// The mistake that `text` goes on at `at` with something else than `wanted`.
+priv fn unexpected(text: str, at: u64, wanted: str) -> Fault {
+    if at >= text.len() { return Fault { at, message: "the file ends here, where $wanted should follow" } }
+    for start in ["//", "/*", "#"] {
+        if bloody.html.starts_at(text, at, start) { return Fault { at, message: "JSON has no comments: take this one out" } }
+    }
+    for quote in ["'", "\u{201C}", "\u{201D}", "\u{2018}", "\u{2019}", "`"] {
+        if bloody.html.starts_at(text, at, quote) { return Fault { at, message: "text stands between straight double quotes, such as `\"title\"`" } }
+    }
+    let end = at
+    while end < text.len() && !" \t\r\n,:{}[]\"".contains(text[end..past_char(text, end)]) { end = past_char(text, end) }
+    if end == at { end += 1 }
+    Fault { at, message: "$wanted should stand here, not `${text[at..end]}`" }
+}
+
+/// Where the character at `at` ends.
+priv fn past_char(text: str, at: u64) -> u64 {
+    let end = at + 1
+    while end < text.len() && text.byte(end) >= 0x80 && text.byte(end) < 0xC0 { end += 1 }
+    end
+}
+
+/// Where the value that starts at `from` ends. It is `depth` lists and objects deep.
+priv fn past_value(text: str, from: u64, depth: u64) -> u64 fails { Fault } {
+    let at = past_space(text, from)
+    if at >= text.len() { fail unexpected(text, at, "a value") }
+    let first = text.byte(at)
+    if first == '"' { return past_text(text, at)? }
+    // No `meta.json` is as deep, and what is deeper is not read here.
+    if (first == '{' || first == '[') && depth < 100 { return past_items(text, at, depth)? }
+    let end = at
+    while end < text.len() && (is_letter(text.byte(end)) || (text.byte(end) >= '0' && text.byte(end) <= '9') || text.byte(end) == '-' || text.byte(end) == '+' || text.byte(end) == '.') { end += 1 }
+    if end == at { fail unexpected(text, at, "a value") }
+    let word = text[at..end]
+    if is_letter(first) && word != "true" && word != "false" && word != "null" {
+        fail Fault { at, message: "`$word` should stand in double quotes: `\"$word\"`" }
+    }
+    end
+}
+
+/// Where the list or the object that opens at `open` ends.
+priv fn past_items(text: str, open: u64, depth: u64) -> u64 fails { Fault } {
+    let named = text.byte(open) == '{'
+    let close: u8 = if named { '}' } else { ']' }
+    let at = past_space(text, open + 1)
+    if at < text.len() && text.byte(at) == close { return at + 1 }
+    let comma = open
+    while true {
+        at = past_space(text, at)
+        if at < text.len() && text.byte(at) == close { fail Fault { at: comma, message: "nothing follows this `,`: take it out" } }
+        if named {
+            if at < text.len() && text.byte(at) != '"' { fail unexpected(text, at, "a name in double quotes") }
+            if at < text.len() {
+                let end = past_text(text, at)?
+                let colon = past_space(text, end)
+                if colon >= text.len() || text.byte(colon) != ':' { fail Fault { at: end, message: "a `:` and a value should follow the name `${text[at + 1..end - 1]}`" } }
+                at = colon + 1
+            }
+        }
+        if at < text.len() { at = past_value(text, at, depth + 1)? }
+        let next = past_space(text, at)
+        if next >= text.len() { fail Fault { at: open, message: if named { "this `{` is never closed with `}`" } else { "this `[` is never closed with `]`" } } }
+        if text.byte(next) == close { return next + 1 }
+        if text.byte(next) != ',' {
+            // The comma belongs after the value, which may be on the line before.
+            let other = unexpected(text, next, "a `,`")
+            fail if text.byte(next) == '"' || text.byte(next) == '{' || text.byte(next) == '[' { Fault { at, message: "a `,` should follow this value" } } else { other }
+        }
+        comma = next
+        at = next + 1
+    }
+    at
+}
+
+/// Where the text in quotes that opens at `open` ends.
+priv fn past_text(text: str, open: u64) -> u64 fails { Fault } {
+    let at = open + 1
+    while at < text.len() && text.byte(at) != '\n' {
+        let c = text.byte(at)
+        if c == '"' { return at + 1 }
+        if c < 0x20 && c != '\r' { fail Fault { at, message: "a tab in text is written `\\t`" } }
+        if c == '\\' {
+            if at + 1 < text.len() && !"\"\\/bfnrtu".contains(text[at + 1..past_char(text, at + 1)]) { fail Fault { at, message: "a backslash is written twice: `\\\\`" } }
+            at += 1
+        }
+        at += 1
+    }
+    fail Fault { at: open, message: "this `\"` is never closed on its line" }
+}
