@@ -262,10 +262,23 @@ priv fn line_of(page: Page, href: str) -> u64 {
     let target = split_target(href)
     let id = target.id
     let leaf = leaf_of(target.path)
-    for needle in ["($href", "$leaf.md#$id", "$leaf#$id", "#$id)", "/$leaf.md", "$leaf.md", "/$leaf", leaf.clone()] {
-        if needle.len() < 2 || (id.len() == 0 && needle.contains("#")) || (leaf.len() == 0 && !needle.contains(id)) { continue }
-        let at = bloodydocs.html.find_or_end(page.body, needle, 0)
+    for needle in ["($href", "$leaf.md#$id", "$leaf#$id", "(#$id", "/$leaf.md", "$leaf.md", "/$leaf", leaf.clone()] {
+        if needle.len() < 2 || (id.len() == 0 && needle.contains("#")) || (leaf.len() == 0 && !needle.contains("#")) { continue }
+        let at = find_whole(page.body, needle)
         if at < page.body.len() { return page.line + line_at(page.body, at) - 1 }
     }
     page.line
+}
+
+/// Where `needle` first is in `text` with no more of a word after it, or the length of `text`.
+priv fn find_whole(text: str, needle: str) -> u64 {
+    let at = bloodydocs.html.find_or_end(text, needle, 0)
+    while at < text.len() {
+        let end = at + needle.len()
+        if end >= text.len() { return at }
+        let next = text.byte(end)
+        if !(is_letter(next) || (next >= '0' && next <= '9') || next == '-' || next == '_') { return at }
+        at = bloodydocs.html.find_or_end(text, needle, at + 1)
+    }
+    text.len()
 }

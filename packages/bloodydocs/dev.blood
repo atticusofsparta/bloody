@@ -276,8 +276,7 @@ pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } 
     if path.starts_with(views) && !path.contains("..") {
         let rest = path[views.len()..].clone()
         let name = if rest.len() == 0 || rest.ends_with("/") { "${rest}index.html" } else { rest.clone() }
-        let bytes = file_bytes(join_path(s.known.ui_built, name))
-        if bytes.len() > 0 { return Reply { status: 200, kind: content_type(name), body: bytes } }
+        if file_bytes(join_path(s.known.ui_built, name)) is .Some(bytes) { return Reply { status: 200, kind: content_type(name), body: bytes } }
     }
     if s.sources.len() == 0 { return text_reply(500, HTML, error_page(s.errors)) }
 
@@ -317,12 +316,9 @@ pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } 
     if local.starts_with("/") && !local.contains("..") {
         let file = join_path(here.public_dir, local[1..].clone())
         if file.ends_with("/") { file.push("index.html") }
-        let bytes = file_bytes(file)
-        if bytes.len() == 0 && !leaf_of(file).contains(".") {
-            file.push("/index.html")
-            bytes = file_bytes(file)
+        for path in [file.clone(), "$file/index.html"] {
+            if file_bytes(path) is .Some(bytes) { return Reply { status: 200, kind: content_type(path), body: bytes } }
         }
-        if bytes.len() > 0 { return Reply { status: 200, kind: content_type(file), body: bytes } }
     }
     if path == "$base/robots.txt" { return text_reply(200, "text/plain; charset=utf-8", here.robots()) }
     if path == "$base/sitemap.xml" && here.origin.len() > 0 { return text_reply(200, "application/xml", here.sitemap(s.sources)) }
@@ -330,9 +326,9 @@ pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } 
     text_reply(404, HTML, missing(here, s.sources[which], true))
 }
 
-/// The bytes of the file at `path`, or none.
-priv fn file_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } {
-    try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => [] }
+/// The bytes of the file at `path`, when there is one.
+priv fn file_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    try { Option.Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => Option.None }
 }
 
 /// The search index or its text at `path`, made when it is first asked for.

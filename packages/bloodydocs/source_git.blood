@@ -13,24 +13,23 @@ pub struct History {
 /// Git is not installed, or when the clone lacks the history: then every file would seem to have
 /// changed with the last commit. Git runs twice, however many files there are.
 pub fn read_history(dir: str) -> History needs { std.sys.Process } {
-    let kind = git(dir, ["rev-parse", "--is-shallow-repository"])
-    if kind.trim() == "true" { return History { shallow: true } }
-    if kind.trim() != "false" { return History {} }
-    let log = git(dir, ["-c", "core.quotepath=off", "log", "--format=format:%x01%cs", "--name-only", "--no-renames", "--relative", "--", "."])
+    let .Some(shallow) = git(dir, ["rev-parse", "--is-shallow-repository"]) else { return History {} }
+    if shallow.trim() == "true" { return History { shallow: true } }
+    let .Some(log) = git(dir, ["-c", "core.quotepath=off", "log", "--format=format:%x01%cs", "--name-only", "--no-renames", "--relative", "--", "."]) else { return History {} }
     History { days: parse_history(log) }
 }
 
-/// What Git printed for `args` in the folder `dir`, or nothing when it could not run.
-priv fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } {
+/// What Git printed for `args` in the folder `dir`, when it ran and all went well.
+priv fn git(dir: str, args: Vec<str>) -> Option<str> needs { std.sys.Process } {
     let cmd = std.sys.command("git")
     cmd.cwd = dir.clone()
     cmd.args = args.clone()
     cmd.timeout_ns = 20_000_000_000
     try {
-        std.sys.Process.run(cmd)?.stdout
+        Option.Some(std.sys.Process.run(cmd)?.stdout)
     } catch {
-        std.sys.IoError { .. } => "",
-        std.sys.Nonzero { .. } => "",
+        std.sys.IoError { .. } => Option.None,
+        std.sys.Nonzero { .. } => Option.None,
     }
 }
 

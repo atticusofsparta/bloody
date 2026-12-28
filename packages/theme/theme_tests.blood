@@ -40,7 +40,7 @@ test "the static build writes every page and asset" {
         assert setup.contains("tk-k")
 
         assert std.sys.Fs.read_text("/work/out/assets/bloodydocs.css")?.contains("--bd-accent")
-        assert std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("\"u\":\"/docs/guide/setup\"")
+        assert std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("[\"/docs/guide/setup\",")
         assert std.sys.Fs.read_text("/work/out/llms.txt")?.contains("/docs/guide/setup")
         assert std.sys.Fs.read_text("/work/out/404.html")?.contains("Page not found")
         assert std.sys.Fs.read_text("/work/out/index.html")?.contains("url=/docs")
@@ -61,7 +61,7 @@ test "the dev server answers pages, assets and missing addresses" {
 
         let home = site.respond("/")
         assert home.status == 302
-        assert home.kind == "/docs"
+        assert home.location == "/docs"
 
         assert site.respond("/assets/bloodydocs.css").kind.starts_with("text/css")
         assert site.respond("/assets/search.json").status == 200
@@ -103,7 +103,7 @@ test "a root prefix is written into addresses, not into the built files" {
         let _ = bloodydocs.build(site)?
         let home = std.sys.Fs.read_text("/work/out/docs/index.html")?
         assert home.contains("href=\"/project/docs/guide/setup\"")
-        assert home.contains("href=\"/project/assets/bloodydocs.css\"")
+        assert home.contains("href=\"/project/assets/bloodydocs.css?v=")
         assert home.contains("/project/assets/search.json")
         assert std.sys.Fs.read_text("/work/out/index.html")?.contains("url=/project/docs")
         assert site.respond("/project/docs/guide/setup").status == 200

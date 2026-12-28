@@ -69,6 +69,8 @@ priv struct Place {
     root: str
     level: u64
     trail: Vec<str>
+    /// Whether the folder being loaded is shown without its name, by `...folder`.
+    flat: bool = false
 }
 
 priv fn io_message(kind: std.sys.IoKind) -> str {
@@ -295,7 +297,7 @@ pub fn load_language(site: Site, files: Vec<Found>) -> Source fails { Error } {
         listing.pages.sort()
         listing.folders.sort()
     }
-    claim(mut ld)?
+    claim(mut ld)
 
     let loaded = load_folder(mut ld, "", Place { root: "", level: 0, trail: [] })?
 
@@ -431,7 +433,7 @@ priv fn named(ld: Loader, folder: str, path: str, folders_only: bool) -> str {
 
 /// Notes what a `meta.json` places by a path that leads out of its own folder, so that the folder
 /// it is in does not list it again.
-priv fn claim(mut ld: Loader) fails { Error } {
+priv fn claim(mut ld: Loader) {
     let found: Vec<str> = []
     for folder in ld.metas.keys_view() {
         let .Some(meta) = ld.metas.get_view(folder) else { continue }
@@ -451,7 +453,8 @@ priv fn claim(mut ld: Loader) fails { Error } {
 priv fn root_around(ld: Loader, path: str) -> str {
     let folder = parent_of(path)
     while folder.len() > 0 {
-        if ld.metas.get_view(folder) is .Some(meta) && meta.root { return folder }
+        let root = if ld.metas.get_view(folder) is .Some(meta) { meta.root } else { false }
+        if root { return folder }
         folder = parent_of(folder)
     }
     ""
@@ -571,7 +574,7 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
         match entry {
             Entry.Item { path } => {
                 index_path = named(ld, rel, path, false)
-                if index_path.len() == 0 || index_path.ends_with("/") { fail missing(ld, meta.file, rel, path, "pagesIndex") }
+                if index_path.len() == 0 || index_path.ends_with("/") { fail missing(ld, rel, path, "pagesIndex") }
             }
             Entry.Link { url, .. } => out.url = url.clone()
             _ => fail Error { path: meta.file.clone(), message: "`pagesIndex` should be a page or a link" }
@@ -588,7 +591,7 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
         if out.description.len() == 0 { out.description = page.description.clone() }
     }
     if out.title.len() == 0 && !top { out.title = folder_title(name) }
-    if !top { place.trail.push(out.title.clone()) }
+    if !top && !around.flat { place.trail.push(out.title.clone()) }
     if index_path.len() > 0 {
         ld.placed.insert(index_path.clone(), true)
         if add_page(mut ld, index_path, place)? is .Some(at) {
@@ -620,10 +623,10 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
             }
             Entry.Extract { path } => {
                 let key = named(ld, rel, path, true)
-                if key.len() == 0 { fail missing(ld, meta.file, rel, path, "pages") }
+                if key.len() == 0 { fail missing(ld, rel, path, "pages") }
                 let folder = key[0..key.len() - 1].clone()
                 take(mut ld, key, meta.file)?
-                let sub = load_folder(mut ld, folder, place)?
+                let sub = load_folder(mut ld, folder, Place { root: place.root.clone(), level: place.level, trail: place.trail.clone(), flat: true })?
                 if sub.url.len() > 0 {
                     out.nodes.push(Node.Page { name: sub.title.clone(), url: sub.url.clone(), icon: sub.icon.clone(), external: is_external(sub.url) })
                 }
@@ -631,7 +634,7 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
             }
             Entry.Item { path } => {
                 let key = named(ld, rel, path, false)
-                if key.len() == 0 { fail missing(ld, meta.file, rel, path, "pages") }
+                if key.len() == 0 { fail missing(ld, rel, path, "pages") }
                 // `pagesIndex` has the page already.
                 if key != index_path { place_entry(mut ld, key, meta.file, place, mut out.nodes)? }
             }
@@ -723,8 +726,8 @@ priv fn place_entry(mut ld: Loader, key: str, file: str, place: Place, mut nodes
     })
 }
 
-/// The error for a name in a `meta.json` that nothing has.
-priv fn missing(ld: Loader, file: str, folder: str, path: str, key: str) -> Error {
+/// The error for a `path` under `key` in the `meta.json` of `folder` that leads to nothing.
+priv fn missing(ld: Loader, folder: str, path: str, key: str) -> Error {
     let message = "lists `$path` in `$key`, but there is no such page or folder"
     let full = from_folder(folder, path)
     if ld.listing_at.lookup(parent_of(full)) is .Some(at) {
@@ -733,5 +736,6 @@ priv fn missing(ld: Loader, file: str, folder: str, path: str, key: str) -> Erro
         let meant = nearest(leaf_of(full), names)
         if meant.len() > 0 { message.push("; did you mean `$meant`?") }
     }
-    Error { path: file.clone(), message }
+    let file = if ld.metas.lookup(folder) is .Some(meta) { meta.file } else { folder.clone() }
+    Error { path: file, message }
 }
