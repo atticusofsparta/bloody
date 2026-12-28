@@ -21,7 +21,7 @@ a browser. It is bare on purpose, with one line of CSS.
 
 To start from it, save it beside your `main.blood`, change `own_ui` in it to `docs`, and hand it to the site:
 
-```blood title="docs/main.blood"
+```blood title="docs/main.blood" deps=bloodydocs with=own-theme
 namespace docs
 
 pub fn main() -> u8 needs { bloodydocs.System } {
