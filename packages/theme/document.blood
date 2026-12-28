@@ -10,11 +10,23 @@ priv struct Frame {
     lang: str
     /// The root folders the reader can switch between.
     tabs: Vec<bloodydocs.Tab>
+    /// The site's links that belong on this page.
+    links: Vec<bloodydocs.Link> = []
     dev: bool
 }
 
-priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, url: str, dev: bool) -> Frame {
-    Frame { url: url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tabs(url), dev }
+/// `docs` is off for pages the program draws, such as the home page.
+priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, url: str, docs: bool, dev: bool) -> Frame {
+    let links: Vec<bloodydocs.Link> = []
+    for link in site.links {
+        let here = match link.on {
+            .Everywhere => true
+            .Home => !docs
+            .Docs => docs
+        }
+        if here { links.push(link.clone()) }
+    }
+    Frame { url: url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tabs(url), links, dev }
 }
 
 /// The root folders by the choice they belong to, outermost first: the parts of the site, then
@@ -209,7 +221,7 @@ priv fn push_href(mut out: std.bytes.Bytes, url: str, current: str) {
 
 /// The project's repository and the links that are icons alone.
 priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
-    for link in site.links {
+    for link in f.links {
         if !link.icon_only || link.items.len() > 0 { continue }
         let name = bloodydocs.html.escape(link.text)
         out.push_str("<a class=\"bd-tap\" aria-label=\"$name\" title=\"$name\"")
