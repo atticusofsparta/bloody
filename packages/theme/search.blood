@@ -128,7 +128,7 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   var input = dialog.querySelector('input[type="search"]'), list = dialog.querySelector('[role="listbox"]');
   var busy = dialog.querySelector('.bd-search-busy'), notes = all('.bd-search-note', dialog), tags = all('.bd-search-tags input', dialog);
-  var engine = window.bloodydocsSearch(dialog.dataset.index), ready = false, at = -1, turn = 0, RECENT = 'bd-recent';
+  var engine = window.bloodydocsSearch(dialog.dataset.index), ready = false, waits = false, at = -1, turn = 0, RECENT = 'bd-recent';
   function part(name) { return dialog.querySelector('template[data-part="' + name + '"]').content; }
   function icon(name) { var el = part('icons').querySelector('[data-icon="' + name + '"]'); return el ? el.innerHTML : ''; }
   function plain(html) { var el = doc.createElement('i'); el.innerHTML = html; return el.textContent; }
@@ -218,8 +218,9 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     if (at === 0 && !quiet) list.parentNode.scrollTop = 0;
   }
 
-  function run() {
-    var q = input.value.trim(), mine = ++turn;
+  // `again` asks the same question once more, and leaves the choice where it is
+  function run(again) {
+    var q = input.value.trim(), mine = ++turn, stay = again === true;
     if (!q) { start(); return; }
     if (!ready) { list.textContent = ''; pick(-1); show('', true); }
     var tag = tags.filter(function (t) { return t.checked; })[0];
@@ -227,7 +228,7 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
       if (mine !== turn) return;
       draw(hits);
       show(hits.length ? '' : 'empty');
-      pick(0);
+      pick(stay ? Math.max(0, at) : 0, stay);
     }).catch(function () { if (mine === turn) { list.textContent = ''; pick(-1); show('error'); } });
   }
 
@@ -245,6 +246,8 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     input.select();
     run();
     engine.load().then(function () { ready = true; }, function () {});
+    // The text of the pages may come after their names: then the matches gain their excerpts
+    if (engine.full && !waits) { waits = true; engine.full.then(function () { if (dialog.open && input.value.trim()) run(true); }, function () {}); }
   }
   all('.bd-search-open').forEach(function (b) { b.addEventListener('click', open); });
   input.addEventListener('input', run);
