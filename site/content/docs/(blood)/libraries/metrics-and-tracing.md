@@ -24,9 +24,11 @@ pub struct Stats {
 
 pub fn Stats.new() -> Stats fails { metrics.Error } {
     let registry = metrics.Registry.with_prefix("shop")?
+    errdefer registry.close()
     let requests = registry.counter_vec("requests_total", "Requests answered.", ["route", "status"])?
+    errdefer requests.close()
     let seconds = registry.histogram("request_seconds", "Time to answer.", [0.01, 0.1, 1.0])?
-    Stats { registry, requests, seconds }
+    Stats { registry: move registry, requests: move requests, seconds: move seconds }
 }
 
 pub fn Stats.close(move s: Stats) {

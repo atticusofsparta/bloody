@@ -11,18 +11,22 @@ After this page you can time one function and see whether a change helped.
 A benchmark is a public function whose name starts with `bench_`. The loop runs as often as needed for a
 steady result:
 
-```blood title="words_bench.blood"
-pub fn count_words(text: str) -> u64 {
-    let n: u64 = 0
-    for word in text.split(" ") { if word.len() > 0 { n += 1 } }
-    n
+```blood title="digits.blood"
+/// The digits of `n`, added up.
+pub fn digit_sum(n: u64) -> u64 {
+    let rest = n
+    let sum: u64 = 0
+    while rest > 0 {
+        sum += rest % 10
+        rest /= 10
+    }
+    sum
 }
 
-pub fn bench_count_words(mut b: std.perf.Bencher) -> u64 {
-    let text = "the quick brown fox jumps over the lazy dog"
+pub fn bench_digit_sum(mut b: std.perf.Bencher) -> u64 {
     let total: u64 = 0
     while b.step() {
-        total = total.wrapping_add(count_words(text.black_box()))
+        total = total.wrapping_add(digit_sum(1_234_567_890u64.black_box()))
     }
     total
 }
@@ -30,7 +34,7 @@ pub fn bench_count_words(mut b: std.perf.Bencher) -> u64 {
 
 - Prepare the input before the loop. Only what is inside is timed.
 - Return something that depends on the work. Otherwise the compiler may remove the work.
-- `black_box` hides a value from the compiler, so that it cannot calculate the answer in advance.
+- `black_box` hides a number from the compiler, so that it cannot calculate the answer in advance.
 
 A benchmark takes nothing but the `Bencher`. It has no `needs` and no `fails`.
 
@@ -38,7 +42,7 @@ A benchmark takes nothing but the `Bencher`. It has no `needs` and no `fails`.
 
 ```sh
 blood bench                # all of them
-blood bench -k count       # those with "count" in the name
+blood bench -k digit       # those with "digit" in the name
 ```
 
 They are built with optimization.

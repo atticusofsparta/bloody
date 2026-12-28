@@ -58,15 +58,17 @@ Without `--no-checksum` both must print the same.
 ## Measure inside a program
 
 ```blood
-pub fn costly() -> u64 {
-    let items: Vec<u64> = [n * n for n in 0..1000]
-    items.len()
+pub fn squares(count: u64) -> Vec<u64> {
+    let items = Vec<u64>.with_capacity(count)
+    for n in 0..count { items.push(n * n) }
+    items
 }
 
-test "one allocation, not a thousand" {
+test "the list is allocated once" {
     let before = std.perf.heap_allocs()
-    let _ = costly()
-    assert std.perf.heap_allocs() - before <= 2
+    let items = squares(1000)
+    assert std.perf.heap_allocs() - before == 1
+    assert items.len() == 1000
 }
 ```
 

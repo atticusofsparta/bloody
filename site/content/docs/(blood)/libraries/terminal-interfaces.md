@@ -18,7 +18,9 @@ A `tui` program has a state, a function that draws it, and a list of messages th
 function runs again for every frame, so it only reads the state:
 
 ```blood title="tasks.blood" deps=tui
-@derive(std.Clone, std.Eq)
+namespace tasks
+
+@derive(std.Eq)
 pub enum Msg { Up, Down, Toggle, Quit }
 
 pub struct Tasks {
@@ -79,17 +81,30 @@ pub fn on_event(mut tasks: Tasks, event: terminal.Event, _bytes: [u8]) -> tui.Ac
 
 ## Run it
 
+A program that takes over the terminal needs the system's C library. Allow it with one line in the manifest:
+
+```blood title="package.blood" cont {3}
+Package {
+    name: "tasks"
+    ffi: Ffi {}
+    // and the lines that `blood pkg add tui` wrote
+}
+```
+
 `tui.run` opens the terminal and calls your three functions:
 
 ```blood title="tasks.blood" cont
-pub fn main() -> i32 {
+pub fn main() -> u8 {
     provide { std.sys.Host, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
         let config = tui.RunConfig { title: "Tasks" }
         let rt = tui.Runtime.new<Msg>(80, 24, .Dark, terminal.caps_from_env(), config)
         let tasks = Tasks { names: ["Write", "Test", "Ship"], done: [false, false, false] }
         let wake = terminal.WakeChannel.open()
+        defer wake.close()
         let inbox = std.sync.Channel.new<Msg>(16)
-        tui.run(mut rt, mut tasks, config, wake, inbox, draw, update, on_event)
+        defer inbox.release()
+        let status = tui.run(mut rt, mut tasks, config, wake, inbox, draw, update, on_event)
+        if status == 0 { 0 } else { 1 }
     }
 }
 ```

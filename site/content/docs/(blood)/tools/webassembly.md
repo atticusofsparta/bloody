@@ -11,8 +11,8 @@ You need `wasm-ld`, which comes with LLVM. On Ubuntu and Debian it is in the pac
 :::steps
 ### Export a function
 
-Mark what JavaScript may call with `@export`, and list the same names in the manifest. A name that is not
-listed is refused:
+Mark what JavaScript may call with `@export` and the name it gets there. List the same names in the
+manifest. A name that is not listed is refused:
 
 ```blood title="package.blood"
 Package {
@@ -23,10 +23,10 @@ Package {
 
 Numbers go across as they are:
 
-```blood title="lib.blood"
+```blood title="lib.blood" cont
 namespace mix
 
-@export
+@export("add")
 pub fn add(a: i32, b: i32) -> i32 { a + b }
 ```
 
@@ -53,11 +53,11 @@ console.log(add(2, 3));
 
 JavaScript and the module share one block of memory. Text goes in as an address and a length:
 
-```blood title="lib.blood"
+```blood title="lib.blood" cont file=spaces.blood
 namespace mix
 
 /// Counts the spaces in the text.
-@export
+@export("count_spaces")
 pub fn count_spaces(text: [u8]) -> u32 {
     let n: u32 = 0
     for i in 0..text.len {

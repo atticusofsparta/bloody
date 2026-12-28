@@ -38,12 +38,19 @@ The `log` package has the places to send events to. A layer in `main` turns them
 
 ```blood title="orders.blood" cont
 pub fn main() {
-    provide { std.sys.Host, log.Stderr(log.Stderr.Config { format: .Auto, min_level: .Info }) } {
+    provide { std.sys.Host, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Auto }) } {
         ship(17, 3)
         ship(18, 0)
     }
 }
 ```
+
+```text
+2026-12-28T20:47:51.778029041Z INFO  shipped order=17 items=3
+2026-12-28T20:47:51.778108496Z WARN  nothing to ship order=18
+```
+
+A place passes each event on to the layer before it. `std.Log.Null` ends that chain.
 
 `.Auto` colors the levels on a terminal and writes plain text otherwise. `.Json` writes one JSON object per
 line, for a service whose output another program collects.
@@ -84,9 +91,15 @@ It is useful in a running service as well: keep the last thousand events, and sh
 `log.File` appends JSON lines to a file and can rotate it:
 
 ```blood title="file.blood" deps=log
-pub fn with_log(path: str, body: || -> () needs { std.Log }) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let config = log.File.Config { path: path.clone(), max_bytes: 10_000_000, keep: 5, create_parent_dir: true }
-    provide { std.Log.Null, log.File(move config) } { body() }
+pub fn log_settings(path: str) -> log.File.Config {
+    log.File.Config { path: path.clone(), max_bytes: 10_000_000, keep: 5, create_parent_dir: true }
+}
+
+test "events end up in the file" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        provide { std.Log.Null, log.File(log_settings("/logs/app.log")) } { std.Log.info("started") }
+        assert std.sys.Fs.read_text("/logs/app.log")?.contains("\"started\"")
+    }
 }
 ```
 

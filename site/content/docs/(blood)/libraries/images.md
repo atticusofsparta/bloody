@@ -27,7 +27,7 @@ pub fn thumbnail(bytes: [u8], side: u32) -> Vec<u8> fails { image.Error } {
 }
 
 test "the shape stays the same" {
-    let wide = image.Image { w: 40, h: 20, pixels: [200; 3200] }
+    let wide = image.Image { w: 40, h: 20, pixels: [200 for _ in 0..3200] }
     let small = image.decode(thumbnail(image.png_encode(wide)?, 10)?, image.Caps.default())?
     assert small.w == 10 && small.h == 5
 }
@@ -85,9 +85,9 @@ pub fn looks_same(expected: image.Image, actual: image.Image) -> bool fails { im
 }
 
 test "a small difference is allowed" {
-    let a = image.Image { w: 2, h: 2, pixels: [100; 16] }
-    let b = image.Image { w: 2, h: 2, pixels: [101; 16] }
-    let c = image.Image { w: 2, h: 2, pixels: [140; 16] }
+    let a = image.Image { w: 2, h: 2, pixels: [100 for _ in 0..16] }
+    let b = image.Image { w: 2, h: 2, pixels: [101 for _ in 0..16] }
+    let c = image.Image { w: 2, h: 2, pixels: [140 for _ in 0..16] }
     assert looks_same(a, b)?
     assert !looks_same(a, c)?
 }

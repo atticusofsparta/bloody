@@ -83,7 +83,7 @@ pub fn timed(work: || -> ()) -> u64 needs { std.sys.Clock } {
 
 test "a pause is measured" {
     provide { std.sys.Clock.Test } {
-        let ms = timed { std.sys.Clock.sleep(std.time.millis(250)) }
+        let ms = timed(|| std.sys.Clock.sleep(std.time.millis(250)))
         assert ms == 250
     }
 }
