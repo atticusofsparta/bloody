@@ -1,29 +1,35 @@
-/// The `bloody` program: `bloody new my-docs` writes a docs site to start from.
+/// Starts a docs site with Bloody, the docs framework built on Blood: https://bloodydocs.com
+///
+///     blood new.blood my-docs
+///
+/// This file is a whole program, and needs nothing but Blood. It writes a site to a new folder,
+/// then runs `blood pkg lock` there, which fetches Bloody from Git. It writes nowhere else.
+/// `blood new.blood --help` lists its options. In a copy of Bloody's repository,
+/// `blood run bloody.cli.main -- new ../my-docs` runs the same program.
 namespace bloody.cli
 
-priv const USAGE: str = "usage: bloody new <folder> [options]
+/// The release of Bloody that a new site takes from Git.
+priv const RELEASE: str = "v0.1.0"
 
-Writes a docs site into <folder>, which has to be new or empty: a Blood workspace with the
-framework's packages, a program that is the site, and its first pages.
-
-options:
-  --title TEXT    the site's title (default: the folder's name)
-  --from FOLDER   the Bloody checkout to copy the packages from
-                  (default: the one this program is run in)"
-
+/// The version of Blood that release is written for.
 priv const TOOLCHAIN: str = "0.0.26"
 
-priv const PACKAGE: str = r#"/// The docs of @TITLE@.
-Package {
-    name: "docs"
-    version: "0.1.0"
-    entry: "docs.main"
-    deps: [
-        Dep { name: "bloody", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
-        Dep { name: "bloody.ui", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
-    ]
-}
-"#
+priv const REPOSITORY: str = "https://github.com/madster456/bloody.git"
+
+priv const USAGE: str = "usage: blood new.blood <folder> [options]
+
+Writes a docs site into <folder>, which has to be new or empty: a program that is the site, its
+first pages, and a package.blood that takes Bloody from Git.
+
+options:
+  --title TEXT      the site's title (default: the folder's name)
+  --repository URL  the Git repository to take Bloody from, such as a fork
+  --from FOLDER     copy Bloody's packages out of this checkout into the site instead, where you
+                    can change them"
+
+/// What a site lets the framework use: files, the network for the dev server, the clock, the
+/// terminal, the environment, and Git for the days pages changed.
+priv const ACCESS: str = "caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio]"
 
 priv const MAIN: str = r#"/// The docs of @TITLE@: a `Site`, handed to `bloody.run`. Run this program with `dev` while
 /// you write, and with `build` to get the files to publish.
@@ -132,20 +138,21 @@ in `main.blood`.
 
 priv const IGNORE: str = "/.blood/\n/.bloody/\n/out/\n"
 
+/// What the command line asked for.
+priv struct Args {
+    folder: str = ""
+    title: str = ""
+    repository: str = ""
+    from: str = ""
+    help: bool = false
+    bad: str = ""
+}
+
 /// Why a site could not be written.
 @derive(Eq, Show)
 priv struct Trouble {
     path: str
     why: str
-}
-
-/// What the command line asked for.
-priv struct Args {
-    folder: str = ""
-    title: str = ""
-    from: str = ""
-    help: bool = false
-    bad: str = ""
 }
 
 priv fn parse_args(args: Vec<str>) -> Args {
@@ -155,7 +162,7 @@ priv fn parse_args(args: Vec<str>) -> Args {
     while i < args.len() {
         let arg = args[i].clone()
         i += 1
-        if arg == "-h" || arg == "--help" || (arg == "help" && words.len() == 0) {
+        if arg == "-h" || arg == "--help" {
             parsed.help = true
             return parsed
         }
@@ -165,7 +172,7 @@ priv fn parse_args(args: Vec<str>) -> Args {
         }
         let eq = arg.find("=") ?? arg.len()
         let name = arg[0..eq].clone()
-        if name != "--title" && name != "--from" {
+        if name != "--title" && name != "--repository" && name != "--from" {
             parsed.bad = "unknown option `$name`"
             return parsed
         }
@@ -175,20 +182,17 @@ priv fn parse_args(args: Vec<str>) -> Args {
             parsed.bad = "$name needs a value"
             return parsed
         }
-        if name == "--title" { parsed.title = value } else { parsed.from = value }
+        if name == "--title" { parsed.title = value } else if name == "--from" { parsed.from = value } else { parsed.repository = value }
     }
-    if words.len() == 0 {
-        parsed.bad = "say what to do: `bloody new <folder>`"
-    } else if words[0] != "new" {
-        let word = words[0]
-        parsed.bad = "unknown command `$word`; the only one is `new`"
-    } else if words.len() == 1 {
-        parsed.bad = "`new` needs the folder to write the site to"
-    } else if words.len() > 2 {
-        let word = words[2]
+    // `new my-docs` is `my-docs`: the word is there for `blood run bloody.cli.main -- new my-docs`.
+    let first: u64 = if words.len() > 0 && words[0] == "new" { 1 } else { 0 }
+    if words.len() <= first {
+        parsed.bad = "say which folder to write the site to"
+    } else if words.len() > first + 1 {
+        let word = words[first + 1]
         parsed.bad = "unexpected `$word`"
     } else {
-        parsed.folder = words[1].clone()
+        parsed.folder = words[first].clone()
     }
     parsed
 }
@@ -231,16 +235,6 @@ priv fn write(dir: str, name: str, text: str) needs { std.sys.Fs } fails { Troub
     }
 }
 
-/// The nearest folder above this one that holds Bloody, or empty.
-priv fn find_checkout() -> str needs { std.sys.Fs } {
-    let dir = "."
-    for _ in 0..8 {
-        if exists("$dir/packages/bloody/package.blood") { return dir }
-        dir = if dir == "." { ".." } else { "$dir/.." }
-    }
-    ""
-}
-
 /// The title a site in `folder` has when none is given: `my-project` is `My project`.
 priv fn title_of(folder: str) -> str {
     let path = folder.clone()
@@ -270,48 +264,84 @@ priv fn copy_package(from: str, to: str) needs { std.sys.Fs } fails { Trouble } 
     }
 }
 
-/// Writes a site titled `title` to `folder`, with the packages of the Bloody checkout `from`.
-priv fn start(folder: str, title: str, from: str) needs { std.sys.Fs } fails { Trouble } {
-    if from.len() == 0 || !exists("$from/packages/bloody/package.blood") {
-        let path = if from.len() > 0 { from.clone() } else { "." }
-        fail Trouble { path, why: "holds no Bloody packages: name a checkout with --from" }
+/// The `package.blood` of a site. Without a `repository`, the framework is in the site's workspace.
+priv fn manifest(title: str, repository: str) -> str {
+    let deps = ""
+    for (name, folder) in [("bloody", "bloody"), ("bloody.ui", "ui")] {
+        deps.push(if repository.len() == 0 {
+            "        Dep { name: \"$name\", $ACCESS }\n"
+        } else {
+            "        Dep {
+            name: \"$name\"
+            source: .Git { url: \"$repository\", tag: \"$RELEASE\", path: \"packages/$folder\" }
+            $ACCESS
+        }\n"
+        })
+    }
+    let pin = if repository.len() == 0 { "" } else { "    toolchain: \"$TOOLCHAIN\"\n" }
+    "/// The docs of $title.
+Package {
+    name: \"docs\"
+    version: \"0.1.0\"
+    entry: \"docs.main\"
+${pin}    deps: [
+$deps    ]
+}
+"
+}
+
+/// Writes the site that `args` ask for.
+priv fn start(args: Args) needs { std.sys.Fs } fails { Trouble } {
+    let folder = args.folder
+    let from = args.from
+    if from.len() > 0 && !exists("$from/packages/bloody/package.blood") {
+        fail Trouble { path: from.clone(), why: "has none of Bloody's packages; name a checkout of its repository" }
     }
     if exists(folder) && list(folder)?.len() > 0 { fail Trouble { path: folder.clone(), why: "is not empty; choose a new folder" } }
 
-    let name = if title.len() > 0 { title.clone() } else { title_of(folder) }
+    let title = if args.title.len() > 0 { args.title.clone() } else { title_of(folder) }
     // The title goes into Blood text, YAML and JSON.
     for bad in ["\"", "\\", "$", "\n", "{", "}"] {
-        if name.contains(bad) { fail Trouble { path: "--title", why: "should be plain words, without quotes, braces, `$$` or `\\`" } }
+        if title.contains(bad) { fail Trouble { path: "--title", why: "should be plain words, without quotes, braces, `$$` or `\\`" } }
     }
-    let toolchain = TOOLCHAIN.clone()
-    for line in read("$from/workspace.blood")?.split("\n") {
-        if line.trim().starts_with("toolchain:") {
-            let parts = line.split("\"")
-            if parts.len() > 1 { toolchain = parts[1].clone() }
-        }
-    }
-    write(folder, "workspace.blood", "/// $name: its docs, and the framework that builds them.\nWorkspace {\n    members: [\".\", \"packages/*\"]\n    toolchain: \"$toolchain\"\n}\n")?
+    let repository = if from.len() > 0 { "" } else if args.repository.len() > 0 { args.repository.clone() } else { REPOSITORY.clone() }
+    write(folder, "package.blood", manifest(title, repository))?
+    write(folder, "main.blood", MAIN.replace("@TITLE@", title))?
     write(folder, ".gitignore", IGNORE)?
-    write(folder, "README.md", README.replace("@TITLE@", name))?
-    write(folder, "package.blood", PACKAGE.replace("@TITLE@", name))?
-    write(folder, "main.blood", MAIN.replace("@TITLE@", name))?
+    write(folder, "README.md", README.replace("@TITLE@", title))?
     write(folder, "content/docs/meta.json", META)?
-    write(folder, "content/docs/index.md", INDEX.replace("@TITLE@", name))?
+    write(folder, "content/docs/index.md", INDEX.replace("@TITLE@", title))?
     write(folder, "content/docs/writing.md", WRITING)?
     write(folder, "content/docs/guides/meta.json", GUIDE_META)?
     write(folder, "content/docs/guides/first.md", GUIDE)?
+    if from.len() == 0 { return }
+
+    write(folder, "workspace.blood", "/// $title: its docs, and the framework that builds them.\nWorkspace {\n    members: [\".\", \"packages/*\"]\n    toolchain: \"$TOOLCHAIN\"\n}\n")?
     for entry in list("$from/packages")? {
         let package = entry.name
         // The program that writes sites is not part of one.
         if !(entry.kind is .Dir) || package == "cli" || !exists("$from/packages/$package/package.blood") { continue }
         copy_package("$from/packages/$package", "$folder/packages/$package")?
     }
-    if exists("$from/package.lock") { write(folder, "package.lock", read("$from/package.lock")?)? }
 }
 
-/// Reads the command line and writes the new site. Answers the exit status: 0 when the site is there
-/// or help was asked for, 1 when it could not be written, 2 when the command is wrong.
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+/// Runs `blood pkg lock` in `folder`, which fetches the packages and writes down their exact
+/// versions. It has the terminal, since Blood asks there before it downloads another version of
+/// itself.
+priv fn lock(folder: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
+    let cmd = std.sys.RawCommand { argv: [std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in ["blood", "pkg", "lock"]], cwd: folder.clone() }
+    let terminal = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: false }
+    try { std.sys.run_raw_inherit(cmd, terminal)? is .Code(0) } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("bloody: there is no `blood` on your PATH")
+            false
+        }
+    }
+}
+
+/// Reads the command line, writes the site and fetches its packages. Answers the exit status: 0
+/// when the site is ready or help was asked for, 1 when it is not, 2 when the command is wrong.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let args = parse_args(std.os.args())
     if args.help {
         std.sys.Stdio.write_out("$USAGE\n") ?? ()
@@ -322,17 +352,23 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         std.sys.Stdio.eprintln("bloody: $bad\n\n$USAGE")
         return 2
     }
-    let from = if args.from.len() > 0 { args.from.clone() } else { find_checkout() }
-    try {
-        start(args.folder, args.title, from)?
-    } catch {
+    try { start(args)? } catch {
         Trouble { path, why } => {
             std.sys.Stdio.eprintln("bloody: $path: $why")
             return 1
         }
     }
     let folder = args.folder
-    std.sys.Stdio.eprintln("bloody: wrote a site to $folder. To see it:
+    std.sys.Stdio.eprintln("bloody: wrote a site to $folder; Blood fetches its packages")
+    if !lock(folder) {
+        std.sys.Stdio.eprintln("bloody: the site is there, but not its packages. When that is put right:
+
+  cd $folder
+  blood pkg lock
+  blood run -- dev")
+        return 1
+    }
+    std.sys.Stdio.eprintln("bloody: ready. To see it:
 
   cd $folder
   blood run -- dev
