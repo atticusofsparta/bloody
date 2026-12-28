@@ -72,6 +72,18 @@ $ ./docs check
 bloody: content/docs/meta.json: lists `instal` in `pages`, but there is no such page or folder; did you mean `install`?
 ```
 
+### When a page does not show up in the sidebar
+
+In a list without `"..."`, a page or folder that is not named is left out. Since that is often a mistake, `check`, `build` and `dev` say so:
+
+```console
+$ ./docs check
+bloody: note: content/docs/hidden.md: is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `hidden` there, or `!hidden` to say that it is meant
+bloody: 5 pages, and nothing wrong with them, in 1 ms
+```
+
+A page with `draft: true` at its top, or with a file name that starts with `_`, is not on the site at all.
+
 ### Hide a page from the sidebar
 
 Put `!` before its name. The page still has its address, and search finds it. [Other ways to hide one](./pages.md#hide-a-page) go
@@ -81,14 +93,6 @@ further.
 {
   "pages": ["index", "install", "...", "!internal"]
 }
-```
-
-In a list without `"..."`, a page or folder that is not named is left out too. Since that is often a mistake, `check`, `build` and `dev` say so:
-
-```console
-$ ./docs check
-bloody: note: content/docs/hidden.md: is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `hidden` there, or `!hidden` to say that it is meant
-bloody: 5 pages, and nothing wrong with them, in 1 ms
 ```
 
 ## The order of reading
