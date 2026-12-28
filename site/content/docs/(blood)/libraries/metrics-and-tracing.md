@@ -4,8 +4,7 @@ description: Count and time what a service does for Prometheus, and send traces 
 icon: graph
 ---
 
-After this page your service reports numbers that a monitoring system can collect, and traces that show
-where a request spent its time.
+Metrics are numbers about the whole service. A trace follows one request through it.
 
 ## Count and time
 

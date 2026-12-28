@@ -4,7 +4,7 @@ description: Write log events with fields, choose where they go, filter them, an
 icon: file-text
 ---
 
-After this page your program writes structured logs, and one line decides where they go.
+Your functions say what happened. One line in `main` decides where it goes.
 
 ## Write events
 

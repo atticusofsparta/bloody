@@ -4,8 +4,6 @@ description: Find, capture and replace text with patterns that run in predictabl
 icon: search
 ---
 
-After this page you can test text against a pattern, take parts out of it and replace them.
-
 For a fixed word, the methods of `str` are simpler and faster: `contains`, `starts_with`, `split`,
 `replace`. Reach for `regex` when the text varies.
 

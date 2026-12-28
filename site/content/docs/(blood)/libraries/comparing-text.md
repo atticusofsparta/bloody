@@ -4,8 +4,7 @@ description: Show what changed between two texts, apply a patch, and rank a list
 icon: branch
 ---
 
-After this page you can produce and apply patches with `diff`, and build the search box of a picker with
-`fuzzy`.
+`diff` finds the changes, and `fuzzy` does the ranking.
 
 ## Compare two texts
 

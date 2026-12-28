@@ -4,7 +4,7 @@ description: Render Markdown to HTML or to a terminal, and color source code lin
 icon: markdown
 ---
 
-After this page you can turn Markdown into HTML or styled terminal text, and highlight code.
+`md` renders Markdown, and `syntax` colors code.
 
 ## Render Markdown
 

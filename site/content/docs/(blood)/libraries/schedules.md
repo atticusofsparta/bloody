@@ -4,8 +4,6 @@ description: Try again with growing pauses, repeat a job, and work out when a cr
 icon: calendar
 ---
 
-After this page you can retry work that sometimes fails, and run jobs on a timetable.
-
 ```add
 schedule
 ```

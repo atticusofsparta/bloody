@@ -4,10 +4,8 @@ description: Every library that comes with Blood, what it does, and what it may 
 icon: package
 ---
 
-After this page you know whether Blood already has the library you need, and where its guide is.
-
 Blood comes with two kinds of libraries. The standard library, `std`, is always there. First-party
-packages are written by the same people and added one at a time:
+packages come from the same repository, and you add the ones you need:
 
 ```add
 csv

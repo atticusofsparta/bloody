@@ -4,8 +4,6 @@ description: Build a full-screen program for the terminal with tui, with keys, m
 icon: window
 ---
 
-After this page you can build an interactive program that fills the terminal, and test it without one.
-
 ```add
 tui
 ```

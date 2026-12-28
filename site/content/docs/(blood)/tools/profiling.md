@@ -4,8 +4,6 @@ description: Find out where a program spends time and memory, and notice when it
 icon: zap
 ---
 
-After this page you can find the slow part of a program and prove that a change made it faster.
-
 Measure before you change anything. The slow part is often not where you expect it. [Measuring](../performance/profiling.md)
 is a shorter introduction, with an example that you can copy.
 

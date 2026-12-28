@@ -4,9 +4,6 @@ description: Query a database with checked parameters, typed rows, transactions 
 icon: database
 ---
 
-After this page you can read and write a SQL database from Blood, and test that code against a database in
-memory.
-
 ```add
 sql
 sql.sqlite

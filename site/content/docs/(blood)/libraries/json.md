@@ -4,9 +4,6 @@ description: Turn structs and enums into JSON and back, explain bad input, and r
 icon: file-code
 ---
 
-After this page you can read and write JSON with your own types, and handle documents whose shape you do
-not know in advance.
-
 JSON is part of `std`. Derive `std.Json` on a type and it can be encoded and decoded.
 
 ## Encode and decode a type

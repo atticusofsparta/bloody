@@ -1,11 +1,8 @@
 ---
 title: TOML, YAML and CSV
-description: Read and write the three text formats that people edit by hand.
+description: Read and write TOML, YAML and CSV, find the line of a mistake, and keep the comments in a file you change.
 icon: file-text
 ---
-
-After this page you can read these formats, find the line of a mistake, and change a TOML file without
-losing its comments.
 
 For settings of your own program, start with [configuration](./configuration.md) instead: it reads TOML
 into a struct for you.

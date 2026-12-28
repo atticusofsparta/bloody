@@ -1,10 +1,8 @@
 ---
 title: Images and drawing
-description: Resize and convert images, turn SVG into pixels and draw with shaders, without a graphics card.
+description: Resize, convert and compare images, turn SVG into pixels and draw with shaders, without a graphics card.
 icon: image
 ---
-
-After this page you can make a thumbnail, convert between formats, render an SVG and compare two pictures.
 
 ## Make a thumbnail
 

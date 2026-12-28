@@ -4,8 +4,6 @@ description: Hash, sign, encrypt and make tokens with std, and know when to use 
 icon: lock
 ---
 
-After this page you can use the cryptography in Blood, and you know what it is not ready for.
-
 :::danger[Not audited]
 No independent expert has checked the cryptography and TLS in Blood, and their APIs will change. Do not
 protect anything real with them. For a public server, let Caddy, nginx or a similar program handle TLS in

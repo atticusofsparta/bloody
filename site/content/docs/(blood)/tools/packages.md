@@ -4,8 +4,6 @@ description: Add, update and remove packages, and decide what each of them may t
 icon: package
 ---
 
-After this page you can use other people's code, know exactly what it may do, and share your own.
-
 ## Add a package
 
 ```console

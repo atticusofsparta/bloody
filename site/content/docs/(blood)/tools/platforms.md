@@ -4,8 +4,6 @@ description: Build for a different operating system or processor than your own.
 icon: layers
 ---
 
-After this page you know which systems Blood builds for, and what each one needs.
-
 ## Name the target
 
 ```sh

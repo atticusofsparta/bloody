@@ -4,8 +4,6 @@ description: Read the clock, format and parse dates, measure how long something 
 icon: clock
 ---
 
-After this page you can work with dates and times, and test code that depends on the clock.
-
 ## Read the clock and format it
 
 Functions that ask for the time need `std.sys.Clock`. A `Timestamp` is a moment in UTC:

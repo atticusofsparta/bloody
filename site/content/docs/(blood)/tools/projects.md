@@ -4,8 +4,6 @@ description: Start a project, know what each file is for, and keep several packa
 icon: folder
 ---
 
-After this page you can start a program or a library, and group several packages in one repository.
-
 ## Start a project
 
 ```console
@@ -63,7 +61,7 @@ test "greets" {
 
 `entry` is what `blood run` starts and `blood build` builds when you name nothing.
 
-Every `.blood` file below this folder belongs to the package. There is no list of files and no import. The
+Every `.blood` file below this folder belongs to the package. You list no files and import nothing. The
 `namespace` line at the top of a file decides what its names are called, and folders are free.
 
 Files that end in `_tests.blood` are for tests and are never part of a program you build.

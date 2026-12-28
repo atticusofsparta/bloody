@@ -4,11 +4,8 @@ description: Keep data in a SQLite file, choose the number of readers and reach 
 icon: file
 ---
 
-After this page your program keeps its data in a SQLite file.
-
 `sql.sqlite` contains a SQLite engine written in Blood. It reads and writes the same files as the
-`sqlite3` program, and there is no C library to install. [SQL databases](./sql.md) explains the queries;
-this page is about the database itself.
+`sqlite3` program, and there is no C library to install. [SQL databases](./sql.md) explains the queries.
 
 ```add
 sql

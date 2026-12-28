@@ -4,9 +4,7 @@ description: List what a package offers, read one definition with its documentat
 icon: search
 ---
 
-After this page you can find your way in a library or a project without opening files.
-
-Two commands do it. `blood map` lists many things briefly, and `blood show` prints one thing in full. Both
+`blood map` lists many things briefly, and `blood show` prints one thing in full. Both
 know your code, `std` and the packages you added, in exactly the versions you use.
 
 ## See what there is

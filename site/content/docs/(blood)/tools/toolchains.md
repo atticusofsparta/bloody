@@ -4,9 +4,6 @@ description: Update Blood, pin a project to one version, and keep several versio
 icon: layers
 ---
 
-After this page everyone who works on a project uses the same compiler, and you can try a new one without
-risk.
-
 Blood is young, and each version can change the language. Pin the version of anything you want to build
 again next month.
 

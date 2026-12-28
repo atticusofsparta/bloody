@@ -4,8 +4,7 @@ description: Connect to PostgreSQL through a pool of connections and set its lim
 icon: database
 ---
 
-After this page your program talks to a PostgreSQL server. [SQL databases](./sql.md) explains the
-queries, which stay the same.
+[SQL databases](./sql.md) explains the queries, which are the same for every database.
 
 ```add
 sql

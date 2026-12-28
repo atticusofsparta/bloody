@@ -4,8 +4,6 @@ description: Calculate with exact decimal numbers, round once and on purpose, an
 icon: hash
 ---
 
-After this page you can calculate prices without the small errors that come with floating-point numbers.
-
 ```add
 decimal
 ```

@@ -1,11 +1,8 @@
 ---
 title: Binary formats
-description: Exchange compact messages with CBOR, MessagePack and Protocol Buffers.
+description: Exchange compact messages with CBOR, MessagePack and Protocol Buffers, and turn a .proto file into Blood types.
 icon: box
 ---
-
-After this page you can write and read the three common binary formats, and turn a `.proto` file into
-Blood types.
 
 :::note[Which one]
 Use Protocol Buffers when both sides share a schema that will grow. Use CBOR or MessagePack for data that

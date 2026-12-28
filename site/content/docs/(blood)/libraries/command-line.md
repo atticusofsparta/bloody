@@ -4,9 +4,6 @@ description: Turn a struct into a parser for options, flags and subcommands, wri
 icon: terminal
 ---
 
-After this page you can write a command-line program that parses its arguments, prints help, and exits
-with the right status.
-
 The parser is part of `std`: `@derive(cli.Command)` reads a struct's fields and builds the options,
 the help text and the error messages from them. There is nothing to add to `package.blood`.
 

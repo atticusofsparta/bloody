@@ -4,8 +4,6 @@ description: Serve a JSON API from a typed service, answer errors with the right
 icon: globe
 ---
 
-After this page you have a small web service with typed routes, and tests for it that open no port.
-
 ```add
 http
 ```

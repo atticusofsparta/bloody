@@ -4,9 +4,6 @@ description: Send a long answer in pieces, push events to browsers as they happe
 icon: arrow-up-right
 ---
 
-After this page you can answer a request bit by bit, and keep a connection open to tell the other side about
-news.
-
 [HTTP servers](./http-server.md) with `@derive(http.Api)` build each answer in memory and send it once. For
 streams, write a layer for `http.Exchange`. It has one function for the routes and one that answers.
 

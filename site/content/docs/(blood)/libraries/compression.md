@@ -4,8 +4,6 @@ description: Compress bytes, unpack input from strangers safely, and read and wr
 icon: box
 ---
 
-After this page you can compress and unpack data, and make and open archives.
-
 ## Compress and unpack
 
 gzip, DEFLATE and Zstandard are part of `std`:

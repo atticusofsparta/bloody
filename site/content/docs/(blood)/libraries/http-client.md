@@ -4,8 +4,6 @@ description: Send requests, decode the answers, handle failures and test without
 icon: arrow-right
 ---
 
-After this page you can call a web API from Blood and test that code without a network.
-
 ```add
 http
 ```

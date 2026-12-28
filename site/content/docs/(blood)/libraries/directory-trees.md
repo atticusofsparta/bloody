@@ -4,9 +4,6 @@ description: Walk a project the way git sees it with the walk package, and react
 icon: folder-open
 ---
 
-After this page you can list the files of a project without its ignored folders, and be told when one of
-them changes.
-
 `std.fs_ops.walk_dir`, shown in [files and paths](./files.md), lists everything. These two packages do
 what development tools need: `walk` follows `.gitignore`, and `watch` reports changes.
 

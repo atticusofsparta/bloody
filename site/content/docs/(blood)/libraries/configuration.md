@@ -4,8 +4,7 @@ description: Load settings from defaults, a file, a .env file and environment va
 icon: sliders
 ---
 
-After this page your program can take its settings from a file and the environment, and name every wrong
-setting at once.
+The `config` package reads all sources at once and names every wrong setting, not only the first.
 
 ```add
 config

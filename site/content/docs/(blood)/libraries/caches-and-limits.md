@@ -4,9 +4,6 @@ description: Keep results for a while without filling the memory, and refuse cal
 icon: clock
 ---
 
-After this page you can remember expensive answers within a fixed size, and limit how often each caller may
-ask.
-
 ```add
 cache
 ratelimit
