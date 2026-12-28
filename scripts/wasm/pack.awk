@@ -60,15 +60,17 @@ function rename(s, word, with,    out, at, before, after) {
     body = substr(text, open + 1, shut - open - 1)
     text = substr(text, 1, start) substr(text, shut + 1)
 
-    # Its variants, with the types they carry named in full.
-    gsub(/\/\/[^\n]*/, "", body)
+    # The types it declares, which a message may carry.
     rest = text
+    types = 0
     while (match(rest, /\n(pub )?(struct|enum) [A-Za-z0-9_]+/)) {
-        type = substr(rest, RSTART, RLENGTH)
-        sub(/^.* /, "", type)
-        body = rename(body, type, "preview." name "." type)
+        type[++types] = substr(rest, RSTART, RLENGTH)
+        sub(/^.* /, "", type[types])
         rest = substr(rest, RSTART + RLENGTH)
     }
+
+    # The variants, one at a time: `Range(Range)` becomes `SegmentsRange(preview.segments.Range)`.
+    gsub(/\/\/[^\n]*/, "", body)
     one = ""
     depth = 0
     body = body "\n"
@@ -78,7 +80,10 @@ function rename(s, word, with,    out, at, before, after) {
         if (c ~ /[)}>]/) depth--
         if (depth > 0 || (c != "," && c != "\n")) { one = one c; continue }
         gsub(/^ +| +$/, "", one)
-        if (one != "") print "    " prefix one >> variants
+        at = match(one, /[({]/) ? RSTART : length(one) + 1
+        carried = substr(one, at)
+        for (j = 1; j <= types; j++) carried = rename(carried, type[j], "preview." name "." type[j])
+        if (one != "") print "    " prefix substr(one, 1, at - 1) carried >> variants
         one = ""
     }
 

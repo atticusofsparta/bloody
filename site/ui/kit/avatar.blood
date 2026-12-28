@@ -1,0 +1,49 @@
+/// Initials in both shapes and four sizes, and a row of people to choose from.
+namespace preview
+
+@derive(Copy)
+enum Msg { Pick(u64) }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    picked: u64 = 0
+}
+
+const NAMES: [str; 3] = ["Ada Lovelace", "Grace Hopper", "Alan Turing"]
+const INITIALS: [str; 3] = ["AL", "GH", "AT"]
+const SIZES: [f32; 4] = [20.0, 28.0, 36.0, 48.0]
+
+/// Draws the avatars from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let t = if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
+    let white = ui.Color.from_rgb(0xffffff, 1.0)
+    v.col("root", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        v.row("sizes", ui.Box.row(10.0)) { mut v =>
+            for i in 0..4u64 {
+                v.stack_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    ui.kit.avatar_initials(mut v, "face", "BD", SIZES[i], t.border, t.text, .Circle)
+                }
+            }
+            ui.kit.avatar_initials(mut v, "rounded", "BD", 48.0, t.border, t.text, .Rounded)
+        }
+        v.row("people", ui.Box.row(10.0)) { mut v =>
+            for i in 0..3u64 {
+                v.stack_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                    let on = s.picked == i
+                    ui.kit.avatar_initials(mut v, "face", INITIALS[i], 36.0, if on { t.accent } else { t.border }, if on { white } else { t.text }, .Circle)
+                    let clear = v.style(ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()) })
+                    v.button_box("pick", NAMES[i], .Fixed(36.0), .Fixed(36.0), clear, Msg.Pick(i))
+                }
+            }
+            v.label(NAMES[s.picked])
+        }
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Pick(i) => s.picked = i
+    }
+    cmds
+}

@@ -1,0 +1,34 @@
+/// A row with a switch at its end, and the compact switch that stands alone.
+namespace preview
+
+@derive(Copy)
+enum Msg { Updates(bool), Reports(bool), Offline(bool) }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    updates: bool = true
+    reports: bool = false
+    offline: bool = false
+}
+
+/// Draws the switches from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(16.0) }) { mut v =>
+        ui.kit.switch(mut v, "updates", "Install updates by themselves", s.updates, Msg.Updates(!s.updates), s.theme)
+        ui.kit.switch(mut v, "reports", "Send crash reports", s.reports, Msg.Reports(!s.reports), s.theme)
+        v.row("compact", ui.Box { gap: 10.0, align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+            ui.kit.switch_compact(mut v, "offline", "Work offline", s.offline, Msg.Offline(!s.offline), s.theme)
+            v.text("state", if s.offline { "Offline" } else { "Online" }, ui.StyleId.none())
+        }
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Updates(to) => s.updates = to
+        Msg.Reports(to) => s.reports = to
+        Msg.Offline(to) => s.offline = to
+    }
+    cmds
+}

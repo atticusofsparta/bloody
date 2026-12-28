@@ -1,0 +1,44 @@
+/// A slider with steps, one without, and one that is disabled.
+namespace preview
+
+@derive(Copy)
+enum Msg { Volume(f32), Zoom(f32) }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    volume: f32 = 40.0
+    zoom: f32 = 1.0
+}
+
+/// Draws the sliders from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let label = ui.Box { w: .Fixed(90.0) }
+    v.col("root", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        v.row("volume", ui.Box.row(12.0)) { mut v =>
+            v.col("name", label) { mut v => v.label("Volume") }
+            let steps = ui.kit.SliderSpec { min: 0.0, max: 100.0, step: 10.0, width: 260.0 }
+            ui.kit.slider(mut v, "slider", "Volume", s.volume, steps, s.theme, |to| Msg.Volume(to))
+            v.label("${s.volume.round().to_u32()}")
+        }
+        v.row("zoom", ui.Box.row(12.0)) { mut v =>
+            v.col("name", label) { mut v => v.label("Zoom") }
+            let free = ui.kit.SliderSpec { min: 0.5, max: 2.0, step: 0.0, width: 260.0 }
+            ui.kit.slider(mut v, "slider", "Zoom", s.zoom, free, s.theme, |to| Msg.Zoom(to))
+            v.label("${(s.zoom * 100.0).round().to_u32()}%")
+        }
+        v.row("locked", ui.Box.row(12.0)) { mut v =>
+            v.col("name", label) { mut v => v.label("Locked") }
+            let locked = ui.kit.SliderSpec { min: 0.0, max: 1.0, step: 0.0, width: 260.0, disabled: true }
+            ui.kit.slider(mut v, "slider", "Locked", 0.7, locked, s.theme, |to| Msg.Zoom(to))
+        }
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Volume(to) => s.volume = to
+        Msg.Zoom(to) => s.zoom = to
+    }
+    cmds
+}

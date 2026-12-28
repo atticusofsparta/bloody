@@ -1,0 +1,43 @@
+/// Callouts in every tone, and what to show where there is nothing yet.
+namespace preview
+
+@derive(Copy)
+enum Msg { Tone(u64), Add, Clear }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    tone: u64 = 0
+    notes: u64 = 0
+}
+
+const TONES: [ui.kit.FeedbackTone; 4] = [.Info, .Ok, .Warn, .Danger]
+const NAMES: [str; 4] = ["Info", "Ok", "Warn", "Danger"]
+const TITLES: [str; 4] = ["Updates are off", "All tests pass", "The disk is nearly full", "The build failed"]
+const TEXTS: [str; 4] = ["Turn them on in the settings.", "412 tests in 3 seconds.", "2 GB are left.", "One file does not compile."]
+
+/// Draws the callout, and the empty list or its notes.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        ui.kit.segments(mut v, "tone", NAMES, s.tone, 320.0, s.theme, |i| Msg.Tone(i))
+        ui.kit.callout(mut v, "callout", TONES[s.tone], TITLES[s.tone], TEXTS[s.tone], s.theme)
+        if s.notes == 0 {
+            ui.kit.empty_state(mut v, "empty", "tray", "No notes yet", "What you write down is kept here.", "Add a note", s.theme, .Some(Msg.Add))
+        } else {
+            v.row("notes", ui.Box.row(10.0)) { mut v =>
+                v.label("${s.notes} note${if s.notes == 1 { "" } else { "s" }}")
+                ui.kit.button(mut v, "add", "Add a note", ui.kit.ButtonStyle { size: .Sm }, s.theme, Msg.Add)
+                ui.kit.button(mut v, "clear", "Delete all", ui.kit.ButtonStyle { size: .Sm, kind: .Ghost }, s.theme, Msg.Clear)
+            }
+        }
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Tone(i) => s.tone = i
+        Msg.Add => s.notes += 1
+        Msg.Clear => s.notes = 0
+    }
+    cmds
+}

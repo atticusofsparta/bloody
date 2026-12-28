@@ -1,0 +1,48 @@
+/// A queue of toasts that leave on their own, except the one that must be dismissed.
+namespace preview
+
+@derive(Copy)
+enum Msg { Save, Fail, Dismiss(u64), Tick }
+
+const TICK: std.time.Duration = std.time.millis(250)
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    toasts: ui.kit.ToastQueue = ui.kit.ToastQueue.with_max(3)
+    saves: u64 = 0
+}
+
+/// Draws the buttons and the toasts in the corner.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.stack("root", ui.Box { h: .Fill }) { mut v =>
+        v.row("page", ui.Box { gap: 8.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Primary }, s.theme, Msg.Save)
+            ui.kit.button(mut v, "fail", "Publish without a network", ui.kit.ButtonStyle {}, s.theme, Msg.Fail)
+        }
+        v.col("corner", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(16.0) }) { mut v =>
+            ui.kit.toast_stack(mut v, "toasts", s.toasts.items(), s.theme, |id| Msg.Dismiss(id))
+        }
+    }
+}
+
+/// Applies `msg` to `s`, and asks for the next tick while a toast is up.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    let idle = s.toasts.is_empty()
+    match msg {
+        Msg.Save => {
+            s.saves += 1
+            let _ = s.toasts.push(.Success, "Saved", "Version ${s.saves} is on disk.", 3000, false)
+            if idle { cmds.after(TICK, Msg.Tick) }
+        }
+        Msg.Fail => {
+            let _ = s.toasts.push(.Error, "Not published", "The network is down.", 0, true)
+            if idle { cmds.after(TICK, Msg.Tick) }
+        }
+        Msg.Dismiss(id) => { let _ = s.toasts.dismiss(id) }
+        Msg.Tick => {
+            let _ = s.toasts.tick(250)
+            if !s.toasts.is_empty() { cmds.after(TICK, Msg.Tick) }
+        }
+    }
+    cmds
+}
