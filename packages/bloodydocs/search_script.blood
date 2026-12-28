@@ -115,16 +115,9 @@ pub const SCRIPT: str = r#"(function () {
 
   function prepare(raw) {
     var ix = { weight: raw.weight || 1, pages: raw.pages, trails: raw.trails, tags: raw.tags, docs: raw.docs, text: null };
-    ix.places = raw.places.split(' ');
     ix.read = [];
     ix.terms = [];
-    for (var i = 0, term = '', w = raw.words; i < w.length;) {
-      var j = i + 1;
-      while (j < w.length && (w.charCodeAt(j) < 65 || w.charCodeAt(j) > 90)) j++;
-      term = term.slice(0, w.charCodeAt(i) - 65) + w.slice(i + 1, j);
-      ix.terms.push(term);
-      i = j;
-    }
+    ix.unit = new Float32Array(raw.docs);
     ix.page = new Uint32Array(raw.docs);
     ix.first = [];
     ix.heads = new Array(raw.docs);
@@ -136,13 +129,50 @@ pub const SCRIPT: str = r#"(function () {
         ix.page[doc++] = p;
       }
     }
-    var lengths = numbers(raw.lengths), total = 0;
+    if (raw.texts) { damp(ix, collect(ix, raw.texts)); return ix; }
+    ix.places = raw.places.split(' ');
+    for (var i = 0, term = '', w = raw.words; i < w.length;) {
+      var j = i + 1;
+      while (j < w.length && (w.charCodeAt(j) < 65 || w.charCodeAt(j) > 90)) j++;
+      term = term.slice(0, w.charCodeAt(i) - 65) + w.slice(i + 1, j);
+      ix.terms.push(term);
+      i = j;
+    }
+    damp(ix, numbers(raw.lengths));
+    return ix;
+  }
+  // How much one more use of a word counts falls with the length of the text: BM25.
+  function damp(ix, lengths) {
+    var total = 0;
     lengths.forEach(function (n) { total += n; });
-    // How much one more use of a word counts falls with the length of the text: BM25.
     var mean = total / Math.max(1, lengths.length) || 1;
     ix.damp = Float32Array.from(lengths, function (n) { return 1.2 * (0.3 + 0.7 * n / mean); });
-    ix.unit = new Float32Array(raw.docs);
-    return ix;
+  }
+  // Finds the words of an index that came without them, as Blood does for the others. Answers how
+  // many each text has.
+  function collect(ix, texts) {
+    var places = new Map(), last = -1;
+    function use(word, doc, how) {
+      if (word.length > 64) return;
+      var place = places.get(word);
+      if (!place) places.set(word, place = { docs: [], uses: [] });
+      var end = place.docs.length - 1;
+      if (end < 0 || place.docs[end] !== doc) { end++; place.docs.push(doc); place.uses.push(0); }
+      if (how < 4) place.uses[end] |= how; else place.uses[end] += how;
+    }
+    var lengths = texts.map(function (text, doc) {
+      var n = 0, p = ix.page[doc], head = ix.heads[doc];
+      if (p !== last) { last = p; words(ix.pages[p][1], function (from, to, word) { use(word, doc, 1); }); }
+      // What a name is inside of is in its anchor alone: `sys.Fs.read` for `Fs.read`.
+      if (head) words(/[._]/.test(head[0]) ? head[0] : head[1], function (from, to, word) { use(word, doc, 2); });
+      words(text, function (from, to, word) { if (!COMMON[word]) { use(word, doc, 4); n++; } });
+      return n;
+    });
+    ix.text = texts;
+    ix.terms = Array.from(places.keys()).sort();
+    ix.read = ix.terms.map(function (word) { return places.get(word); });
+    ix.places = ix.read.map(function (place) { return place.docs; });
+    return lengths;
   }
 
   function placesOf(ix, t) {
@@ -397,7 +427,7 @@ pub const SCRIPT: str = r#"(function () {
       return get(from).then(function (raw) {
         var ix = prepare(raw);
         indexes.push(ix);
-        return { raw: raw, text: get(folder + raw.text).then(function (text) { ix.text = text; }).catch(function () {}) };
+        return { raw: raw, text: raw.text && get(folder + raw.text).then(function (text) { ix.text = text; }).catch(function () {}) };
       });
     }
     var api = {

@@ -80,7 +80,6 @@ async function sample() {
     '/assets/search.json': files['/assets/search.json'].replace('"docs"', '"more":"search-more.json?v=2","docs"'),
     '/assets/search-text.json': files['/assets/search-text.json'],
     '/assets/search-more.json': constant('search_tests.blood', 'MORE'),
-    '/assets/search-more-text.json': constant('search_tests.blood', 'MORE_TEXT'),
   }
   const asked = []
   const wide = await open(both, '/assets/search.json?v=1', asked)
@@ -94,7 +93,8 @@ async function sample() {
   test('the second one is there with `full`', order('sort'), 'api/sort')
   test('guides come before reference pages', order('installs').split(' ')[0], 'install')
   test('and both are found', order('install').split(' ').sort().join(' '), 'api/install install')
-  test('a whole name finds its reference page first', order('std.install').split(' ')[0], 'api/install')
+  test('a whole name finds its reference page first', [order('std.install').split(' ')[0], order('std.sort.by').split(' ')[0]], ['api/install', 'api/sort'])
+  test('and so do its last parts', wide.query('sort.by')[1].url, '/docs/api/sort#std.sort.by')
   test('what only one index has in full comes alone', order('sort order'), 'api/sort')
   test('an excerpt from the second index', wide.query('order less gives').some((h) => h.html.includes('<mark>less</mark> <mark>gives</mark>')), true)
   test('the second index goes by parts of the site too', [wide.query('sort', { tag: 'std' }).length > 0, wide.query('sort', { tag: 'none' })], [true, []])
@@ -117,11 +117,11 @@ async function sample() {
 
 async function measure(folder, text) {
   const files = {}
-  for (const name of ['search.json', 'search-text.json', 'search-more.json', 'search-more-text.json']) {
+  for (const name of ['search.json', 'search-text.json', 'search-more.json']) {
     if (!fs.existsSync(path.join(folder, 'assets', name))) continue
     const bytes = fs.readFileSync(path.join(folder, 'assets', name))
     files[`/assets/${name}`] = bytes.toString()
-    console.log(`${name.padEnd(21)} ${(bytes.length / 1024).toFixed(0).padStart(6)} KB  ${(zlib.gzipSync(bytes).length / 1024).toFixed(0).padStart(5)} KB gzip`)
+    console.log(`${name.padEnd(17)} ${(bytes.length / 1024).toFixed(0).padStart(6)} KB  ${(zlib.gzipSync(bytes).length / 1024).toFixed(0).padStart(5)} KB gzip`)
   }
   const search = await open(files, '/assets/search.json')
   const began = performance.now()
