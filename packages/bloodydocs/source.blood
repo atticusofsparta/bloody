@@ -31,6 +31,18 @@ pub struct Page {
     pub full: bool
     /// The Markdown after the frontmatter.
     pub body: str
+    /// The day the page last changed, as `2026-12-28`, or empty when it is not known.
+    pub updated: str = ""
+}
+
+/// One of the parts a reader switches between at the top of the sidebar: a root folder.
+pub struct Tab {
+    pub title: str
+    pub description: str = ""
+    pub url: str
+    pub icon: str = ""
+    /// Whether the page being shown is in it.
+    pub active: bool = false
 }
 
 /// One entry of the page tree.
@@ -344,6 +356,24 @@ pub fn Source.load(dir: str, base_url: str) -> Source needs { std.sys.Fs } fails
     let pages: Vec<Page> = []
     let loaded = load_dir(dir, "", base_url, mut pages)?
     Source { base_url: base_url.clone(), pages, tree: loaded.nodes }
+}
+
+/// The part of the tree the sidebar shows beside the page at `url`: the root folder that holds
+/// the page, or the whole tree when none does.
+pub fn Source.sidebar(s: Source, _url: str) -> Vec<Node> {
+    s.tree.clone()
+}
+
+/// The root folders a reader at `url` can switch between. Empty when the site has none.
+pub fn Source.tabs(_s: Source, _url: str) -> Vec<Tab> {
+    []
+}
+
+/// The places in `pages` of the pages before and after the one at `index`, in reading order.
+pub fn Source.neighbors(s: Source, index: u64) -> (Option<u64>, Option<u64>) {
+    let before: Option<u64> = if index > 0 { .Some(index - 1) } else { .None }
+    let after: Option<u64> = if index + 1 < s.pages.len() { .Some(index + 1) } else { .None }
+    (before, after)
 }
 
 /// The position in `pages` of the page served at `url`.

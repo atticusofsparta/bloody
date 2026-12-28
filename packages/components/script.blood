@@ -1,0 +1,56 @@
+/// The browser script of the built-in components. Every part is optional: a page without the
+/// script still reads.
+namespace bloodydocs.components
+
+/// Tab bars and the frames of live views.
+pub const SCRIPT: str = r#"(function () {
+  'use strict';
+  var doc = document;
+  function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+
+  // Tabs: a tab bar is built from each panel's label, and panels with the same label switch together
+  function selectTab(label) {
+    all('.bd-tabs').forEach(function (tabs) {
+      var buttons = all('.bd-tablist button', tabs);
+      if (!buttons.some(function (b) { return b.textContent === label; })) return;
+      buttons.forEach(function (b) { b.setAttribute('aria-selected', String(b.textContent === label)); });
+      all(':scope > .bd-tab', tabs).forEach(function (p) { p.hidden = p.dataset.label !== label; });
+    });
+  }
+  all('.bd-tabs').forEach(function (tabs) {
+    var panels = all(':scope > .bd-tab', tabs);
+    if (!panels.length) return;
+    var list = doc.createElement('div');
+    list.className = 'bd-tablist';
+    list.setAttribute('role', 'tablist');
+    panels.forEach(function (panel, i) {
+      var button = doc.createElement('button');
+      button.type = 'button';
+      button.setAttribute('role', 'tab');
+      button.textContent = panel.dataset.label;
+      button.setAttribute('aria-selected', String(i === 0));
+      button.addEventListener('click', function () {
+        selectTab(panel.dataset.label);
+        try { localStorage.setItem('bd-tab', panel.dataset.label); } catch (e) {}
+      });
+      list.appendChild(button);
+      panel.setAttribute('role', 'tabpanel');
+      panel.hidden = i !== 0;
+    });
+    tabs.insertBefore(list, tabs.firstChild);
+    tabs.classList.add('bd-tabs-live');
+  });
+  try { var savedTab = localStorage.getItem('bd-tab'); if (savedTab) selectTab(savedTab); } catch (e) {}
+
+  // Live views: each runs in a frame of its own, loaded when it nears the screen.
+  var self = doc.querySelector('script[src*="bloodydocs.js"]');
+  if (self) all('.bd-ui[data-view]').forEach(function (fig) {
+    var frame = doc.createElement('iframe');
+    frame.title = fig.dataset.title || 'Live example';
+    frame.loading = 'lazy';
+    frame.src = self.src.replace(/bloodydocs\.js.*$/, 'ui/') + encodeURIComponent(fig.dataset.view) +
+      '/?theme=' + (fig.dataset.theme === 'light' ? 'light' : 'dark');
+    fig.appendChild(frame);
+  });
+})();
+"#
