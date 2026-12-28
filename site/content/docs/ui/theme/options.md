@@ -1,33 +1,33 @@
 ---
 title: Options
-description: What `bloodydocs.theme.with` takes, and the values of each choice.
+description: What `bloodydocs.ui.with` takes, and the values of each choice.
 icon: sliders
 ---
 
 [The theme page](./index.md) shows them in use.
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options { radius: .Small })
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options { radius: .Small })
 ```
 
 ## Options
 
-::type[bloodydocs.theme.Options]
+::type[bloodydocs.ui.Options]
 
 ## Layout
 
-::type[bloodydocs.theme.Layout]
+::type[bloodydocs.ui.Layout]
 
 ## Radius
 
-::type[bloodydocs.theme.Radius]
+::type[bloodydocs.ui.Radius]
 
 ## Contents
 
-::type[bloodydocs.theme.Contents]
+::type[bloodydocs.ui.Contents]
 
 ## Face
 
-::type[bloodydocs.theme.Face]
+::type[bloodydocs.ui.Face]
 
 `Face.geist(file)` and `Face.geist_mono(file)` make one for each of the two typefaces, with their `stand_in`.

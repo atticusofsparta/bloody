@@ -19,7 +19,7 @@ Open the :icon[menu] menu and choose :icon[sliders]{label="Settings"}.
 ::blood
 ```blood deps=bloodydocs
 let svg = bloodydocs.icon("sliders")
-let html = bloodydocs.components.icon(bloodydocs.Props { label: "sliders" })
+let html = bloodydocs.ui.icon(bloodydocs.Props { label: "sliders" })
 ```
 :::
 

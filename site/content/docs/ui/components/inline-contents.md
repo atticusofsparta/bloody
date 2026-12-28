@@ -7,7 +7,7 @@ description: The headings of a page as a list in the page, for one that is read 
 ::toc[Contents]{open depth=2}
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.toc(bloodydocs.Props {
+let html = bloodydocs.ui.toc(bloodydocs.Props {
     headings: [
         bloodydocs.markdown.Heading { depth: 2, id: "install", text: "Install" },
         bloodydocs.markdown.Heading { depth: 2, id: "use", text: "Use" },

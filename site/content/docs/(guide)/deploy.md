@@ -13,7 +13,7 @@ have to be whole addresses, and are left out without it.
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     description: "Sorts folders.",
     origin: "https://tidy.example.com",
     image: "/card.png",
@@ -43,7 +43,7 @@ image: ./sorting.png
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     head: "<script defer src=\"https://example.com/count.js\"></script>",
 }
 ```
@@ -158,7 +158,7 @@ A project's site on GitHub Pages is at `https://you.github.io/tidy/`, in a subfo
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     origin: "https://you.github.io",
     root: "/tidy",
 }
@@ -175,7 +175,7 @@ To serve the docs at `/` and not at `/docs`, empty `base_url`:
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     base_url: "",
 }
 ```

@@ -5,7 +5,7 @@ description: Copies the page as Markdown, and opens it as text, in an assistant 
 
 :::frame[Page actions]{site=window page="/docs/guide/install" part=".bd-split" open=".bd-split .bd-menu" height=520}
 ```blood nocheck
-bloodydocs.theme.page_actions(site, src, view.spot(src))
+bloodydocs.ui.page_actions(site, src, view.spot(src))
 ```
 :::
 

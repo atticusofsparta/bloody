@@ -1,0 +1,334 @@
+/// The default theme's scripts. Every part is optional: a page without them still reads, its
+/// menus and folders still open, and the drawer opens as the target of a link.
+namespace bloodydocs.ui
+
+/// Runs in `<head>` before the page paints, so nothing the reader chose flashes in late: the
+/// theme, the hidden sidebar and the closed banner.
+pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if((g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac=''})()"#
+
+/// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
+/// left them, and scrolls the tree to where it was.
+priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),o=JSON.parse(sessionStorage.getItem('bd-folders')||'{}'),n=b.querySelectorAll('.bd-tree details'),i,v;b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part||'',s;e;e=e.parentNode.closest('details'))s=e.firstChild,k='/'+(s.ariaLabel||s.getAttribute('aria-label')||s.textContent)+k;return p+k};for(i=0;i<n.length;i++){v=o[b.bdKey(n[i])];if(v===1)n[i].open=true;else if(v===0&&!n[i].querySelector('[aria-current]'))n[i].open=false}v=+sessionStorage.getItem('bd-scroll');if(v)b.scrollTop=v;var a=b.querySelector('.bd-tree:not(.bd-side-links) a[aria-current]');if(a){var p=b.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top+24||q.bottom>p.bottom-24)b.scrollTop+=q.top-p.top-p.height/2}}catch(e){}})()"#
+
+/// Served as part of `assets/bloodydocs.js`: the theme switch, menus, the drawer, the sidebar,
+/// the banner, copying a page, and fetching pages early.
+pub const SCRIPT: str = r#"(function () {
+  'use strict';
+  var doc = document, root = doc.documentElement;
+  function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  function save(store, key, value) { try { window[store].setItem(key, value); } catch (e) {} }
+  function typing(e) { var t = e.target; return t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !/^(radio|checkbox|button)$/.test(t.type)); }
+  requestAnimationFrame(function () { requestAnimationFrame(function () { root.dataset.ready = ''; }); });
+
+  // The theme: light, dark, or whatever the system says
+  var system = matchMedia('(prefers-color-scheme: dark)');
+  var switches = all('.bd-theme input');
+  all('.bd-theme').forEach(function (one, i) { all('input', one).forEach(function (input) { input.name = 'bd-theme-' + i; }); });
+  function applyTheme(choice) {
+    root.dataset.themeChoice = choice;
+    root.dataset.theme = choice === 'system' ? (system.matches ? 'dark' : 'light') : choice;
+    switches.forEach(function (input) { input.checked = input.value === choice; });
+    var tint = doc.querySelector('meta[name="theme-color"]');
+    if (!tint) { tint = doc.createElement('meta'); tint.name = 'theme-color'; doc.head.appendChild(tint); }
+    tint.content = getComputedStyle(doc.body).backgroundColor;
+  }
+  switches.forEach(function (input) {
+    input.addEventListener('change', function () { save('localStorage', 'bd-theme', input.value); applyTheme(input.value); });
+  });
+  system.addEventListener('change', function () { if (root.dataset.themeChoice === 'system') applyTheme('system'); });
+  window.addEventListener('storage', function (e) { if (e.key === 'bd-theme') applyTheme(e.newValue || 'system'); });
+  applyTheme(root.dataset.themeChoice || 'system');
+
+  // Menus: one open at a time, closed by a click elsewhere, Escape, or leaving with the keyboard
+  var menus = all('details.bd-menu');
+  function closeMenus(but) { menus.forEach(function (m) { if (m !== but) m.open = false; }); }
+  menus.forEach(function (menu) {
+    var summary = menu.querySelector('summary');
+    menu.addEventListener('toggle', function () { if (menu.open) closeMenus(menu); });
+    menu.addEventListener('focusout', function (e) { if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false; });
+    menu.addEventListener('click', function (e) { if (e.target.closest('.bd-sheet a')) menu.open = false; });
+    menu.addEventListener('keydown', function (e) {
+      var down = e.key === 'ArrowDown', up = e.key === 'ArrowUp';
+      if (e.key === 'Escape' && menu.open) { e.stopPropagation(); menu.open = false; summary.focus(); }
+      else if (down || up || e.key === 'Home' || e.key === 'End') {
+        e.preventDefault();
+        menu.open = true;
+        var items = all('.bd-sheet a, .bd-sheet button', menu), at = items.indexOf(doc.activeElement);
+        var to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : at < 0 ? (down ? 0 : items.length - 1) : (at + (down ? 1 : -1) + items.length) % items.length;
+        if (items[to]) items[to].focus();
+      }
+    });
+  });
+  doc.addEventListener('pointerdown', function (e) { var m = e.target.closest && e.target.closest('details.bd-menu'); closeMenus(m); });
+
+  // The sidebar as a drawer: the rest of the page is out of reach while it is open
+  var sidebar = doc.getElementById('bd-sidebar');
+  var opener = doc.querySelector('.bd-drawer-open');
+  var narrow = matchMedia('(max-width: 879.98px)');
+  if (sidebar && opener) {
+    var others = all('.bd-topbar, .bd-dock, .bd-header, .bd-news, .bd-panel, .bd-route, .bd-footer, .bd-skip');
+    var drawer = function (open) {
+      if (open === ('drawer' in root.dataset)) return;
+      if (open) root.dataset.drawer = ''; else delete root.dataset.drawer;
+      others.forEach(function (el) { el.inert = open; });
+      opener.setAttribute('aria-expanded', String(open));
+      if (open) { sidebar.setAttribute('role', 'dialog'); sidebar.setAttribute('aria-modal', 'true'); sidebar.querySelector('.bd-drawer-close').focus(); }
+      else { sidebar.removeAttribute('role'); sidebar.removeAttribute('aria-modal'); if (opener.getClientRects().length) opener.focus(); }
+    };
+    opener.setAttribute('role', 'button');
+    opener.setAttribute('aria-expanded', 'false');
+    opener.setAttribute('aria-controls', 'bd-sidebar');
+    sidebar.querySelector('.bd-drawer-close').setAttribute('role', 'button');
+    opener.addEventListener('click', function (e) { e.preventDefault(); drawer(true); });
+    sidebar.querySelector('.bd-drawer-close').addEventListener('click', function (e) { e.preventDefault(); drawer(false); });
+    [opener, sidebar.querySelector('.bd-drawer-close')].forEach(function (b) {
+      b.addEventListener('keydown', function (e) { if (e.key === ' ') { e.preventDefault(); b.click(); } });
+    });
+    doc.addEventListener('click', function (e) { if ('drawer' in root.dataset && !sidebar.contains(e.target) && !opener.contains(e.target)) drawer(false); });
+    doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') drawer(false); });
+    narrow.addEventListener('change', function () { drawer(false); });
+    window.addEventListener('pageshow', function (e) { if (e.persisted) drawer(false); });
+    // Tab goes round inside the drawer, not out to the browser's own bars and back to the page
+    sidebar.addEventListener('keydown', function (e) {
+      if (e.key !== 'Tab' || !('drawer' in root.dataset)) return;
+      var stops = all('a[href], button, summary, input', sidebar).filter(function (el) { return el.getClientRects().length && !(el.type === 'radio' && !el.checked); });
+      var first = stops[0], last = stops[stops.length - 1];
+      if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first.focus(); }
+    });
+  }
+
+  // The sidebar on wide screens: hidden and shown, its folders and its place kept between pages
+  var toggle = doc.querySelector('.bd-side-toggle'), dock = doc.querySelector('.bd-dock');
+  function setSidebar(open) {
+    if (open) delete root.dataset.sidebar; else root.dataset.sidebar = 'closed';
+    save('localStorage', 'bd-sidebar', open ? 'open' : 'closed');
+    toggle.setAttribute('aria-expanded', String(open));
+  }
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', String(root.dataset.sidebar !== 'closed'));
+    toggle.addEventListener('click', function () { setSidebar(root.dataset.sidebar === 'closed'); });
+  }
+  if (toggle || dock) {
+    doc.addEventListener('keydown', function (e) {
+      if (e.key.toLowerCase() === 'b' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !typing(e) && (dock || !narrow.matches)) {
+        e.preventDefault();
+        if (dock) drawer(!('drawer' in root.dataset)); else setSidebar(root.dataset.sidebar === 'closed');
+      }
+    });
+  }
+  var tree = doc.querySelector('.bd-side-scroll');
+  if (tree) {
+    tree.addEventListener('click', function (e) {
+      var folder = e.target.closest('summary') && e.target.closest('.bd-tree details');
+      if (!folder) return;
+      var open = {};
+      try { open = JSON.parse(sessionStorage.getItem('bd-folders') || '{}'); } catch (x) {}
+      open[tree.bdKey(folder)] = folder.open ? 0 : 1;
+      save('sessionStorage', 'bd-folders', JSON.stringify(open));
+    });
+    window.addEventListener('pagehide', function () { save('sessionStorage', 'bd-scroll', String(Math.round(tree.scrollTop))); });
+  }
+
+  // The banner stays closed until its text changes
+  var banner = doc.querySelector('.bd-news-close');
+  if (banner) banner.addEventListener('click', function () { save('localStorage', 'bd-banner', root.dataset.banner); delete root.dataset.banner; });
+
+  // Copy the page as Markdown
+  all('.bd-copy-page').forEach(function (button) {
+    var text = button.querySelector('span'), usual = text.textContent, timer;
+    function say(state, words) {
+      button.dataset.state = state;
+      text.textContent = words;
+      clearTimeout(timer);
+      timer = setTimeout(function () { delete button.dataset.state; text.textContent = usual; }, 1800);
+    }
+    button.addEventListener('click', function () {
+      var source = fetch(button.dataset.source).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); });
+      // Safari only lets a click write what is still on its way when it is handed over as a promise
+      var written = window.ClipboardItem && navigator.clipboard && navigator.clipboard.write
+        ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': source.then(function (t) { return new Blob([t], { type: 'text/plain' }); }) })])
+        : source.then(function (t) { return navigator.clipboard.writeText(t); });
+      written.then(function () { say('done', button.dataset.done); }, function () { say('failed', button.dataset.failed); });
+    });
+  });
+
+  // "Was this page helpful?": an answer opens the rest of the form, and only its button sends it
+  all('.bd-feedback').forEach(function (form) {
+    var data = form.dataset, more = form.querySelector('.bd-feedback-more'), status = form.querySelector('[role="status"]');
+    var send = form.querySelector('[type="submit"]'), answers = all('fieldset button', form), helpful = null;
+    answers.forEach(function (button) {
+      button.addEventListener('click', function () {
+        helpful = helpful === button.value ? null : button.value;
+        answers.forEach(function (b) { b.setAttribute('aria-pressed', String(b.value === helpful)); });
+        more.hidden = helpful === null;
+        status.textContent = '';
+      });
+    });
+    form.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (helpful === null || send.disabled) return;
+      var message = form.elements.message.value.trim();
+      if (data.mode === 'open') {
+        var text = (message ? message + '\n\n' : '') + 'Helpful: ' + helpful + '\nPage: ' + location.href.split('#')[0];
+        window.open(data.url + encodeURIComponent(text), '_blank', 'noopener');
+        return;
+      }
+      send.disabled = true;
+      status.textContent = '';
+      fetch(data.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ page: data.page, title: data.title, lang: data.lang, helpful: helpful === 'yes', message: message }) })
+        .then(function (r) {
+          if (!r.ok) throw new Error(r.status);
+          form.dataset.sent = '';
+          status.textContent = data.thanks;
+          status.focus({ preventScroll: true });
+        })
+        .catch(function () { status.textContent = data.failed; })
+        .then(function () { send.disabled = false; });
+    });
+  });
+
+  // Dates in the language of the page
+  all('.bd-updated time').forEach(function (time) {
+    var lang = root.lang, day = time.dateTime.split('-');
+    if (/^en\b/.test(lang) || day.length !== 3) return;
+    try { time.textContent = new Date(+day[0], day[1] - 1, +day[2]).toLocaleDateString(lang, { dateStyle: 'long' }); } catch (e) {}
+  });
+
+  // Fetch a page when the pointer rests on a link to it, where the browser has no rules for that
+  var rules = doc.querySelector('script[type="speculationrules"]');
+  if (rules && !(window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules'))) {
+    var fetched = {}, wait;
+    var early = function (e) {
+      var a = e.target.closest && e.target.closest('a[href]');
+      if (!a || a.origin !== location.origin || a.target || a.pathname === location.pathname || /\./.test(a.pathname) || fetched[a.pathname]) return;
+      clearTimeout(wait);
+      wait = setTimeout(function () {
+        fetched[a.pathname] = true;
+        var link = doc.createElement('link');
+        link.rel = 'prefetch';
+        link.href = a.href;
+        doc.head.appendChild(link);
+      }, e.type === 'touchstart' ? 0 : 90);
+    };
+    doc.addEventListener('mouseover', early, { passive: true });
+    doc.addEventListener('touchstart', early, { passive: true });
+  }
+})();
+"#
+
+/// Served as part of `assets/bloodydocs.js`: what follows the reader down the page. The line
+/// under the bar, the page's name in it, the contents beside the article and those in the bar.
+priv const CONTENTS_SCRIPT: str = r#"(function () {
+  'use strict';
+  var doc = document, root = doc.documentElement;
+  function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  var bar = doc.querySelector('.bd-strip'), title = doc.querySelector('.bd-title h1'), article = doc.querySelector('.bd-article');
+  var side = doc.querySelector('.bd-toc'), menu = doc.querySelector('.bd-toc-menu'), dock = doc.querySelector('.bd-dock');
+  var lists = [side, menu].filter(Boolean).map(function (el) { return all('a', el); });
+  var heads = lists.length ? lists[0].map(function (a) { return doc.getElementById(decodeURIComponent(a.hash.slice(1))); }) : [];
+  var now = doc.querySelector('.bd-toc-now'), usual = now && now.textContent;
+  function flag(name, on) { if (on) { if (!(name in root.dataset)) root.dataset[name] = ''; } else if (name in root.dataset) delete root.dataset[name]; }
+
+  // The line beside the contents: straight down each level, a stair of two cells between levels
+  var rail = side && root.dataset.contents !== 'block' && side.querySelector('ol'), lit, cell, points = [];
+  function drawRail() {
+    if (!rail || !rail.offsetParent) return;
+    var stepped = root.dataset.contents !== 'line', rtl = getComputedStyle(rail).direction === 'rtl' ? -1 : 1;
+    var d = '', x = 0;
+    points = lists[0].map(function (a) {
+      var level = stepped ? (/bd-d3/.test(a.parentNode.className) ? 1 : /bd-d4/.test(a.parentNode.className) ? 2 : 0) : 0;
+      return { x: level * 10, top: a.offsetTop, bottom: a.offsetTop + a.offsetHeight };
+    });
+    points.forEach(function (p, i) {
+      if (!i) { x = p.x; d = 'M' + (rtl < 0 ? 23.5 - x : x + 0.5) + ' ' + p.top; }
+      else if (p.x !== x) {
+        var steps = Math.abs(p.x - x) / 5, by = p.x > x ? 5 : -5;
+        d += 'V' + (p.top - steps * 2.5 + 0.5);
+        for (var n = 0; n < steps; n++) d += (n ? 'v5' : '') + 'h' + by * rtl;
+        x = p.x;
+      }
+    });
+    if (points.length) d += 'V' + points[points.length - 1].bottom;
+    var h = points.length ? points[points.length - 1].bottom : 0;
+    if (!lit) {
+      ['', ' bd-rail-lit'].forEach(function (more) {
+        var svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('class', 'bd-rail' + more);
+        svg.setAttribute('aria-hidden', 'true');
+        svg.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'path'));
+        rail.appendChild(svg);
+        lit = svg;
+      });
+      cell = doc.createElement('span');
+      cell.className = 'bd-rail-cell';
+      rail.appendChild(cell);
+      rail.dataset.rail = '';
+    }
+    all('.bd-rail', rail).forEach(function (svg) {
+      svg.setAttribute('width', 24);
+      svg.setAttribute('height', h);
+      svg.firstChild.setAttribute('d', d);
+    });
+  }
+
+  function follow() {
+    // What can be read: between the bar, unless it has scrolled away, and the dock
+    var top = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0, bottom = dock ? dock.getBoundingClientRect().top : window.innerHeight;
+    flag('scrolled', window.scrollY > 4);
+    if (title) flag('past', title.getBoundingClientRect().bottom < top);
+    if (!heads.length) return;
+    // In view: every heading on the screen, and the one above it whose text still fills the top
+    var first = -1, last = -1, above = -1;
+    heads.forEach(function (h, i) {
+      if (!h) return;
+      var y = h.getBoundingClientRect().top;
+      if (y < top + 8) above = i;
+      else if (y < bottom - 24) { if (first < 0) first = i; last = i; }
+    });
+    var atEnd = window.scrollY + window.innerHeight >= root.scrollHeight - 2;
+    if (above >= 0 && (first < 0 || heads[first].getBoundingClientRect().top > top + 140)) { first = above; if (last < 0) last = above; }
+    if (first < 0) { first = last = -1; }
+    lists.forEach(function (links) {
+      links.forEach(function (a, i) {
+        if (i >= first && i <= last && first >= 0) a.dataset.on = ''; else delete a.dataset.on;
+        if (i === first) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
+      });
+    });
+    if (rail && points.length) {
+      var p = points[first], q = points[last];
+      rail.style.setProperty('--bd-from', p ? p.top + 'px' : '0px');
+      rail.style.setProperty('--bd-to', q ? q.bottom + 'px' : '0px');
+      cell.hidden = !p;
+      if (p) {
+        rail.style.setProperty('--bd-x', (getComputedStyle(rail).direction === 'rtl' ? 2 - p.x : p.x - 2) + 'px');
+        rail.style.setProperty('--bd-y', Math.round((p.top + Math.min(p.bottom, p.top + 26)) / 2 - 2) + 'px');
+      }
+    }
+    if (side && first >= 0 && side.scrollHeight > side.clientHeight) {
+      var a = lists[0][first], t = a.offsetTop - side.clientHeight / 2;
+      if (Math.abs(side.scrollTop - t) > side.clientHeight / 4) side.scrollTop = t;
+    }
+    if (now) {
+      now.textContent = first >= 0 && 'past' in root.dataset ? lists[lists.length - 1][first].textContent : usual;
+      var box = article.getBoundingClientRect(), span = box.height - (bottom - top);
+      menu.style.setProperty('--bd-progress', span <= 0 ? 0 : atEnd ? 1 : Math.max(0, Math.min(1, (top - box.top) / span)).toFixed(3));
+    }
+  }
+
+  // The menu opens at the heading being read
+  if (menu) menu.addEventListener('toggle', function () {
+    var a = menu.querySelector('a[aria-current]'), sheet = menu.querySelector('.bd-sheet');
+    if (menu.open && a) sheet.scrollTop = a.offsetTop - sheet.clientHeight / 2;
+  });
+
+  var queued = false;
+  function queue() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; follow(); }); } }
+  window.addEventListener('scroll', queue, { passive: true });
+  window.addEventListener('resize', function () { drawRail(); queue(); });
+  if (side && window.ResizeObserver) new ResizeObserver(function () { drawRail(); queue(); }).observe(side);
+  if (article && window.ResizeObserver) new ResizeObserver(queue).observe(article);
+  drawRail();
+  follow();
+})();
+"#

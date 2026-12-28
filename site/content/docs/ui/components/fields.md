@@ -18,13 +18,13 @@ pub github: str = ""
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.field_list("Site", "site", [
-    bloodydocs.components.Field {
+let html = bloodydocs.ui.field_list("Site", "site", [
+    bloodydocs.ui.Field {
         name: "title",
         kind: "str",
         doc: "The site's name, shown in the sidebar and in every page's title.",
     },
-    bloodydocs.components.Field {
+    bloodydocs.ui.Field {
         name: "base_url",
         kind: "str",
         default: "\"/docs\"",
@@ -81,7 +81,7 @@ pub render: fn(use: Props) -> str
 
 From Blood, a row is a `Field`:
 
-::type[bloodydocs.components.Field]
+::type[bloodydocs.ui.Field]
 
 ## Keyboard and screen readers
 

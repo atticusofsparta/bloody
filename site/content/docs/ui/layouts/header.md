@@ -5,7 +5,7 @@ description: The row across the window, with the site's title, its links, search
 
 :::frame[Header]{site=window part=".bd-header" width=960 height=400 ground}
 ```blood nocheck
-bloodydocs.theme.header(site, src, bloodydocs.Spot { url: "/", docs: false })
+bloodydocs.ui.header(site, src, bloodydocs.Spot { url: "/", docs: false })
 ```
 :::
 
@@ -61,14 +61,14 @@ rows, and :kbd[Esc] closes it.
 namespace docs
 
 pub fn header(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    let brand = bloodydocs.theme.brand(site, src, at)
-    let search = bloodydocs.theme.search_button(site, src, at)
-    let theme = bloodydocs.theme.theme_switch(site, src, at)
+    let brand = bloodydocs.ui.brand(site, src, at)
+    let search = bloodydocs.ui.search_button(site, src, at)
+    let theme = bloodydocs.ui.theme_switch(site, src, at)
     "<header class=\"mine\">$brand$search$theme</header>"
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { header: .Some(docs.header) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { header: .Some(docs.header) })
 }
 ```
 

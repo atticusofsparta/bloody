@@ -5,7 +5,7 @@ description: Asks under each page whether it helped, and takes the answer to whe
 
 :::frame[Feedback]{site=window page="/docs/guide/install" part=".bd-feedback" height=1800 phone}
 ```blood nocheck
-bloodydocs.theme.feedback(site, src, view.spot(src))
+bloodydocs.ui.feedback(site, src, view.spot(src))
 ```
 :::
 
@@ -24,7 +24,7 @@ Press an answer to see the rest of the form. Nothing is sent before the reader p
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
     title: "Tidy",
-    theme: bloodydocs.theme.standard(),
+    theme: bloodydocs.ui.theme(),
     github: "https://github.com/example/tidy",
     feedback: .Issue { label: "docs" },
 }

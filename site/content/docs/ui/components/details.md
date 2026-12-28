@@ -9,7 +9,7 @@ It fetches and compiles the packages. They are kept, so the next one takes a sec
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.details(bloodydocs.Props {
+let html = bloodydocs.ui.details(bloodydocs.Props {
     label: "Why is the first build slower?",
     body: "<p>It fetches and compiles the packages.</p>",
 })

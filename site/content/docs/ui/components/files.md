@@ -18,7 +18,7 @@ my-docs/
 :::
 ::blood
 ```blood deps=bloodydocs
-let html = bloodydocs.components.files(bloodydocs.Props {
+let html = bloodydocs.ui.files(bloodydocs.Props {
     source: "docs/\n  main.blood    Your site {highlight}\n  content/docs/\n    index.md\n",
 })
 ```
@@ -44,8 +44,8 @@ your program:
 pub fn main() -> u8 needs { bloodydocs.System } {
     bloodydocs.run(bloodydocs.Site {
         title: "Tidy",
-        theme: bloodydocs.theme.standard(),
-        components: [bloodydocs.components.files_from(["content/docs"])],
+        theme: bloodydocs.ui.theme(),
+        components: [bloodydocs.ui.files_from(["content/docs"])],
     })
 }
 ```

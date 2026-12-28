@@ -5,7 +5,7 @@ description: A menu of the parts of the site, each with a sidebar of its own.
 
 :::frame[Section switcher]{site=window page="/docs/guide/install" part=".bd-switch-main" open=".bd-switch-main" height=520}
 ```blood nocheck
-bloodydocs.theme.section_switcher(site, src, view.spot(src))
+bloodydocs.ui.section_switcher(site, src, view.spot(src))
 ```
 :::
 

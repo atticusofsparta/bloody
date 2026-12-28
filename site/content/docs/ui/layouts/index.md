@@ -20,7 +20,7 @@ Each frame in this section is a page of a real site, small but whole: click in i
 `Options.layout` chooses between the first two:
 
 ```blood deps=bloodydocs
-let theme = bloodydocs.theme.with(bloodydocs.theme.Options { layout: .Notebook })
+let theme = bloodydocs.ui.with(bloodydocs.ui.Options { layout: .Notebook })
 ```
 
 ## The parts
@@ -50,7 +50,7 @@ string. A page of the docs is drawn with a `View`, which knows its `Spot`.
 
 ```blood deps=bloodydocs with=parts
 fn way_here(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    bloodydocs.theme.breadcrumb(site, src, view.spot(src))
+    bloodydocs.ui.breadcrumb(site, src, view.spot(src))
 }
 ```
 
@@ -70,12 +70,12 @@ namespace docs
 
 /// A line over the usual foot of the sidebar.
 pub fn sidebar_end(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
-    let usual = bloodydocs.theme.sidebar_end(site, src, at)
+    let usual = bloodydocs.ui.sidebar_end(site, src, at)
     "<p class=\"ask\">Questions? <a href=\"/chat\">Ask us</a></p>$usual"
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.theme.with(bloodydocs.theme.Options { sidebar_end: .Some(docs.sidebar_end) })
+    bloodydocs.ui.with(bloodydocs.ui.Options { sidebar_end: .Some(docs.sidebar_end) })
 }
 ```
 
@@ -94,12 +94,12 @@ namespace docs
 
 /// The usual page, with a column of news beside the article.
 pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let panel = bloodydocs.theme.docs_page(site, src, view)
-    bloodydocs.theme.docs_layout(site, src, view.spot(src), "$panel<aside class=\"news\">Version 2 is out.</aside>")
+    let panel = bloodydocs.ui.docs_page(site, src, view)
+    bloodydocs.ui.docs_layout(site, src, view.spot(src), "$panel<aside class=\"news\">Version 2 is out.</aside>")
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: docs.page, ..bloodydocs.theme.standard() }
+    bloodydocs.Theme { page: docs.page, ..bloodydocs.ui.theme() }
 }
 ```
 
@@ -127,7 +127,7 @@ pub fn bare_page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs
 }
 
 pub fn theme() -> bloodydocs.Theme {
-    bloodydocs.Theme { page: docs.bare_page, ..bloodydocs.theme.standard() }
+    bloodydocs.Theme { page: docs.bare_page, ..bloodydocs.ui.theme() }
 }
 ```
 
