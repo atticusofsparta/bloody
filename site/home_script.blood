@@ -1,0 +1,203 @@
+/// The homepage's script. The page is complete without it: it adds the copy button, loads the live
+/// view when it comes near, and carries the pictures on with WebGPU.
+namespace site
+
+pub const HOME_SCRIPT: str = r#"(function () {
+  'use strict';
+  var page = document.querySelector('.bd-h');
+  if (!page) return;
+  function all(sel) { return Array.prototype.slice.call(page.querySelectorAll(sel)); }
+
+  // A cell is a whole number of device pixels, so its edges stay sharp at every zoom.
+  var arts = all('.bd-h-art');
+  function fit() {
+    var d = window.devicePixelRatio || 1;
+    arts.forEach(function (el) { el.style.setProperty('--cell', Math.max(1, Math.round(el.dataset.cell * d)) / d + 'px'); });
+  }
+  fit();
+  window.addEventListener('resize', fit);
+
+  all('.bd-h-copy').forEach(function (button) {
+    var label = button.textContent, timer;
+    button.hidden = false;
+    button.addEventListener('click', function () {
+      navigator.clipboard.writeText(button.dataset.copy).then(function () {
+        button.textContent = 'Copied';
+        clearTimeout(timer);
+        timer = setTimeout(function () { button.textContent = label; }, 1600);
+      }, function () {});
+    });
+  });
+
+  // The live view: a frame of its own, made when the tile is near the screen.
+  all('.bd-h-view[data-src]').forEach(function (view) {
+    var near = new IntersectionObserver(function (seen) {
+      if (!seen.some(function (s) { return s.isIntersecting; })) return;
+      near.disconnect();
+      var frame = document.createElement('iframe');
+      frame.title = view.dataset.title;
+      frame.src = view.dataset.src;
+      view.appendChild(frame);
+    }, { rootMargin: '300px' });
+    near.observe(view);
+  });
+
+  // The pictures. Each PNG is the shader's frame at second 0. With WebGPU a canvas of the same
+  // cells is laid over it, starts from that frame, and moves on in steps of a quarter second.
+  // Without WebGPU, or after any error, the PNG stays.
+  if (!navigator.gpu || !arts.length) return;
+  var STEP = 0.25;
+  var still = window.matchMedia('(prefers-reduced-motion: reduce)');
+  var paused = still.matches, live = [], pipelines = {}, device, format, table, base;
+
+  function draw(p) {
+    device.queue.writeBuffer(p.frame, 0, new Float32Array([p.w, p.h, p.time, 1, 0.5, 0.5, 0, 0]));
+    var commands = device.createCommandEncoder();
+    var pass = commands.beginRenderPass({ colorAttachments: [{ view: p.context.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store' }] });
+    pass.setPipeline(p.pipeline);
+    pass.setBindGroup(0, p.group);
+    pass.draw(3);
+    pass.end();
+    device.queue.submit([commands.finish()]);
+  }
+
+  function pipeline(scene) {
+    if (!pipelines[scene]) {
+      pipelines[scene] = fetch(base + scene + '.wgsl').then(function (r) {
+        if (!r.ok) throw new Error(scene);
+        return r.text();
+      }).then(function (code) {
+        var module = device.createShaderModule({ code: code });
+        return device.createRenderPipelineAsync({
+          layout: 'auto',
+          vertex: { module: module, entryPoint: 'shader_vs' },
+          fragment: { module: module, entryPoint: 'shader_fs_pm', targets: [{ format: format }] }
+        });
+      });
+    }
+    return pipelines[scene];
+  }
+
+  function unmount(el) {
+    live = live.filter(function (p) {
+      if (p.el !== el) return true;
+      p.canvas.remove();
+      p.frame.destroy();
+      p.params.destroy();
+      return false;
+    });
+  }
+
+  function mount(el) {
+    var img = el.querySelector('img');
+    var name = img.currentSrc.replace(/^.*\/|\.png.*$/g, ''), entry = table[name];
+    if (!entry || el.dataset.shows === name) return;
+    el.dataset.shows = name;
+    unmount(el);
+    pipeline(entry.scene).then(function (built) {
+      if (el.dataset.shows !== name || !device) return;
+      var canvas = document.createElement('canvas');
+      canvas.width = entry.w;
+      canvas.height = entry.h;
+      var context = canvas.getContext('webgpu');
+      context.configure({ device: device, format: format, alphaMode: 'premultiplied' });
+      var frame = device.createBuffer({ size: 32, usage: 72 });
+      var params = device.createBuffer({ size: entry.params.length * 4, usage: 72 });
+      device.queue.writeBuffer(params, 0, new Uint32Array(entry.params));
+      var p = {
+        el: el, canvas: canvas, context: context, frame: frame, params: params, pipeline: built,
+        w: entry.w, h: entry.h, layout: entry.layout, given: entry.params, time: 0,
+        group: device.createBindGroup({ layout: built.getBindGroupLayout(0), entries: [
+          { binding: 0, resource: { buffer: frame } }, { binding: 1, resource: { buffer: params } }] })
+      };
+      draw(p);
+      el.appendChild(canvas);
+      live.push(p);
+      if (el.parentNode.querySelector('.bd-h-controls')) control(p);
+    }).catch(function () {});
+  }
+
+  function control(p) {
+    var box = p.el.parentNode.querySelector('.bd-h-controls');
+    Array.prototype.forEach.call(box.querySelectorAll('input'), function (input) {
+      var place = p.layout.find(function (f) { return f.key === input.dataset.param; });
+      if (!place) return;
+      input.disabled = false;
+      input.value = new Float32Array(new Uint32Array(p.given).buffer)[place.offset / 4];
+      input.nextElementSibling.textContent = input.value;
+      input.addEventListener('input', function () {
+        input.nextElementSibling.textContent = input.value;
+        device.queue.writeBuffer(p.params, place.offset, new Float32Array([Number(input.value)]));
+        draw(p);
+      });
+    });
+  }
+
+  function stop() {
+    device = null;
+    arts.forEach(unmount);
+    all('.bd-h-controls input').forEach(function (input) { input.disabled = true; });
+    all('.bd-h-pause').forEach(function (button) { button.hidden = true; });
+  }
+
+  function begin() {
+    var seen = new IntersectionObserver(function (changes) {
+      changes.forEach(function (c) {
+        c.target.dataset.seen = c.isIntersecting ? '1' : '';
+        if (c.isIntersecting && (!paused || c.target.parentNode.querySelector('.bd-h-controls'))) mount(c.target);
+      });
+    });
+    arts.forEach(function (el) {
+      seen.observe(el);
+      // A narrower screen may take another picture.
+      el.querySelector('img').addEventListener('load', function () { if (el.dataset.shows) mount(el); });
+    });
+    setInterval(function () {
+      if (paused || document.hidden || !device) return;
+      live.forEach(function (p) {
+        if (!p.el.dataset.seen) return;
+        p.time += STEP;
+        draw(p);
+      });
+    }, STEP * 1000);
+
+    var buttons = all('.bd-h-pause');
+    var marks = {
+      play: '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M4 2.5v9l7-4.5z"/></svg>',
+      pause: '<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true"><path d="M3.5 3H6v8H3.5zM8 3h2.5v8H8z"/></svg>'
+    };
+    function show() {
+      buttons.forEach(function (b) {
+        b.hidden = false;
+        b.innerHTML = paused ? marks.play : marks.pause;
+        b.appendChild(document.createElement('span')).textContent = paused ? 'Play the pictures' : 'Pause the pictures';
+      });
+    }
+    function set(next) {
+      paused = next;
+      show();
+      if (!paused) arts.forEach(function (el) { if (el.dataset.seen) mount(el); });
+    }
+    buttons.forEach(function (b) { b.addEventListener('click', function () { set(!paused); }); });
+    still.addEventListener('change', function () { set(still.matches); });
+    show();
+  }
+
+  function start() {
+    navigator.gpu.requestAdapter().then(function (adapter) {
+      return adapter && adapter.requestDevice();
+    }).then(function (given) {
+      if (!given) return;
+      device = given;
+      device.lost.then(stop);
+      device.addEventListener('uncapturederror', stop);
+      format = navigator.gpu.getPreferredCanvasFormat();
+      base = arts[0].querySelector('img').src.replace(/[^\/]*$/, '');
+      return fetch(base + 'pictures.json').then(function (r) { return r.json(); }).then(function (json) {
+        table = json;
+        begin();
+      });
+    }).catch(function () {});
+  }
+  if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
+})()"#
