@@ -56,6 +56,11 @@ priv fn read_flag(mut entry: Entry, flag: str) {
     }
 }
 
+/// `line` with the lines that the `tree` command draws replaced by spaces.
+priv fn without_branches(line: str) -> str {
+    line.replace("│", " ").replace("├", " ").replace("└", " ").replace("─", " ").replace("\u{a0}", " ")
+}
+
 /// Reads `name  note {flags}`. An entry whose name starts with `<` is a report of what is wrong
 /// with its flags.
 priv fn read_entry(line: str, closed: bool) -> Entry {
@@ -131,13 +136,14 @@ priv fn push_entries(mut out: std.bytes.Bytes, entries: Vec<Entry>, from: u64) -
 /// ends in `/` is a folder, and so is one with lines indented under it. Text after two spaces is a
 /// note. Braces at the end of a line set `{closed}` to start a folder closed, `{highlight}` to
 /// point an entry out and `{icon=key}`. `:::files{closed}` starts every folder closed but those
-/// that say `{open}`.
+/// that say `{open}`. What the `tree` command prints can be pasted as it is.
 pub fn files(p: bloodydocs.Props) -> str {
     let wrong = unknown_setting(p.attrs, "open closed", ":::files")
     if wrong.len() > 0 { return wrong }
     let entries: Vec<Entry> = []
     let lines = p.source.split("\n")
-    for line in lines {
+    for written in lines {
+        let line = without_branches(written)
         if line.trim().len() == 0 { continue }
         let entry = read_entry(line, p.has("closed"))
         if entry.name.starts_with("<") { return entry.name.clone() }

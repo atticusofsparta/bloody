@@ -47,6 +47,10 @@ Every view has the same four parts, in `namespace preview`:
 The `ui` folder also holds `package.blood`. It names the packages the views are built with,
 and it keeps the views out of the site's own program.
 
+A view beside `package.blood` is compiled to a module of its own. The views in a folder there
+share one module, which the browser fetches once. Pages call both by their file name alone, so
+no two views may have the same one.
+
 :::files
 docs/
   main.blood
@@ -54,6 +58,9 @@ docs/
     package.blood       What the views are built with
     counter.blood       A view
     checklist.blood     Another view
+    kit/                Views that share a module
+      button.blood
+      dialog.blood
   .bloodydocs/ui/         The compiled views
 :::
 
@@ -75,15 +82,14 @@ A view follows the page's theme when its `Model` has this field, which the page 
 
 ```blood
 struct Model {
-    light: bool = false
+    theme: ui.tokens.Theme = .Dark
 }
 ```
 
-`draw` then chooses its theme from it, and hands that to the widgets:
+`draw` hands it to the widgets:
 
 ```blood
-let theme: ui.tokens.Theme = if s.light { .Light } else { .Dark }
-ui.kit.button(mut v, "add", "Add one", ui.kit.ButtonStyle { kind: .Primary }, theme, Msg.Add)
+ui.kit.button(mut v, "add", "Add one", ui.kit.ButtonStyle { kind: .Primary }, s.theme, Msg.Add)
 ```
 
 The view changes with the page and keeps its state. A view without the field is drawn on a dark
@@ -97,7 +103,7 @@ Views are compiled to WebAssembly by a script, apart from the site itself.
 scripts/ui-views.sh docs
 ```
 
-It compiles each view that changed and writes the result to `.bloodydocs/ui` in the site's
+It compiles what changed and writes the result to `.bloodydocs/ui` in the site's
 folder. `build` copies that into the built site, and `dev` serves it and reloads the page
 when a view is compiled again.
 
@@ -110,8 +116,9 @@ packages.
   does not.
 - **Every control is also an HTML button.** The keyboard and screen readers reach it like any
   other.
-- **A view loads when the reader scrolls near it.** Each is about 730 KB, or 260 KB
-  compressed, and the views on a site share one 150 KB host.
+- **A view loads when the reader scrolls near it.** A module with one view is about 520 KB,
+  or 205 KB compressed. The 31 views of [the kit](/docs/ui/kit) share one of 800 KB, or 310 KB
+  compressed. All views on a site share one 120 KB host.
 - **Without JavaScript** the page says the example needs it. The rest of the page reads as
   usual.
 
@@ -119,4 +126,9 @@ packages.
 
 - A view is drawn, so its words are not text in the page: they cannot be selected, found
   with the browser's search, or found by the site's search. Keep prose and code in Markdown.
-- Each view is a program of its own. Two views on a page do not share a model.
+- Two views on a page do not share a model, even when they share a module.
+- In a folder, write messages in full, `Msg.Add` and not `.Add`. The script renames them, so
+  that the views can share one `Msg`. For the same reason `on` has one `match msg { .. }`, whose
+  arms return nothing.
+- Blood's browser host does not draw canvases and images. [Running in the browser](/docs/ui/browser)
+  lists the differences from a window.

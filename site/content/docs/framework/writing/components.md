@@ -253,7 +253,8 @@ my-docs/
 
 Indent a line to put it inside the folder above it. A name that ends in `/` is a folder, which
 the reader can open and close. Text after two or more spaces is a note beside the name, and
-settings for one line go in braces at its end.
+settings for one line go in braces at its end. What the `tree` command prints can be pasted as
+it is.
 
 | Setting | On | Does |
 |---|---|---|
@@ -338,6 +339,23 @@ A picture opens at full size when it is clicked, or with :kbd[Enter] when it has
 :::
 
 A picture that is a link stays a link. `{zoom=off}` leaves one alone.
+
+A gallery holds pictures that belong together. Enlarge one and the others follow: with
+:kbd[Left] and :kbd[Right], the buttons under it, or a swipe.
+
+:::demo
+:::gallery{cols=2}
+![A red disc with a smooth shadow](/img/cell-smooth.png "Smooth")
+
+![The same disc drawn in square pixels](/img/cell-dithered.png "Dithered")
+:::
+:::
+
+| Setting | On | Does |
+|---|---|---|
+| `cols=2` | `:::gallery` | Sets 1 to 4 columns on wide screens. Without it, as many as fit |
+| `width=480` | A picture | The width in pixels. `height` works the same way |
+| `zoom=off` | A picture | Does not enlarge it |
 
 ## Diagrams
 
@@ -455,7 +473,7 @@ the reader can use.
 | `nosource` | Leaves out the source and its button |
 | `theme=light` | Holds the view to one theme. Without it the view follows the page |
 
-A view follows the page's theme when its `Model` has a field `light: bool = false`, which the
+A view follows the page's theme when its `Model` has a field `theme: ui.tokens.Theme`, which the
 page sets. One without the field is shown on a dark ground.
 
 ## Badges

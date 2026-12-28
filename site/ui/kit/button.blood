@@ -1,0 +1,48 @@
+/// Every kind and size of button, and what a press does.
+namespace preview
+
+@derive(Copy)
+enum Msg { Press(u64), Icon, Disable }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    presses: [u64; 4] = [0, 0, 0, 0]
+    stars: u64 = 0
+    disabled: bool = false
+}
+
+const NAMES: [str; 4] = ["Primary", "Secondary", "Ghost", "Danger"]
+const KINDS: [ui.kit.ButtonKind; 4] = [.Primary, .Secondary, .Ghost, .Danger]
+
+/// Draws the buttons from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        v.row("kinds", ui.Box.row(10.0)) { mut v =>
+            for i in 0..4u64 {
+                let spec = ui.kit.ButtonStyle { kind: KINDS[i], disabled: s.disabled }
+                ui.kit.button(mut v, NAMES[i], NAMES[i], spec, s.theme, Msg.Press(i))
+            }
+        }
+        v.row("sizes", ui.Box.row(10.0)) { mut v =>
+            ui.kit.button(mut v, "small", "Small", ui.kit.ButtonStyle { size: .Sm }, s.theme, Msg.Press(1))
+            ui.kit.button(mut v, "medium", "Medium", ui.kit.ButtonStyle { size: .Md }, s.theme, Msg.Press(1))
+            ui.kit.button(mut v, "large", "Large", ui.kit.ButtonStyle { size: .Lg }, s.theme, Msg.Press(1))
+            ui.kit.icon_button(mut v, "star", "Add a star", "star", .Md, .Secondary, s.theme, Msg.Icon)
+        }
+        v.space()
+        let total = s.presses[0] + s.presses[1] + s.presses[2] + s.presses[3]
+        let wide = ui.kit.ButtonStyle { kind: .Primary, fill: true, disabled: s.disabled }
+        ui.kit.button(mut v, "wide", "Pressed $total times, ${s.stars} stars", wide, s.theme, Msg.Press(0))
+        ui.kit.checkbox(mut v, "disable", "Disable the buttons", if s.disabled { .Checked } else { .Unchecked }, Msg.Disable, s.theme)
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Press(i) => s.presses[i] += 1
+        Msg.Icon => s.stars += 1
+        Msg.Disable => s.disabled = !s.disabled
+    }
+    cmds
+}

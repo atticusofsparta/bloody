@@ -1,0 +1,40 @@
+/// A text field, what it holds, and a form that is sent with Enter.
+namespace preview
+
+enum Msg { Edit(ui.FieldChange), Send, Clear }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    name: ui.TextField = ui.TextField {}
+    sent: str = ""
+}
+
+/// Draws the field, its button, and what was sent last.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let t = if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        v.label("Your name")
+        v.row("form", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ui.kit.field(mut v, "name", "Your name", s.name, s.theme, |move change| Msg.Edit(move change))
+            v.key(.Enter, ui.Mods {}, Msg.Send)
+            ui.kit.button(mut v, "send", "Send", ui.kit.ButtonStyle { kind: .Primary, disabled: s.name.value.len == 0 }, s.theme, Msg.Send)
+            ui.kit.button(mut v, "clear", "Clear", ui.kit.ButtonStyle {}, s.theme, Msg.Clear)
+        }
+        v.text("count", "${s.name.value.len} bytes", muted)
+        if s.sent.len > 0 { v.label("Hello, ${s.sent}.") }
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        Msg.Edit(change) => { let _ = s.name.apply_change(change) }
+        Msg.Send => { if s.name.value.len > 0 { s.sent = s.name.value.clone() } }
+        Msg.Clear => {
+            s.name.set("")
+            s.sent = ""
+        }
+    }
+    cmds
+}
