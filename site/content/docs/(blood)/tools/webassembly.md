@@ -1,12 +1,15 @@
 ---
-title: WebAssembly
-description: Build Blood for the browser, and pass numbers and text between JavaScript and Blood.
+title: Build for WebAssembly
+description: Build a module for the browser or Node, keep it small, and know what it cannot do.
 icon: globe
 ---
 
-After this page you can call a Blood function from JavaScript.
+After this page you can turn a Blood package into a `.wasm` file and call it.
 
 You need `wasm-ld`, which comes with LLVM. On Ubuntu and Debian it is in the package `lld`.
+
+This page is about the build. [WebAssembly](../interop/webassembly.md) explains how to pass text back and
+forth, and how to call JavaScript from Blood.
 
 :::steps
 ### Export a function
@@ -17,11 +20,9 @@ manifest. A name that is not listed is refused:
 ```blood title="package.blood"
 Package {
     name: "mix"
-    ffi: Ffi { symbols: ["add", "count_spaces"] }
+    ffi: Ffi { symbols: ["add"] }
 }
 ```
-
-Numbers go across as they are:
 
 ```blood title="lib.blood" cont
 namespace mix
@@ -39,6 +40,8 @@ ok: built mix -> mix.wasm
 
 ### Call it
 
+In a browser:
+
 ```js title="page.js"
 const { instance } = await WebAssembly.instantiateStreaming(fetch("mix.wasm"));
 const { add, __wasm_call_ctors } = instance.exports;
@@ -46,57 +49,28 @@ const { add, __wasm_call_ctors } = instance.exports;
 __wasm_call_ctors?.();
 console.log(add(2, 3));
 ```
+
+In Node, read the file instead:
+
+```js title="try.mjs"
+import { readFileSync } from "node:fs";
+
+const { instance } = await WebAssembly.instantiate(readFileSync("mix.wasm"));
+instance.exports.__wasm_call_ctors?.();
+console.log(instance.exports.add(2, 3));
+```
+
+```console
+$ node try.mjs
+5
+```
 :::
 
 `__wasm_call_ctors` prepares global values. Call it once, before anything else, if the module has it.
 
-## Pass text and bytes
-
-JavaScript and the module share one block of memory. Text goes in as an address and a length:
-
-```blood title="lib.blood" cont file=spaces.blood
-namespace mix
-
-/// Counts the spaces in the text.
-@export("count_spaces")
-pub fn count_spaces(text: [u8]) -> u32 {
-    let n: u32 = 0
-    for i in 0..text.len {
-        if text[i] == ' ' { n += 1 }
-    }
-    n
-}
-```
-
-```js title="page.js"
-const { memory, blood_alloc, blood_free, count_spaces } = instance.exports;
-
-const bytes = new TextEncoder().encode("one two three");
-const at = blood_alloc(bytes.length, 16) >>> 0;
-new Uint8Array(memory.buffer).set(bytes, at);
-console.log(count_spaces(at, bytes.length));
-blood_free(at, bytes.length);
-```
-
-Three rules save time:
-
-- Write `>>> 0` after a call that returns an address. JavaScript reads large ones as negative.
-- Make a new `Uint8Array` after each call that may allocate. The old one can point to nothing.
-- A `u64` arrives as a `BigInt`. Large ones look negative, and `BigInt.asUintN(64, value)` corrects them.
-
-## Know the limits
-
-- There are no files, sockets or threads. Code that reaches them does not build, and neither does
-  `std.sys.MemFs`. Put what differs behind a [service](../effects/services.md) of your own, and provide a
-  layer for the browser.
-- `dbg` prints nothing in a release build.
-- A trap, such as a division by zero, arrives as a `RuntimeError`. Throw the instance away and make a new
-  one.
-- `wasm32-wasip1` exists, but links only code that makes no system calls. Even printing fails.
-
 ## Make it small
 
-`--opt z` gives the smallest module. The two functions on this page come to:
+`--opt z` gives the smallest module. One with `add` and a function that counts spaces comes to:
 
 | Built with | Size | After gzip |
 | --- | --- | --- |
@@ -105,3 +79,16 @@ Three rules save time:
 
 Modules grow with what they use. A program that counts words with a map is 42 kB. Let your server compress
 them.
+
+## Know the limits
+
+- Code that uses files or random numbers does not link. The build ends with `undefined symbol` and the name
+  of the missing function. `std.sys.MemFs` does not build either.
+- The clock builds, but always reads 0. Printing builds, but nothing appears, and `dbg` prints nothing in a
+  release build.
+- A trap, such as a division by zero, arrives as a `RuntimeError`. Throw the instance away and make a new
+  one.
+- `wasm32-wasip1` exists, but links only code that makes no system calls. Even printing fails.
+
+Put what the browser does differently behind a [service](../effects/services.md) of your own, and provide a
+layer for the browser.

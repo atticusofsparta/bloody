@@ -134,10 +134,11 @@ int main(void) { printf("%.1f\n", area(2.0, 3.5)); }
 clang main.c -L. -lshapes -Wl,-rpath,'$ORIGIN' -o main
 ```
 
-`cdylib` is a shared library. `staticlib` is an archive to link in, for Linux and for Apple devices with an
+[Calling Blood from C](../interop/from-c.md) lists what such a function may take and return. `cdylib` is a
+shared library. `staticlib` is an archive to link in, for Linux and for Apple devices with an
 Arm processor.
 
 ## Next
 
 - [Other platforms](./platforms.md) builds for a different system.
-- [WebAssembly](./webassembly.md) runs Blood in a browser.
+- [Build for WebAssembly](./webassembly.md) makes a module for the browser.
