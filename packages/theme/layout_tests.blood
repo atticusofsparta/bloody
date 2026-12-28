@@ -46,7 +46,7 @@ priv fn tab(title: str, url: str, active: bool) -> bloodydocs.Tab {
 }
 
 priv fn frame(url: str, tabs: Vec<bloodydocs.Tab>) -> Frame {
-    Frame { url: url.clone(), words: bloodydocs.Labels {}, lang: "en", tabs: tabs.clone(), dev: false }
+    Frame { url: url.clone(), words: bloodydocs.Labels {}, lang: "en", tabs: bloodydocs.group_tabs(tabs), dev: false }
 }
 
 priv fn made(out: std.bytes.Bytes) -> str {
@@ -151,14 +151,7 @@ test "a link to another site opens beside the docs" {
 }
 
 test "the way to a page names the folders above it, and links those with a page" {
-    let trail: Vec<Crumb> = []
-    assert find_crumbs(some_tree(), "/docs/basics/deep/down", mut trail)
-    assert trail.len() == 2
-    assert trail[1].name == "Deep"
-    let none: Vec<Crumb> = []
-    assert !find_crumbs(some_tree(), "/docs/nowhere", mut none)
-    assert none.len() == 0
-
+    let trail: Vec<bloodydocs.Crumb> = [bloodydocs.Crumb { title: "Basics" }, bloodydocs.Crumb { title: "Deep", url: "/docs/basics/deep" }]
     let out = std.bytes.Bytes.new()
     push_crumbs(mut out, trail, "Down", frame("/docs/basics/deep/down", []), "bd-crumbs")
     let html = made(out)
@@ -207,7 +200,7 @@ test "versions inside a part of the site have a menu of their own" {
         bloodydocs.Tab { title: "Version 1", url: "/docs/ui/v1", kind: "version", level: 1 },
         bloodydocs.Tab { title: "Version 2", url: "/docs/ui/v2", active: true, kind: "version", level: 1 },
     ])
-    assert tab_groups(f).len() == 2
+    assert f.tabs.len() == 2
     assert main_tabs(f).len() == 2
     let out = std.bytes.Bytes.new()
     push_switchers(mut out, f)
@@ -277,10 +270,10 @@ test "the foot of an article dates the page and leads to its neighbors" {
         assert !html.contains("bd-prev")
         assert html.contains("<p class=\"bd-foot\">Made by &lt;hand&gt; &amp; heart.</p>")
 
-        // The script writes the date in other languages, so the page holds it as it was given.
+        // In another language it is written as that language writes it.
         let german = std.bytes.Bytes.new()
-        push_article_end(mut german, site, src, at, Frame { lang: "de", ..frame("/docs", []) })
-        assert made(german).contains("<time datetime=\"2026-12-28\">2026-12-28</time>")
+        push_article_end(mut german, site, src, at, Frame { lang: "de", words: bloodydocs.Labels.of("de"), ..frame("/docs", []) })
+        assert made(german).contains("<time datetime=\"2026-12-28\">28. Dezember 2026</time>")
         assert shown(site, "/docs/guide/setup").contains("<a class=\"bd-prev\" rel=\"prev\" href=\"/docs\">")
     }
 }
@@ -347,17 +340,6 @@ test "a route has the site's header and footer, and a bare one has neither" {
         assert bare.contains("<section class=\"hello\">")
         for part in ["bd-header\"", "bd-footer\"", "bd-topbar\"", "bd-sidebar\""] { assert !bare.contains(part) }
     }
-}
-
-test "the title leads to the home page when there is one, and to the docs when not" {
-    let site = test_site()
-    assert home_url(site) == "/docs"
-    site.routes = [hello_route("/about", false)]
-    assert home_url(site) == "/docs"
-    site.routes = [hello_route("/", false)]
-    assert home_url(site) == "/"
-    site.root = "/project"
-    assert home_url(site) == "/project"
 }
 
 test "the notebook layout puts the header above the docs" {

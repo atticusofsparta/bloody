@@ -130,6 +130,19 @@ test "a malformed setting names its line" {
     assert wrong_with("title: A\ntitle: B").starts_with("3: ")
     assert wrong_with("just words").starts_with("2: ")
     assert wrong_with("title: A") == ""
+    assert wrong_with("date: soon").contains("`date` should be a day")
+}
+
+test "settings that never end are an error, and a line across the page is not" {
+    let line: u64 = 0
+    let _ = try { split_frontmatter("---\ntitle: A\ntags:\n  - b\n\nText\n")? } catch {
+        BadFrontmatter { line: at, .. } => {
+            line = at
+            Document { frontmatter: Frontmatter {}, body: "", line: 0 }
+        }
+    }
+    assert line == 5
+    for text in ["---\n\nText: more\n", "---\nSome words: here\n", "---\n"] { assert split_frontmatter(text)?.body == text }
 }
 
 // ---- The tree
@@ -296,6 +309,24 @@ priv fn active_in(src: Source, url: str) -> str {
     names
 }
 
+/// The way to `url` on a site with folders in folders that states a section at each of `sections`.
+priv fn steps_of(sections: Vec<str>, url: str) -> str {
+    provide { std.sys.MemFs } {
+        let site = made_of([
+            page_file("index.md"), page_file("guide/index.md"), page_file("guide/two.md"),
+            page_file("guide/deep/index.md"), page_file("guide/deep/one.md"),
+        ])
+        for part in sections { site.tabs.push(Tab { title: "Learn", url: "/docs/$part" }) }
+        let src = site.load() catch { _ => return "no source" }
+        let said = ""
+        for step in src.breadcrumb(url) {
+            if said.len() > 0 { said.push(" > ") }
+            said.push(step.title)
+        }
+        said
+    }
+}
+
 test "sections that a site states take the place of root folders" {
     provide { std.sys.MemFs } {
         let site = rooted()
@@ -318,6 +349,9 @@ test "sections that a site states take the place of root folders" {
         assert active_in(src, "/project/docs/api/v10") == "Api"
         assert active_in(src, "/elsewhere") == ""
     }
+    assert steps_of(["guide"], "/docs/guide/deep/one") == "Learn > Deep"
+    assert steps_of(["guide/deep"], "/docs/guide/deep/one") == "Learn"
+    assert steps_of([], "/docs/guide/deep/one") == "Guide > Deep"
     assert is_under("/guide", "/")
     assert is_under("/guide", "/guide")
     assert !is_under("/guides", "/guide")

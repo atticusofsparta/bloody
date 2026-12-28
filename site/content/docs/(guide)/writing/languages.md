@@ -1,0 +1,81 @@
+---
+title: Languages
+description: Write the site in more than one language, with an address, a sidebar and a search index for each.
+icon: globe
+keywords: [i18n, rtl, internationalization]
+---
+
+## One language that is not English
+
+Set the language, and the words the interface uses:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    lang: "de",
+    labels: bloodydocs.Labels.of("de"),
+}
+```
+
+`Labels.of` has the words in German, French, Spanish, Portuguese, Chinese, Japanese, Korean and Arabic. For another language, or to say
+something differently, write them yourself:
+
+```blood deps=bloodydocs
+let words = bloodydocs.Labels {
+    search: "Cerca",
+    on_this_page: "In questa pagina",
+    day: "{day} {month} {year}",
+    months: "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre",
+}
+```
+
+What you leave out stays in English. [`Labels`](../reference/site.md#words) lists every word.
+
+## Translate the site
+
+Name the languages in `locales`, the default one first:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    locales: [
+        bloodydocs.Locale.of("en"),
+        bloodydocs.Locale.of("de"),
+        bloodydocs.Locale { code: "it", name: "Italiano", labels: bloodydocs.Labels { search: "Cerca" } },
+    ],
+}
+```
+
+`Locale.of` fills in the name and the words of the languages above.
+
+Then put a translation beside its page, with the language before the ending, or in a folder named after the
+language:
+
+| File | Address |
+|---|---|
+| `install.md` | `/docs/install` |
+| `install.de.md` or `de/install.md` | `/de/docs/install` |
+| `guides/meta.json` | names the folder in English |
+| `guides/meta.de.json` or `de/guides/meta.json` | names it in German |
+
+Choose one of the two ways. The same page twice in one language stops the build.
+
+The readers of each language get:
+
+- the default language's page where a translation is missing, marked as being in that language
+- a menu that leads to the same page in another language
+- a search index of their own
+- a layout from right to left in Arabic, Hebrew, Persian and other languages written that way
+- `hreflang` links between translations, for search engines
+
+A link to `./install.md` leads to the translation that the reader is in.
+
+A [route](../customize/pages.md) is drawn once for each language. Its function finds
+the current one in `site.lang`.
+
+## What is not translated
+
+Some texts have one value for the whole site: the title, the description, the links, the banner and the footer of `Site`, and the title of a
+route.

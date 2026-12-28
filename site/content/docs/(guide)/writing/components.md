@@ -1,6 +1,7 @@
 ---
 title: Components
 description: Callouts, tabs, cards, steps, file trees, diagrams and more, called from Markdown by name.
+icon: box
 ---
 
 A component is a piece of a page that Markdown has no syntax of its own for: a callout, a set
@@ -588,8 +589,6 @@ the reader can use.
 :::demo
 ::ui[counter]{height=72}
 :::
-
-::ui[checklist]{height=280 title="A release checklist" source}
 
 | Setting | Does |
 |---|---|

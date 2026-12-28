@@ -251,13 +251,13 @@ priv fn read_relation(mut d: ClassDiagram, t: str, line: u64, group: Option<u64>
 }
 
 /// How a relation is called out loud, from the side its sign is on.
-priv fn relation_words(end: LineEnd, dashed: bool) -> str {
+priv fn relation_words(end: LineEnd, dashed: bool, words: bloodydocs.DiagramLabels) -> str {
     match end {
-        .Triangle => if dashed { "is implemented by" } else { "is extended by" },
-        .Solid => "is made of",
-        .Diamond => "has",
-        .Open => if dashed { "is used by" } else { "is pointed to by" },
-        _ => "with",
+        .Triangle => if dashed { words.implemented.clone() } else { words.extended.clone() },
+        .Solid => words.made_of.clone(),
+        .Diamond => words.has.clone(),
+        .Open => if dashed { words.used.clone() } else { words.pointed.clone() },
+        _ => words.with.clone(),
     }
 }
 
@@ -348,7 +348,7 @@ priv fn place_relations(sizes: Vec<(f32, f32, Option<u64>)>, lines: Vec<Relation
     (scene, out)
 }
 
-priv fn draw_classes(text: DiagramText, mut said: str) -> str fails { Misread, mermaid.Error } {
+priv fn draw_classes(text: DiagramText, mut said: Said) -> str fails { Misread, mermaid.Error } {
     let d = read_classes(text)?
     if d.boxes.len() == 0 { fail mermaid.Error.Empty }
     let sizes: Vec<(f32, f32, Option<u64>)> = []
@@ -360,11 +360,14 @@ priv fn draw_classes(text: DiagramText, mut said: str) -> str fails { Misread, m
         let from = d.boxes[l.from].name.clone()
         let to = d.boxes[l.to].name.clone()
         if l.tie {
-            say_out(mut said, "Note on $from: ${std.text.join(d.boxes[l.to].remark, " ")}.")
+            let line = bloodydocs.fill_in(said.words.note, from, std.text.join(d.boxes[l.to].remark, " "))
+            say_out(mut said, "$line.")
         } else if l.first is .None && !(l.last is .None) {
-            say_out(mut said, "$to ${relation_words(l.last, l.dashed)} $from${said_after(l.label)}.")
+            let line = bloodydocs.fill_in(relation_words(l.last, l.dashed, said.words), to, from)
+            say_out(mut said, "$line${said_after(l.label)}.")
         } else {
-            say_out(mut said, "$from ${relation_words(l.first, l.dashed)} $to${said_after(l.label)}.")
+            let line = bloodydocs.fill_in(relation_words(l.first, l.dashed, said.words), from, to)
+            say_out(mut said, "$line${said_after(l.label)}.")
         }
     }
     if d.lines.len() == 0 { for b in d.boxes { say_out(mut said, "${b.name}.") } }
@@ -431,12 +434,12 @@ priv fn read_count(sign: str) -> LineEnd {
     }
 }
 
-priv fn count_words(end: LineEnd) -> str {
+priv fn count_words(end: LineEnd, words: bloodydocs.DiagramLabels) -> str {
     match end {
-        .One => "one",
-        .ZeroOrOne => "zero or one",
-        .OneOrMore => "one or more",
-        _ => "zero or more",
+        .One => words.one.clone(),
+        .ZeroOrOne => words.zero_or_one.clone(),
+        .OneOrMore => words.one_or_more.clone(),
+        _ => words.zero_or_more.clone(),
     }
 }
 
@@ -518,7 +521,7 @@ priv fn entity_columns(e: Entity) -> [f32; 4] {
     out
 }
 
-priv fn draw_entities(text: DiagramText, mut said: str) -> str fails { Misread, mermaid.Error } {
+priv fn draw_entities(text: DiagramText, mut said: Said) -> str fails { Misread, mermaid.Error } {
     let d = read_entities(text)?
     if d.boxes.len() == 0 { fail mermaid.Error.Empty }
     let sizes: Vec<(f32, f32, Option<u64>)> = []
@@ -530,7 +533,9 @@ priv fn draw_entities(text: DiagramText, mut said: str) -> str fails { Misread, 
         sizes.push((std.f32.max(w - 14.0, name) + ROWS_ASIDE * 2.0, h, .None))
     }
     for l in d.lines {
-        say_out(mut said, "${d.boxes[l.from].name}, ${count_words(l.first)}, to ${d.boxes[l.to].name}, ${count_words(l.last)}${said_after(l.label)}.")
+        let from = "${d.boxes[l.from].name} (${count_words(l.first, said.words)})"
+        let line = bloodydocs.fill_in(said.words.to, from, "${d.boxes[l.to].name} (${count_words(l.last, said.words)})")
+        say_out(mut said, "$line${said_after(l.label)}.")
     }
     if d.lines.len() == 0 { for e in d.boxes { say_out(mut said, "${e.name}.") } }
     let (scene, out) = place_relations(sizes, d.lines, [], d.dir)?

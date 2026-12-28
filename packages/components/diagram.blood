@@ -104,33 +104,33 @@ priv fn themed(move svg: str) -> str {
     out
 }
 
-/// What a diagram says, for a reader who cannot see it: each connection as a sentence.
-priv fn spoken(chart: mermaid.Flowchart) -> str {
-    let text = ""
-    let said: u64 = 0
+/// What a diagram says to a reader who cannot see it, and the words it is said with.
+priv struct Said {
+    text: str = ""
+    words: bloodydocs.DiagramLabels = bloodydocs.DiagramLabels {}
+}
+
+/// Adds each connection of `chart` to what is said.
+priv fn say_chart(mut said: Said, chart: mermaid.Flowchart) {
+    let count: u64 = 0
     for i in 0..chart.edges.len() {
         let edge = chart.edges.at(mermaid.EdgeId.of(i))
         if edge.line is .Invisible { continue }
-        if said == 40 { break }
-        said += 1
-        if text.len() > 0 { text.push(" ") }
-        text.push(chart.nodes.at(edge.from).label.replace("\n", " "))
-        text.push(" to ")
-        text.push(chart.nodes.at(edge.to).label.replace("\n", " "))
-        if edge.label is .Some(label) {
-            text.push(": ")
-            text.push(label.replace("\n", " "))
-        }
-        text.push(".")
+        if count == 40 { break }
+        count += 1
+        let from = chart.nodes.at(edge.from).label
+        let to = chart.nodes.at(edge.to).label
+        let label = if edge.label is .Some(text) { text.clone() } else { "" }
+        let line = bloodydocs.fill_in(said.words.to, from, to)
+        say_out(mut said, "$line${said_after(label)}.")
     }
-    text
 }
 
 /// The kinds of diagram that can be drawn, for a problem to name.
 priv const KINDS: str = "`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram` and `erDiagram`"
 
 /// Draws `source` as SVG, and says in `said` what it shows.
-priv fn draw_diagram(source: str, mut said: str) -> str fails { Misread, mermaid.Error } {
+priv fn draw_diagram(source: str, mut said: Said) -> str fails { Misread, mermaid.Error } {
     let text = read_diagram(source)
     match text.kind {
         "sequenceDiagram" => draw_sequence(text, mut said)?,
@@ -140,7 +140,7 @@ priv fn draw_diagram(source: str, mut said: str) -> str fails { Misread, mermaid
         _ => {
             let style = diagram_style()
             let chart = mermaid.parse_flowchart(source, mermaid.Limits {})?
-            said = spoken(chart)
+            say_chart(mut said, chart)
             let scene = mermaid.layout_flowchart(chart, style, PageText {})?
             let svg = themed(mermaid.to_svg_bare(scene, style))
             svg.replace("<svg ", "<svg style=\"${least_width(scene.width)}\" ")
@@ -157,7 +157,7 @@ pub fn diagram(p: bloodydocs.Props) -> str {
     if wrong.len() > 0 { return wrong }
     let caption = if p.has("title") { p.attr("title") } else { p.label.clone() }
     let report = ""
-    let said = ""
+    let said = Said { words: p.labels.diagram.clone() }
     let svg = try {
         draw_diagram(p.source, mut said)?
     } catch {
@@ -185,7 +185,7 @@ pub fn diagram(p: bloodydocs.Props) -> str {
     if report.len() > 0 { return bloodydocs.problem(report) }
     let out = std.bytes.Bytes.with_capacity(svg.len() + 1024)
     out.push_str("<figure class=\"bd-diagram\"><div class=\"bd-diagram-stage\" role=\"img\" tabindex=\"0\"")
-    put(mut out, "aria-label", if caption.len() > 0 { "$caption. $said" } else { "Diagram. $said" })
+    put(mut out, "aria-label", "${if caption.len() > 0 { caption.clone() } else { said.words.diagram.clone() }}. ${said.text}")
     out.push_byte('>')
     out.push_str(svg)
     out.push_str("</div>")

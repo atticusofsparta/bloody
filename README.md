@@ -1,158 +1,128 @@
 # Bloodydocs
 
-A docs framework for [Blood](https://github.com/anomalyco/blood), in the spirit of Fumadocs:
-a library you compose, not a generator you configure from outside. Your docs site is a small
-Blood program that builds a `Site` value and hands it to `bloodydocs.run`. The same program
-serves the site while you write and builds the static files you deploy.
+![The word Bloodydocs over a red horizon drawn in square pixels](site/public/card.png)
+
+A docs framework built on [Blood](https://github.com/anomalyco/blood): a headless core, and a docs UI that
+you can take, change or replace. If you know Fumadocs, it is that idea without React or Node.
+
+A docs site is a small Blood program. It describes the site and hands it to `bloodydocs.run`. That program
+serves the pages while you write, checks them, and builds a folder of static files.
 
 ```blood
 namespace docs
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
-    bloodydocs.run(bloodydocs.Site { title: "My project" })
+pub fn main() -> u8 needs { bloodydocs.System } {
+    bloodydocs.run(bloodydocs.Site {
+        title: "My project",
+        theme: bloodydocs.theme.standard(),
+    })
 }
 ```
 
-## What it does
+What comes with it:
 
-- Loads a folder of Markdown into pages and a sidebar tree, ordered by `meta.json`.
-- Renders Markdown with Blood's `md` package.
-- Has components: Blood functions that a page calls by name, as a `:::name` block, a `::name`
-  line, or `:name[text]` inside a line. Callouts, tabs, cards, steps, details, accordions,
-  file trees, struct field tables, badges and keys are built in, and GitHub-style
-  `> [!NOTE]` alerts work too.
-- Runs live views: small programs written with Blood's `ui` package, compiled to
-  WebAssembly and shown in a page with `::ui[name]`, so readers can use what the code draws.
-- Highlights code with Blood's `syntax` package: Blood, Rust, TypeScript and JavaScript,
-  Python, shell, JSON, C, SQL and diffs.
-- Ships a default theme with light and dark, a contents rail, previous and next links, and a
-  mobile menu. No web fonts, no network requests.
-- Builds a search index with the site and searches it in the browser.
-- Writes `llms.txt` and `llms-full.txt`.
-- `dev` serves on localhost and reloads the page when content changes. `build` writes plain
-  files for any static host.
+- Markdown with highlighted code, tabs, callouts, cards, steps, file trees, flowcharts and more, and
+  components of your own as Blood functions
+- A UI with light and dark, two layouts, and pages that work on a phone and without JavaScript
+- The core without any of that, for [a UI of your own](site/content/docs/headless/own-ui.md)
+- Search that is built with the site and runs in the browser
+- Several languages, and several versions, in one site
+- API pages made from the comments and signatures in Blood code
+- Live views: Blood `ui` programs that run inside a page
+- `llms.txt`, and every page as Markdown
+- `check`, which finds broken links, missing pictures and misspelt settings before you publish
 
-## Components
+This repository also holds [bloodydocs.com](https://bloodydocs.com), the documentation, which is built with it.
+Bloodydocs is a community project. For the language itself, see [blood-lang.org](https://blood-lang.org).
 
-A component is a function from what the page wrote to HTML. A site adds its own by name:
+## Start a site
 
-```blood
-/// `:pkg[md]`: the name of one of Blood's packages, linked to its source.
-pub fn pkg(p: bloodydocs.Props) -> str {
-    let name = bloodydocs.html.escape(p.label)
-    "<a href=\"https://github.com/anomalyco/blood/tree/v0.0.19/pkg/$name\"><code>$name</code></a>"
-}
+You need Blood 0.0.19 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL and keep your
+project in a folder under your Linux home.
+
+```console
+$ blood build bloodydocs.cli.main -o bloodydocs
+$ ./bloodydocs new ../my-docs --title "My project"
+$ cd ../my-docs
+$ blood build docs.main -o docs/docs
+$ cd docs
+$ ./docs dev
 ```
 
-```blood
-bloodydocs.Site {
-    title: "My project",
-    components: [bloodydocs.Component { name: "pkg", render: docs.pkg, inline: true }],
-}
+Open the address it prints. `./docs build` writes the site to `out`.
+
+`new` copies the framework's packages into the new project, since Blood has no package registry. The
+[quick start](<site/content/docs/(guide)/quick-start.md>) also shows how to add them to a project you
+have, as a copy or from Git.
+
+## Work on this repository
+
+```sh
+cd site
+blood run site.main -- dev
 ```
 
-`Props` holds the label, the address, the settings in braces, the content rendered to HTML,
-the content as written, and the content divided into parts. A page that calls a component
-wrongly shows the problem in the dev server and stops `build`. The built-in ones are in
-`bloodydocs/components.blood`; the docs site's own are in `docs/components.blood`.
+Every page that shows a live view asks for the compiled one. Compile them first, and again after a change in
+`site/ui`:
 
-## Layout
+```sh
+scripts/ui-views.sh site
+```
+
+That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages work without it.
 
 | Path | What it is |
 |---|---|
-| `bloodydocs/` | The library |
-| `bloodydocs/components.blood` | The built-in components |
-| `bloodydocs/ui/` | The default theme: layout, stylesheet, script |
-| `docs/` | The documentation site for Bloodydocs, built with Bloodydocs |
-| `docs/components.blood` | The docs site's own components, `demo` and `pkg` |
-| `docs/content/docs/` | Its pages. Start with `quick-start.md` |
-| `docs/ui/` | The docs site's live views, one Blood file each |
-| `scripts/ui-views.sh` | Compiles a site's live views to WebAssembly |
-| `scripts/wasm/` | What that script builds with: the view glue, the frame page, and a linker shim |
-| `scripts/wsl.sh` | Runs Blood on a copy of the project inside WSL's Linux filesystem |
+| `packages/bloodydocs` | The headless core: content, Markdown, search, the dev server, the build |
+| `packages/components` | The components that pages call |
+| `packages/theme` | The standard theme |
+| `packages/reference` | API pages from Blood code |
+| `packages/cli` | `bloodydocs new`, and the files it writes |
+| `site` | bloodydocs.com: `main.blood`, the home page, its own components |
+| `examples/own-ui` | A docs UI in one file, on the core alone |
+| `site/content/docs` | The pages: `(guide)`, `ui` and `headless`. The API pages are made from `site/reference` |
+| `site/ui` | The live views, one Blood file each |
+| `site/reference` | What `scripts/reference.sh` captured, and the plan for it |
+| `scripts` | The scripts below |
 
-## Requirements
+### On Windows
 
-Blood 0.0.19 and Clang 16 or newer, on Linux or macOS. Blood 0.0.19 has no Windows build; on
-Windows use WSL (see below).
-
-## Run the docs site
-
-On Linux or macOS, from this folder:
-
-```sh
-blood test
-cd docs
-blood run docs.main -- dev
-```
-
-Open `http://localhost:3000/docs`.
-
-To build the static site into `docs/out`:
-
-```sh
-cd docs
-blood run docs.main -- build
-```
-
-## On Windows
-
-Blood's package cache needs Unix file permissions, which a Windows drive mounted in WSL
-(`/mnt/c/...`) cannot give, so Blood fails if it is run on the project where it sits.
-`scripts/wsl.sh` copies the project to `~/.cache/bloodydocs/` inside WSL, runs the command
-there, and copies `package.lock` back. It needs `rsync` and Blood installed in the WSL
-distribution. From PowerShell, in this folder:
+Blood 0.0.19 has no Windows build, and its package cache cannot work on a Windows drive. `scripts/wsl.sh`
+copies the project into WSL, runs a command on the copy, and brings back `package.lock` and captured API
+files. It needs `rsync` and Blood inside WSL. From PowerShell, in this folder:
 
 ```powershell
 wsl -d Ubuntu -- bash scripts/wsl.sh blood test
+wsl -d Ubuntu -- bash scripts/wsl.sh bash scripts/ui-views.sh site
+wsl -d Ubuntu -- env BLOODYDOCS_CD=site bash scripts/wsl.sh blood run site.main -- dev
 ```
 
-```powershell
-wsl -d Ubuntu -- env BLOODYDOCS_CD=docs bash scripts/wsl.sh blood run docs.main -- dev
-```
-
-The dev server serves the copy, so it reloads when the copy changes: run the script again to
-bring over edits made on the Windows side. A build's `out` folder is also in the copy.
-
-## Live views
-
-A view is a Blood file in the site's `ui` folder with a `Model`, a `Msg`, and the functions
-`draw` and `on`. Compile the views, then build or serve the site as usual:
-
-```sh
-scripts/ui-views.sh docs
-```
-
-On Windows, through WSL:
-
-```powershell
-wsl -d Ubuntu -- bash scripts/wsl.sh bash scripts/ui-views.sh docs
-```
-
-This needs Clang and `wasm-ld`, version 19 or newer, and fetches Blood's `ui` packages on the
-first run. Blood 0.0.19 links WebAssembly with ThinLTO, which on LLVM 19 to 22 drops two
-16-bit float routines the `ui` package calls. `scripts/wasm/wasm-ld` wraps the linker and
-adds them back from `scripts/wasm/half_float.c`; the script uses it unless `wasm-ld-23` is
-installed.
+The server shows the copy. After an edit on the Windows side, run the script again. A built site is in the copy too,
+at `~/.cache/bloodydocs/<name of this folder>/site/out`.
 
 ## Tests
 
-`blood test` runs 48 tests: content loading and `meta.json`, the Markdown pipeline, the
-components, live views, highlighting, the search index, the static build, the dev server's responses, and
-the command line. The file system tests run on Blood's in-memory `std.sys.MemFs`. `blood lint` reports no
-warnings.
+| Command | What it checks |
+|---|---|
+| `blood check`, `blood test`, `blood lint` | The packages and the site's own code |
+| `cd site && blood run site.main -- check` | Every page: links, pictures, components, settings. Compile the live views first |
+| `scripts/check-examples.sh` | That the Blood examples in the pages compile, pass their tests and print what the page says |
+| `scripts/new-test.sh` | That a site made by `bloodydocs new` compiles and builds |
+| `scripts/reference.sh --check site` | That the captured API files match the code |
+| `node scripts/search-test.mjs` | The part of search that runs in the browser |
+| `node scripts/dev-test.mjs http://localhost:3000/docs` | How a running dev server treats slow and idle connections |
 
-## Limits
+Only the last two need Node.js. No test runs by itself on a server yet.
 
-- Blood is pre-alpha and this is written against 0.0.19 only.
-- The dev server answers one request at a time and listens on localhost only. It is for
-  writing, not for hosting.
-- Search is substring matching over an index loaded whole in the browser: fine for hundreds
-  of pages, not for tens of thousands.
-- Using Bloodydocs from another project means copying the `bloodydocs` folder into that
-  project's workspace. It is not published as a package.
-- A live view is drawn on a canvas, so its words cannot be selected or searched, and it does
-  not follow the site's light and dark switch. The views are compiled by a script, not by
-  `build`.
-- A component returns its HTML as a string and cannot read files or other pages. A block
-  component is always at the top level of a page, not inside a list item or a quote.
+## What to know first
+
+- Blood is pre-alpha, and this is written for 0.0.19 alone. A newer Blood may need changes here.
+- The dev server is for writing. Put the built files on a real host.
+- [Coming from Fumadocs](<site/content/docs/(guide)/coming-from-fumadocs.md>) lists what there is not.
+
+## License
+
+This repository has no license yet, so the usual copyright rules apply: ask the owner before you use the code
+in something you publish.
+
+- Geist and Geist Mono, in `site/public/fonts`, are under the [SIL Open Font License](site/public/fonts/OFL.txt).

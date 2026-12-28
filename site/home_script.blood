@@ -1,5 +1,5 @@
-/// The homepage's script. The page is complete without it: it adds the copy button, loads the live
-/// view when it comes near, and carries the pictures on with WebGPU.
+/// The homepage's script. The page is complete without it: it adds the copy button, answers in
+/// the search tile, and carries the pictures on with WebGPU.
 namespace site
 
 pub const HOME_SCRIPT: str = r#"(function () {
@@ -24,7 +24,8 @@ pub const HOME_SCRIPT: str = r#"(function () {
   }
   fit();
   window.addEventListener('resize', fit);
-  window.addEventListener('load', fit);
+  // The page grows when a font arrives or a reader opens something, and moves what is below.
+  if (window.ResizeObserver) new ResizeObserver(fit).observe(document.body);
 
   all('.bd-h-copy').forEach(function (button) {
     var label = button.textContent, timer;
@@ -39,23 +40,66 @@ pub const HOME_SCRIPT: str = r#"(function () {
     });
   });
 
-  // The live view: a frame of its own, made when the tile is near the screen.
-  all('.bd-h-view[data-src]').forEach(function (view) {
-    var near = new IntersectionObserver(function (seen) {
-      if (!seen.some(function (s) { return s.isIntersecting; })) return;
-      near.disconnect();
-      var frame = document.createElement('iframe');
-      frame.title = view.dataset.title;
-      frame.src = view.dataset.src;
-      // The view says when it has drawn itself. Until then the tile keeps its plain ground.
-      function ready() { frame.className = 'bd-h-ready'; }
-      window.addEventListener('message', function (e) {
-        if (e.source === frame.contentWindow && e.data && e.data.type === 'bd-view') ready();
+  // The search tile asks the site's own index, which is fetched when the tile comes near. Hits are
+  // drawn as the dialog draws them.
+  function search(box) {
+    var input = box.querySelector('input'), list = box.querySelector('.bd-search-body'), first = list.innerHTML;
+    var dialog = document.querySelector('dialog.bd-search'), turn = 0;
+    if (!dialog || !window.bloodydocsSearch) return;
+    var engine = window.bloodydocsSearch(dialog.dataset.index);
+    function icon(name) {
+      var el = dialog.querySelector('template[data-part="icons"]').content.querySelector('[data-icon="' + name + '"]');
+      return el ? el.innerHTML : '';
+    }
+    function text(s) { var el = document.createElement('i'); el.textContent = s; return el.innerHTML; }
+    function row(url, mark, name, about, inside) {
+      // `\x3c` is `<`: the site's link check would read a tag written here as a link of the page.
+      return '\x3ca class="bd-hit' + (inside ? ' bd-hit-part' : '') + (about ? ' bd-hit-tall' : '') + '" href="' + text(url).replace(/"/g, '&quot;') + '">' + icon(mark) +
+        '<span class="bd-hit-main"><span class="bd-hit-name">' + name + '</span>' + (about ? '<span class="bd-hit-text">' + about + '</span>' : '') + '</span></a>';
+    }
+    function draw(hits) {
+      var pages = [];
+      hits.forEach(function (hit) {
+        var url = hit.url.split('#')[0], page = pages.find(function (p) { return p.url === url; });
+        if (!page) pages.push(page = { url: url, name: text(hit.page), about: '', parts: [] });
+        if (hit.kind === 'page') { if (hit.html.replace(/<[^>]*>/g, '') === page.name) page.name = hit.html; else page.about = hit.html; return; }
+        if (hit.url === url) { page.about = page.about || hit.html; return; }
+        var part = page.parts.find(function (p) { return p.url === hit.url; });
+        if (!part) page.parts.push(part = { url: hit.url, name: text(hit.heading || hit.page), about: '' });
+        if (hit.kind === 'heading') part.name = hit.html; else part.about = part.about || hit.html;
       });
-      frame.addEventListener('load', function () { setTimeout(ready, 4000); });
-      view.appendChild(frame);
-    }, { rootMargin: '300px' });
-    near.observe(view);
+      list.scrollTop = 0;
+      list.innerHTML = pages.map(function (p) {
+        return '<div class="bd-search-group">' + row(p.url, 'file-text', p.name, p.about) +
+          p.parts.slice(0, 3).map(function (s) { return row(s.url, 'hash', s.name, s.about, true); }).join('') + '</div>';
+      }).join('') || '<div class="bd-search-note"><p>Nothing matches that.</p></div>';
+    }
+    function ask() {
+      var mine = ++turn, words = input.value.trim();
+      if (!words) { list.innerHTML = first; return; }
+      engine.load().then(function () { return engine.query(words, { limit: 24 }); }).then(function (hits) {
+        if (mine === turn) draw(hits);
+      }).catch(function () {});
+    }
+    input.disabled = false;
+    input.value = input.dataset.first;
+    ask();
+    if (engine.full) engine.full.then(ask, function () {});
+    input.addEventListener('input', ask);
+    input.addEventListener('keydown', function (e) {
+      var hit = list.querySelector('.bd-hit');
+      if (e.key === 'Enter' && !e.isComposing && hit) location.href = hit.href;
+    });
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    all('.bd-h-win.bd-search').forEach(function (box) {
+      var near = new IntersectionObserver(function (seen) {
+        if (!seen.some(function (s) { return s.isIntersecting; })) return;
+        near.disconnect();
+        search(box);
+      }, { rootMargin: '300px' });
+      near.observe(box);
+    });
   });
 
   // The pictures. Each PNG is the shader's frame at second 0. With WebGPU a canvas of the same
@@ -122,47 +166,27 @@ pub const HOME_SCRIPT: str = r#"(function () {
       device.queue.writeBuffer(params, 0, new Uint32Array(entry.params));
       var p = {
         el: el, canvas: canvas, context: context, frame: frame, params: params, pipeline: built,
-        w: entry.w, h: entry.h, layout: entry.layout, given: entry.params, time: 0,
+        w: entry.w, h: entry.h, time: 0,
         group: device.createBindGroup({ layout: built.getBindGroupLayout(0), entries: [
           { binding: 0, resource: { buffer: frame } }, { binding: 1, resource: { buffer: params } }] })
       };
       draw(p);
       el.appendChild(canvas);
       live.push(p);
-      if (el.parentNode.querySelector('.bd-h-controls')) control(p);
     }).catch(function () {});
-  }
-
-  function control(p) {
-    var box = p.el.parentNode.querySelector('.bd-h-controls');
-    Array.prototype.forEach.call(box.querySelectorAll('input'), function (input) {
-      var place = p.layout.find(function (f) { return f.key === input.dataset.param; });
-      if (!place) return;
-      input.disabled = false;
-      input.value = new Float32Array(new Uint32Array(p.given).buffer)[place.offset / 4];
-      input.nextElementSibling.textContent = input.value;
-      input.addEventListener('input', function () {
-        input.nextElementSibling.textContent = input.value;
-        device.queue.writeBuffer(p.params, place.offset, new Float32Array([Number(input.value)]));
-        draw(p);
-      });
-    });
   }
 
   function stop() {
     device = null;
-    page.classList.remove('bd-h-gpu');
     arts.forEach(unmount);
-    all('.bd-h-controls input').forEach(function (input) { input.disabled = true; });
     all('.bd-h-pause').forEach(function (button) { button.hidden = true; });
   }
 
   function begin() {
-    page.classList.add('bd-h-gpu');
     var seen = new IntersectionObserver(function (changes) {
       changes.forEach(function (c) {
         c.target.dataset.seen = c.isIntersecting ? '1' : '';
-        if (c.isIntersecting && (!paused || c.target.parentNode.querySelector('.bd-h-controls'))) mount(c.target);
+        if (c.isIntersecting && !paused) mount(c.target);
       });
     });
     arts.forEach(function (el) {

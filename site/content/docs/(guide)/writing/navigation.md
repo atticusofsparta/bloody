@@ -1,50 +1,153 @@
 ---
 title: Navigation
-description: Folders become sections of the sidebar. A meta.json in a folder names and orders what it holds.
+description: Folders become the sidebar. A meta.json names a folder, orders it, and can make it a part of the site of its own.
+icon: list
 ---
 
-## The default order
+## Without any settings
 
-Without a `meta.json`, a folder lists its pages by file name, then its folders by name. In the
-content folder itself, `index.md` comes first.
+The sidebar lists the content folder's `index.md`, then its pages by file name, then its folders. A folder opens and
+closes, and shows what is in it in the same order.
 
-A folder's own `index.md` is the folder's page: clicking the folder's name in the sidebar opens
-it. The folder takes its name from that page's title, or from the folder's name if there is no
-index.
+A folder's own `index.md` is the folder's page: its name in the sidebar leads there. A folder with an
+`index.md` and nothing else is shown as a page.
 
-## meta.json
+## Name a folder and order its pages
 
-Put a `meta.json` in any folder, the content folder included.
+Put a `meta.json` in the folder. Its `pages` set the order of the sidebar, and to reorder them is to move a name in that list.
 
-```json title="content/docs/writing/meta.json"
+```json title="content/docs/guides/meta.json"
 {
-  "title": "Writing",
-  "defaultOpen": true,
-  "pages": ["pages", "navigation", "---Content---", "markdown", "..."]
+  "title": "Guides",
+  "icon": "book",
+  "pages": ["first", "---Going further---", "sorting", "..."]
 }
 ```
 
-| Key | Meaning |
+| Key | What it does |
 |---|---|
-| `title` | The folder's name in the sidebar |
-| `defaultOpen` | `true` shows the folder expanded on every page |
-| `pages` | What the folder shows, in order |
+| `title` | The folder's name. Without it, the title of its `index.md`, or the folder's own name |
+| `description` | A sentence about it, shown where [parts of the site](#parts-of-a-site) are listed |
+| `icon` | An [icon](./components.md#icons) before the name |
+| `pages` | What it shows, in order |
+| `pagesIndex` | The page or link its name leads to, in place of `index.md` |
+| `defaultOpen` | `true` starts it open |
+| `collapsible` | `false` keeps it open |
+| `root` | `true` makes it a [part of the site](#parts-of-a-site) |
 
 ## What `pages` can hold
 
-| Entry | Meaning |
+| Entry | Shows |
 |---|---|
-| `"install"` | The page `install.md`, or the folder `install` |
-| `"---Guides---"` | A label between groups |
-| `"..."` | Everything not named elsewhere in the list, by name |
-| `"!internal"` | Keeps `internal` out of `"..."` |
-| `"...api"` | The pages of the folder `api`, shown in place without the folder around them |
-| `"[GitHub](https://github.com)"` | A link to another site |
-| `"index"` | Lists the folder's index among its pages, instead of using it as the folder's page |
+| `"first"` | The page `first.md`, or the folder `first` |
+| `"../install"` | A page or folder from elsewhere. Its own folder then leaves it out |
+| `"index"` | The folder's own page, as a row among the others |
+| `"..."` | Everything the list does not name, by file name |
+| `"z...a"` | The same in reverse, for release notes named by date |
+| `"!internal"` | Nothing. It [hides](#hide-a-page-from-the-sidebar) `internal` |
+| `"...commands"` | What the folder `commands` holds, without the folder around it |
+| `"---Going further---"` | A separator: a label between groups. `"---[rocket]Label---"` adds an icon |
+| `"[Releases](https://example.com)"` | A link. `"[tag][Releases](https://example.com)"` adds an icon |
+| `"external:[Demo](/demo/)"` | A link that is marked, and opens, as one to another site |
 
-A name that matches no page or folder stops the build with a message that names it.
+A name that leads to nothing stops the build:
 
-## Reading order
+```console
+$ ./docs check
+bloodydocs: content/docs/meta.json: lists `instal` in `pages`, but there is no such page or folder; did you mean `install`?
+```
 
-The order of the sidebar is also the reading order: the Previous and Next links at the foot
-of each page follow it.
+### Hide a page from the sidebar
+
+Put `!` before its name. The page still has its address, and search finds it. [Other ways to hide one](./pages.md#hide-a-page) go
+further.
+
+```json title="content/docs/meta.json"
+{
+  "pages": ["index", "install", "...", "!internal"]
+}
+```
+
+In a list without `"..."`, a page or folder that is not named is left out too. Since that is often a mistake, `check`, `build` and `dev` say so:
+
+```console
+$ ./docs check
+bloodydocs: note: content/docs/hidden.md: is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `hidden` there, or `!hidden` to say that it is meant
+bloodydocs: 5 pages, and nothing wrong with them, in 1 ms
+```
+
+## The order of reading
+
+The links to the previous and the next page, at the foot of each page, follow the sidebar from top to bottom.
+
+## Parts of a site
+
+`"root": true` makes a folder a part of the site with a sidebar of its own. With two or more, the
+reader switches between them at the top of the sidebar, and search can keep to one.
+
+```json title="content/docs/api/meta.json"
+{
+  "title": "API",
+  "description": "Every function, by package",
+  "icon": "code",
+  "root": true
+}
+```
+
+If one part is the main one and should have short addresses, put it in a folder in parentheses, which leaves no mark in
+them: `content/docs/(guide)/install.md` is at `/docs/install`.
+
+### Versions
+
+A root folder can name the kind of choice it is, as `"root": "version"`. Folders of one kind get a menu of their own:
+
+:::files
+content/docs/
+  v2/
+    meta.json     "Version 2", root: version
+    install.md
+  v1/
+    meta.json     "Version 1", root: version
+    install.md
+:::
+
+The menu leads to the same page of the other version, when it has one: from `v2/install` to `v1/install`. The
+kinds can be nested, versions inside a part of the site for example.
+
+## Links around the docs
+
+`Site.links` are the links of the header and, on a docs page, above the tree of the sidebar.
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    github: "https://github.com/you/tidy",
+    links: [
+        bloodydocs.Link { text: "Docs", url: "/docs", icon: "book" },
+        bloodydocs.Link { text: "Community", items: [
+            bloodydocs.Link { text: "Chat", url: "https://example.com/chat", description: "Ask a question" },
+            bloodydocs.Link { text: "Blog", url: "https://example.com/blog", description: "What is new" },
+        ] },
+        bloodydocs.Link { text: "Download", url: "/docs/install", button: true },
+    ],
+}
+```
+
+A link with `items` opens a menu. `button` draws it as the site's main button, and `icon_only` as its icon alone.
+`github` is the repository, shown as an icon.
+
+### An announcement
+
+`Site.banner` is a line of HTML across the top of every page:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    banner: "Tidy 2 is out. <a href=\"/docs/v2\">See what is new</a>",
+}
+```
+
+A reader can close it, and it stays closed until the text changes. For news on a single page, there is
+[a component](./components.md#banners).

@@ -1,0 +1,129 @@
+---
+title: Coming from Fumadocs
+description: What each part of Fumadocs is called here, how to move your pages over, and what there is not.
+icon: arrow-right
+---
+
+[Fumadocs](https://fumadocs.dev) is a docs framework for React. Bloodydocs is the same idea built on Blood: a headless core, and a docs UI you
+can take or replace. It follows the conventions of Fumadocs for files, `meta.json` and most of what authors write, so a folder of pages
+moves over with few changes. It shares no code with it, and the two projects are not connected.
+
+The difference is underneath. There is no Node, no React and no bundler. A site is a Blood program that reads
+Markdown and writes HTML files, and pages cannot run code.
+
+## What is called what
+
+| Fumadocs | Bloodydocs |
+|---|---|
+| `fumadocs-core` | [`bloodydocs`](../headless/index.md) |
+| `fumadocs-ui` | [`bloodydocs.theme` and `bloodydocs.components`](../ui/index.md) |
+| `fumadocs-mdx` | Part of the core: [the content source](../headless/source.md) |
+| `create-fumadocs-app` | [`bloodydocs new`](./quick-start.md) |
+| `defineDocs`, `loader()` | `Site.content` and `Site.base_url`, read by [`site.load()`](../headless/commands.md) |
+| `page.mdx` | [`page.md`](./writing/pages.md) |
+| Frontmatter `full: true` | `full: true` |
+| `meta.json`, with `...`, `z...a`, `!item`, `...folder` and `---Label---` | [The same](./writing/navigation.md) |
+| `"root": true`, `"root": "version"` | The same |
+| `(group)` folders | The same |
+| `<Callout type="warn">` | [`:::warning`](./writing/components.md#callouts), or `> [!WARNING]` |
+| `<Cards>`, `<Card>` | [`:::cards`, `::card`](./writing/components.md#cards) |
+| `<Tabs>`, `<Tab>` | [`:::tabs`, `::tab`](./writing/components.md#tabs) |
+| `<Steps>`, `[step]` headings | [`:::steps`](./writing/components.md#steps), and `[step]` too |
+| `<Accordions>`, `<Accordion>` | [`:::accordion`, `::item`](./writing/components.md#accordions) |
+| `<Files>`, `<Folder>`, `<File>` | [`:::files`](./writing/components.md#file-trees), as an indented list |
+| `<TypeTable>` | [`:::fields`](./writing/components.md#struct-fields) |
+| `<AutoTypeTable>` | [`::type`](./blood-code.md#a-type-on-any-page), for Blood types |
+| `<InlineTOC>` | [`::contents`](./writing/components.md#contents) |
+| `<ImageZoom>` | [Any picture](./writing/components.md#pictures) |
+| `<GraphView>` | [`::graph`](./writing/components.md#the-graph-of-pages) |
+| `<GithubInfo>` | [`::github`](./writing/components.md#github) |
+| `<Banner>` | [`Site.banner`](./reference/site.md) for the whole site, or [`:::banner`](./writing/components.md#banners) |
+| `<include>` | [`::include`](./writing/includes.md) |
+| `<Show>`, `{props.name}` | [`:::show`, `:var`](./writing/includes.md#variables) |
+| `package-install` code blocks | [`add` code blocks](./writing/code.md#adding-a-blood-package), for Blood packages |
+| `[!code highlight]`, `title=`, `tab=`, `lineNumbers` | [The same](./writing/code.md) |
+| `defineI18n`, translations | [`Site.locales`](./writing/languages.md) |
+| Language packs, such as `@fumadocs/language` | [`Locale.of("de")`](./writing/languages.md), for 8 languages besides English |
+| Color themes, such as `ocean.css` | [`palette` and `neutral`](../ui/theme/options.md) in the theme's options |
+| `openGraph` images in a page's metadata | [`image`](./deploy.md#link-previews) in its frontmatter |
+| RSS routes | [`Site.feeds`](./writing/feeds.md) |
+| Orama search | [Built in](./writing/search.md) |
+| The feedback component | [`Site.feedback`](./writing/pages.md#ask-for-feedback) |
+| `llms.txt` routes | [Always written](./language-models.md) |
+| `DocsLayout`, `NotebookLayout` | [`layout: .Window`, `layout: .Notebook`](../ui/theme/index.md#layout) |
+| Slots of a layout | [`header`, `sidebar_top`, `article_end` and three more](../ui/theme/options.md), functions in the theme's options |
+| Components of a layout, such as the sidebar | [Functions](/docs/api/theme), such as `bloodydocs.theme.page_tree` |
+| `HomeLayout` | [A route](./customize/pages.md) |
+| MDX components | [Components written in Blood](./customize/components.md) |
+| `--color-fd-*` properties | [`--bd-*` properties](../ui/theme/index.md#your-own-css) |
+
+## Migrate a site
+
+:::steps
+### Start a new site
+
+Do the [quick start](./quick-start.md), and delete the pages it made.
+
+### Copy the content
+
+Copy `content/docs`, and rename each `.mdx` file to `.md`. The `meta.json` files stay as they are. A `meta.ts` has to become a
+`meta.json`.
+
+### Change the components
+
+Remove the `import` and `export` lines. Then rewrite each JSX element as in the table:
+
+```mdx title="Before"
+<Callout type="warn" title="Careful">
+  This moves files.
+</Callout>
+```
+
+```md title="After"
+:::warning[Careful]
+This moves files.
+:::
+```
+
+### Check it
+
+```sh
+./docs check
+```
+
+It names each file with a component or an icon it does not know, or a link that leads nowhere, and notes each `.mdx` file that is
+still there, since those are not read. JSX that is left over is not an error:
+it is taken for HTML, so look for `<` followed by a capital letter yourself.
+:::
+
+## What there is not
+
+Some of these are missing for now. Others do not fit a site that is only files.
+
+| In Fumadocs | Here |
+|---|---|
+| React components, JavaScript expressions and imports in pages | No. A component is a Blood function that answers HTML, and [a live view](./writing/live-views.md) is Blood that runs in the page |
+| Next.js, Astro, TanStack Start and other frameworks around it | No. The site is a program of its own |
+| Pages rendered on a server, or shown only to some readers | No. Every page is a file |
+| Search by Algolia, Orama Cloud and others | No, only the built-in search |
+| Another key for search | No |
+| Ask AI, an MCP server | No. A menu opens the page in Claude or ChatGPT, and [the Markdown](./language-models.md) is there for other programs |
+| Collections with schemas of their own | No. There is one content folder, and [a blog](./writing/feeds.md) is a folder in it. Unknown keys in frontmatter are kept in `page.extra` as text |
+| Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |
+| Reference pages from an OpenAPI file | No |
+| Type hovers in code (Twoslash) | No |
+| Math | No |
+| All kinds of Mermaid diagram | [Five](./writing/components.md#diagrams): flowcharts, sequences, states, classes and entities |
+| Footnotes, addresses that become links by themselves | No. Write `<https://example.com>` |
+| Resized and converted pictures | No. Pictures are copied as they are |
+| Pictures for link previews drawn from the title | No. A page or the site names a picture you made |
+| The Flux, Glass and Spacious layouts | No |
+| Installing one component's source with a command | No. The packages are in your project already |
+| Export as an e-book | No |
+
+## What there is besides
+
+- One program does everything. A site of a few hundred pages is built in less than a second.
+- `check` finds broken links to pages, headings and files, and typos in settings, before anything is published.
+- `console` code blocks, comparisons, and API pages for Blood code.
+- Pages work without JavaScript: the sidebar, tabs, accordions and links.

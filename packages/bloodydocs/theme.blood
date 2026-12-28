@@ -69,6 +69,9 @@ pub struct Theme {
     pub script: str = ""
     /// The components every page can call. A site's own come first.
     pub components: Vec<Component> = []
+    /// The names of the icons the theme draws besides those of `bloodydocs.ICONS`. A page, a
+    /// `meta.json` or a link that names any other is reported.
+    pub icons: Vec<str> = []
     /// What the theme's own functions need to know, such as which layout to draw. The framework
     /// does not read it.
     pub settings: Vec<Attr> = []
@@ -141,26 +144,36 @@ pub fn redirect(url: str) -> str {
     "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=$to\"><link rel=\"canonical\" href=\"$to\"><title>Redirecting</title></head><body><a href=\"$to\">Continue to the docs</a></body></html>\n"
 }
 
-priv fn plain_document(site: Site, title: str, body: str, dev: bool) -> str {
+priv fn plain_document(site: Site, title: str, about: PlainHead, body: str, dev: bool) -> str {
     let name = bloodydocs.html.escape(title)
     let css = bloodydocs.html.escape(site.asset_url("bloodydocs.css"))
     let js = bloodydocs.html.escape(site.asset_url("bloodydocs.js"))
+    let lang = bloodydocs.html.escape(site.lang)
+    let dir = if right_to_left(site.lang) { " dir=\"rtl\"" } else { "" }
+    let tags = site.head_tags(title, about.description, about.url)
     let reload = if dev { "<script>$RELOAD_SCRIPT</script>" } else { "" }
-    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>$name</title><link rel=\"stylesheet\" href=\"$css\"></head><body><main><h1>$name</h1>$body</main><script src=\"$js\" defer></script>$reload</body></html>\n"
+    "<!doctype html>\n<html lang=\"$lang\"$dir><head><meta charset=\"utf-8\"><title>$name</title>$tags<link rel=\"stylesheet\" href=\"$css\"></head><body><main><h1>$name</h1>$body</main><script src=\"$js\" defer></script>$reload</body></html>\n"
+}
+
+/// What the head of a plain document says about it.
+priv struct PlainHead {
+    description: str = ""
+    /// Its address, or empty for a document that search engines leave out.
+    url: str = ""
 }
 
 priv fn plain_page(site: Site, src: Source, view: View) -> str {
-    let title = src.pages[view.index].title
-    let site_title = site.title
-    plain_document(site, "$title - $site_title", view.body.html, view.dev)
+    let page = src.pages[view.index]
+    let about = PlainHead { description: page.description.clone(), url: page.url.clone() }
+    plain_document(site, "${page.title} - ${site.title}", about, view.body.html, view.dev)
 }
 
 priv fn plain_route(site: Site, _src: Source, route: Route, body: str, dev: bool) -> str {
-    plain_document(site, route.title, body, dev)
+    plain_document(site, route.title, PlainHead { url: route.url.clone() }, body, dev)
 }
 
 priv fn plain_not_found(site: Site, _src: Source, dev: bool) -> str {
-    plain_document(site, "Page not found", "", dev)
+    plain_document(site, site.labels.missing_title, PlainHead {}, "", dev)
 }
 
 /// A theme of bare HTML with no styles and no components: for tests, and to start one from.

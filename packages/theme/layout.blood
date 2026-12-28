@@ -2,55 +2,9 @@
 /// route, and the one shown when an address matches nothing.
 namespace bloodydocs.theme
 
-/// One step on the way to a page.
-priv struct Crumb {
-    name: str
-    url: str
-    icon: str
-}
-
-/// Appends the folders of `nodes` that hold the page at `url`, outermost first.
-priv fn find_crumbs(nodes: Vec<bloodydocs.Node>, url: str, mut trail: Vec<Crumb>) -> bool {
-    for node in nodes {
-        match node {
-            bloodydocs.Node.Page { url: page_url, external, .. } => {
-                if !external && page_url == url { return true }
-            }
-            bloodydocs.Node.Folder { name, url: index_url, icon, children, .. } => {
-                if index_url == url { return true }
-                trail.push(Crumb { name: name.clone(), url: index_url.clone(), icon: icon.clone() })
-                if find_crumbs(children, url, mut trail) { return true }
-                trail.truncate(trail.len() - 1)
-            }
-            bloodydocs.Node.Separator { .. } => ()
-        }
-    }
-    false
-}
-
-/// The way to the page at `f.url`: the root folder it is in, then the folders inside that.
-priv fn crumbs(src: bloodydocs.Source, f: Frame) -> Vec<Crumb> {
-    let trail: Vec<Crumb> = []
-    for tab in f.tabs {
-        if tab.active { trail.push(Crumb { name: tab.title.clone(), url: tab.url.clone(), icon: tab.icon.clone() }) }
-    }
-    let inner: Vec<Crumb> = []
-    if find_crumbs(src.sidebar(f.url), f.url, mut inner) {
-        for c in inner {
-            // A section that the site states itself can be a folder of the tree as well.
-            if trail.len() > 0 {
-                let last = trail[trail.len() - 1].clone()
-                if c.url == last.url || (c.url.len() == 0 && c.name == last.name) { continue }
-            }
-            trail.push(c.clone())
-        }
-    }
-    trail
-}
-
 /// The way to the page, ending in the page itself, whose name shows once its heading has
 /// scrolled away.
-priv fn push_crumbs(mut out: std.bytes.Bytes, trail: Vec<Crumb>, title: str, f: Frame, class: str) {
+priv fn push_crumbs(mut out: std.bytes.Bytes, trail: Vec<bloodydocs.Crumb>, title: str, f: Frame, class: str) {
     if trail.len() == 0 && title.len() == 0 { return }
     out.push_str("<nav class=\"$class\" aria-label=\"")
     esc(mut out, f.words.breadcrumb)
@@ -64,11 +18,11 @@ priv fn push_crumbs(mut out: std.bytes.Bytes, trail: Vec<Crumb>, title: str, f: 
             out.push_str("<a$mark href=\"")
             esc(mut out, c.url)
             out.push_str("\">")
-            push_name(mut out, if i == 0 { c.icon } else { "" }, c.name)
+            push_name(mut out, if i == 0 { c.icon } else { "" }, c.title)
             out.push_str("</a>")
         } else {
             out.push_str("<span$mark>")
-            push_name(mut out, if i == 0 { c.icon } else { "" }, c.name)
+            push_name(mut out, if i == 0 { c.icon } else { "" }, c.title)
             out.push_str("</span>")
         }
         out.push_str("</li>")
@@ -154,9 +108,9 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloo
             out.push_str("</span></a>")
         }
     }
-    if site.edit_url.len() > 0 && !page.generated {
+    if site.edit_address(page).len() > 0 {
         out.push_str("<a class=\"bd-option\" target=\"_blank\" rel=\"noreferrer noopener\" href=\"")
-        push_edit_url(mut out, site, page)
+        esc(mut out, site.edit_address(page))
         out.push_str("\">")
         out.push_str(glyph(if site.edit_url.contains("github.com") { "github" } else { "pencil" }))
         out.push_str("<span>")
@@ -164,12 +118,6 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloo
         out.push_str("</span></a>")
     }
     out.push_str("</div></details></div>")
-}
-
-priv fn push_edit_url(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloodydocs.Page) {
-    esc(mut out, site.edit_url)
-    out.push_byte('/')
-    esc(mut out, page.file)
 }
 
 /// The button in the bar that hides the sidebar on wide screens.
@@ -201,7 +149,7 @@ priv fn push_neighbor(mut out: std.bytes.Bytes, page: bloodydocs.Page, label: st
 /// The head of an article: the way to it on small screens, its title and its description.
 priv fn push_article_top(mut out: std.bytes.Bytes, src: bloodydocs.Source, page: bloodydocs.Page, f: Frame) {
     out.push_str("<header class=\"bd-title\">")
-    let trail = crumbs(src, f)
+    let trail = src.breadcrumb(f.url)
     if trail.len() > 1 { push_crumbs(mut out, trail, "", f, "bd-crumbs-top") }
     out.push_str("<h1>")
     esc(mut out, page.title)
@@ -249,7 +197,7 @@ priv fn push_feedback(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: blo
 priv fn push_updated(mut out: std.bytes.Bytes, page: bloodydocs.Page, f: Frame) {
     if page.updated.len() == 0 { return }
     let day = bloodydocs.html.escape(page.updated)
-    let text = bloodydocs.html.escape(if f.lang == "en" || f.lang.starts_with("en-") { long_date(page.updated) } else { page.updated.clone() })
+    let text = bloodydocs.html.escape(f.words.date(page.updated))
     out.push_str("<span class=\"bd-updated\">")
     esc(mut out, f.words.updated)
     out.push_str(" <time datetime=\"$day\">$text</time></span>")
@@ -257,9 +205,9 @@ priv fn push_updated(mut out: std.bytes.Bytes, page: bloodydocs.Page, f: Frame) 
 
 /// The link to where the page can be changed.
 priv fn push_edit_link(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloodydocs.Page, f: Frame) {
-    if site.edit_url.len() == 0 || page.generated { return }
+    if site.edit_address(page).len() == 0 { return }
     out.push_str("<a class=\"bd-edit\" target=\"_blank\" rel=\"noreferrer noopener\" href=\"")
-    push_edit_url(mut out, site, page)
+    esc(mut out, site.edit_address(page))
     out.push_str("\">")
     out.push_str(glyph("pencil"))
     out.push_str("<span>")
@@ -288,7 +236,7 @@ priv fn push_article_end(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: b
     let page = src.pages[index]
     out.push_str("<footer class=\"bd-end\">\n")
     push_feedback(mut out, site, page, f)
-    if page.updated.len() > 0 || (site.edit_url.len() > 0 && !page.generated) {
+    if page.updated.len() > 0 || (site.edit_address(page).len() > 0) {
         out.push_str("<div class=\"bd-meta\">")
         push_updated(mut out, page, f)
         push_edit_link(mut out, site, page, f)
@@ -313,14 +261,14 @@ priv fn push_panel(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodyd
     if f.toc.len() == 0 || docked { class.push(" bd-no-toc") }
     out.push_str("<main class=\"$class\" id=\"content\">\n<div class=\"bd-strip\">")
     push_sidebar_button(mut out, site, f)
-    push_crumbs(mut out, crumbs(src, f), page.title, f, "bd-crumbs")
+    push_crumbs(mut out, src.breadcrumb(f.url), page.title, f, "bd-crumbs")
     if !docked { push_contents_menu(mut out, f) }
     push_actions(mut out, site, page, f)
     out.push_str("</div>\n<div class=\"bd-page\">\n<article class=\"bd-article\"")
     if page.fallback {
         // Shown in the default language, for want of a translation.
         out.push_str(" dir=\"")
-        out.push_str(if right_to_left(site.default_lang()) { "rtl\" lang=\"" } else { "ltr\" lang=\"" })
+        out.push_str(if bloodydocs.right_to_left(site.default_lang()) { "rtl\" lang=\"" } else { "ltr\" lang=\"" })
         esc(mut out, site.default_lang())
         out.push_byte('"')
     }

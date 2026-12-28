@@ -19,6 +19,23 @@ priv struct Meta {
     pages: Vec<Entry> = []
     /// The page or link the folder's own name leads to, when `pagesIndex` is given.
     index: Option<Entry> = .None
+    /// The settings it has that mean nothing.
+    unknown: Vec<str> = []
+}
+
+/// The names of the icons it asks for.
+priv fn meta_icons(meta: Meta) -> Vec<str> {
+    let out: Vec<str> = []
+    if meta.icon.len() > 0 { out.push(meta.icon.clone()) }
+    for entry in meta.pages {
+        let name = match entry {
+            Entry.Rule { icon, .. } => icon.clone()
+            Entry.Link { icon, .. } => icon.clone()
+            _ => ""
+        }
+        if name.len() > 0 { out.push(name) }
+    }
+    out
 }
 
 /// One entry of `pages`.
@@ -50,13 +67,16 @@ priv fn parse_meta(file: str, text: str) -> Meta fails { Error } {
         },
     }
     if !value.is_object() { fail Error { path: file.clone(), message: "should be a JSON object: `{ \"title\": \"...\" }`" } }
+    let unknown: Vec<str> = []
     for key in value_keys(value) {
+        // `$schema` is for editors.
+        if !key.starts_with("$") && !META_KEYS.split(" ").contains(key) { unknown.push(key.clone()) }
         let meant = nearest(key, META_KEYS.split(" "))
         if meant.len() > 0 && !META_KEYS.split(" ").contains(key) {
             fail Error { path: file.clone(), message: "sets `$key`, which is not a setting; did you mean `$meant`?" }
         }
     }
-    let meta = Meta { file: file.clone() }
+    let meta = Meta { file: file.clone(), unknown }
     meta.title = meta_text(value, "title", file)?
     meta.description = meta_text(value, "description", file)?
     meta.icon = meta_text(value, "icon", file)?
