@@ -3,7 +3,10 @@ namespace bloodydocs
 
 /// A link in the site's header and sidebar.
 pub struct Link {
+    /// What the link says.
     pub text: str
+    /// Where it leads: an address on the site from its top, such as `/docs/install`, which
+    /// `Site.root` is put before, or a whole one elsewhere. Empty for a link that only opens a menu.
     pub url: str = ""
     /// The name of an icon: see `bloodydocs.icon`.
     pub icon: str = ""
@@ -36,6 +39,7 @@ pub enum LinkPlace {
 pub struct File {
     /// Relative to the content folder, such as `reference/std/vec.md` or `reference/meta.json`.
     pub path: str
+    /// What it holds, as it would stand in the folder.
     pub text: str
 }
 
@@ -58,9 +62,13 @@ pub enum Feedback {
 /// default but `theme`, so `Site { title: "My project", theme: bloodydocs.theme.standard() }` is
 /// a whole site.
 pub struct Site {
+    /// The site's name: in the header, after the name of each page in the browser's tab, and in link
+    /// previews, feeds and `llms.txt`.
     pub title: str = "Docs"
     /// How the site looks: `bloodydocs.theme.standard()`, or a theme of your own.
     pub theme: Theme
+    /// What the site is about, in a sentence: for feeds, `llms.txt`, and a `Route` without a
+    /// description of its own.
     pub description: str = ""
     /// The language of the content, for the page's `lang` attribute. While a site with `locales` is
     /// drawn, this is the language being drawn.
@@ -76,7 +84,8 @@ pub struct Site {
     pub public_dir: str = "public"
     /// Where `build` writes the site.
     pub out: str = "out"
-    /// Links in the header and the sidebar.
+    /// Links in the header and the sidebar. `root` is put before their addresses, as it is for
+    /// `image` and `favicon`, so they are written without it.
     pub links: Vec<Link> = []
     /// The project's repository, such as `https://github.com/owner/name`. Shown as an icon.
     pub github: str = ""
@@ -87,14 +96,16 @@ pub struct Site {
     /// Where the finished site is hosted, such as `https://bloodydocs.com`, without a final slash.
     /// Social cards, the sitemap and canonical addresses need it.
     pub origin: str = ""
-    /// The picture social cards show, such as `/card.png` from the public folder.
+    /// The picture social cards show, such as `/card.png` from the public folder. `root` is put
+    /// before it.
     pub image: str = ""
     /// The site's icon in tabs and bookmarks, from the public folder: `["/favicon.svg"]`. With
     /// several, browsers take the one that suits them: an `.svg`, an `.ico` or `.png` for those that
     /// cannot draw one, and a `.png` with `apple` in its name for the home screen of a phone.
     pub favicon: Vec<str> = []
     /// HTML added to the head of every document, after the framework's own tags: a script that
-    /// counts visits, say, or a `<meta>` that proves whose site it is.
+    /// counts visits, say, or a `<meta>` that proves whose site it is. It is written as it is, so an
+    /// address on this site has to start with `root`. `check` looks for the files it names.
     pub head: str = ""
     /// Feeds of the site's newest pages, for feed readers.
     pub feeds: Vec<Feed> = []
@@ -102,7 +113,8 @@ pub struct Site {
     pub banner: str = ""
     /// Files made by the program, on top of those in the content folder.
     pub files: Vec<File> = []
-    /// The languages of the site, its default first. Empty for a site in one language.
+    /// The languages of the site, its default first. Empty for a site in one language. A `Locale` can
+    /// have a title, a description, links, a banner and a footer of its own.
     pub locales: Vec<Locale> = []
     /// The words of the interface, for a site in one language. While a site with `locales` is
     /// drawn, these are the words of the language being drawn.
@@ -132,6 +144,9 @@ pub struct Site {
     pub facts: Map<str, Facts> = Map.new()
     /// A hash of the contents of each built asset, which its address ends with. `build` fills it in.
     pub versions: Vec<Attr> = []
+    /// What the site says where a language says nothing of its own, while the site is drawn in one:
+    /// none, or one. `Site.in_language` fills it in.
+    pub shared: Vec<Locale> = []
 }
 
 /// What the site knows about one page besides its content.
@@ -155,18 +170,34 @@ pub fn Site.default_lang(site: Site) -> str {
 /// The site as it is drawn in the language `code`: with its `lang`, its words, and the addresses
 /// that go with them. An unknown language gives the default one.
 pub fn Site.in_language(site: Site, code: str) -> Site {
-    let lang = site.lang.clone()
-    let labels = site.labels.clone()
-    if site.locales.len() > 0 {
-        let at: u64 = 0
-        for i in 0..site.locales.len() {
-            if site.locales[i].code == code { at = i }
-        }
-        lang = site.locales[at].code.clone()
-        labels = site.locales[at].labels.clone()
+    if site.locales.len() == 0 { return Site { ..site.clone() } }
+    let at: u64 = 0
+    for i in 0..site.locales.len() {
+        if site.locales[i].code == code { at = i }
     }
-    Site { lang, labels, ..site.clone() }
+    let own = site.locales[at]
+    // What another language put there is not what this one falls back to.
+    let all = if site.shared.len() > 0 { site.shared[0].clone() } else {
+        Locale {
+            code: "", name: "", title: site.title.clone(), description: site.description.clone(),
+            links: site.links.clone(), banner: site.banner.clone(), footer: site.footer.clone(),
+        }
+    }
+    Site {
+        lang: own.code.clone(),
+        labels: own.labels.clone(),
+        title: either(own.title, all.title),
+        description: either(own.description, all.description),
+        links: if own.links.len() > 0 { own.links.clone() } else { all.links.clone() },
+        banner: either(own.banner, all.banner),
+        footer: either(own.footer, all.footer),
+        shared: [all.clone()],
+        ..site.clone()
+    }
 }
+
+/// `own`, or `other` when it is empty.
+priv fn either(own: str, other: str) -> str { if own.len() > 0 { own.clone() } else { other.clone() } }
 
 /// What addresses in the site's current language start with after `root`: `/de`, or empty for the
 /// default language.
@@ -302,9 +333,16 @@ pub fn Site.languages(site: Site, url: str) -> Vec<Alternate> {
     out
 }
 
+/// Whether `url` starts with the site's `root`, when the site has one.
+priv fn has_root(site: Site, url: str) -> bool {
+    let n = site.root.len()
+    if n == 0 || !url.starts_with(site.root) { return false }
+    url.len() == n || url.byte(n) == '/' || url.byte(n) == '?' || url.byte(n) == '#'
+}
+
 /// `url` without the site's `root` prefix: where the page's file goes in the built site.
 pub fn Site.local_path(site: Site, url: str) -> str {
-    if site.root.len() > 0 && url.starts_with(site.root) { return url[site.root.len()..].clone() }
+    if has_root(site, url) { return url[site.root.len()..].clone() }
     url.clone()
 }
 

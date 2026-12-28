@@ -93,8 +93,7 @@ This moves files.
 ```
 
 It names each file with a component or an icon it does not know, or a link that leads nowhere, and notes each `.mdx` file that is
-still there, since those are not read. JSX that is left over is not an error:
-it is taken for HTML, so look for `<` followed by a capital letter yourself.
+still there, since those are not read. It also names each line where JSX, an `import` or an `export` is left, with what to write in its place.
 :::
 
 ## What there is not

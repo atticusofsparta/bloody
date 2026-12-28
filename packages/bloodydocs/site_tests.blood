@@ -280,7 +280,7 @@ test "the head has the site's own tags, its icons, and the picture and days of t
         ])?
         std.sys.write_text("/work/content/docs/shot.png", "png")?
         std.sys.Fs.make_dir_all("/work/public")?
-        for name in ["card.png", "favicon.ico", "icon.svg", "apple-icon.png"] { std.sys.write_text("/work/public/$name", "x")? }
+        for name in ["count.js", "card.png", "favicon.ico", "icon.svg", "apple-icon.png"] { std.sys.write_text("/work/public/$name", "x")? }
         site.origin = "https://example.com"
         site.image = "/card.png"
         site.head = "<script src=\"/count.js\"></script>\n"
@@ -381,5 +381,83 @@ test "an icon that does not exist is reported, wherever it is named" {
         assert why.contains("docs/index.md: there is no icon `bok`")
         assert why.contains("Site.links: `Go`: there is no icon `nothing-like-it`; `bloodydocs.ICONS` names them all")
         assert !why.contains("mine")
+    }
+}
+
+test "links are read from tags, and not from scripts, styles or comments" {
+    let has = links_of("<!-- <a href=\"/no\">x</a> --><a href=\"/yes\" id=one>y</a><script>var a = '<a href=\"/no\" id=\"two\">';</SCRIPT><style>/* <img src=\"/no.png\"> */</style><link rel=icon href=\"/i.png\"><script src=\"/s.js\"></script><img src='/p.png'><!-- <a href=\"/no\">")
+    assert has.links == ["/yes"]
+    assert has.media == ["/i.png", "/s.js", "/p.png"]
+    assert has.ids.contains("one") && !has.ids.contains("two")
+}
+
+priv fn poor_route(_site: Site, _src: Source) -> str { "<img src=\"/none.png\"><script>'<a href=\"/none\">'</script>" }
+
+test "what the head and the routes name has to be there" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }])?
+        std.sys.Fs.make_dir_all("/work/public")?
+        std.sys.write_text("/work/public/count.js", "x")?
+        site.head = "<script src=\"/count.js\"></script><script src=\"https://example.com/x.js\"></script><link rel=\"stylesheet\" href=\"/assets/bloodydocs.css\">"
+        assert build_error(site) == ""
+        site.root = "/x"
+        let why = build_error(site)
+        assert why.contains("Site.head: shows `/count.js`, which is above the site's `root`: write `/x/count.js`")
+        site.head = "<script src=\"/x/count.js\"></script><link href=\"/x/lost.css\"><!-- <img src=\"/x/a.png\"> -->"
+        assert build_error(site) == "Site.head: shows `/x/lost.css`, but there is no such file: not beside the pages, and not at `/work/public/lost.css`"
+        site.root = ""
+        site.head = ""
+        site.routes = [Route { url: "/", render: poor_route }]
+        assert build_error(site) == "the route `/`: shows `/none.png`, but there is no such file: not beside the pages, and not at `/work/public/none.png`"
+    }
+}
+
+test "links around the docs and the site's pictures are written without its root" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }, File { path: "a.md", text: "A\n" }])?
+        site.root = "/x"
+        site.links = [Link { text: "More", items: [Link { text: "A", url: "/docs/a" }, Link { text: "Out", url: "https://example.com" }] }, Link { text: "Docs", url: "/docs" }]
+        assert build_error(site) == ""
+        let links = site.links_on(true)
+        assert links[0].url == "" && links[0].items[0].url == "/x/docs/a" && links[0].items[1].url == "https://example.com" && links[1].url == "/x/docs"
+        assert site.in_root("card.png") == "/x/card.png" && site.in_root("") == ""
+        site.links = [Link { text: "Twice", url: "/x/docs" }]
+        assert build_error(site) == "Site.links: `Twice`: `root` is put before `/x/docs`: write `/docs`"
+        // `/xylophone` is not in `/x`.
+        assert site.local_path("/xylophone") == "/xylophone" && site.local_path("/x#a") == "#a"
+    }
+}
+
+test "a language can have a title, links, a banner and a footer of its own" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }, File { path: "index.de.md", text: "Hallo.\n" }])?
+        site.title = "Tidy"
+        site.description = "Tidies."
+        site.footer = "By us"
+        site.links = [Link { text: "Docs", url: "/docs" }]
+        site.origin = "https://example.com"
+        site.feeds = [Feed {}]
+        site.routes = [Route { url: "/", render: empty_route }]
+        site.locales = [Locale.of("en"), Locale { title: "Ordentlich", description: "Räumt auf.", banner: "Neu", links: [Link { text: "Doku", url: "/de/docs" }], ..Locale.of("de") }]
+        let german = site.in_language("de")
+        assert german.title == "Ordentlich" && german.banner == "Neu" && german.footer == "By us" && german.links[0].text == "Doku"
+        // One language does not leave its words to the next.
+        let english = german.in_language("en")
+        assert english.title == "Tidy" && english.description == "Tidies." && english.banner == "" && english.links[0].text == "Docs"
+
+        let _ = build(site)?
+        let home = std.sys.Fs.read_text("/work/out/de/index.html")?
+        assert home.contains("<title>Ordentlich</title>") && home.contains("content=\"Räumt auf.\"")
+        assert std.sys.Fs.read_text("/work/out/index.html")?.contains("<title>Tidy</title>")
+        assert std.sys.Fs.read_text("/work/out/de/docs/index.html")?.contains("og:site_name\" content=\"Ordentlich\"")
+        assert std.sys.Fs.read_text("/work/out/de/llms.txt")?.contains("# Ordentlich")
+        assert std.sys.Fs.read_text("/work/out/de/feed.xml")?.contains("Ordentlich")
+        assert text_of(site.respond("/de/docs")).contains("Ordentlich")
+
+        site.locales[1].links[0].url = "/de/dox"
+        site.links[0].url = "/dox"
+        let why = build_error(site)
+        assert why.contains("Site.links: `Docs`: links to `/dox`") && why.contains("Site.locales, `de`: links: `Doku`: links to `/de/dox`")
+        assert why.split("`Docs`").len() == 2
     }
 }

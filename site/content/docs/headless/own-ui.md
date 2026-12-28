@@ -39,8 +39,8 @@ pub fn main() -> u8 needs { bloodydocs.System } {
   the address changes with the content.
 - **Reload.** With `view.dev`, add `bloodydocs.RELOAD_SCRIPT`, or `dev` cannot refresh the page.
 - **Draw a route and a missing page** as well: `route` and `not_found`.
-- **State the character set and the viewport** in the `<head>`. Without `<meta name="viewport" content="width=device-width">`, which the
-  file above leaves out, a phone shows the page small.
+- **State the character set and the viewport** in the `<head>`. Without `<meta name="viewport" content="width=device-width">` a phone shows
+  the page small.
 - **Name icons of your own** in `Theme.icons`. A page that names an icon which is neither there nor in `bloodydocs.ICONS` is reported.
 
 ## Use some of ours

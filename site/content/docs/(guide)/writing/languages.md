@@ -50,6 +50,16 @@ let site = bloodydocs.Site {
 
 `Locale.of` fills in the name and the words of the languages above.
 
+A language can have a title, a description, links, a banner and a footer of its own. What you leave out is what the site has:
+
+```blood deps=bloodydocs
+let german = bloodydocs.Locale {
+    description: "Räumt Ordner auf.",
+    links: [bloodydocs.Link { text: "Doku", url: "/de/docs", icon: "book" }],
+    ..bloodydocs.Locale.of("de")
+}
+```
+
 Then put a translation beside its page, with the language before the ending, or in a folder named after the
 language:
 
@@ -77,5 +87,5 @@ the current one in `site.lang`.
 
 ## What is not translated
 
-Some texts have one value for the whole site: the title, the description, the links, the banner and the footer of `Site`, and the title of a
-route.
+The title and the description of a [route](../customize/pages.md) have one value for all languages. Leave them out, and each language shows the
+title and the description that the site has in it.
