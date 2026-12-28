@@ -89,6 +89,22 @@ Nothing to run.
 :::
 :::
 
+### In a list
+
+Indent the tabs as far as the text of the item.
+
+:::demo
+1. Install it.
+
+   :::tabs{group=os}
+   ::tab[macOS]
+   Drag it to Applications.
+   ::tab[Linux]
+   Put it on your path.
+   :::
+2. Open it.
+:::
+
 ## Settings
 
 | Setting | On | What it does |
@@ -145,6 +161,6 @@ It draws with `--bd-raised`, `--bd-panel`, `--bd-active` and `--bd-radius-card`.
 ## Replace it
 
 A component of yours with the same name is used in its place. It is given a `Part` for each tab,
-with its `label`, its settings and its content as HTML.
+with its `label`, the same as HTML in `title`, its settings, and its content in `body`.
 
 ::replace[tabs]

@@ -49,12 +49,26 @@ title of its own.
 
 ### Without a title
 
-The label is the title. Without one, the kind's name is. `notitle` hides it, for a single sentence.
+The label is the title, and takes `code`, links and emphasis. Without one, the kind's name is the title. `notitle` hides it, for a single sentence.
 
 :::demo
 :::tip{notitle}
 Press :kbd[/] to search from anywhere.
 :::
+:::
+
+### In a list
+
+Indent it as far as the text of the item. In a quote, start its lines with `>`.
+
+:::demo
+1. Stop the program.
+2. Remove the folder.
+
+   :::warning[This also removes `content`]
+   Copy your pages first.
+   :::
+3. Start again.
 :::
 
 ### Your own icon and tone
@@ -124,5 +138,5 @@ A component of yours with one of the names is used for that kind alone.
 
 ::replace[tip]
 
-It is given the title in `p.label` and the content in `p.body`. One function can serve several kinds and
+It is given the title in `p.label`, the same as HTML in `p.title`, and the content in `p.body`. One function can serve several kinds and
 read which from `p.name`.

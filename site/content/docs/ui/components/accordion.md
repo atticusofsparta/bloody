@@ -101,6 +101,6 @@ It draws with `--bd-raised`, `--bd-active` and `--bd-radius-card`.
 ## Replace it
 
 A component of yours with the same name is used in its place. It is given a `Part` for each item, with its
-`label`, its settings and its content as HTML.
+`label`, the same as HTML in `title`, its settings, and its content in `body`.
 
 ::replace[accordion]

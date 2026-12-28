@@ -78,8 +78,8 @@ Two blocks were opened, so two are closed.
 
 ## Where components work
 
-Write `:::` and `::` lines at the start of a line, outside a code fence. A block is always at the top level of the page:
-it cannot sit inside a list item or a quote. An inline component can go anywhere text can, headings and table cells
+Write `:::` and `::` lines at the start of a line, outside a code fence. Inside a list item, indent them as far as its
+text, and inside a quote, put `>` before them. An inline component can go anywhere text can, headings, titles and table cells
 included.
 
 Nothing is called inside a code fence or a code span. To write an inline component's syntax as plain text, put a

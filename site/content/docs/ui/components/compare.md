@@ -107,6 +107,6 @@ It draws with `--bd-raised`, `--bd-panel` and `--bd-radius-card`.
 
 ## Replace it
 
-It is given two parts, with a `label`, settings and a `body` each.
+It is given two parts, with a `label`, the same as HTML in `title`, settings and a `body` each.
 
 ::replace[compare]

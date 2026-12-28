@@ -38,6 +38,19 @@ The time is for a site of this size.
 
 With an id, it has an address, and a link to it or to anything inside opens it.
 
+### As HTML
+
+`<details>` from a README works as it is and looks the same.
+
+:::demo
+<details>
+<summary>What it prints</summary>
+
+Two lines, and then `ok`.
+
+</details>
+:::
+
 ## Settings
 
 | Setting | What it does |
@@ -76,6 +89,6 @@ It draws with `--bd-raised`, `--bd-active` and `--bd-radius-card`.
 
 ## Replace it
 
-The label is in `p.label` and the content in `p.body`.
+The label is in `p.label`, the same as HTML in `p.title`, and the content in `p.body`.
 
 ::replace[details]
