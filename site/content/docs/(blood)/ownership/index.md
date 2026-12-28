@@ -1,6 +1,6 @@
 ---
 title: How ownership works
-description: Understand who frees a value, who may read it and who may change it, which is what most compiler messages are about.
+description: Who frees a value, who may read it and who may change it: the rules behind most compiler messages.
 ---
 
 Blood frees memory without a garbage collector and without you calling `free`. The compiler can do
@@ -95,7 +95,7 @@ names.push("Grace")
 
 ## What you never write
 
-There are no lifetimes. When a function returns a view, the compiler works out from its body what
+Lifetimes, first of all. When a function returns a view, the compiler works out from its body what
 the view looks at, and holds the caller to it. There is also no hidden reference counting: if two
 places need to keep the same value, you either [clone it](./cloning.md) or use a type made for
 [sharing](../concurrency/shared-state.md).

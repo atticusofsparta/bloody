@@ -1,6 +1,6 @@
 ---
 title: Collections
-description: Store values in lists, maps and sets, and choose between borrowing, copying and failing when you read one.
+description: Store values in lists, maps and sets, and read them without copying more than you want.
 ---
 
 `Vec`, `Map` and `Set` need no import.

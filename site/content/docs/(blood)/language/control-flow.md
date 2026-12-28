@@ -5,7 +5,7 @@ description: Branch with if, and loop over ranges, collections and your own stat
 
 ## if
 
-`if` is an expression. There is no `?:` operator because this does its job.
+`if` is an expression. It gives a value, so it also does the job of `?:` in other languages.
 
 ```blood
 let stock: u64 = 3

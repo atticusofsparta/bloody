@@ -1,6 +1,6 @@
 ---
 title: Glossary
-description: Look up what a word means in Blood.
+description: What the words mean that Blood uses in its own way.
 icon: book
 ---
 

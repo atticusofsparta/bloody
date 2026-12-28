@@ -1,6 +1,6 @@
 ---
 title: Shared state
-description: Let several tasks change one value safely, with a mutex, an atomic or a counted handle.
+description: Let several tasks change the same value safely.
 ---
 
 First see whether you need it. Tasks that return results, combined at the end, are easier to follow

@@ -24,7 +24,7 @@ test "reads the page size" {
 ```
 
 `needs { std.sys.Fs }` says that this function uses files, and nothing else from outside. The test
-gives it a file system in memory. There is no framework involved, and no change to the function.
+gives it a file system in memory. The function stays as it is, and you need no framework for it.
 
 :::cards
 ::card[Install Blood](./install.md){icon=download}
