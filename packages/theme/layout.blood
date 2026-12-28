@@ -16,10 +16,10 @@ priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
             bloodydocs.Node.Page { name: _, url: page_url, icon: _, external } => {
                 if !external && page_url == url { return true }
             }
-            bloodydocs.Node.Folder { name: _, url: index_url, icon: _, open: _, children } => {
+            bloodydocs.Node.Folder { name: _, url: index_url, children, .. } => {
                 if index_url == url || holds(children, url) { return true }
             }
-            bloodydocs.Node.Separator(_) => ()
+            bloodydocs.Node.Separator { .. } => ()
         }
     }
     false
@@ -42,7 +42,7 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                 esc(mut out, name)
                 out.push_str("</a></li>")
             }
-            bloodydocs.Node.Folder { name, url, icon: _, open, children } => {
+            bloodydocs.Node.Folder { name, url, open, children, .. } => {
                 let inside = url == current || holds(children, current)
                 out.push_str(if open || inside { "<li><details open><summary>" } else { "<li><details><summary>" })
                 if url.len() > 0 {
@@ -60,7 +60,7 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                 push_tree(mut out, children, current)
                 out.push_str("</details></li>")
             }
-            bloodydocs.Node.Separator(name) => {
+            bloodydocs.Node.Separator { name, .. } => {
                 out.push_str("<li class=\"bd-sep\">")
                 esc(mut out, name)
                 out.push_str("</li>")

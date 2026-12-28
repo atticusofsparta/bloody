@@ -1,0 +1,395 @@
+/// The search that runs in the browser.
+namespace bloodydocs.search
+
+/// Defines `window.bloodydocsSearch(indexUrl)`, which answers an object with:
+///
+/// - `load()`: fetches the index once. The promise it answers resolves when `query` works.
+/// - `full`: a promise that resolves a moment later, when the text of the pages has arrived too.
+///   Until then hits come without excerpts, so a search box asks again when it resolves.
+/// - `query(text, { tag, limit })`: hits in order, those of one page together: one of kind `page`,
+///   then its best sections, of kind `heading` or `text`. `tag` keeps to one root folder, or to
+///   several when it is a list; `limit` is the most hits, 24 unless given.
+/// - `tags`: the root folders, as `{ tag, title }`.
+///
+/// A hit is `{ url, page, crumbs, heading, html, kind, tag }`; `html` is escaped, with what matched
+/// in `<mark>`.
+///
+/// A page has to hold every word asked for, but for the most common ones; when none does, the
+/// pages that hold the most of them are shown. A word also finds words that start with it, and,
+/// when nothing does, words one slip away.
+pub const SCRIPT: str = r#"(function () {
+  var DIGITS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  var COMMON = {};
+  'a an and are as at be by for from has have if in into is it its of on or so that the their then there these this to was when which will with you your'.split(' ').forEach(function (w) { COMMON[w] = 1; });
+  var FOLD = 'aaaaaaaceeeeiiiidnooooo ouuuuytsaaaaaaaceeeeiiiidnooooo ouuuuytyaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs';
+  var VALUES = {};
+  for (var d = 0; d < 64; d++) VALUES[DIGITS.charCodeAt(d)] = d;
+
+  // 0 gap, 1 lower, 2 upper, 3 digit, 4 underscore, 5 dense (Chinese, Japanese, Korean)
+  function kind(c) {
+    if (c < 128) return c > 96 && c < 123 ? 1 : c > 64 && c < 91 ? 2 : c > 47 && c < 58 ? 3 : c === 95 ? 4 : 0;
+    if (c < 0xC0) return c === 0xAA || c === 0xB5 || c === 0xBA ? 1 : 0;
+    if (c === 0xD7 || c === 0xF7) return 0;
+    if (c < 0x2000) return 1;
+    if (c < 0x2C00 || (c >= 0x3000 && c < 0x3040)) return 0;
+    if ((c >= 0x3040 && c < 0xA000) || (c >= 0xAC00 && c < 0xD7B0) || (c >= 0xF900 && c < 0xFB00)) return 5;
+    return c >= 0xD800 ? 0 : 1;
+  }
+  function fold(c) {
+    if (c < 128) return String.fromCharCode(c > 64 && c < 91 ? c + 32 : c);
+    if (c >= 0xC0 && c < 0x180) return FOLD[c - 0xC0];
+    return String.fromCharCode(c).toLowerCase().charAt(0);
+  }
+  function foldAll(s) {
+    var out = '';
+    for (var i = 0; i < s.length; i++) out += fold(s.charCodeAt(i));
+    return out;
+  }
+
+  // Calls emit(from, to, word, level) for each part of a word (0), each word made of parts (1) and
+  // each name made of words (2).
+  function words(s, emit) {
+    var n = s.length, i = 0;
+    function at(j) { return j < n ? kind(s.charCodeAt(j)) : 0; }
+    function word() {
+      var from = i, start = i, part = '', whole = '', parts = 0, before = 0, k;
+      while ((k = at(i)) && k !== 5) {
+        var splits = k === 2 && (before === 1 || before === 3 || (before === 2 && at(i + 1) === 1));
+        if ((splits || k === 4) && part) { emit(start, i, part, 0); parts++; part = ''; }
+        var c = fold(s.charCodeAt(i));
+        if (k !== 4) { if (!part) start = i; part += c; }
+        whole += c;
+        before = k;
+        i++;
+      }
+      if (part) { emit(start, i, part, 0); parts++; }
+      if (parts > 1) emit(from, i, whole, 1);
+      return whole;
+    }
+    while (i < n) {
+      var k = at(i);
+      if (!k) { i++; continue; }
+      if (k === 5) {
+        var first = i++;
+        if (at(i) !== 5) emit(first, i, fold(s.charCodeAt(first)), 0);
+        for (; at(i) === 5; i++) emit(i - 1, i + 1, fold(s.charCodeAt(i - 1)) + fold(s.charCodeAt(i)), 0);
+        continue;
+      }
+      var from = i, whole = word(), count = 1;
+      for (;;) {
+        var gap = s[i] === '.' ? 1 : s[i] === ':' && s[i + 1] === ':' ? 2 : 0;
+        if (!gap || !at(i + gap) || at(i + gap) === 5) break;
+        i += gap;
+        whole += '.' + word();
+        count++;
+      }
+      if (count > 1) emit(from, i, whole, 2);
+    }
+  }
+
+  function numbers(s) {
+    var out = [], n = 0, unit = 1;
+    for (var i = 0; i < s.length; i++) {
+      var v = VALUES[s.charCodeAt(i)];
+      if (v > 31) { n += (v - 32) * unit; unit *= 32; } else { out.push(n + v * unit); n = 0; unit = 1; }
+    }
+    return out;
+  }
+  function bits(m) { var n = 0; for (; m; m &= m - 1) n++; return n; }
+  function escape(s) {
+    return s.replace(/[&<>"]/g, function (c) { return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;'; });
+  }
+
+  // Whether a is b with one letter changed, added, left out or swapped with the next. With
+  // `open`, b may go on after that.
+  function slip(a, b, open) {
+    var i = 0;
+    while (i < a.length && i < b.length && a[i] === b[i]) i++;
+    function same(x, y) {
+      var rest = a.slice(x);
+      return open ? b.startsWith(rest, y) : b.slice(y) === rest;
+    }
+    return same(i + 1, i + 1) || same(i + 1, i) || same(i, i + 1) || (a[i] === b[i + 1] && a[i + 1] === b[i] && same(i + 2, i + 2));
+  }
+
+  function prepare(raw) {
+    var ix = { pages: raw.pages, trails: raw.trails, tags: raw.tags, docs: raw.docs, text: null };
+    ix.places = raw.places.split(' ');
+    ix.read = [];
+    ix.terms = [];
+    for (var i = 0, term = '', w = raw.words; i < w.length;) {
+      var j = i + 1;
+      while (j < w.length && (w.charCodeAt(j) < 65 || w.charCodeAt(j) > 90)) j++;
+      term = term.slice(0, w.charCodeAt(i) - 65) + w.slice(i + 1, j);
+      ix.terms.push(term);
+      i = j;
+    }
+    ix.page = new Uint32Array(raw.docs);
+    ix.first = [];
+    ix.heads = new Array(raw.docs);
+    for (var p = 0, doc = 0, h = 0; p < raw.pages.length; p++) {
+      ix.first.push(doc);
+      ix.page[doc++] = p;
+      for (var s = 0; s < raw.pages[p][4]; s++, h += 2) {
+        ix.heads[doc] = [raw.heads[h], raw.heads[h + 1]];
+        ix.page[doc++] = p;
+      }
+    }
+    var lengths = numbers(raw.lengths), total = 0;
+    lengths.forEach(function (n) { total += n; });
+    // How much one more use of a word counts falls with the length of the text: BM25.
+    var mean = total / Math.max(1, lengths.length) || 1;
+    ix.damp = Float32Array.from(lengths, function (n) { return 1.2 * (0.3 + 0.7 * n / mean); });
+    ix.unit = new Float32Array(raw.docs);
+    return ix;
+  }
+
+  function placesOf(ix, t) {
+    if (ix.read[t]) return ix.read[t];
+    var n = numbers(ix.places[t]), docs = [], uses = [], doc = 0;
+    for (var i = 0; i < n.length; i++) {
+      doc += Math.floor(n[i] / 2);
+      docs.push(doc++);
+      uses.push(n[i] % 2 ? n[++i] : 4);
+    }
+    return (ix.read[t] = { docs: docs, uses: uses });
+  }
+  function lower(ix, w) {
+    var a = 0, b = ix.terms.length;
+    while (a < b) { var m = (a + b) >> 1; if (ix.terms[m] < w) a = m + 1; else b = m; }
+    return a;
+  }
+
+  // The words of the index that `unit` can stand for, each with how much it counts.
+  function candidates(ix, unit, seen) {
+    var w = unit.word, out = [], exact = false, terms = ix.terms, i;
+    function range(stem, weigh) {
+      for (var j = lower(ix, stem); j < terms.length && terms[j].startsWith(stem); j++) {
+        var t = terms[j];
+        // A name in parts is found by its parts.
+        if (t !== w && !unit.name && /[._]/.test(t)) continue;
+        var weight = weigh(t);
+        if (weight) out.push([j, weight]);
+      }
+    }
+    range(w, function (t) {
+      if (t === w) { exact = true; return 1; }
+      if (unit.last) return 0.5 + 0.35 * w.length / t.length;
+      return w.length > 2 ? 0.15 + 0.35 * w.length / t.length : 0;
+    });
+    if (unit.name) return { list: out, exact: exact };
+    if (/[^s]s$/.test(w) && w.length > 3) {
+      i = lower(ix, w.slice(0, -1));
+      if (terms[i] === w.slice(0, -1)) { out.push([i, 0.7]); seen[terms[i]] = 1; }
+    }
+    var stem = w.replace(/(ations?|ings?|ed|ers?|es|ly)$/, '');
+    if (!exact && stem !== w && stem.length > 3) range(stem, function (t) { seen[t] = 1; return 0.5 * stem.length / t.length; });
+    if (!out.length && w.length > 3) {
+      for (i = 0; i < terms.length; i++) {
+        var t = terms[i];
+        if (t.length < w.length - 1 || (!unit.last && t.length > w.length + 1) || /[._]/.test(t)) continue;
+        if (t.length <= w.length + 1 && slip(w, t, false)) out.push([i, t[0] === w[0] ? 0.6 : 0.4]);
+        else if (unit.last && t[0] === w[0] && slip(w, t, true)) out.push([i, 0.4 * w.length / t.length]);
+        else continue;
+        seen[t] = 1;
+      }
+    }
+    if (out.length > 400) {
+      out.sort(function (a, b) { return ix.places[b[0]].length * b[1] - ix.places[a[0]].length * a[1]; });
+      out.length = 400;
+    }
+    return { list: out, exact: exact };
+  }
+
+  function search(ix, text, options) {
+    var units = [], names = [], had = {}, seen = {};
+    words(text, function (from, to, word, level) {
+      var unit = { word: word, last: to === text.length, name: level > 0 };
+      if (had[level + word]) return;
+      had[level + word] = 1;
+      if (level) names.push(unit); else if (units.length < 12) units.push(unit);
+    });
+    if (!units.length) return [];
+    var needed = 0;
+    units.forEach(function (u, k) {
+      if (!(COMMON[u.word] || (u.word.length === 1 && u.word < '\x7f' && !u.last))) needed |= 1 << k;
+    });
+    if (!needed) needed = (1 << units.length) - 1;
+
+    var allowed = null;
+    if (options.tag && options.tag.length) {
+      var wanted = [].concat(options.tag);
+      allowed = ix.tags.map(function (tag) {
+        for (var t = tag; t; t = ix.tags[t[2]]) if (wanted.indexOf(t[0]) >= 0) return true;
+        return false;
+      });
+    }
+
+    var score = new Float32Array(ix.docs), mask = new Int32Array(ix.docs);
+    var title = new Float32Array(ix.pages.length), titleMask = new Int32Array(ix.pages.length), found = new Int32Array(ix.pages.length);
+    var unit = ix.unit;
+    units.concat(names).forEach(function (u, k) {
+      var c = candidates(ix, u, seen), bit = u.name ? 0 : 1 << k, touched = [], best = {}, count = 0;
+      c.list.forEach(function (it) { if (!c.exact || ix.terms[it[0]] === u.word) count += placesOf(ix, it[0]).docs.length; });
+      count = Math.min(count, ix.docs);
+      var rare = Math.log(1 + (ix.docs - count + 0.5) / (count + 0.5)) * (u.name ? 1.5 : 1);
+      c.list.forEach(function (it) {
+        var places = placesOf(ix, it[0]), weight = it[1] * rare;
+        for (var i = 0; i < places.docs.length; i++) {
+          var doc = places.docs[i], p = ix.page[doc], use = places.uses[i], tf = use >> 2;
+          if (allowed && !allowed[ix.pages[p][3]]) continue;
+          if (use & 1 && !(best[p] >= weight * 5)) best[p] = weight * 5;
+          var s = weight * ((tf ? tf * 2.2 / (tf + ix.damp[doc]) : 0) + (use & 2 ? 3 : 0));
+          if (s > unit[doc]) { if (!unit[doc]) touched.push(doc); unit[doc] = s; }
+        }
+      });
+      touched.forEach(function (doc) { score[doc] += unit[doc]; unit[doc] = 0; mask[doc] |= bit; found[ix.page[doc]] |= bit | 1 << 30; });
+      for (var p in best) { title[p] += best[p]; titleMask[p] |= bit; found[p] |= bit | 1 << 30; }
+    });
+
+    var most = 0, p;
+    for (p = 0; p < found.length; p++) if (found[p]) most = Math.max(most, bits(found[p] & needed));
+    if (!most) return [];
+    var list = [], all = bits(needed);
+    for (p = 0; p < found.length; p++) {
+      if (!found[p] || bits(found[p] & needed) < most) continue;
+      var top = 0, rest = 0, end = ix.first[p] + ix.pages[p][4], docs = [];
+      for (var doc = ix.first[p]; doc <= end; doc++) {
+        if (!score[doc]) continue;
+        var part = bits((mask[doc] | titleMask[p]) & needed) / all, s = score[doc] * part * part;
+        docs.push([doc, s]);
+        rest += s;
+        top = Math.max(top, s);
+      }
+      list.push({ page: p, docs: docs, score: title[p] + top + 0.15 * Math.min(rest - top, top) });
+    }
+    list.sort(function (a, b) { return b.score - a.score || a.page - b.page; });
+
+    // What was typed, found as it was typed, counts for more. Only the best pages are looked at.
+    var phrase = foldAll(text.trim().replace(/\s+/g, ' ').replace(/::/g, '.')), long = units.length > 1;
+    list = list.slice(0, 80);
+    list.forEach(function (it) {
+      var name = foldAll(ix.pages[it.page][1]), gain = 1, best = 0;
+      if (name === phrase) gain = 2.5;
+      else if (name.endsWith('.' + phrase) || name.endsWith(' ' + phrase)) gain = 1.6;
+      else if (name.startsWith(phrase)) gain = 1.5;
+      else if (name.indexOf(phrase) >= 0) gain = 1.25;
+      // Of two titles with the word, the shorter one is more about it.
+      if (title[it.page]) gain *= 1 + 0.3 * Math.min(1, phrase.length / Math.max(1, name.length));
+      it.docs.forEach(function (d) {
+        var head = ix.heads[d[0]], more = 1;
+        if (head) {
+          head = foldAll(head[1]);
+          if (head === phrase) more = 1.8; else if (head.indexOf(phrase) >= 0) more = 1.3;
+        }
+        if (long && more === 1 && ix.text && foldAll(ix.text[d[0]]).indexOf(phrase) >= 0) more = 1.4;
+        d[1] *= more;
+        best = Math.max(best, more);
+      });
+      it.score *= gain * Math.max(1, best);
+      it.docs.sort(function (a, b) { return b[1] - a[1] || a[0] - b[0]; });
+    });
+    list.sort(function (a, b) { return b.score - a.score || a.page - b.page; });
+    return show(ix, list, units, seen, options.limit || 24);
+  }
+
+  // The parts of `text` that match, as [from, to, unit], in order.
+  function marks(text, units, seen) {
+    var out = [];
+    words(text, function (from, to, word, level) {
+      if (level === 2) return;
+      for (var k = 0; k < units.length; k++) {
+        var w = units[k].word;
+        if (word === w) { out.push([from, to, k]); return; }
+        if ((units[k].last || w.length > 2) && word.startsWith(w)) { out.push([from, Math.min(to, from + w.length), k]); return; }
+      }
+      if (seen[word]) out.push([from, to, 0]);
+    });
+    return out.sort(function (a, b) { return a[0] - b[0] || b[1] - a[1]; });
+  }
+  function paint(text, found, from, to) {
+    var out = '', at = from;
+    for (var i = 0; i < found.length; i++) {
+      var a = found[i][0], b = found[i][1];
+      if (a < at || b > to) continue;
+      while (i + 1 < found.length && found[i + 1][0] <= b + 1 && found[i + 1][1] <= to && (found[i + 1][0] <= b || /[._]/.test(text[b]))) b = Math.max(b, found[++i][1]);
+      out += escape(text.slice(at, a)) + '<mark>' + escape(text.slice(a, b)) + '</mark>';
+      at = b;
+    }
+    return out + escape(text.slice(at, to));
+  }
+  // The stretch of `text` with the most of what was asked for.
+  function excerpt(text, found) {
+    var size = 160, best = 0, start = 0;
+    for (var i = 0; i < found.length && i < 400; i++) {
+      var kinds = 0, n = 0;
+      for (var j = i; j < found.length && found[j][1] < found[i][0] + size - 30; j++) { kinds |= 1 << found[j][2]; n++; }
+      var value = bits(kinds) * 10 + Math.min(n, 5);
+      if (value > best) { best = value; start = found[i][0]; }
+    }
+    var from = Math.max(0, start - 30);
+    if (from) { var gap = text.indexOf(' ', from); from = gap >= 0 && gap < start ? gap + 1 : start; }
+    var to = Math.min(text.length, from + size);
+    if (to < text.length) { var stop = text.lastIndexOf(' ', to); if (stop > from + 60) to = stop; }
+    return (from ? '\u2026' : '') + paint(text, found, from, to) + (to < text.length ? '\u2026' : '');
+  }
+
+  function show(ix, list, units, seen, limit) {
+    var hits = [];
+    for (var i = 0; i < list.length && hits.length < limit; i++) {
+      var p = ix.pages[list[i].page], tag = ix.tags[p[3]];
+      var base = { url: p[0], page: p[1], crumbs: ix.trails[p[2]], heading: '', html: '', kind: 'page', tag: tag ? tag[0] : '' };
+      var add = function (kind, html, head) {
+        hits.push(Object.assign({}, base, { kind: kind, html: html, heading: head ? head[1] : '', url: head ? base.url + '#' + encodeURIComponent(head[0]) : base.url }));
+      };
+      add('page', paint(p[1], marks(p[1], units, seen), 0, p[1].length));
+      // The best page may show more of its sections than the others.
+      var room = i ? 3 : 5, floor = list[i].docs.length ? list[i].docs[0][1] * 0.25 : 0;
+      for (var j = 0; j < list[i].docs.length && room > 0 && hits.length < limit; j++) {
+        var doc = list[i].docs[j][0], head = ix.heads[doc];
+        if (list[i].docs[j][1] < floor) break;
+        var named = head ? marks(head[1], units, seen) : [], had = 0;
+        if (named.length) {
+          add('heading', paint(head[1], named, 0, head[1].length), head);
+          named.forEach(function (m) { had |= 1 << m[2]; });
+          room--;
+        }
+        if (!ix.text || !room || hits.length >= limit) continue;
+        var text = ix.text[doc].replace(/\s+/g, ' '), inside = marks(text, units, seen), new_ = 0;
+        inside.forEach(function (m) { new_ |= 1 << m[2]; });
+        if (inside.length && (!named.length || new_ & ~had)) { add('text', excerpt(text, inside), head); room--; }
+      }
+    }
+    return hits;
+  }
+
+  window.bloodydocsSearch = function (url) {
+    var ix = null, loading = null, arrived;
+    function get(from) {
+      return fetch(from).then(function (r) {
+        if (!r.ok) throw new Error('search: ' + from + ' answered ' + r.status);
+        return r.json();
+      });
+    }
+    var api = {
+      tags: [],
+      full: new Promise(function (done) { arrived = done; }),
+      load: function () {
+        if (loading) return loading;
+        loading = get(url).then(function (raw) {
+          ix = prepare(raw);
+          api.tags = raw.tags.map(function (t) { return { tag: t[0], title: t[1] }; });
+          get(url.replace(/[^\/]*$/, '') + raw.text).then(function (text) { ix.text = text; }).catch(function () {}).then(arrived);
+        });
+        // A failed load can be tried again.
+        loading.catch(function () { loading = null; });
+        return loading;
+      },
+      query: function (text, options) {
+        return ix && text ? search(ix, text, options || {}) : [];
+      }
+    };
+    return api;
+  };
+})();
+"#

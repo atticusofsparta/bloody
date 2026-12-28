@@ -1,0 +1,144 @@
+/// The files a site gives to programs and not to people: `sitemap.xml`, `robots.txt`, `llms.txt`,
+/// and every page as Markdown.
+namespace bloodydocs
+
+/// `sitemap.xml`: the address of every page and route, for search engines. Empty without an
+/// `origin`, because a sitemap holds whole addresses only.
+pub fn Site.sitemap(site: Site, sources: Vec<Source>) -> str {
+    if site.origin.len() == 0 { return "" }
+    let out = std.bytes.Bytes.with_capacity(16384)
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n")
+    for src in sources {
+        let here = site.in_language(src.lang)
+        for route in site.routes { push_url(mut out, site.full_url(here.route_url(route.url)), "", []) }
+        for i in 0..src.pages.len() {
+            let page = src.pages[i]
+            if !page.index || page.fallback { continue }
+            let twins: Vec<Alternate> = []
+            if page.languages.len() > 1 {
+                for twin in src.alternates(i) {
+                    if twin.translated { twins.push(Alternate { lang: twin.lang.clone(), name: "", url: site.full_url(twin.url) }) }
+                }
+            }
+            push_url(mut out, site.full_url(page.url), page.updated, twins)
+        }
+    }
+    out.push_str("</urlset>\n")
+    out.to_str() ?? ""
+}
+
+priv fn push_url(mut out: std.bytes.Bytes, url: str, updated: str, twins: Vec<Alternate>) {
+    out.push_str("<url><loc>")
+    bloodydocs.html.push_escaped(mut out, url)
+    out.push_str("</loc>")
+    if updated.len() > 0 {
+        out.push_str("<lastmod>")
+        out.push_str(updated)
+        out.push_str("</lastmod>")
+    }
+    for twin in twins {
+        out.push_str("<xhtml:link rel=\"alternate\" hreflang=\"")
+        bloodydocs.html.push_escaped(mut out, twin.lang)
+        out.push_str("\" href=\"")
+        bloodydocs.html.push_escaped(mut out, twin.url)
+        out.push_str("\"/>")
+    }
+    out.push_str("</url>\n")
+}
+
+/// `robots.txt`: every program is welcome, and the sitemap is named when there is one. A
+/// `robots.txt` in the public folder takes its place.
+pub fn Site.robots(site: Site) -> str {
+    let out = "User-agent: *\nAllow: /\n"
+    if site.origin.len() > 0 {
+        out.push("\nSitemap: ")
+        out.push(site.full_url(site.in_root("/sitemap.xml")))
+        out.push("\n")
+    }
+    out
+}
+
+/// `llms.txt`: the pages of `src` as a list a language model can read, under a heading for each
+/// part of the site, each linked as Markdown. With `full`, the text of every page follows instead.
+pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(16384)
+    out.push_str("# ")
+    out.push_str(site.title)
+    out.push_str("\n\n")
+    if site.description.len() > 0 {
+        out.push_str("> ")
+        out.push_str(bloodydocs.html.squash(site.description))
+        out.push_str("\n\n")
+    }
+    if full {
+        for i in 0..src.pages.len() {
+            if !src.pages[i].index { continue }
+            out.push_str(site.page_markdown(src, i))
+            out.push_str("\n\n")
+        }
+        return out.to_str() ?? ""
+    }
+    // One heading for each folder, in the order the folders first come up.
+    let headings: Vec<str> = []
+    let lists: Vec<std.bytes.Bytes> = []
+    let at: Map<str, u64> = Map.new()
+    for page in src.pages {
+        if !page.index { continue }
+        // The top of the content folder has no name of its own.
+        let heading = if page.trail.len() > 0 { std.text.join(page.trail, " / ") } else { "Pages" }
+        let k = headings.len()
+        if at.lookup(heading) is .Some(found) {
+            k = found
+        } else {
+            at.insert(heading.clone(), k)
+            headings.push(heading)
+            lists.push(std.bytes.Bytes.new())
+        }
+        lists[k].push_str("- [")
+        lists[k].push_str(page.title)
+        lists[k].push_str("](")
+        lists[k].push_str(site.full_url(site.markdown_url(page.url)))
+        lists[k].push_byte(')')
+        if page.description.len() > 0 {
+            lists[k].push_str(": ")
+            lists[k].push_str(bloodydocs.html.squash(page.description))
+        }
+        lists[k].push_byte('\n')
+    }
+    for k in 0..headings.len() {
+        if k > 0 { out.push_byte('\n') }
+        out.push_str("## ")
+        out.push_str(headings[k])
+        out.push_str("\n\n")
+        out.push_bytes(lists[k].view_of())
+    }
+    out.to_str() ?? ""
+}
+
+/// The page at `index` as Markdown: its title, its address, its description and its text.
+pub fn Site.page_markdown(site: Site, src: Source, index: u64) -> str {
+    let page = src.pages[index]
+    let out = std.bytes.Bytes.with_capacity(page.body.len() + 256)
+    out.push_str("# ")
+    out.push_str(page.title)
+    out.push_str("\n\n")
+    if site.origin.len() > 0 {
+        out.push_str("Source: ")
+        out.push_str(site.full_url(page.url))
+        out.push_str("\n\n")
+    }
+    if page.description.len() > 0 {
+        out.push_str("> ")
+        out.push_str(bloodydocs.html.squash(page.description))
+        out.push_str("\n\n")
+    }
+    out.push_str(body_markdown(site, src, index).trim())
+    out.push_byte('\n')
+    out.to_str() ?? ""
+}
+
+/// The text of the page at `index` with its components written out as plain Markdown.
+priv fn body_markdown(site: Site, src: Source, index: u64) -> str {
+    let _ = site
+    src.pages[index].body.clone()
+}

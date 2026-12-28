@@ -1,0 +1,190 @@
+/// `meta.json`: how a folder is named, ordered and shown.
+namespace bloodydocs
+
+/// A folder's `meta.json`.
+priv struct Meta {
+    /// The file, relative to the content folder.
+    file: str
+    title: str = ""
+    description: str = ""
+    icon: str = ""
+    /// Whether the folder is a root folder: a part of the site with a sidebar of its own.
+    root: bool = false
+    /// The type of a root folder, such as `version`, or empty for the usual one.
+    kind: str = ""
+    open: bool = false
+    collapsible: bool = true
+    /// Whether `pages` is given.
+    listed: bool = false
+    pages: Vec<Entry> = []
+    /// The page or link the folder's own name leads to, when `pagesIndex` is given.
+    index: Option<Entry> = .None
+}
+
+/// One entry of `pages`.
+priv enum Entry {
+    /// `...`, or `z...a` for the reverse: everything not named by another entry.
+    Rest { reversed: bool }
+    /// `...folder`: a folder's entries without the folder.
+    Extract { path: str }
+    /// `!item`: left out of `...`.
+    Except { path: str }
+    /// `---[icon]Label---`
+    Rule { label: str, icon: str }
+    /// `[icon][Text](url)` or `external:[Text](url)`
+    Link { text: str, url: str, icon: str, external: bool }
+    /// A page or folder, relative to the folder.
+    Item { path: str }
+}
+
+priv const META_KEYS: str = "title description icon root defaultOpen collapsible pages pagesIndex"
+
+/// Reads the `meta.json` whose text is `text`. `file` is where it is, for messages.
+priv fn parse_meta(file: str, text: str) -> Meta fails { Error } {
+    let value = try {
+        std.json.Value.parse(text)?
+    } catch {
+        std.json.Bad { at, .. } => {
+            let line = line_at(text, at)
+            fail Error { path: "$file:$line", message: "is not valid JSON" }
+        },
+    }
+    if !value.is_object() { fail Error { path: file.clone(), message: "should be a JSON object: `{ \"title\": \"...\" }`" } }
+    for key in value_keys(value) {
+        let meant = nearest(key, META_KEYS.split(" "))
+        if meant.len() > 0 && !META_KEYS.split(" ").contains(key) {
+            fail Error { path: file.clone(), message: "sets `$key`, which is not a setting; did you mean `$meant`?" }
+        }
+    }
+    let meta = Meta { file: file.clone() }
+    meta.title = meta_text(value, "title", file)?
+    meta.description = meta_text(value, "description", file)?
+    meta.icon = meta_text(value, "icon", file)?
+    meta.open = meta_flag(value, "defaultOpen", false, file)?
+    meta.collapsible = meta_flag(value, "collapsible", true, file)?
+    if value.get_view("root") is .Some(v) {
+        if v.as_str() is .Some(kind) {
+            meta.root = true
+            meta.kind = kind.clone()
+        } else {
+            meta.root = meta_flag(value, "root", false, file)?
+        }
+    }
+    if value.get_view("pagesIndex") is .Some(v) {
+        let spec = v.as_str() ?? ""
+        if spec.len() == 0 { fail Error { path: file.clone(), message: "`pagesIndex` should be a page or a link, as text" } }
+        meta.index = .Some(parse_entry(spec, file)?)
+    }
+    if value.get_view("pages") is .Some(list) {
+        if !list.is_array() { fail Error { path: file.clone(), message: "`pages` should be a list" } }
+        meta.listed = true
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) {
+                let .Some(spec) = item.as_str() else {
+                    fail Error { path: file.clone(), message: "`pages` should hold text only: its item ${i + 1} is not" }
+                }
+                meta.pages.push(parse_entry(spec, file)?)
+            }
+        }
+    }
+    meta
+}
+
+priv fn value_keys(value: std.json.Value) -> Vec<str> {
+    match value {
+        std.json.Value.Object { keys, .. } => {
+            let out: Vec<str> = []
+            for i in 0..keys.len() { out.push(keys.get(i).clone()) }
+            out
+        }
+        _ => []
+    }
+}
+
+priv fn meta_text(value: std.json.Value, key: str, file: str) -> str fails { Error } {
+    let .Some(v) = value.get_view(key) else { return "" }
+    let .Some(text) = v.as_str() else { fail Error { path: file.clone(), message: "`$key` should be text" } }
+    text
+}
+
+priv fn meta_flag(value: std.json.Value, key: str, usual: bool, file: str) -> bool fails { Error } {
+    let .Some(v) = value.get_view(key) else { return usual }
+    let .Some(flag) = v.as_bool() else { fail Error { path: file.clone(), message: "`$key` should be `true` or `false`" } }
+    flag
+}
+
+/// The number of the line that byte `at` of `text` is on.
+priv fn line_at(text: str, at: u64) -> u64 {
+    let line: u64 = 1
+    let bytes: [u8] = text
+    for i in 0..std.num.min(at, bytes.len()) {
+        if bytes[i] == '\n' { line += 1 }
+    }
+    line
+}
+
+/// Reads one entry of `pages`.
+priv fn parse_entry(spec: str, file: str) -> Entry fails { Error } {
+    if spec == "..." { return Entry.Rest(false) }
+    if spec == "z...a" { return Entry.Rest(true) }
+    if spec.starts_with("---") {
+        let inner = spec.trim().clone()
+        while inner.starts_with("-") { inner = inner[1..].clone() }
+        while inner.ends_with("-") { inner = inner[0..inner.len() - 1].clone() }
+        let (icon, label) = take_icon(inner.trim().clone())
+        return Entry.Rule { label, icon }
+    }
+    if spec.starts_with("...") { return Entry.Extract(clean_path(spec[3..].clone())) }
+    if spec.starts_with("!") { return Entry.Except(clean_path(spec[1..].clone())) }
+    if spec.starts_with("[") || spec.starts_with("external:[") {
+        let forced = spec.starts_with("external:")
+        let link = if forced { spec[9..].clone() } else { spec.clone() }
+        // `[icon][Text](url)`: the icon is the first of two pairs of brackets.
+        let icon = ""
+        let two = bloodydocs.html.find_or_end(link, "][", 0)
+        let close = bloodydocs.html.find_or_end(link, "](", 0)
+        if two < close {
+            icon = link[1..two].clone()
+            link = link[two + 1..].clone()
+            close = bloodydocs.html.find_or_end(link, "](", 0)
+        }
+        if close >= link.len() || !link.ends_with(")") {
+            fail Error { path: file.clone(), message: "has a link that is not written `[Text](address)`: `$spec`" }
+        }
+        let url = link[close + 2..link.len() - 1].trim().clone()
+        let external = forced || is_external(url)
+        return Entry.Link { text: link[1..close].clone(), url, icon, external }
+    }
+    if spec.trim().len() == 0 { fail Error { path: file.clone(), message: "has an empty entry in `pages`" } }
+    Entry.Item(clean_path(spec))
+}
+
+/// Takes a leading `[icon]` off a label.
+priv fn take_icon(label: str) -> (str, str) {
+    if !label.starts_with("[") { return ("", label.clone()) }
+    let close = bloodydocs.html.find_or_end(label, "]", 0)
+    if close >= label.len() { return ("", label.clone()) }
+    (label[1..close].clone(), label[close + 1..].trim().clone())
+}
+
+/// A path as it is written in `pages`, without `./`, a final `/` or a final `.md`.
+priv fn clean_path(path: str) -> str {
+    let p = path.trim().clone()
+    while p.starts_with("./") { p = p[2..].clone() }
+    if p.ends_with("/") { p = p[0..p.len() - 1].clone() }
+    if p.ends_with(".md") { p = p[0..p.len() - 3].clone() }
+    p
+}
+
+/// Whether `url` leads away from the site: it names a scheme or another host.
+pub fn is_external(url: str) -> bool {
+    if url.starts_with("//") { return true }
+    let bytes: [u8] = url
+    for i in 0..bytes.len() {
+        let c = bytes[i]
+        if c == ':' { return i > 0 }
+        let word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (i > 0 && ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'))
+        if !word { return false }
+    }
+    false
+}

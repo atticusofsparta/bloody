@@ -42,8 +42,62 @@ pub struct Theme {
     pub components: Vec<Component> = []
 }
 
-/// Added to pages by the dev server: reloads the page when the content changes.
-pub const RELOAD_SCRIPT: str = r#"(function(){var rev=null;setInterval(function(){fetch('/__bloodydocs/rev',{cache:'no-store'}).then(function(r){return r.text()}).then(function(t){if(rev===null){rev=t}else if(rev!==t){location.reload()}}).catch(function(){})},700)})()"#
+/// Added to pages by the dev server. It reloads the page when the content changes, where the reader
+/// was, and shows why the content does not load for as long as it does not. It asks only while the
+/// page is in view.
+pub const RELOAD_SCRIPT: str = r#"(function () {
+  var rev = null, box = null, shut = '', key = 'bloodydocs-scroll';
+  function scrollers() { return document.querySelectorAll('aside, aside div, nav, nav div'); }
+  function keep() {
+    var inner = [];
+    scrollers().forEach(function (el, i) { if (el.scrollTop) inner.push([i, el.scrollTop]); });
+    try { sessionStorage.setItem(key, JSON.stringify([location.pathname, scrollX, scrollY, inner])); } catch (e) {}
+  }
+  function restore() {
+    var was = null;
+    try { was = JSON.parse(sessionStorage.getItem(key)); sessionStorage.removeItem(key); } catch (e) {}
+    if (!was || was[0] !== location.pathname) return;
+    var go = function () {
+      window.scrollTo({ left: was[1], top: was[2], behavior: 'instant' });
+      var all = scrollers();
+      was[3].forEach(function (it) { if (all[it[0]]) all[it[0]].scrollTop = it[1]; });
+    };
+    go();
+    addEventListener('load', go, { once: true });
+  }
+  function hide() { if (box) { box.remove(); box = null; } }
+  function show(errors) {
+    var text = JSON.stringify(errors);
+    if (text === shut || (box && box.text === text)) return;
+    hide();
+    box = document.createElement('div');
+    box.text = text;
+    var root = box.attachShadow({ mode: 'open' });
+    root.innerHTML = '<style>:host{all:initial}.back{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:start center;padding:12vh 16px 16px;background:rgb(0 0 0/.6);overflow:auto;box-sizing:border-box}.box{width:100%;max-width:680px;box-sizing:border-box;padding:20px 22px;border-radius:12px;background:rgb(24 24 24);color:rgb(237 237 237);font:14px/1.6 system-ui,sans-serif;outline:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}h2{margin:0;font-size:16px;font-weight:500}button{font:inherit;font-size:13px;color:inherit;background:rgb(44 44 44);border:0;border-radius:7px;padding:4px 10px;cursor:pointer}button:focus-visible{outline:2px solid rgb(255 90 95);outline-offset:2px}pre{margin:0 0 10px;padding:12px 14px;border-radius:8px;background:rgb(12 12 12);white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace}b{display:block;font-weight:400;color:rgb(255 110 115)}p{margin:12px 0 0;color:rgb(160 160 160);font-size:13px}</style><div class="back"><div class="box" role="alertdialog" aria-modal="true" aria-label="Content error" tabindex="-1"><div class="top"><h2>The content could not be loaded</h2><button type="button">Close</button></div><div class="list"></div><p>Fix the file and this goes away by itself.</p></div></div>';
+    errors.forEach(function (e) {
+      var pre = document.createElement('pre'), file = document.createElement('b');
+      file.textContent = e.path;
+      pre.append(file, e.message);
+      root.querySelector('.list').append(pre);
+    });
+    var close = function () { shut = text; hide(); };
+    root.querySelector('button').onclick = close;
+    root.querySelector('.box').onkeydown = function (e) { if (e.key === 'Escape') close(); };
+    document.body.append(box);
+    root.querySelector('.box').focus({ preventScroll: true });
+  }
+  function ask() {
+    if (document.hidden) return setTimeout(ask, 500);
+    fetch('/__bloodydocs/rev', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (now) {
+      if (now.errors.length) show(now.errors);
+      else if (rev !== null && now.rev !== rev) { rev = now.rev; keep(); location.reload(); return; }
+      else { shut = ''; hide(); }
+      if (rev === null) rev = now.errors.length ? '' : now.rev;
+    }).catch(function () {}).then(function () { setTimeout(ask, 500); });
+  }
+  restore();
+  ask();
+})()"#
 
 /// A document that sends the reader on to `url`.
 pub fn redirect(url: str) -> str {

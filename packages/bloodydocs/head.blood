@@ -2,17 +2,95 @@
 namespace bloodydocs
 
 /// The tags search engines and link previews read, for a document with this title, description
-/// and address. A theme writes them into `<head>`.
+/// and address. `url` is the address the document is served at, or empty for one with none, such as
+/// the page shown for a missing address. A theme writes them into `<head>`.
+///
+/// Addresses other sites read have to be whole, so the canonical address, the languages and the
+/// card's address and picture need `Site.origin`.
 pub fn Site.head_tags(site: Site, title: str, description: str, url: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(512)
-    if description.len() > 0 {
-        out.push_str("<meta name=\"description\" content=\"")
-        bloodydocs.html.push_escaped(mut out, description)
+    let out = std.bytes.Bytes.with_capacity(1024)
+    let path = neutral_path(site, url)
+    let facts: Option<Facts> = if url.len() > 0 { site.facts.lookup(path) } else { .None }
+    let index = url.len() > 0
+    let is_page = false
+    let languages: Vec<str> = []
+    if facts is .Some(f) {
+        index = f.index
+        is_page = true
+        languages = f.languages.clone()
+    }
+    if description.len() > 0 { push_meta(mut out, "name", "description", description) }
+    out.push_str("<meta name=\"generator\" content=\"Bloodydocs\">\n")
+    if !index { push_meta(mut out, "name", "robots", "noindex") }
+
+    // A page shown in the default language for want of a translation is that page.
+    let home = if is_page && !languages.contains(site.lang) { route_url_in(site, "", path) } else { url.clone() }
+    if site.origin.len() > 0 && index {
+        push_link(mut out, "canonical", "", site.full_url(home))
+        if languages.len() > 1 {
+            for locale in site.locales {
+                if !languages.contains(locale.code) { continue }
+                push_link(mut out, "alternate", locale.code, site.full_url(route_url_in(site, locale.code, path)))
+            }
+            if languages.contains(site.default_lang()) {
+                push_link(mut out, "alternate", "x-default", site.full_url(route_url_in(site, "", path)))
+            }
+        }
+    }
+    if is_page {
+        out.push_str("<link rel=\"alternate\" type=\"text/markdown\" href=\"")
+        bloodydocs.html.push_escaped(mut out, site.markdown_url(url))
         out.push_str("\">\n")
     }
-    let _ = site
-    let _ = title
-    let _ = url
-    out.push_str("<meta name=\"generator\" content=\"Bloodydocs\">\n")
+
+    push_meta(mut out, "property", "og:type", if is_page { "article" } else { "website" })
+    push_meta(mut out, "property", "og:title", if title.len() > 0 { title } else { site.title })
+    push_meta(mut out, "property", "og:site_name", site.title)
+    if description.len() > 0 { push_meta(mut out, "property", "og:description", description) }
+    if site.origin.len() > 0 && url.len() > 0 { push_meta(mut out, "property", "og:url", site.full_url(home)) }
+    let picture = site.image.len() > 0 && (site.origin.len() > 0 || is_external(site.image))
+    if picture {
+        let image = if is_external(site.image) { site.image.clone() } else { site.full_url(site.in_root(site.image)) }
+        push_meta(mut out, "property", "og:image", image)
+    }
+    push_meta(mut out, "name", "twitter:card", if picture { "summary_large_image" } else { "summary" })
     out.to_str() ?? ""
+}
+
+priv fn push_meta(mut out: std.bytes.Bytes, attr: str, name: str, content: str) {
+    out.push_str("<meta ")
+    out.push_str(attr)
+    out.push_str("=\"")
+    out.push_str(name)
+    out.push_str("\" content=\"")
+    bloodydocs.html.push_escaped(mut out, content)
+    out.push_str("\">\n")
+}
+
+priv fn push_link(mut out: std.bytes.Bytes, rel: str, lang: str, href: str) {
+    out.push_str("<link rel=\"")
+    out.push_str(rel)
+    if lang.len() > 0 {
+        out.push_str("\" hreflang=\"")
+        bloodydocs.html.push_escaped(mut out, lang)
+    }
+    out.push_str("\" href=\"")
+    bloodydocs.html.push_escaped(mut out, href)
+    out.push_str("\">\n")
+}
+
+/// `url`, an address on the site, with the site's `origin` before it. Without an `origin` it
+/// stays as it is.
+pub fn Site.full_url(site: Site, url: str) -> str {
+    let out = site.origin.clone()
+    while out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    out.push(url)
+    out
+}
+
+/// The address of a file of the public folder, such as `/card.png`.
+pub fn Site.in_root(site: Site, path: str) -> str {
+    let root = site.root
+    if path.starts_with("/") { return "$root$path" }
+    "$root/$path"
 }
