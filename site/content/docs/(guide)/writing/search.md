@@ -44,7 +44,8 @@ A page with the tag `reference` is one that people look up and do not read, such
 index of their own, with their headings and the first sentence under each. The browser fetches it after the first search has
 answered, and their matches rank below the guides, unless someone types a whole name such as `std.vec.push`.
 
-The [API pages](../blood-code.md) that Bloodydocs makes have the tag already.
+The pages made [from Blood code](../blood-code.md) have the tag already. Those made [from an OpenAPI
+file](../openapi/index.md#keep-it-below-the-guides-in-search) get it when you ask.
 
 A build writes the index to `assets/search.json`, and the text for the excerpts to
 `assets/search-text.json`, which arrives after it. The browser fetches both when the reader first opens search, and keeps them.
