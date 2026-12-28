@@ -1,6 +1,6 @@
 ---
 title: Namespaces and visibility
-description: Split a program over files, call code in other files by its path, and hide what is internal.
+description: How code is split over files, found from other files, and kept private.
 ---
 
 ## Files and namespaces
@@ -25,8 +25,9 @@ pub fn sum(lines: Vec<shop.cart.Line>) -> u64 {
 }
 ```
 
-There are no imports. `shop.cart.Line` works from any file, so you can read where a name comes from
-on the line that uses it. Inside the same namespace the short name is enough, also across files.
+Blood does without imports. `shop.cart.Line` works from any file, so you can read where a name comes
+from on the line that uses it. Inside the same namespace the short name is enough, also across
+files.
 
 A few everyday names from the standard library, such as `Vec`, `Map`, `Option` and `Ordering`, work
 without a path. Everything else in it starts with `std.`, such as `std.num.min`.
@@ -35,8 +36,8 @@ without a path. Everything else in it starts with `std.`, such as `std.num.min`.
 
 - One namespace can span several files.
 - A `namespace` line applies until the next one in the file, or to its end.
-- The order of files does not matter, and there is no list of them to keep. Blood reads every
-  `.blood` file of the package.
+- Blood reads every `.blood` file of the package, in no particular order. You do not list them
+  anywhere.
 - By custom, `namespace shop.cart` is in `shop/cart.blood` or `cart.blood` of the package `shop`.
   The compiler does not require it.
 
@@ -86,7 +87,7 @@ A test for private code goes in a file of the same namespace, where the code is 
 ## One name, one definition
 
 Two definitions in a namespace cannot share a name, even if one is private and even if they are in
-different files. There is no overloading. A test counts too: `test "total"` beside `fn total` is a
-`duplicate_definition`.
+different files. That also rules out overloading. A test counts too: `test "total"` beside
+`fn total` is a `duplicate_definition`.
 
 A name that is also a keyword can be used with `r#` in front, as in `std.r#test.TempDir`.

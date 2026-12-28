@@ -1,6 +1,6 @@
 ---
 title: Layers
-description: Write implementations that hold state, need other services or wrap one another, and put them together.
+description: Supply services with implementations that keep state, need other services or wrap one another.
 ---
 
 A [layer](./services.md#supplying-one) implements a service. The simplest ones are a list of

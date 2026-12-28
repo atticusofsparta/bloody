@@ -1,6 +1,6 @@
 ---
 title: Testing concurrent code
-description: Make tasks run in an order that you can repeat, and try many orders to find the one that breaks.
+description: Repeat the exact order in which tasks ran, and search for the order that breaks them.
 ---
 
 Code that runs side by side can work a thousand times and fail once. Blood's tests can choose the

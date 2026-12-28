@@ -1,6 +1,6 @@
 ---
 title: Closures and function values
-description: Pass behavior to a function with a closure, and keep behavior in a field with a function pointer.
+description: Pass behavior to a function, or keep it in a field.
 ---
 
 ## Closures

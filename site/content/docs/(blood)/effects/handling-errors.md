@@ -1,6 +1,6 @@
 ---
 title: Handling and translating errors
-description: Turn low-level errors into ones your callers understand, and report them well at the end.
+description: Turn low-level errors into messages that help the person who reads them.
 ---
 
 ## Translate at the border

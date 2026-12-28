@@ -1,6 +1,6 @@
 ---
 title: Failures
-description: Make a function fail, pass a failure on, or replace it with a value.
+description: The three things to do with a failure: make one, pass it on, or replace it with a value.
 ---
 
 ## Failing

@@ -1,6 +1,6 @@
 ---
 title: Making it fast
-description: Know what costs time in Blood, and fix the usual causes before reaching for special tools.
+description: What costs time in Blood, and how to fix the usual causes before reaching for special tools.
 ---
 
 Blood programs are quick without effort: values lie next to each other in memory, generic code is

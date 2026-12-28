@@ -20,8 +20,8 @@ A constant always states its type. It can use other constants, in any order.
 
 ## Calling functions at compile time
 
-A constant can call your own functions. There is no special kind of function for this: any function
-works that needs nothing from the outside world.
+A constant can call your own functions. Any function works, as long as it needs nothing from the
+outside world. You do not have to mark it.
 
 ```blood
 fn crc_table() -> [u32; 256] {
