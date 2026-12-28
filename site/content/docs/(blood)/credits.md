@@ -1,6 +1,6 @@
 ---
 title: Credits and license
-description: See where this documentation comes from and how you may use it.
+description: Where this documentation comes from, and how you may use it.
 icon: info
 ---
 

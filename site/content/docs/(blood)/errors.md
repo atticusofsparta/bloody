@@ -1,6 +1,6 @@
 ---
 title: Common errors
-description: Find the message you got, what it means, and the usual fix.
+description: Look up a message to see what it means and how to fix it.
 icon: bug
 ---
 

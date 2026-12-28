@@ -1,6 +1,6 @@
 ---
 title: Coming from Go
-description: Map the Go you know to Blood, and learn the two ideas Go does not have.
+description: What to write in place of the Go you know, and the two ideas Go does not have.
 ---
 
 | In Go | In Blood |
@@ -32,7 +32,7 @@ description: Map the Go you know to Blood, and learn the two ideas Go does not h
 
 ## Values have one owner
 
-There is no garbage collector. When you give a list to something that keeps it, the old name is
+Blood has no garbage collector. When you give a list to something that keeps it, the old name is
 gone, unless you clone it. Read [Ownership](../ownership/index.md) before you write much: it is the
 one thing Go does not prepare you for.
 

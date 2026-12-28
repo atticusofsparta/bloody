@@ -1,6 +1,6 @@
 ---
 title: Fakes
-description: Test code that uses files, time, the environment or your own services without touching the real ones.
+description: Test code that uses files, time or the environment without touching the real ones.
 ---
 
 Code that reaches outside the program says so with [`needs`](../effects/index.md). In a test you

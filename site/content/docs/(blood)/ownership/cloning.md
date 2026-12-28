@@ -1,6 +1,6 @@
 ---
 title: Cloning
-description: Copy a value when two places must own it, and avoid the copies you do not need.
+description: When a copy is right, and how to avoid the ones you do not need.
 ---
 
 ## clone

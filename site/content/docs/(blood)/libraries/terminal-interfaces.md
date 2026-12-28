@@ -4,8 +4,6 @@ description: Build a full-screen program for the terminal with tui, with keys, m
 icon: window
 ---
 
-After this page you can build an interactive program that fills the terminal, and test it without one.
-
 ```add
 tui
 ```
@@ -95,15 +93,23 @@ Package {
 
 ```blood title="tasks.blood" cont
 pub fn main() -> u8 {
-    provide { std.sys.Host, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    provide {
+        std.sys.Host, std.os.Libc, std.os.ExitCleanup,
+        terminal.HostSys, terminal.TermWakeCtlSys,
+    } {
         let config = tui.RunConfig { title: "Tasks" }
         let rt = tui.Runtime.new<Msg>(80, 24, .Dark, terminal.caps_from_env(), config)
-        let tasks = Tasks { names: ["Write", "Test", "Ship"], done: [false, false, false] }
+        let tasks = Tasks {
+            names: ["Write", "Test", "Ship"],
+            done: [false, false, false],
+        }
         let wake = terminal.WakeChannel.open()
         defer wake.close()
         let inbox = std.sync.Channel.new<Msg>(16)
         defer inbox.release()
-        let status = tui.run(mut rt, mut tasks, config, wake, inbox, draw, update, on_event)
+        let status = tui.run(
+            mut rt, mut tasks, config, wake, inbox, draw, update, on_event,
+        )
         if status == 0 { 0 } else { 1 }
     }
 }

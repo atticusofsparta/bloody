@@ -1,6 +1,6 @@
 ---
 title: Measuring
-description: Compare two ways of doing something, and find what a program spends its time and memory on.
+description: Find out which of two ways is faster, and where a program spends its time and memory.
 ---
 
 ## Compare two functions

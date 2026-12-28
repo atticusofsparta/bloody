@@ -4,8 +4,6 @@ description: Serve a JSON API from a typed service, answer errors with the right
 icon: globe
 ---
 
-After this page you have a small web service with typed routes, and tests for it that open no port.
-
 ```add
 http
 ```
@@ -79,19 +77,21 @@ overlap:
 ```blood title="main.blood" cont
 /// Notes that last until the program ends.
 pub layer NotesInMemory(): Notes {
-    let saved: std.sync.Shared<std.sync.Mutex<Vec<Note>>> = std.sync.Shared.new_mutex([])
+    let saved: std.sync.Mutex<Vec<Note>> = std.sync.Mutex.new([])
 
     fn list(q: Option<str>) -> Vec<Note> {
         let wanted = q ?? ""
-        saved.with_mutex { mut notes => [note.clone() for note in notes if note.text.contains(wanted)] }
+        saved.with { mut notes =>
+            [note.clone() for note in notes if note.text.contains(wanted)]
+        }
     }
     fn read(id: u64) -> Note fails { NoteError } {
-        let found = saved.with_mutex { mut notes => notes.find { note => note.id == id } }
+        let found = saved.with { mut notes => notes.find { note => note.id == id } }
         match found { .Some(note) => note, .None => fail NoteError.Missing { id } }
     }
     fn add(input: NewNote) -> Note fails { NoteError } {
         if input.text.trim() == "" { fail NoteError.Empty }
-        saved.with_mutex { mut notes =>
+        saved.with { mut notes =>
             let note = Note { id: notes.len() + 1, text: input.text.clone() }
             notes.push(note.clone())
             note
@@ -137,12 +137,16 @@ $ curl localhost:8080/notes -d '{"txt":"Buy tea"}'
 ```blood title="main.blood" cont
 test "add and read a note" {
     provide { NotesInMemory(), Notes.App } {
-        let added = http.call_req(http.TestReq.post("/notes").json(NewNote { text: "Buy tea" }))
-        assert added.status == 201 && added.json<Note>()? == Note { id: 1, text: "Buy tea" }
+        let tea = http.TestReq.post("/notes").json(NewNote { text: "Buy tea" })
+        let added = http.call_req(tea)
+        assert added.status == 201
+        assert added.json<Note>()? == Note { id: 1, text: "Buy tea" }
 
-        assert http.call_req(http.TestReq.get("/notes/1")).json<Note>()?.text == "Buy tea"
+        let read = http.call_req(http.TestReq.get("/notes/1"))
+        assert read.json<Note>()?.text == "Buy tea"
         assert http.call_req(http.TestReq.get("/notes/2")).status == 404
-        assert http.call_req(http.TestReq.post("/notes").json(NewNote { text: " " })).status == 422
+        let empty = http.TestReq.post("/notes").json(NewNote { text: " " })
+        assert http.call_req(empty).status == 422
     }
 }
 ```

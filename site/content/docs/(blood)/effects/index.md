@@ -1,6 +1,6 @@
 ---
 title: What a signature tells you
-description: Read from a function's first line what it touches outside the program and how it can fail.
+description: How the first line of a function tells you what it touches and how it can fail.
 ---
 
 A Blood signature has two parts that most languages leave out. `needs` lists what the function uses
@@ -36,7 +36,7 @@ changed.
 
 **A function with `needs` can be given something else.** The test above never touches your disk.
 `provide { std.sys.MemFs }` supplies a file system that lives in memory, and `page_size` cannot tell
-the difference. There is no mocking library and no extra parameter.
+the difference. You need neither a mocking library nor an extra parameter.
 
 **Failures cannot be overlooked.** A call that can fail has a `?`, a `??` or a `try` on it. There are
 no exceptions that pass through code without a mark.
