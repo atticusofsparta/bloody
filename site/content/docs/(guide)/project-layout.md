@@ -53,7 +53,6 @@ Commit everything but these, which the `.gitignore` leaves out:
 
 | Left out | Why |
 |---|---|
-| `.blood/` | Blood's cache and the packages it fetched |
 | `docs/docs` | The compiled program |
 | `docs/out/` | The built site |
 | `.bloody/` | Compiled [live views](./writing/live-views.md) |
