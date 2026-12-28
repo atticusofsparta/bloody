@@ -524,19 +524,28 @@ priv fn read_info(mut reports: Vec<str>, info: str, opts: Options) -> Fence {
                 code.start = std.num.parse_u64(if a.value.len() > 0 { a.value } else { "1" }) ?? 0
                 if code.start == 0 && a.value != "0" { reports.push("`lineNumbers=${a.value}` does not name a line. Write a number, such as `lineNumbers=10`.") }
             }
-            _ => { if !known { reports.push(no_setting(a.name)) } }
+            _ => {
+                let report = no_setting(a.name)
+                if !known && report.len() > 0 { reports.push(report) }
+            }
         }
     }
     Fence { code, attrs, component, line: 0 }
 }
 
-/// The report that a fence has no setting `name`.
+/// The report that a fence has no setting `name`, when it was meant to be one of ours. Any other
+/// word is left alone, because programs that check the code of a page put their own there.
 priv fn no_setting(name: str) -> str {
     if name.starts_with("{") { return "A code block cannot show the lines `$name`. Write numbers, such as `{1,3-5}`." }
-    let known = FENCE_SETTINGS.split(" ")
-    let hint = meant(name, known)
-    let listed = "`${FENCE_SETTINGS.replace(" ", "`, `")}`"
-    "A code block has no setting `$name`$hint It takes $listed."
+    let ours = match bloodydocs.html.lower(name) {
+        "filename" | "caption" => "title"
+        "linenos" | "linenums" => "lineNumbers"
+        "hl_lines" => "highlight"
+        "copy" => "noCopy"
+        _ => near(name, FENCE_SETTINGS.split(" "))
+    }
+    if ours.len() == 0 { return "" }
+    "A code block has no setting `$name`; did you mean `$ours`? It takes `${FENCE_SETTINGS.replace(" ", "`, `")}`."
 }
 
 /// How a sentence about `name` ends: with the one of `names` it was likely meant to be, if any is
