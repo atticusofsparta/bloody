@@ -4,9 +4,9 @@ namespace bloodydocs.search
 /// Defines `window.bloodydocsSearch(indexUrl)`, which answers an object with:
 ///
 /// - `load()`: fetches the index once. The promise it answers resolves when `query` works.
-/// - `full`: a promise that resolves a moment later, when the rest has arrived too: the text of the
-///   pages, without which hits have no excerpts, and the index of the pages that are looked up
-///   rather than read (`ASIDE`). A search box asks again when it resolves.
+/// - `full`: a promise that resolves when the rest has arrived too, for a search box to ask again:
+///   the text of the pages, without which hits have no excerpts, and the index of the pages that
+///   are looked up rather than read (`ASIDE`). That one is fetched at the first query.
 /// - `query(text, { tag, limit })`: hits in order, those of one page together: one of kind `page`,
 ///   then its best sections, of kind `heading` or `text`. `tag` keeps to one root folder, or to
 ///   several when it is a list; `limit` is the most hits, 24 unless given.
@@ -132,7 +132,7 @@ pub const SCRIPT: str = r#"(function () {
       ix.first.push(doc);
       ix.page[doc++] = p;
       for (var s = 0; s < raw.pages[p][4]; s++, h += 2) {
-        ix.heads[doc] = [raw.heads[h], raw.heads[h + 1]];
+        ix.heads[doc] = [raw.heads[h] || raw.heads[h + 1], raw.heads[h + 1]];
         ix.page[doc++] = p;
       }
     }
@@ -384,25 +384,20 @@ pub const SCRIPT: str = r#"(function () {
   }
 
   window.bloodydocsSearch = function (url) {
-    var indexes = [], loading = null, arrived, folder = url.replace(/[^\/]*$/, '');
+    var indexes = [], loading = null, ask, arrived, folder = url.replace(/[^\/]*$/, '');
+    var asked = new Promise(function (done) { ask = done; });
     function get(from) {
       return fetch(from).then(function (r) {
         if (!r.ok) throw new Error('search: ' + from + ' answered ' + r.status);
         return r.json();
       });
     }
-    // Adds the index at `from`, then in the background its text and the index after it.
+    // Adds the index at `from`. Its text comes in the background.
     function add(from) {
       return get(from).then(function (raw) {
         var ix = prepare(raw);
         indexes.push(ix);
-        if (indexes.length === 1) api.tags = raw.tags.map(function (t) { return { tag: t[0], title: t[1] }; });
-        return {
-          rest: Promise.all([
-            get(folder + raw.text).then(function (text) { ix.text = text; }).catch(function () {}),
-            raw.more ? add(folder + raw.more).then(function (more) { return more.rest; }).catch(function () {}) : null
-          ])
-        };
+        return { raw: raw, text: get(folder + raw.text).then(function (text) { ix.text = text; }).catch(function () {}) };
       });
     }
     var api = {
@@ -410,13 +405,19 @@ pub const SCRIPT: str = r#"(function () {
       full: new Promise(function (done) { arrived = done; }),
       load: function () {
         if (loading) return loading;
-        loading = add(url).then(function (first) { first.rest.then(function () { arrived(); }); });
+        loading = add(url).then(function (first) {
+          api.tags = first.raw.tags.map(function (t) { return { tag: t[0], title: t[1] }; });
+          var more = first.raw.more && asked.then(function () { return add(folder + first.raw.more); }).then(function (second) { return second.text; }, function () {});
+          Promise.all([first.text, more]).then(function () { arrived(); });
+        });
         // A failed load can be tried again.
         loading.catch(function () { loading = null; });
         return loading;
       },
       query: function (text, options) {
-        return indexes.length && text ? search(indexes, text, options || {}) : [];
+        if (!indexes.length || !text) return [];
+        ask();
+        return search(indexes, text, options || {});
       }
     };
     return api;

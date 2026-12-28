@@ -190,6 +190,12 @@ test "pages that are looked up have an index of their own" {
         assert text.contains("A list.") && !text.contains("It grows.")
         assert std.text.from_utf8_lossy(site.respond("/assets/search-more.json").body).contains("std.vec")
 
+        // Language models are told where the reference is, and are not sent all of it.
+        let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
+        assert llms.contains("## Pages\n\n- [Welcome](/docs.md)\n\n## Reference\n\n- [std.vec](/docs/api.md)")
+        let full = std.sys.Fs.read_text("/work/out/llms-full.txt")?
+        assert full.contains("Hello.") && !full.contains("It grows.") && full.contains("/llms.txt lists each of them")
+
         // Without such pages there is no second index.
         std.sys.Fs.remove("/work/content/docs/api.md")?
         let _ = build(site)?
