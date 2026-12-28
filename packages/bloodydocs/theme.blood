@@ -26,6 +26,37 @@ pub struct Route {
     pub bare: bool = false
 }
 
+/// Where a piece of the interface is being drawn. Every piece a theme offers alone, such as its
+/// page tree, takes the same three things: the site, its content, and one of these.
+pub struct Spot {
+    /// The page's address, as links to it have it. Empty where an address matches nothing.
+    pub url: str
+    /// The page's place in `Source.pages`. Nothing on a `Route`, or where an address matches nothing.
+    pub page: Option<u64> = .None
+    /// The headings of the page, for its contents.
+    pub toc: Vec<bloodydocs.markdown.Heading> = []
+    /// Whether this is in the docs, not on a `Route`.
+    pub docs: bool = true
+    /// `View.dev`.
+    pub dev: bool = false
+}
+
+/// The spot of the page `view` shows.
+pub fn View.spot(view: View, src: Source) -> Spot {
+    let page = src.pages[view.index]
+    Spot { url: page.url.clone(), page: .Some(view.index), toc: if page.toc { view.body.toc.clone() } else { [] }, dev: view.dev }
+}
+
+/// Draws a piece of the interface, such as a footer, and answers its HTML.
+pub type DrawPiece = fn(Site, Source, Spot) -> str
+
+/// A piece of the interface that a site draws in place of its theme.
+pub struct OwnPiece {
+    /// The theme's name for it.
+    pub name: str
+    pub draw: DrawPiece
+}
+
 /// How a site looks. The functions borrow what they are given and answer whole HTML documents.
 pub struct Theme {
     /// A documentation page.
@@ -43,6 +74,8 @@ pub struct Theme {
     /// What the theme's own functions need to know, such as which layout to draw. The framework
     /// does not read it.
     pub settings: Vec<Attr> = []
+    /// The pieces the site draws itself. The framework does not read these either.
+    pub pieces: Vec<OwnPiece> = []
 }
 
 /// Added to pages by the dev server. It reloads the page when the content changes, where the reader
