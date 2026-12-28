@@ -14,6 +14,7 @@
 #                  The site does not show it, and the compiler does not load it with the site. A name
 #                  that ends in .blood only works too, for a site that keeps its pages out of a package.
 #   deps=A,B       the project depends on these packages of Blood's own, with the access they ask for.
+#   deps=bloodydocs   the project is a docs site: it depends on the packages of this repository.
 #   fails=CODE     `blood check` must refuse the fence, and only with this code. A list with commas
 #                  names several. The fence is left out of what later `cont` fences continue.
 #   traps=CODE     the fence checks, and its tests or its `main` stop with this trap or message.
@@ -71,9 +72,12 @@ if [ $# -gt 0 ]; then
     find "$@" -name '*.md' -not -path '*/_*' | sort > "$pages"
     find "$@" -path '*/_examples/*.blood.txt' | sort > "$work/hidden.txt"
 else
-    find "$root/site/content/docs/(blood)" -name '*.md' -not -path '*/_*' \
-        -not -path '*/libraries/*' -not -path '*/tools/*' | sort > "$pages"
-    find "$root/site/content/docs/(blood)" -path '*/_examples/*.blood.txt' \
+    # The pages of components and live views show code that is there to be looked at.
+    { find "$root/site/content/docs/(blood)" -name '*.md' -not -path '*/_*' \
+        -not -path '*/libraries/*' -not -path '*/tools/*'
+      find "$root/site/content/docs/framework" -name '*.md' -not -path '*/_*' \
+        -not -path '*/writing/components.md' -not -path '*/writing/live-views.md'; } | sort > "$pages"
+    find "$root/site/content/docs/(blood)" "$root/site/content/docs/framework" -path '*/_examples/*.blood.txt' \
         -not -path '*/libraries/*' -not -path '*/tools/*' | sort > "$work/hidden.txt"
 fi
 [ -s "$pages" ] || [ -s "$work/hidden.txt" ] || { echo "no pages found" >&2; exit 2; }
@@ -270,6 +274,29 @@ add_packages() {
 }
 export -f add_packages
 
+# What `deps=bloodydocs` compiles against, for the results that are remembered.
+framework="$(find "$root/packages" -name '*.blood' -not -name '*_tests.blood' -print0 | sort -z | xargs -0 cat | cksum | tr ' ' '-')"
+export framework root
+
+# Makes this folder a workspace with the packages of this repository in it, which its package may use.
+add_framework() {
+    local d file lines=""
+    for d in bloodydocs components reference theme; do
+        (cd "$root/packages" && find "$d" -name '*.blood' -not -name '*_tests.blood') | while read -r file; do
+            mkdir -p "framework/$(dirname "$file")"; cp "$root/packages/$file" "framework/$file"
+        done
+        [ "$d" = bloodydocs ] || d="bloodydocs.$d"
+        lines="$lines        Dep { name: \"$d\", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }"$'\n'
+    done
+    [ -f workspace.blood ] || echo 'Workspace { members: [".", "framework/*"] }' > workspace.blood
+    if ! grep -q '"bloodydocs"' package.blood; then awk -v deps="$lines" '
+        /^}/ && !done { print "    deps: ["; printf "%s", deps; print "    ]"; done = 1 }
+        { print }' package.blood > package.next && mv package.next package.blood; fi
+    cp "$root/package.lock" . 2>/dev/null
+    command blood pkg lock
+}
+export -f add_framework
+
 check_unit() {
     unit="$1"
     where="$(cat "$unit/where")" expect="$(cat "$unit/expect")" code="$(cat "$unit/code")"
@@ -291,6 +318,7 @@ check_unit() {
             echo "}"
         } > package.blood
     fi
+    [ "$deps" != bloodydocs ] || echo "$framework" > framework.sum
     key="$({ echo "$code$expect$deps"; command blood --version; cat "$script"; cat "$unit/output" "$unit/output.lang" 2>/dev/null
         find . -type f -not -path './.blood/*' | sort | while read -r f; do echo "$f"; cat "$f"; done; } | cksum | tr ' ' '-')"
     if [ "$fresh" = 0 ] && [ -f "$work/passed/$key" ]; then echo "ok $where (remembered)" > "$unit/result"; exit 0; fi
@@ -304,7 +332,10 @@ check_unit() {
         done
     fi
     # Fetched packages are kept between runs, one copy for each set of them.
-    if [ -n "$deps" ]; then
+    if [ "$deps" = bloodydocs ]; then
+        rm framework.sum
+        add_framework > "$unit/log" 2>&1 || say "$where" "this repository's packages could not be added" "$(cat "$unit/log")"
+    elif [ -n "$deps" ]; then
         store="$work/deps/${deps//,/+}"
         mkdir -p "$store"
         exec 7> "$store.lock"; flock 7 2>/dev/null
