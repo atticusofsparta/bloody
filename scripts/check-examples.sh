@@ -72,8 +72,8 @@ if [ $# -gt 0 ]; then
     find "$@" -name '*.md' -not -path '*/_*' | sort > "$pages"
     find "$@" -path '*/_examples/*.blood.txt' | sort > "$work/hidden.txt"
 else
-    # The pages of components and live views show code that is there to be looked at.
-    find "$root/site/content/docs" -name '*.md' -not -path '*/_*' -not -path '*/ui/components/*' \
+    # The guides to components and live views show code that is there to be looked at.
+    find "$root/site/content/docs" -name '*.md' -not -path '*/_*' \
         -not -path '*/writing/components.md' -not -path '*/writing/live-views.md' | sort > "$pages"
     find "$root/site/content/docs" -path '*/_examples/*.blood.txt' | sort > "$work/hidden.txt"
 fi

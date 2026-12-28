@@ -28,7 +28,7 @@ Put a `meta.json` in the folder. Its `pages` set the order of the sidebar, and t
 |---|---|
 | `title` | The folder's name. Without it, the title of its `index.md`, or the folder's own name |
 | `description` | A sentence about it, shown where [parts of the site](#parts-of-a-site) are listed |
-| `icon` | An [icon](./components.md#icons) before the name |
+| `icon` | An [icon](../../ui/components/icon.md) before the name |
 | `pages` | What it shows, in order |
 | `pagesIndex` | The page or link its name leads to, in place of `index.md` |
 | `defaultOpen` | `true` starts it open |
@@ -168,4 +168,4 @@ let site = bloodydocs.Site {
 ```
 
 A reader can close it, and it stays closed until the text changes. For news on a single page, there is
-[a component](./components.md#banners).
+[a component](../../ui/components/banner.md).

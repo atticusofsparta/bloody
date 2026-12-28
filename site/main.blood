@@ -25,12 +25,12 @@ pub fn site() -> bloodydocs.Site {
         links: [
             // The docs have a switch between their sections, so these are for the home page.
             bloodydocs.Link { text: "Docs", url: "/docs", icon: "book", on: .Home },
-            bloodydocs.Link { text: "Components", url: "/docs/writing/components", icon: "grid", on: .Home },
+            bloodydocs.Link { text: "Components", url: "/docs/ui/components", icon: "grid", on: .Home },
             bloodydocs.Link { text: "API", url: "/docs/api", icon: "code", on: .Home },
         ],
         footer: "Built with Bloodydocs.",
         components: site.components(),
-        style: site.STYLE,
+        style: "${site.PREVIEW_STYLE}${site.FRAME_STYLE}",
         routes: [bloodydocs.Route {
             url: "/",
             title: "The docs framework built on Blood",
@@ -47,8 +47,16 @@ pub fn main() -> u8 needs { bloodydocs.System } {
     whole.components.append_cloned(reference.components())
     whole.components.push(bloodydocs.components.files_from(["content/docs/(guide)/writing"]))
     whole.theme.script.push(bloodydocs.reference.SCRIPT)
+    whole.theme.script.push(site.PREVIEW_SCRIPT)
+    whole.theme.script.push(site.FRAME_SCRIPT)
     whole.style.push(bloodydocs.reference.STYLE)
     bloodydocs.openapi.add(mut whole, "openapi/shelter.yaml", "(guide)/openapi/shelter", bloodydocs.openapi.Options { icon: "", tags: ["reference"] })
     bloodydocs.openapi.add(mut whole, "openapi/site.yaml", "(guide)/openapi/this-site", bloodydocs.openapi.Options { per: .Tag, icon: "", playground: true })
+    try { site.build_samples()? } catch {
+        bloodydocs.Error { path, message } => {
+            std.sys.Stdio.eprintln("bloodydocs: samples: $path: $message")
+            return 1
+        },
+    }
     bloodydocs.run(whole)
 }

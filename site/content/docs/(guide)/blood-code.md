@@ -170,7 +170,7 @@ in the plan.
 | `skip="items"` | Shows all but these |
 | `doc` | Adds the comment of the type itself |
 
-[`:::fields`](./writing/components.md#struct-fields) looks similar, and takes the fields from the page's own text. Use it for what is
+[`:::fields`](../ui/components/fields.md) looks similar, and takes the fields from the page's own text. Use it for what is
 not a Blood type.
 
 ## Examples that keep working

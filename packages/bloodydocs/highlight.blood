@@ -105,6 +105,17 @@ priv fn push_token(mut out: std.bytes.Bytes, line: [u8], from: u64, to: u64, cla
     }
 }
 
+/// Whether the word at `from..to` is a name, though it reads like a keyword: Blood's `view` and
+/// `theme` are keywords only where a definition starts, and `page.view` or `theme: x` is not one.
+priv fn is_name(line: str, from: u64, to: u64) -> bool {
+    if from > 0 && line.byte(from - 1) == '.' { return from < 2 || line.byte(from - 2) != '.' }
+    if to < line.len() && line.byte(to) == ':' { return true }
+    let word = line[from..to]
+    if to < line.len() && line.byte(to) == '.' { return word != "self" }
+    let before = line[0..from]
+    before.ends_with("fn ") || (before.ends_with("let ") && word != "mut")
+}
+
 /// Appends the line `r` has just read, with `words` set off.
 priv fn push_read(mut out: std.bytes.Bytes, r: Reader, line: str, words: Vec<Stretch>) {
     let bytes: [u8] = line
@@ -114,7 +125,9 @@ priv fn push_read(mut out: std.bytes.Bytes, r: Reader, line: str, words: Vec<Str
     for span in r.spans {
         if span.start < done || span.end > n || span.end < span.start { continue }
         push_token(mut out, bytes, done, span.start, "", words, mut word)
-        push_token(mut out, bytes, span.start, span.end, class_of(span.tone), words, mut word)
+        let class = class_of(span.tone)
+        if r.own is .None && class == "k" && is_name(line, span.start, span.end) { class = "" }
+        push_token(mut out, bytes, span.start, span.end, class, words, mut word)
         done = span.end
     }
     push_token(mut out, bytes, done, n, "", words, mut word)

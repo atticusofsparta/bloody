@@ -31,9 +31,3 @@ let theme = bloodydocs.theme.with(bloodydocs.theme.Options { radius: .Small })
 ::type[bloodydocs.theme.Face]
 
 `Face.geist(file)` and `Face.geist_mono(file)` make one for each of the two typefaces, with their `stand_in`.
-
-## Tokens
-
-The custom properties the theme draws with, as they are in its stylesheet:
-
-::include(../../../../../packages/theme/tokens.blood){lang=css title="Tokens"}

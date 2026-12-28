@@ -22,7 +22,7 @@ A button copies the code: without line numbers, without the marks below, and wit
 | You write | What it does |
 |---|---|
 | `title="main.blood"` | A bar with a name. It has the icon of the language |
-| `icon=terminal` | Another [icon](./components.md#icons) in that bar |
+| `icon=terminal` | Another [icon](../../ui/components/icon.md) in that bar |
 | `lineNumbers` | Numbers the lines. `lineNumbers=40` starts at 40 |
 | `{1,3-5}` | Marks lines 1, 3, 4 and 5 |
 | `noCopy` | Leaves out the copy button |
@@ -87,7 +87,7 @@ curl -fsSLO https://example.com/tidy.sh && sh tidy.sh
 ```
 :::
 
-Blocks of the same `tab-group`, and [`:::tabs`](./components.md#tabs) of the same `group`, switch together on every
+Blocks of the same `tab-group`, and [`:::tabs`](../../ui/components/tabs.md) of the same `group`, switch together on every
 page, and the reader's choice is remembered. With JavaScript off, the blocks stand under each other with
 their names.
 
@@ -134,4 +134,4 @@ Code in another language is shown without colors. Highlighting happens when the 
 does no work for it.
 
 A [component](../customize/components.md#code-blocks) can take over a language. That is how
-[`mermaid`](./components.md#diagrams) blocks become drawings.
+[`mermaid`](../../ui/components/mermaid.md) blocks become drawings.
