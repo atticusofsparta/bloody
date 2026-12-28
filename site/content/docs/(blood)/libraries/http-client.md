@@ -4,8 +4,6 @@ description: Send requests, decode the answers, handle failures and test without
 icon: arrow-right
 ---
 
-After this page you can call a web API from Blood and test that code without a network.
-
 ```add
 http
 ```
@@ -25,8 +23,11 @@ namespace weather
 @derive(std.Json)
 pub struct Forecast { city: str, high: i64, low: i64 }
 
-pub fn forecast(city: str) -> Forecast needs { http.Client } fails { http.ClientError } {
-    http.Client.get("https://weather.example/v1/forecast?city=$city")?.filter_status_ok()?.json<Forecast>()?
+pub fn forecast(city: str) -> Forecast
+    needs { http.Client } fails { http.ClientError }
+{
+    let answer = http.Client.get("https://weather.example/v1/forecast?city=$city")?
+    answer.filter_status_ok()?.json<Forecast>()?
 }
 ```
 
@@ -60,7 +61,8 @@ inside your own network, so a URL from a stranger cannot reach them.
 ```blood title="weather.blood" cont
 test "a forecast is decoded" {
     provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
-        http.ClientStubCtrl.on_get("/v1/forecast", 200, r#"{"city":"Lisbon","high":24,"low":15}"#)
+        let answer = r#"{"city":"Lisbon","high":24,"low":15}"#
+        http.ClientStubCtrl.on_get("/v1/forecast", 200, answer)
         assert forecast("Lisbon")?.high == 24
     }
 }
@@ -81,7 +83,9 @@ Build a `ClientRequest` for anything more than a plain `GET`:
 @derive(std.Json)
 pub struct Reading { sensor: str, celsius: f64 }
 
-pub fn report(reading: Reading, token: str) needs { http.Client } fails { http.ClientError, http.InvalidHeader } {
+pub fn report(reading: Reading, token: str)
+    needs { http.Client } fails { http.ClientError, http.InvalidHeader }
+{
     let request = http.ClientRequest.post("https://sensors.example/readings")
         .with_json(reading)
         .with_bearer(token)?
@@ -153,7 +157,9 @@ pub fn status_of(url: str) -> u16 needs { http.Client } fails { http.ClientError
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let local = http.ClientReactorConfig { allow_http: true, allow_private_ips: true }
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(local) } {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(local),
+    } {
         match (try status_of("http://127.0.0.1:8080/notes")) {
             .Ok(status) => {
                 std.sys.Stdio.eprintln("status $status")

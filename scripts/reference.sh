@@ -1,30 +1,37 @@
 #!/usr/bin/env bash
 # Captures the public API of Blood packages for a site's reference pages.
 #
-#   scripts/reference.sh [--left] [site folder] [ORIGIN=ROOT ...]
+#   scripts/reference.sh [site folder]            after a change to this project's own API
+#   scripts/reference.sh --check [site folder]    fails when the saved files no longer match the code
 #
 # <site>/reference/plan.json states which pages there are and what goes on each. This writes one
 # JSON file for each of them beside it, from what `blood map` lists and what the source says. The
 # files are checked in, so building the site needs neither the compiler nor the source.
 #
-# ROOT is where the code of an origin in the plan is: a checkout, inside a Blood project. It is this
-# project when left out. The site's own plan covers Blood itself, from the tag this project uses:
+# Where the plan gets code from is called an origin. The packages of this project are captured every
+# time. Another origin is captured or checked when it is followed by where its code is: a checkout,
+# inside a Blood project. bloodydocs.com's plan has one, Blood itself at the tag this project uses:
 #
 #   git clone --depth 1 --branch v0.0.19 https://github.com/anomalyco/blood ../blood
 #   scripts/reference.sh site blood=../blood
+#   scripts/reference.sh --check site blood=../blood
 #
-# --left also prints every public name that is on no page. REFERENCE_OUT writes the files elsewhere.
+# --left also prints every public name that is on no page.
+# REFERENCE_OUT is the folder to write or check in place of <site>/reference. BLOOD is the compiler.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 blood="${BLOOD:-blood}"
 site=site
+check=
 flags=()
-origins=()
+given=()
 for arg in "$@"; do
     case "$arg" in
+        --check) check=yes ;;
         --left) flags+=("$arg") ;;
-        *=*) origins+=("$arg") ;;
+        -*) echo "reference: there is no option $arg" >&2; exit 2 ;;
+        *=*) given+=("$arg") ;;
         *) site="$arg" ;;
     esac
 done
@@ -37,37 +44,76 @@ mkdir -p "$work"
 
 (cd "$root" && "$blood" build bloodydocs.reference.tool.main -o "$work/tool" >/dev/null)
 
-# The origins the plan names, in its order.
-names="$("$work/tool" origins "$plan")"
+"$work/tool" origins "$plan" > "$work/origins"
+for one in ${given[@]+"${given[@]}"}; do
+    grep -q " ${one%%=*}\$" "$work/origins" || { echo "reference: the plan has no origin ${one%%=*}" >&2; exit 2; }
+done
+
+# The origins to capture, each with what the compiler lists for its packages.
 specs=()
-for name in $names; do
-    where="$root"
-    for origin in ${origins[@]+"${origins[@]}"}; do
-        [[ "$origin" == "$name="* ]] && where="$(cd "${origin#*=}" && pwd)"
+done_names=" "
+while read -r place name <&3; do
+    where=
+    [[ "$place" == here ]] && where="$root"
+    for one in ${given[@]+"${given[@]}"}; do
+        [[ "$one" == "$name="* ]] && where="$(cd "${one#*=}" && pwd)"
     done
-    mapfile -t packages < <("$work/tool" packages "$plan" "$name")
-    echo "reference: listing ${packages[*]} in $where" >&2
-    # Asked for several packages with dots in their names, `blood map` lists next to nothing. Those
-    # go one at a time, and the rest together, which is faster.
+    if [[ -z "$where" ]]; then
+        echo "reference: $name is left as it is; $name=<its checkout> includes it" >&2
+        continue
+    fi
     lists=""
     list() {
         local file="$work/$name-$1.json"
         (cd "$where" && "$blood" map "$@" --sig --docs --json --limit 1000000) > "$file"
         lists+="${lists:+,}$file"
     }
+    # Asked for several packages with dots in their names, `blood map` lists next to nothing. Those
+    # go one at a time, and the rest together, which is faster.
     plain=()
-    for package in "${packages[@]}"; do
+    while read -r package <&4; do
         if [[ "$package" == *.* ]]; then list "$package"; else plain+=("$package"); fi
-    done
+    done 4< <("$work/tool" packages "$plan" "$name")
     if (( ${#plain[@]} )); then list "${plain[@]}"; fi
     specs+=("$name=$lists=$where")
-done
+    done_names+="$name "
+done 3< "$work/origins"
+(( ${#specs[@]} )) || { echo "reference: nothing to capture" >&2; exit 2; }
 
-# Written aside first, so a capture that fails leaves the files as they were. A page that left the
-# plan takes its file with it.
+# Written aside first, so a capture that fails leaves the files as they were.
 rm -rf "$work/pages"
 "$work/tool" capture ${flags[@]+"${flags[@]}"} "$plan" "$work/pages" "${specs[@]}"
-mkdir -p "$out"
-find "$out" -name '*.json' ! -path "$out/plan.json" -delete
-cp -R "$work/pages/." "$out/"
-find "$out" -type d -empty -delete
+
+# What differs from the saved files, and saved files that no page of the plan has.
+"$work/tool" pages "$plan" > "$work/files"
+changed=()
+while read -r name file; do
+    [[ "$done_names" == *" $name "* ]] || continue
+    cmp -s "$work/pages/$file" "$out/$file" || changed+=("$file")
+done < "$work/files"
+extra=()
+if [[ -d "$out" ]]; then
+    while read -r file; do
+        file="${file#./}"
+        [[ "$file" == plan.json ]] || grep -q " $file\$" "$work/files" || extra+=("$file")
+    done < <(cd "$out" && find . -name '*.json' | sort)
+fi
+
+if [[ -n "$check" ]]; then
+    if (( ${#changed[@]} + ${#extra[@]} == 0 )); then echo "reference: up to date" >&2; exit 0; fi
+    for file in ${changed[@]+"${changed[@]}"}; do echo "reference: $file no longer matches the code" >&2; done
+    for file in ${extra[@]+"${extra[@]}"}; do echo "reference: $file is on no page of the plan" >&2; done
+    echo "reference: run scripts/reference.sh $site${given[*]+ ${given[*]}} and commit what it writes" >&2
+    exit 1
+fi
+
+for file in ${changed[@]+"${changed[@]}"}; do
+    mkdir -p "$(dirname "$out/$file")"
+    cp "$work/pages/$file" "$out/$file"
+    echo "reference: wrote $file" >&2
+done
+for file in ${extra[@]+"${extra[@]}"}; do
+    rm "$out/$file"
+    echo "reference: removed $file, which is on no page of the plan" >&2
+done
+(( ${#changed[@]} + ${#extra[@]} )) || echo "reference: nothing has changed" >&2

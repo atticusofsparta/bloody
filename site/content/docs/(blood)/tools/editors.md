@@ -4,8 +4,6 @@ description: Get colors, errors and jump to definition in your editor.
 icon: pencil
 ---
 
-After this page your editor colors Blood and, if it can talk to a language server, shows errors as you type.
-
 ## Colors
 
 The files are in the [Blood repository](https://github.com/anomalyco/blood/tree/HEAD/editors). Clone it

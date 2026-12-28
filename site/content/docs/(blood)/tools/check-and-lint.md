@@ -4,8 +4,6 @@ description: Find errors without building, and let Blood point out and fix weak 
 icon: check
 ---
 
-After this page you can check your code in a moment, clean it up, and decide which advice you follow.
-
 ## Find errors
 
 ```sh
@@ -92,6 +90,6 @@ does not go unnoticed.
 
 ## Where these run
 
-There is no formatter. Blood does not change the layout of your files.
+Blood has no formatter, so the layout of your files is up to you.
 
 Run both in [continuous integration](./continuous-integration.md), and `blood test` while you work.

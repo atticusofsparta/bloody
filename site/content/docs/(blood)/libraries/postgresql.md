@@ -4,8 +4,7 @@ description: Connect to PostgreSQL through a pool of connections and set its lim
 icon: database
 ---
 
-After this page your program talks to a PostgreSQL server. [SQL databases](./sql.md) explains the
-queries, which stay the same.
+[SQL databases](./sql.md) explains the queries, which are the same for every database.
 
 ```add
 sql
@@ -31,7 +30,7 @@ pub fn customers() -> i64 needs { sql.Db } fails { sql.Error } {
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let .Some(url) = std.sys.Env.var("DATABASE_URL") else {
-        std.sys.Stdio.eprintln("set DATABASE_URL, such as postgres://user:password@localhost/app")
+        std.sys.Stdio.eprintln("set DATABASE_URL, such as postgres://localhost/app")
         return 2
     }
     try {

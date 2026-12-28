@@ -4,11 +4,9 @@ description: Build a module for the browser or Node, keep it small, and know wha
 icon: globe
 ---
 
-After this page you can turn a Blood package into a `.wasm` file and call it.
-
 You need `wasm-ld`, which comes with LLVM. On Ubuntu and Debian it is in the package `lld`.
 
-This page is about the build. [WebAssembly](../interop/webassembly.md) explains how to pass text back and
+Building is half of it. [WebAssembly](../interop/webassembly.md) explains how to pass text back and
 forth, and how to call JavaScript from Blood.
 
 :::steps

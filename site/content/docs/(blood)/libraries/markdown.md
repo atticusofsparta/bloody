@@ -4,7 +4,7 @@ description: Render Markdown to HTML or to a terminal, and color source code lin
 icon: markdown
 ---
 
-After this page you can turn Markdown into HTML or styled terminal text, and highlight code.
+`md` renders Markdown, and `syntax` colors code.
 
 ## Render Markdown
 
@@ -14,7 +14,8 @@ md
 
 ```blood title="render.blood" deps=md
 test "render to HTML" {
-    assert md.to_html("# Release notes") == "<h1 id=\"release-notes\">Release notes</h1>\n"
+    let html = md.to_html("# Release notes")
+    assert html == "<h1 id=\"release-notes\">Release notes</h1>\n"
     assert md.to_html("Click <b>here</b>") == "<p>Click &lt;b&gt;here&lt;/b&gt;</p>\n"
 }
 ```
@@ -75,7 +76,8 @@ pub fn mark_keywords(language: str, code: str) -> str {
 }
 
 test "find keywords" {
-    assert mark_keywords("python", "def go():\n    return 1") == "*def* go():\n    *return* 1\n"
+    let marked = mark_keywords("python", "def go():\n    return 1")
+    assert marked == "*def* go():\n    *return* 1\n"
 }
 ```
 

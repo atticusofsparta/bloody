@@ -4,8 +4,6 @@ description: Start a program while you work, build one to ship, and make it smal
 icon: rocket
 ---
 
-After this page you can run a program, build one that others can use, and choose between size and speed.
-
 ## Run while you work
 
 ```sh
