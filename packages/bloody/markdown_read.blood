@@ -87,6 +87,11 @@ priv struct Pre {
     bare: bool
     /// How many of the open containers the line being read leaves open.
     low: u64
+    /// How many containers are open that stand too deep to be read, and whether that is reported.
+    skipped: u64
+    too_deep: bool
+    /// How many components the label being read is in.
+    labels: u64
     /// Whether the line being read is no part of the page: a `:::show` line, or one it hides.
     hidden: bool
     fence_char: u8
@@ -162,6 +167,9 @@ priv fn read(src: str, opts: Options) -> Pre {
         marker: "",
         bare: false,
         low: 0,
+        skipped: 0,
+        too_deep: false,
+        labels: 0,
         hidden: false,
         fence_char: 0,
         fence_len: 0,
@@ -237,6 +245,7 @@ priv fn end_page(mut st: Pre) {
 /// Closes the innermost `count` containers. With `noted`, those that a `:::` should have closed are
 /// reported.
 priv fn leave(mut st: Pre, count: u64, noted: bool) {
+    if count > 0 { st.skipped = 0 }
     for _ in 0..count {
         let top = st.stack[st.stack.len() - 1]
         if noted && !top.alert {
@@ -313,7 +322,9 @@ priv fn feed_line(mut st: Pre, opts: Options, line: str) {
         let last = st.place.starts[count - 1]
         if st.place.holds[count - 1] == QUOTE {
             let tone = alert_kind(mut st, line[st.place.at..])
-            if tone.len() > 0 {
+            if tone.len() > 0 && st.stack.len() >= DEEPEST {
+                note_depth(mut st)
+            } else if tone.len() > 0 {
                 st.place.holds[count - 1] = ALERT
                 // The quote's mark is not written: what stands before it may be a list's.
                 if count > known + 1 { st.marker = line[from..last].clone() }
@@ -838,7 +849,9 @@ priv fn title_of(mut st: Pre, opts: Options, label: str) -> str {
     // With something before it, no text is a list or a heading.
     push_private(mut st.out, GUARD)
     st.out.push_byte(' ')
+    st.labels += 1
     push_inline(mut st, opts, label)
+    st.labels -= 1
     let text = st.out.to_str_range(from, st.out.len()) ?? ""
     st.out.truncate(from)
     let md_opts = md.Options.plain()
@@ -932,13 +945,26 @@ priv fn start_part(mut st: Pre, opts: Options, d: Directive, at: u64) {
     st.stack[at].has_part = true
 }
 
+/// How deep components can stand in each other. A page has a few levels; one that repeats a line by
+/// mistake, or by malice, has thousands, and takes as long as their number squared.
+priv const DEEPEST: u64 = 50
+
+/// Reports, once, that components stand too deep in each other.
+priv fn note_depth(mut st: Pre) {
+    if st.too_deep { return }
+    st.too_deep = true
+    report(mut st, "Components stand more than $DEEPEST deep in each other here, so only what this one holds is shown. A `:::` may be missing further up.")
+}
+
 /// Handles a line that starts with `::`. Answers false when it is not a directive after all.
 priv fn directive(mut st: Pre, opts: Options, text: str) -> bool {
     let colons = leading(text, ':')
     let rest = text[colons..].trim()
     let n = st.stack.len()
     if colons >= 3 && rest.len() == 0 {
-        if n == 0 {
+        if st.skipped > 0 {
+            st.skipped -= 1
+        } else if n == 0 {
             report(mut st, "This `${text.trim()}` ends nothing: no component is open here.")
         } else {
             close_top(mut st)
@@ -948,7 +974,10 @@ priv fn directive(mut st: Pre, opts: Options, text: str) -> bool {
     let d = parse_directive(rest)
     if d.name.len() == 0 { return false }
     if colons >= 3 {
-        if d.name == "show" {
+        if n >= DEEPEST {
+            st.skipped += 1
+            note_depth(mut st)
+        } else if d.name == "show" {
             open_show(mut st, opts, d)
         } else {
             open_use(mut st, opts, d, false)
@@ -1161,7 +1190,12 @@ priv fn push_inline(mut st: Pre, opts: Options, line: str) {
                 let d = Directive { name: line[i + 1..name].clone(), label: "", target: "", attrs: [], end: name }
                 parse_args(line, name, mut d)
                 if d.end > name {
-                    if found < opts.components.len() && opts.components[found].inline {
+                    if found < opts.components.len() && opts.components[found].inline && st.labels >= DEEPEST {
+                        end = d.end
+                        st.out.push_str(line[copied..i])
+                        st.out.push_str(d.label)
+                        note_depth(mut st)
+                    } else if found < opts.components.len() && opts.components[found].inline {
                         end = d.end
                         // The label may hold marks of its own, so it is read before this one is written.
                         st.out.push_str(line[copied..i])
