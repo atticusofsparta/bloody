@@ -1,0 +1,123 @@
+namespace bloodydocs
+
+priv fn dev_site() -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/dev/docs")?
+    std.sys.Fs.make_dir_all("/dev/public")?
+    std.sys.write_text("/dev/docs/index.md", "---\ntitle: Welcome\n---\n\nHello.\n")?
+    std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\nFirst text.\n")?
+    std.sys.write_text("/dev/public/robot.txt", "beep")?
+    Site { theme: Theme.plain(), content: "/dev/docs", public_dir: "/dev/public", ui: "/dev/ui", ui_built: "/dev/ui-built", out: "/dev/out" }
+}
+
+priv fn text_of(reply: Reply) -> str {
+    std.text.from_utf8_lossy(reply.body)
+}
+
+test "the dev server answers pages, twins, assets and files" {
+    provide { std.sys.MemFs } {
+        let server = Server.new(dev_site()?)
+        assert server.refresh()
+        assert !server.refresh()
+        let page = server.respond("/docs/one?x=1")
+        assert page.status == 200 && text_of(page).contains("First text.") && text_of(page).contains("/__bloodydocs/rev")
+        assert server.respond("/docs/one/").status == 200
+        assert text_of(server.respond("/docs/one.md")).contains("# One")
+        let home = server.respond("/")
+        assert home.status == 302 && home.location == "/docs"
+        assert text_of(server.respond("/robot.txt")) == "beep"
+        assert server.respond("/../docs/one.md").status == 404
+        assert server.respond("/nope").status == 404
+        assert text_of(server.respond("/assets/search.json")).contains("\"One\"")
+        assert text_of(server.respond("/assets/search-text.json")).contains("First text.")
+        assert text_of(server.respond("/llms.txt")).contains("[One]")
+    }
+}
+
+test "an edit shows, and an error leaves the last good pages up" {
+    provide { std.sys.MemFs } {
+        let server = Server.new(dev_site()?)
+        let _ = server.refresh()
+        let before = text_of(server.respond("/__bloodydocs/rev"))
+        assert before.contains("\"errors\":[]")
+        std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\nA longer second text.\n")?
+        assert server.refresh()
+        assert text_of(server.respond("/docs/one")).contains("second text")
+        assert text_of(server.respond("/__bloodydocs/rev")) != before
+
+        std.sys.write_text("/dev/docs/one.md", "---\nfull: maybe\n---\n\nBroken frontmatter.\n")?
+        assert server.refresh()
+        let state = text_of(server.respond("/__bloodydocs/rev"))
+        assert state.contains("one.md:2")
+        assert text_of(server.respond("/docs/one")).contains("second text")
+        assert server.wrong().len() == 1
+
+        std.sys.write_text("/dev/docs/one.md", "Mended again, with more words.\n")?
+        assert server.refresh()
+        assert text_of(server.respond("/__bloodydocs/rev")).contains("\"errors\":[]")
+        assert text_of(server.respond("/docs/one")).contains("Mended")
+    }
+}
+
+test "a site that never loaded shows its error" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        std.sys.write_text("/dev/docs/one.md", "---\nfull: maybe\n---\n")?
+        let reply = site.respond("/docs")
+        assert reply.status == 500
+        assert text_of(reply).contains("one.md:2")
+    }
+}
+
+test "the dev server finds broken links while it is idle" {
+    provide { std.sys.MemFs } {
+        let server = Server.new(dev_site()?)
+        let _ = server.refresh()
+        while server.check_next() {}
+        assert server.wrong().len() == 0
+        std.sys.write_text("/dev/docs/one.md", "See [there](./tow.md).\n")?
+        let _ = server.refresh()
+        while server.check_next() {}
+        assert server.wrong().len() == 1
+        assert server.wrong()[0].message.contains("/docs/tow")
+    }
+}
+
+test "preview serves the built files as a static host does" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        let _ = build(site)?
+        assert text_of(respond_built("/dev/out", "", "/docs/one")).contains("First text.")
+        assert text_of(respond_built("/dev/out", "", "/docs/one/")).contains("First text.")
+        assert respond_built("/dev/out", "", "/docs/one.md").kind == "text/markdown; charset=utf-8"
+        assert respond_built("/dev/out", "", "/assets/bloodydocs.css?v=1").cache.contains("immutable")
+        assert respond_built("/dev/out", "", "/assets/search.json").cache == "no-cache"
+        let missing = respond_built("/dev/out", "", "/nope")
+        assert missing.status == 404 && text_of(missing).contains("Page not found")
+        assert respond_built("/dev/out", "", "/../docs/one.md").status == 404
+        assert text_of(respond_built("/dev/out", "/x", "/x/docs/one")).contains("First text.")
+        assert respond_built("/dev/out", "/x", "/").location == "/x/"
+        assert respond_built("/dev/out", "/x", "/docs/one").status == 404
+    }
+}
+
+test "a request is read once all of it is there" {
+    let rx = std.bytes.Bytes.new()
+    rx.push_str("GET /docs HTTP/1.1\r\nHost: x\r\n")
+    assert read_request(rx) is .None
+    rx.push_str("\r\n")
+    let .Some((method, target)) = read_request(rx) else { panic("not read") }
+    assert method == "GET" && target == "/docs"
+    let odd = std.bytes.Bytes.new()
+    odd.push_str("nonsense\r\n\r\n")
+    let .Some((none, _)) = read_request(odd) else { panic("not read") }
+    assert none == ""
+}
+
+test "a response carries its length and no body for HEAD" {
+    let reply = text_reply(302, "text/html", "abc")
+    reply.location = "/docs\r\nX-Evil: 1"
+    let sent = response_bytes(reply, true).to_str() ?? ""
+    assert sent.starts_with("HTTP/1.1 302 Found\r\n")
+    assert sent.contains("Content-Length: 3\r\n") && sent.ends_with("\r\n\r\n")
+    assert !sent.contains("\r\nX-Evil")
+}

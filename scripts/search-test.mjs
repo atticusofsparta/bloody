@@ -1,0 +1,113 @@
+// Tests the browser's half of search against an index that Blood wrote.
+//
+//   node scripts/search-test.mjs                  the sample in search_tests.blood
+//   node scripts/search-test.mjs site/out         sizes and times for a built site
+//   node scripts/search-test.mjs site/out "text"  what a query finds there
+//
+// `blood test` checks that Blood still writes the sample's index byte for byte, so together the
+// two show that both halves divide text into words in the same way.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import zlib from 'node:zlib'
+import { fileURLToPath } from 'node:url'
+
+const core = path.join(path.dirname(fileURLToPath(import.meta.url)), '../packages/bloodydocs')
+function constant(file, name) {
+  const text = fs.readFileSync(path.join(core, file), 'utf8')
+  const from = text.indexOf(`const ${name}: str = r#"`)
+  assert(from >= 0, `${file} has no ${name}`)
+  const start = text.indexOf('r#"', from) + 3
+  return text.slice(start, text.indexOf('"#', start))
+}
+
+/// Loads the script as a page would, with `files` in place of the network.
+async function open(files, url) {
+  const window = {}
+  const fetch = async (from) => {
+    const name = from.split('?')[0]
+    return name in files ? { ok: true, status: 200, json: async () => JSON.parse(files[name]) } : { ok: false, status: 404 }
+  }
+  new Function('window', 'fetch', constant('search_script.blood', 'SCRIPT'))(window, fetch)
+  return window.bloodydocsSearch(url)
+}
+
+const [folder, text] = process.argv.slice(2)
+if (folder) await measure(folder, text)
+else await sample()
+
+async function sample() {
+  const files = { '/assets/search.json': constant('search_tests.blood', 'INDEX'), '/assets/search-text.json': constant('search_tests.blood', 'TEXT') }
+  const search = await open(files, '/assets/search.json?v=1')
+  assert.deepEqual(search.query('push'), [], 'nothing before the index is there')
+  await search.load()
+  await search.full
+  const pages = (q, o) => search.query(q, o).filter((h) => h.kind === 'page').map((h) => h.url.replace('/docs/', '')).join(' ')
+  const first = (q, kind) => search.query(q).find((h) => h.kind === kind)?.html
+  let count = 0
+  const test = (name, got, wanted) => { count++; assert.deepEqual(got, wanted, name) }
+
+  test('a name is found whole', first('std.vec.push', 'heading'), '<mark>std.vec.push</mark>')
+  test('and written with ::', first('std::vec::push', 'heading'), '<mark>std.vec.push</mark>')
+  test('and by its parts, in any order', [pages('vec push'), pages('push vec')], ['std/vec', 'std/vec'])
+  test('and by the words in it', pages('split words'), 'std/text')
+  test('a word being typed finds what starts with it', pages('insta'), 'install')
+  test('one letter missing', pages('instalation'), 'install')
+  test('one letter wrong', pages('compilar').split(' ')[0], 'install')
+  test('two letters swapped', pages('comipler').split(' ')[0], 'install')
+  test('a short word is not guessed at', pages('vce'), '')
+  test('every word has to be there', pages('compiler errors'), 'errors')
+  test('unless no page has them all', pages('install unicorns'), 'install')
+  test('common words are not asked for', pages('how to handle the errors'), 'errors')
+  test('and not marked', search.query('handling the error').some((h) => /<mark>the/i.test(h.html)), false)
+  test('but found when they are all there is', pages('the').includes('errors'), true)
+  test('a title counts for more than text', pages('error').split(' ')[0], 'errors')
+  test('accents may be left out', first('cafe', 'text').includes('<mark>café</mark>'), true)
+  test('text is escaped', first('cafe', 'text').includes('&lt;b&gt;no&lt;/b&gt; &amp; left'), true)
+  test('Japanese is found without spaces', [pages('検索'), pages('東京')], ['ja', 'ja'])
+  test('one part of the site alone', [pages('text', { tag: 'std' }), pages('compiler', { tag: 'std' })], ['std/text std/vec'.split(' ')[0], ''])
+  test('a limit', search.query('push', { limit: 2 }).length, 2)
+  test('nothing for nothing', [search.query(''), search.query(' .. '), search.query('zzzzqqq')], [[], [], []])
+  test('the parts of the site', search.tags, [{ tag: 'std', title: 'Standard library' }])
+  test('a hit', search.query('fails row')[1], { url: '/docs/errors#the-fails-row', page: 'Error handling', crumbs: ['Language', 'Basics'], heading: 'The fails row', html: 'The <mark>fails</mark> <mark>row</mark>', kind: 'heading', tag: '' })
+  for (const odd of ['<script>', '"', '\\', '((', '[a-z]+', 'a'.repeat(500), '\u{1F600}', '日', 'std.', '.std', '::', '_', 'a_b__c'])
+    test(`no trouble with ${odd.slice(0, 10)}`, Array.isArray(search.query(odd)), true)
+
+  const partial = await open({ '/assets/search.json': files['/assets/search.json'] }, '/assets/search.json')
+  await partial.load()
+  await partial.full
+  test('without the text, titles and headings are found', partial.query('compiler').filter((h) => h.kind === 'heading').length, 1)
+  const none = await open({}, '/assets/search.json')
+  await assert.rejects(none.load(), /404/)
+  await assert.rejects(none.load(), /404/, 'a failed load can be tried again')
+  console.log(`search: ${count} checks passed`)
+}
+
+async function measure(folder, text) {
+  const files = {}
+  for (const name of ['search.json', 'search-text.json']) {
+    const bytes = fs.readFileSync(path.join(folder, 'assets', name))
+    files[`/assets/${name}`] = bytes.toString()
+    console.log(`${name.padEnd(17)} ${(bytes.length / 1024).toFixed(0).padStart(6)} KB  ${(zlib.gzipSync(bytes).length / 1024).toFixed(0).padStart(5)} KB gzip`)
+  }
+  const search = await open(files, '/assets/search.json')
+  const began = performance.now()
+  await search.load()
+  console.log(`load ${(performance.now() - began).toFixed(1)} ms`)
+  await search.full
+  if (text) {
+    for (const hit of search.query(text)) console.log(`${hit.kind === 'page' ? '' : '   '}${hit.kind.padEnd(8)}${hit.url}  ${hit.html}`)
+    return
+  }
+  const heads = JSON.parse(files['/assets/search.json']).heads.filter((_, i) => i % 2)
+  const queries = heads.filter((_, i) => i % Math.ceil(heads.length / 60) === 0).map((h) => h.slice(0, 40))
+  queries.push('s', 'st', 'function', 'fucntion', 'std.vec.push', 'how to handle errors in a function')
+  const times = queries.map((q) => {
+    search.query(q)
+    const from = performance.now()
+    for (let i = 0; i < 5; i++) search.query(q)
+    return [(performance.now() - from) / 5, q]
+  }).sort((a, b) => a[0] - b[0])
+  const at = (p) => times[Math.min(times.length - 1, Math.floor(times.length * p))][0].toFixed(2)
+  console.log(`${times.length} queries: median ${at(0.5)} ms, 95% ${at(0.95)} ms, slowest ${at(1)} ms (${times.at(-1)[1]})`)
+}
