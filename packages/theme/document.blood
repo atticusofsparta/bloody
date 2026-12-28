@@ -10,11 +10,30 @@ priv struct Frame {
     lang: str
     /// The root folders the reader can switch between.
     tabs: Vec<bloodydocs.Tab>
+    /// The site's links that belong on this page.
+    links: Vec<bloodydocs.Link> = []
+    /// The page's place in the source, and its headings.
+    page: Option<u64> = .None
+    toc: Vec<bloodydocs.markdown.Heading> = []
+    /// Off for pages the program draws, such as the home page.
+    docs: bool = true
     dev: bool
 }
 
-priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, url: str, dev: bool) -> Frame {
-    Frame { url: url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tabs(url), dev }
+priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> Frame {
+    let links: Vec<bloodydocs.Link> = []
+    for link in site.links {
+        let here = match link.on {
+            .Everywhere => true
+            .Home => !at.docs
+            .Docs => at.docs
+        }
+        if here { links.push(link.clone()) }
+    }
+    Frame {
+        url: at.url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tabs(at.url), links,
+        page: at.page, toc: at.toc.clone(), docs: at.docs, dev: at.dev,
+    }
 }
 
 /// The root folders by the choice they belong to, outermost first: the parts of the site, then
@@ -62,14 +81,15 @@ priv fn fingerprint(text: str) -> str {
 }
 
 /// Everything up to and including the opening of `<body>`, the skip link and the banner.
-/// `kind` is `docs` or `home`.
-priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, kind: str, title: str, description: str) {
+/// `layout` is `window`, `notebook` or, for a page outside the docs, `home` or `bare`.
+priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, layout: str, title: str, description: str) {
     let words = f.words
     let lang = bloodydocs.html.escape(f.lang)
     out.push_str("<!doctype html>\n<html lang=\"$lang\"")
     if bloodydocs.right_to_left(f.lang) { out.push_str(" dir=\"rtl\"") }
+    let kind = if f.docs { "docs" } else { layout }
     out.push_str(" data-kind=\"$kind\" data-layout=\"")
-    esc(mut out, setting(site, "layout"))
+    esc(mut out, if f.docs { layout } else { setting(site, "layout") })
     out.push_str("\" data-contents=\"")
     esc(mut out, setting(site, "contents"))
     out.push_byte('"')
@@ -103,22 +123,26 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame, kin
     out.push_str("</head>\n<body>\n<a class=\"bd-skip\" href=\"#content\">")
     esc(mut out, words.skip)
     out.push_str("</a>\n")
-    if site.banner.len() > 0 {
-        out.push_str("<div class=\"bd-news\" role=\"region\" aria-label=\"")
-        esc(mut out, bloodydocs.html.squash(bloodydocs.html.strip_tags(site.banner)))
-        out.push_str("\"><div class=\"bd-news-text\">")
-        out.push_str(site.banner)
-        out.push_str("</div><button type=\"button\" class=\"bd-tap bd-news-close bd-js\" aria-label=\"")
-        esc(mut out, words.close)
-        out.push_str("\">")
-        out.push_str(glyph("x"))
-        out.push_str("</button></div>\n")
-    }
+    push_banner(mut out, site, f)
+}
+
+/// The line across the top of every page, which a reader can close.
+priv fn push_banner(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    if site.banner.len() == 0 { return }
+    out.push_str("<div class=\"bd-news\" role=\"region\" aria-label=\"")
+    esc(mut out, bloodydocs.html.squash(bloodydocs.html.strip_tags(site.banner)))
+    out.push_str("\"><div class=\"bd-news-text\">")
+    out.push_str(site.banner)
+    out.push_str("</div><button type=\"button\" class=\"bd-tap bd-news-close bd-js\" aria-label=\"")
+    esc(mut out, f.words.close)
+    out.push_str("\">")
+    out.push_str(glyph("x"))
+    out.push_str("</button></div>\n")
 }
 
 /// Everything after the page's own parts: the search dialog and the scripts.
 priv fn push_close(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
-    if wants(site, "search") { push_search(mut out, site, f) }
+    push_search(mut out, site, f)
     out.push_str("<script src=\"")
     esc(mut out, site.asset_url("bloodydocs.js"))
     out.push_str("\" defer></script>\n")
@@ -173,8 +197,8 @@ priv fn push_tap(mut out: std.bytes.Bytes, tap: Tap) {
     out.push_str("</button>")
 }
 
-/// Light, dark, or the same as the system. `name` keeps the copies on one page apart.
-priv fn push_theme_switch(mut out: std.bytes.Bytes, f: Frame, name: str) {
+/// Light, dark, or the same as the system. The script names the choices of each switch on a page.
+priv fn push_theme_switch(mut out: std.bytes.Bytes, f: Frame) {
     let words = f.words
     out.push_str("<fieldset class=\"bd-seg bd-theme bd-js\"><legend class=\"bd-sr\">")
     esc(mut out, words.theme)
@@ -183,7 +207,7 @@ priv fn push_theme_switch(mut out: std.bytes.Bytes, f: Frame, name: str) {
     for choice in choices {
         let value = choice.0
         let label = bloodydocs.html.escape(choice.2)
-        out.push_str("<label title=\"$label\"><input type=\"radio\" name=\"bd-theme-$name\" value=\"$value\"><span class=\"bd-sr\">$label</span>")
+        out.push_str("<label title=\"$label\"><input type=\"radio\" name=\"bd-theme\" value=\"$value\"><span class=\"bd-sr\">$label</span>")
         out.push_str(glyph(choice.1))
         out.push_str("</label>")
     }
@@ -209,7 +233,7 @@ priv fn push_href(mut out: std.bytes.Bytes, url: str, current: str) {
 
 /// The project's repository and the links that are icons alone.
 priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
-    for link in site.links {
+    for link in f.links {
         if !link.icon_only || link.items.len() > 0 { continue }
         let name = bloodydocs.html.escape(link.text)
         out.push_str("<a class=\"bd-tap\" aria-label=\"$name\" title=\"$name\"")

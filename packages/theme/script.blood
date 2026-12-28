@@ -8,7 +8,7 @@ pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.
 
 /// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
 /// left them, and scrolls the tree to where it was.
-priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),o=JSON.parse(sessionStorage.getItem('bd-folders')||'{}'),n=b.querySelectorAll('details[data-key]'),i,v;for(i=0;i<n.length;i++){v=o[n[i].dataset.key];if(v===1)n[i].open=true;else if(v===0&&!n[i].querySelector('[aria-current]'))n[i].open=false}v=+sessionStorage.getItem('bd-scroll');if(v)b.scrollTop=v;var a=b.querySelector('.bd-tree:not(.bd-side-links) .bd-row[aria-current]');if(a){var p=b.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top+24||q.bottom>p.bottom-24)b.scrollTop+=q.top-p.top-p.height/2}}catch(e){}})()"#
+priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),o=JSON.parse(sessionStorage.getItem('bd-folders')||'{}'),n=b.querySelectorAll('.bd-tree details'),i,v;b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part||'',s;e;e=e.parentNode.closest('details'))s=e.firstChild,k='/'+(s.ariaLabel||s.getAttribute('aria-label')||s.textContent)+k;return p+k};for(i=0;i<n.length;i++){v=o[b.bdKey(n[i])];if(v===1)n[i].open=true;else if(v===0&&!n[i].querySelector('[aria-current]'))n[i].open=false}v=+sessionStorage.getItem('bd-scroll');if(v)b.scrollTop=v;var a=b.querySelector('.bd-tree:not(.bd-side-links) a[aria-current]');if(a){var p=b.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top+24||q.bottom>p.bottom-24)b.scrollTop+=q.top-p.top-p.height/2}}catch(e){}})()"#
 
 /// Served as part of `assets/bloodydocs.js`: the theme switch, menus, the drawer, the sidebar,
 /// the banner, copying a page, and fetching pages early.
@@ -23,6 +23,7 @@ pub const SCRIPT: str = r#"(function () {
   // The theme: light, dark, or whatever the system says
   var system = matchMedia('(prefers-color-scheme: dark)');
   var switches = all('.bd-theme input');
+  all('.bd-theme').forEach(function (one, i) { all('input', one).forEach(function (input) { input.name = 'bd-theme-' + i; }); });
   function applyTheme(choice) {
     root.dataset.themeChoice = choice;
     root.dataset.theme = choice === 'system' ? (system.matches ? 'dark' : 'light') : choice;
@@ -117,11 +118,11 @@ pub const SCRIPT: str = r#"(function () {
   var tree = doc.querySelector('.bd-side-scroll');
   if (tree) {
     tree.addEventListener('click', function (e) {
-      var folder = e.target.closest('summary') && e.target.closest('details[data-key]');
+      var folder = e.target.closest('summary') && e.target.closest('.bd-tree details');
       if (!folder) return;
       var open = {};
       try { open = JSON.parse(sessionStorage.getItem('bd-folders') || '{}'); } catch (x) {}
-      open[folder.dataset.key] = folder.open ? 0 : 1;
+      open[tree.bdKey(folder)] = folder.open ? 0 : 1;
       save('sessionStorage', 'bd-folders', JSON.stringify(open));
     });
     window.addEventListener('pagehide', function () { save('sessionStorage', 'bd-scroll', String(Math.round(tree.scrollTop))); });

@@ -138,11 +138,11 @@ priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
 priv fn push_tree_link(mut out: std.bytes.Bytes, icon: str, name: str, url: str, reading: bool) {
     let here = if reading { " aria-current=\"page\"" } else { "" }
     let mark = bloodydocs.icon(icon)
-    out.push_str("<a class=\"bd-row\"$here href=\"")
+    out.push_str("<a$here href=\"")
     esc(mut out, url)
-    out.push_str("\">$mark<span>")
+    out.push_str("\">$mark")
     esc(mut out, name)
-    out.push_str("</span></a>")
+    out.push_str("</a>")
 }
 
 /// The docs' own page tree, in the theme's markup. The folder that holds the page is open.
@@ -157,10 +157,8 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                 out.push_str("</li>")
             }
             bloodydocs.Node.Folder { name, url, icon, children, .. } => {
-                let kind = if icon.len() > 0 { "bd-folder bd-with-icon" } else { "bd-folder" }
                 let state = if url == current || holds(children, current) { " open" } else { "" }
-                let turn = bloodydocs.icon("chevron-right")
-                out.push_str("<li class=\"$kind\">")
+                out.push_str("<li>")
                 if url.len() > 0 { push_tree_link(mut out, icon, name, url, url == current) }
                 if children.len() > 0 {
                     let label = bloodydocs.html.escape(name)
@@ -168,9 +166,9 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                         out.push_str("<details$state><summary class=\"bd-toggle\" aria-label=\"$label\">")
                     } else {
                         let mark = bloodydocs.icon(icon)
-                        out.push_str("<details$state><summary class=\"bd-row\">$mark<span>$label</span>")
+                        out.push_str("<details$state><summary>$mark$label")
                     }
-                    out.push_str("$turn</summary>")
+                    out.push_str("</summary>")
                     push_tree(mut out, children, current)
                     out.push_str("</details>")
                 }
