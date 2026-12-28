@@ -1,0 +1,55 @@
+/// Callouts: a paragraph or more set apart, with an icon and a title that say why.
+namespace bloodydocs.components
+
+priv fn callout_title(name: str) -> str {
+    match name {
+        "info" => "Info"
+        "tip" => "Tip"
+        "success" => "Success"
+        "important" => "Important"
+        "warning" | "warn" => "Warning"
+        "danger" | "caution" => "Caution"
+        "error" => "Error"
+        _ => "Note"
+    }
+}
+
+priv fn callout_icon(name: str) -> str {
+    match name {
+        "tip" => "lightbulb"
+        "success" => "success"
+        "important" => "sparkle"
+        "warning" | "warn" => "warning"
+        "danger" | "caution" | "error" => "danger"
+        _ => "info"
+    }
+}
+
+/// `:::note`, `:::tip`, `:::important`, `:::warning`, `:::danger`: a callout. The label is its
+/// title. `{icon=rocket}` changes the icon and `{notitle}` leaves the title to screen readers.
+/// `:::callout{tone=tip}` names the tone in the braces.
+pub fn callout(p: bloodydocs.Props) -> str {
+    let on = ":::${p.name}"
+    let wrong = unknown_setting(p.attrs, if p.name == "callout" { "tone icon notitle" } else { "icon notitle" }, on)
+    if wrong.len() > 0 { return wrong }
+    let kind = if p.name != "callout" { p.name.clone() } else if p.has("tone") { p.attr("tone") } else { "note" }
+    let tone = tone_of(kind)
+    if tone.len() == 0 { return no_tone(on, kind) }
+    let named = p.attr("icon")
+    if !icon_fits(named) { return no_icon(named) }
+    let out = std.bytes.Bytes.with_capacity(p.body.len() + 512)
+    out.push_str("<div class=\"bd-callout bd-callout-$tone\" role=\"note\"")
+    put(mut out, "id", p.attr("id"))
+    out.push_byte('>')
+    out.push_str(bloodydocs.icon(if named.len() > 0 { named } else { callout_icon(kind) }))
+    out.push_str(if p.has("notitle") { "<div class=\"bd-callout-title bd-sr\">" } else { "<div class=\"bd-callout-title\">" })
+    say(mut out, if p.label.len() > 0 { p.label.clone() } else { callout_title(kind) })
+    out.push_str("</div>")
+    if p.body.trim().len() > 0 {
+        out.push_str("<div class=\"bd-callout-body\">\n")
+        out.push_str(p.body)
+        out.push_str("\n</div>")
+    }
+    out.push_str("</div>\n")
+    out.to_str() ?? ""
+}
