@@ -44,4 +44,11 @@ if [[ -n "$lastmod" ]]; then
     tr -d '\n' < out/sitemap.xml | grep -qE '/docs/writing</loc>[^/]*<lastmod>2025-06-07' || fail "a changed page has the wrong day: $(cat out/sitemap.xml)"
     tr -d '\n' < out/sitemap.xml | grep -qE '/docs/guides/first</loc>[^/]*<lastmod>2024-02-03' || fail "an unchanged page has the wrong day"
 fi
+# The pages it starts with do not depend on where the site is served.
+sed -i -e 's|origin: "https://example.com"|root: "/my"|' -e 's|url: "/docs"|url: "/my/docs"|' main.blood
+(cd .. && "$blood" build docs.main -o docs/docs)
+./docs check
+sed -i -e 's|root: "/my"|base_url: ""|' -e '/text: "Docs"/d' main.blood
+(cd .. && "$blood" build docs.main -o docs/docs)
+./docs check
 echo "new-test: a new site compiles and builds"

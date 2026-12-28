@@ -200,7 +200,7 @@ priv fn labels_in(source: str) -> Labels {
     let text = source.trim()
     let end = bloodydocs.html.find_or_end(text, "\n", 0)
     if end >= text.len() { return Labels {} }
-    std.json.decode<Labels>(text[end + 1..]) catch { _ => Labels {} }
+    read_json<Labels>(text[end + 1..]) ?? Labels {}
 }
 
 /// The value of a component, without the words under it.
@@ -208,6 +208,13 @@ priv fn value_in(source: str) -> str {
     let text = source.trim()
     text[0..bloodydocs.html.find_or_end(text, "\n", 0)].clone()
 }
+
+priv fn read_json<T: std.Json>(text: str) -> Option<T> {
+    try { .Some(std.json.decode<T>(text)?) } catch { std.json.Bad { .. } => .None }
+}
+
+/// What a page's own component was given, or nothing when someone has changed it by hand.
+priv fn read_value<T: std.Json>(source: str) -> Option<T> { read_json<T>(value_in(source)) }
 
 /// The words the script says, as JSON. `Labels` has more than it needs.
 priv fn script_labels(all: Labels) -> str {

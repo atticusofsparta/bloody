@@ -25,23 +25,68 @@ priv fn small_source() -> bloodydocs.Source {
     }
 }
 
-test "the page in the framework part renders without problems" {
-    assert render(site.site(), empty_source(), SAMPLE_PAGE, "").problems.len() == 0
+test "the components on the homepage render without problems" {
+    for text in [PAGE_BODY, FILES, TABS, CALLOUTS, QUESTIONS, DIAGRAM] {
+        assert render(site.site(), empty_source(), text, "").problems.len() == 0
+    }
+    assert !home(site.site(), small_source()).contains("bd-problem")
 }
 
 test "the homepage says what it is, and links to the docs and the language" {
     let html = home(site.site(), empty_source())
-    assert html.contains("<h1 id=\"bd-h-title\">Docs for Blood, written in Blood.</h1>")
+    assert html.contains("<h1 id=\"bd-h-title\">The docs framework built on Blood.</h1>")
     assert html.contains("href=\"/docs\">Read the docs</a>")
     assert html.contains("https://blood-lang.org")
-    assert html.contains("This is a community site")
+    assert html.contains("a community project")
 }
 
-test "the window shows the first page of the docs, up to its second heading" {
+test "the title and the description of the site say what the homepage says" {
+    let own = site.site()
+    assert own.description == own.routes[0].description
+    assert home(own, empty_source()).contains(own.description)
+}
+
+/// The function in `OWN_UI`, without its line breaks. When it no longer compiles, neither does the
+/// code on the homepage.
+fn page(_site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
+    let links = ""
+    for page in src.pages {
+        let name = bloodydocs.html.escape(page.title)
+        links.push("<a href=\"${page.url}\">$name</a>")
+    }
+    "<nav>$links</nav><main>${view.body.html}</main>"
+}
+
+test "a UI of your own draws a page" {
+    let own = bloodydocs.Site { theme: bloodydocs.Theme { page: site.page, ..bloodydocs.Theme.plain() } }
+    let src = small_source()
+    let draw = own.theme.page
+    let html = draw(own, src, bloodydocs.View { index: 0, body: own.render(src, 0) })
+    assert html.starts_with("<nav><a href=\"/docs\">Start</a></nav><main><p>Hello.</p>")
+    for part in ["let name = bloodydocs.html.escape(page.title)", "links.push(\"<a href=\\\"$${page.url}\\\">$$name</a>\")"] {
+        assert OWN_UI.contains(part)
+    }
+}
+
+test "the theme tile shows the options that it tries" {
+    let html = home(site.site(), empty_source())
+    for a in accents() {
+        let accent = a.accent
+        assert html.contains("--bd-accent: $accent;")
+        assert html.contains("value=\"${a.key}\"")
+    }
+}
+
+test "the window shows what comes before the first heading of a page" {
+    assert opening("One.\n\n## Two\n\nThree.\n") == "One.\n"
+    assert opening("One.\n") == "One.\n"
+}
+
+test "the window shows the first page of the docs, up to its first heading" {
     let html = home(site.site(), small_source())
     assert html.contains("<h2 class=\"bd-h-h1\">Start</h2>")
-    assert html.contains("First.")
-    assert !html.contains("Second.")
+    assert html.contains("<p>Hello.</p>")
+    assert !html.contains("First.")
 }
 
 test "the window's sidebar opens the folder that holds the page" {
@@ -71,7 +116,7 @@ test "the line beside the contents steps in and out with the headings" {
 }
 
 test "a link to a page that is not there goes to the first page of the docs" {
-    assert page_or_docs(site.site(), empty_source(), "/framework/quick-start") == "/docs"
+    assert page_or_docs(site.site(), empty_source(), "/quick-start") == "/docs"
 }
 
 test "every address follows the site's root" {

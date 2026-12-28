@@ -1,0 +1,189 @@
+/// The texts the homepage's tiles are made from. The components' texts are true of Bloodydocs, and
+/// the code is code that compiles.
+namespace site
+
+/// A page of a project's docs: its head, and what is under it.
+priv const PAGE_HEAD: str = r#"---
+title: Get started
+description: Sort a folder in one command.
+---
+
+"#
+priv const PAGE_BODY: str = r#":::steps
+### Install it
+```sh
+tidy install
+```
+### Run it
+Press :kbd[Ctrl+C] to stop.
+:::
+
+:::tip
+Start with a copy of the folder.
+:::"#
+
+/// What `bloodydocs new` writes, but for the lock file and the README.
+priv const FILES: str = r#":::files
+my-docs/
+  workspace.blood
+  docs/
+    main.blood  Your site {highlight}
+    package.blood
+    content/docs/
+      index.md
+      writing.md
+      guides/
+        first.md
+  packages/  The framework
+    bloodydocs/
+    components/
+    reference/
+    theme/
+:::"#
+
+priv const TABS: str = r#":::tabs
+::tab[Write]{icon=pencil}
+`dev` serves the site, and pages reload when you save them.
+
+```sh
+./docs dev
+```
+::tab[Check]{icon=search}
+`check` looks for broken links and wrong components, and writes nothing.
+
+```sh
+./docs check
+```
+::tab[Publish]{icon=globe}
+`build` writes a folder of plain files, ready for any static host.
+
+```sh
+./docs build
+```
+:::"#
+
+priv const CALLOUTS: str = r#":::tip[Links can be files]
+Link to `../index.md` and the reader gets the page's address.
+:::
+:::warning[No Windows build of Blood 0.0.19]
+That release is for macOS and Linux. On Windows, run it in WSL.
+:::
+:::important[Blood is pre-alpha]
+A site stays on the version its workspace names.
+:::"#
+
+priv const QUESTIONS: str = r#":::accordion{single}
+::item[Is it only for projects in Blood?]{open}
+No. Pages are Markdown, and code in other languages is highlighted too. The API reference is the part that reads Blood.
+::item[Do readers need JavaScript?]
+Not to read. Search, copy buttons and tabs that switch use it.
+::item[Where can I host it?]
+Anywhere that serves files. A build is a folder of them.
+:::"#
+
+priv const FIELDS: str = "::type[bloodydocs.Site]{only=\"title, theme, content, components, routes, files, locales\"}"
+
+priv const DIAGRAM: str = r#"```mermaid
+flowchart TD
+  md[Your Markdown] --> core[bloodydocs]
+  core --> theme[bloodydocs.theme]
+  core --> own[Your own UI]
+  theme --> out[A static site]
+  own --> out
+```"#
+
+/// Three code blocks, with the notes that set lines off.
+priv const CHANGED: str = r#"const PER_PAGE = 25
+
+/** How many pages it takes to show `rows`. */
+export function pageCount(rows: number): number {
+  return Math.floor(rows / PER_PAGE)  // [!code --]
+  return Math.ceil(rows / PER_PAGE)  // [!code ++]
+}
+
+/** The rows on `page`, counted from 1. */
+export function rowsOn<T>(rows: T[], page: number): T[] {
+  return rows.slice((page - 1) * PER_PAGE, page * PER_PAGE)
+}"#
+priv const FOCUSED: str = r#"use std::collections::HashMap;
+
+/// How often each word is in `words`.
+pub fn count(words: &str) -> HashMap<&str, u32> {
+    let mut seen = HashMap::new();
+    for word in words.split_whitespace() {
+        *seen.entry(word).or_insert(0) += 1;  // [!code focus]
+    }
+    seen
+}"#
+priv const WRONG: str = r#"/// The port to listen on.
+fn read_port(text: str) -> u64 {
+    std.num.parse_u64(text)?  // [!code error]
+}
+
+// rejected unhandled_failure: `std.Overflow` is not handled here"#
+
+/// A declaration of the framework's own, as it is in `packages/bloodydocs/site.blood`: its comment,
+/// and the code under it.
+priv const PLACE_DOC: str = "The pages that show one of a site's links."
+priv const PLACE_CODE: str = r#"enum LinkPlace {
+    /// Both of the places below. The default.
+    Everywhere
+    /// Only the home page and the other pages the program draws.
+    Home
+    /// Only the pages of the docs.
+    Docs
+}"#
+
+/// What `build` says of a link that leads nowhere, and what it says when that is mended.
+priv const BROKEN: str = "bloodydocs: content/docs/guides/first.md:7: links to `/docs/writting`, but there is no page or file at `/docs/writting`; did you mean `/docs/writing`?"
+priv const MENDED: str = "bloodydocs: wrote 3 pages and 7 search records to out/ in 3 ms"
+priv const LINK_OLD: str = "[writing pages](/docs/writting)"
+priv const LINK_NEW: str = "[writing pages](/docs/writing#code)"
+
+/// A docs program that draws its pages itself. `home_tests.blood` holds the same function.
+priv const OWN_UI: str = r#"/// One page of the docs, in your own HTML.
+fn page(
+    _site: bloodydocs.Site,
+    src: bloodydocs.Source,
+    view: bloodydocs.View,
+) -> str {
+    let links = ""
+    for page in src.pages {
+        let name = bloodydocs.html.escape(page.title)
+        links.push("<a href=\"${page.url}\">$name</a>")
+    }
+    "<nav>$links</nav><main>${view.body.html}</main>"
+}
+
+pub fn main() -> u8 needs { bloodydocs.System } {
+    bloodydocs.run(bloodydocs.Site {
+        theme: bloodydocs.Theme {
+            page: docs.page,
+            ..bloodydocs.Theme.plain()
+        },
+    })
+}"#
+
+/// The program of a new site, and the commands that make it, with what they print.
+priv const PROGRAM: str = r#"namespace docs
+
+pub fn main() -> u8 needs { bloodydocs.System } {
+    bloodydocs.run(bloodydocs.Site {
+        title: "My docs",
+        theme: bloodydocs.theme.standard(),
+        description: "The documentation of My docs.",
+        links: [
+            bloodydocs.Link { text: "Docs", url: "/docs" },
+        ],
+    })
+}"#
+priv const MAKE: str = r#"$ cd bloodydocs
+$ blood run bloodydocs.cli.main -- new ../my-docs
+bloodydocs: wrote a site to ../my-docs/.
+$ cd ../my-docs
+$ blood build docs.main -o docs/docs
+ok: built docs.main -> docs/docs
+$ cd docs
+$ ./docs dev
+bloodydocs: serving http://localhost:3000/docs
+bloodydocs: pages reload when content changes; press Ctrl+C to stop"#

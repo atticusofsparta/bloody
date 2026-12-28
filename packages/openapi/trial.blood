@@ -146,7 +146,7 @@ priv fn push_secret(mut out: std.bytes.Bytes, key: Key, label: str, part: str, i
 
 /// `:::api-try`: the panel, closed until a reader opens it.
 priv fn api_try(p: bloodydocs.Props) -> str {
-    let trial = std.json.decode<Trial>(value_in(p.source)) catch { _ => return unreadable(p.name) }
+    let trial = read_value<Trial>(p.source) ?? return unreadable(p.name)
     let l = labels_in(p.source)
     let id = bloodydocs.html.escape(trial.id)
     let out = std.bytes.Bytes.with_capacity(4096)
@@ -185,7 +185,8 @@ priv fn api_try(p: bloodydocs.Props) -> str {
                 let names: Vec<str> = []
                 for key in trial.ways[i].keys { names.push(plain_title(key)) }
                 out.push_str("<option value=\"$i\">")
-                bloodydocs.html.push_escaped(mut out, if names.len() == 0 { l.no_key.clone() } else { std.text.join(names, " ${l.and} ") })
+                if names.len() == 0 { names.push("${l.no_key}") }
+                bloodydocs.html.push_escaped(mut out, std.text.join(names, " ${l.and} "))
                 out.push_str("</option>")
             }
             out.push_str("</select></div>\n")
