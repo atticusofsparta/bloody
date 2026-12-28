@@ -3,7 +3,8 @@
 /// browser. The two divide text into words the same way: a change to one is a change to both.
 ///
 /// `assets/search.json` holds what a query needs; `assets/search-text.json` holds the text itself,
-/// which only the excerpts under the results need, so it can arrive later.
+/// which only the excerpts under the results need, so it can arrive later. `assets/search-more.json`
+/// holds the pages that are looked up rather than read, see `Index.new_brief`.
 namespace bloodydocs.search
 
 /// Words too common to find anything by. They count in titles and headings only.
@@ -92,7 +93,8 @@ pub fn Index.new() -> Index {
 }
 
 /// An index for pages that are looked up rather than read, such as an API reference: it holds their
-/// headings and the first sentence under each. Its hits count for `ASIDE_WEIGHT` of others, unless a
+/// headings and the first sentence under each, and the browser finds the words in those itself, which
+/// is less to fetch than an index of them. Its hits count for `ASIDE_WEIGHT` of others, unless a
 /// whole name such as `std.vec.push` was asked for and they have it.
 pub fn Index.new_brief() -> Index {
     let ix = Index.new()
@@ -105,6 +107,9 @@ pub fn Index.new_brief() -> Index {
 pub const ASIDE: str = "reference"
 
 priv const ASIDE_WEIGHT: str = "0.4"
+
+/// How much of the text under a heading a brief index holds at most, in bytes.
+priv const BRIEF: u64 = 120
 
 /// Whether `page` belongs in the index that loads later.
 pub fn is_aside(page: bloodydocs.Page) -> bool {
@@ -165,8 +170,7 @@ pub fn Index.add(mut ix: Index, page: bloodydocs.Page, body: bloodydocs.markdown
 
     add_words(mut ix, page.title, Field.Title)
     for tag in page.tags {
-        // On every page of the index, it tells none of them apart.
-        if !ix.brief || tag != ASIDE { add_words(mut ix, tag, Field.Heading) }
+        add_words(mut ix, tag, Field.Heading)
     }
     add_words(mut ix, lead, Field.Text)
     finish_document(mut ix, lead)
@@ -184,10 +188,10 @@ pub fn Index.add(mut ix: Index, page: bloodydocs.Page, body: bloodydocs.markdown
     }
 }
 
-/// `text` up to the end of its first sentence, and 240 bytes at most.
+/// `text` up to the end of its first sentence, and `BRIEF` bytes at most.
 priv fn first_sentence(text: str) -> str {
     let bytes: [u8] = text
-    let end = std.num.min(bytes.len(), 240)
+    let end = std.num.min(bytes.len(), BRIEF)
     for i in 0..end {
         let stops = bytes[i] == '.' || bytes[i] == '!' || bytes[i] == '?'
         if stops && (i + 1 == bytes.len() || bytes[i + 1] == ' ' || bytes[i + 1] == '\n') { return text[0..i + 1].clone() }
@@ -195,7 +199,7 @@ priv fn first_sentence(text: str) -> str {
     if end < bytes.len() {
         while end > 0 && bytes[end] != ' ' { end -= 1 }
         if end == 0 {
-            end = 240
+            end = BRIEF
             while !text.is_char_boundary(end) { end -= 1 }
         }
     }
@@ -220,10 +224,15 @@ priv fn trail_index(mut ix: Index, trail: Vec<str>) -> u64 {
 
 /// Writes what was counted for the document that ends here, whose text is `text`.
 priv fn finish_document(mut ix: Index, text: str) {
+    if ix.count > 0 { ix.texts.push_str(",\n") }
+    bloodydocs.html.push_json(mut ix.texts, text)
+    ix.count += 1
+    if ix.brief { return }
+    let doc = ix.count - 1
     for i in 0..ix.touched.len() {
         let id = ix.touched[i]
         let uses = ix.uses[id]
-        let gap = ix.count - ix.postings[id].next
+        let gap = doc - ix.postings[id].next
         // One use in the text is the usual case, and takes no second number.
         let plain = uses.text == 1 && !uses.title && !uses.heading
         push_number(mut ix.postings[id].out, gap * 2 + (if plain { 0 } else { 1 }))
@@ -231,14 +240,11 @@ priv fn finish_document(mut ix: Index, text: str) {
             let flags: u64 = (if uses.heading { 2 } else { 0 }) + (if uses.title { 1 } else { 0 })
             push_number(mut ix.postings[id].out, std.num.min(uses.text, 63) * 4 + flags)
         }
-        ix.postings[id].next = ix.count + 1
+        ix.postings[id].next = doc + 1
     }
     ix.touched.clear()
     push_number(mut ix.lengths, ix.length)
     ix.length = 0
-    if ix.count > 0 { ix.texts.push_str(",\n") }
-    bloodydocs.html.push_json(mut ix.texts, text)
-    ix.count += 1
 }
 
 priv const DIGITS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
@@ -361,6 +367,7 @@ priv fn lower_code(c: u32) -> u32 {
 /// Counts the words of `text`. An identifier such as `std.vec.push_all` counts whole, and so does
 /// each of its words (`std`, `vec`, `push_all`) and each part of those (`push`, `all`).
 priv fn add_words(mut ix: Index, text: str, field: Field) {
+    if ix.brief { return }
     let bytes: [u8] = text
     let at: u64 = 0
     while at < bytes.len() {
@@ -476,13 +483,14 @@ pub fn Index.text(ix: Index) -> str {
 }
 
 /// The index as JSON. `text_url` is where the script finds the text, and `more_url` the index to
-/// load after this one, or empty. Both are relative to the index.
+/// load after this one, or empty. Both are relative to the index. A brief one has its text inside.
 pub fn Index.finish(ix: Index, text_url: str, more_url: str = "") -> str {
-    let words = ix.terms.keys()
-    words.sort()
     let out = std.bytes.Bytes.with_capacity(65536)
-    out.push_str("{\"version\":1,\"text\":")
-    bloodydocs.html.push_json(mut out, text_url)
+    out.push_str("{\"version\":1")
+    if text_url.len() > 0 {
+        out.push_str(",\"text\":")
+        bloodydocs.html.push_json(mut out, text_url)
+    }
     if more_url.len() > 0 {
         out.push_str(",\"more\":")
         bloodydocs.html.push_json(mut out, more_url)
@@ -501,6 +509,12 @@ pub fn Index.finish(ix: Index, text_url: str, more_url: str = "") -> str {
     out.push_bytes(ix.pages.view_of())
     out.push_str("],\n\"heads\":[")
     out.push_bytes(ix.heads.view_of())
+    if ix.brief {
+        out.push_str("],\n\"texts\":[")
+        out.push_bytes(ix.texts.view_of())
+        out.push_str("]}\n")
+        return out.to_str() ?? "{}"
+    }
     out.push_str("],\n\"lengths\":\"")
     out.push_bytes(ix.lengths.view_of())
     // Each word is written as what it shares with the one before it, a capital letter from A for
@@ -508,6 +522,8 @@ pub fn Index.finish(ix: Index, text_url: str, more_url: str = "") -> str {
     // own.
     out.push_str("\",\n\"words\":\"")
     let before = ""
+    let words = ix.terms.keys()
+    words.sort()
     for word in words {
         let shared: u64 = 0
         let most = std.num.min(std.num.min(word.len(), before.len()), 25)

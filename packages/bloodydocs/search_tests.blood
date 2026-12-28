@@ -15,19 +15,14 @@ priv const INDEX: str = r#"{"version":1,"text":"search-text.json","docs":14,"tag
 "#
 
 // The index of `reference()`, which the browser loads after the first.
-priv const MORE: str = r#"{"version":1,"text":"search-more-text.json","weight":0.4,"docs":4,"tags":[["std","Standard library",-1]],"trails":[["Library"]],"pages":[
+priv const MORE: str = r#"{"version":1,"weight":0.4,"docs":4,"tags":[["std","Standard library",-1]],"trails":[["Library"]],"pages":[
 ["/docs/api/sort","std.sort",0,0,2],
 ["/docs/api/install","std.install",0,0,0]],
-"heads":["by","std.sort.by","order","Order"],
-"lengths":"CIFD",
-"words":"AanswersAbyAcomparingEilerAgivesAinstallHsBtemsAlessBistsAorderAputsAsortEingBtdD.installEsortI.byAtwoAwhat",
-"places":"E DC E G C HB G E C BG CBC C BBBC A BBBCDB HB BB DC E E"}
-"#
-
-priv const MORE_TEXT: str = r#"["Sorting lists.",
+"heads":["std.sort.by","sort.by","order","Order"],
+"texts":["Sorting lists.",
 "Puts v in the order that less gives.",
 "What comparing two items answers",
-"Installs the compiler."]
+"Installs the compiler."]}
 "#
 
 priv const TEXT: str = r#"["A growable list of values.",
@@ -97,24 +92,20 @@ priv fn reference() -> Index {
     let ix = Index.new_brief()
     ix.add_tag("std", "Standard library", "")
     let (sort, body) = page("/docs/api/sort", "std.sort", "std", ["Library"], "Sorting lists. It is stable, unlike the installer.", [
-        section("by", "std.sort.by", "Puts v in the order that less gives. Slow on Linux when the compiler is old."),
+        section("std.sort.by", "sort.by", "Puts v in the order that less gives. Slow on Linux when the compiler is old."),
         section("order", "Order", "What comparing two items answers"),
     ])
-    sort.tags = [ASIDE, "lists"]
     ix.add(sort, body)
     let (install, lines) = page("/docs/api/install", "std.install", "std", ["Library"], "Used by the installer to install.", [])
-    install.tags = [ASIDE]
     install.description = "Installs the compiler."
     ix.add(install, lines)
     ix
 }
 
-test "a brief index has headings and first sentences, and says what it weighs" {
+test "a brief index has headings and first sentences, and no list of words" {
     let ix = reference()
     assert ix.len() == 4
-    assert ix.finish("search-more-text.json") == MORE
-    assert ix.text() == MORE_TEXT
-    assert !ix.terms.contains("linux") && !ix.terms.contains("reference") && ix.terms.contains("lists")
+    assert ix.finish("") == MORE
     assert sample().finish("a", "b").starts_with("{\"version\":1,\"text\":\"a\",\"more\":\"b\",\"docs\":14")
 }
 
@@ -123,9 +114,9 @@ test "the first sentence ends at its stop, or at a word when it is long" {
     assert first_sentence("Is it? Yes.") == "Is it?"
     assert first_sentence("No stop at all") == "No stop at all"
     let long = "word ".repeat(100)
-    assert first_sentence(long).len() <= 240 && first_sentence(long).ends_with("word")
+    assert first_sentence(long).len() <= 120 && first_sentence(long).ends_with("word")
     let dense = "本".repeat(100)
-    assert first_sentence(dense) == "本".repeat(80)
+    assert first_sentence(dense) == "本".repeat(40)
 }
 
 test "a name counts whole, by its words and by their parts" {
