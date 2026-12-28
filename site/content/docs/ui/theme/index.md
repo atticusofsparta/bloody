@@ -21,11 +21,22 @@ Every option has a default, and [the reference](./options.md) lists them all.
 
 | Value | What it looks like |
 |---|---|
-| `.Window` | The title, the menu of parts and search are on top of the sidebar, and the page is a panel beside it. The usual one |
-| `.Notebook` | A header across the top holds them, with the parts of the site as tabs |
+| `.Window` | [Docs](../layouts/docs.md), the usual one: the title, the menu of parts and search are on top of the sidebar, and the page is a panel beside it |
+| `.Notebook` | [Notebook](../layouts/notebook.md): a header across the top holds them, with the parts of the site as tabs |
+| `.Floating` | [Floating](../layouts/floating.md): the page fills the window, and the sidebar and the bar float over it |
+| `.Dock` | [Dock](../layouts/dock.md): nothing beside the text, and one bar at the foot of the window |
 
-`contents` is how the list of headings shows the reader's place: `.Rail`, `.Line` or `.Block`.
-`open_level: 1` starts with the outermost folders of the sidebar open.
+More of `Options` is about the layout:
+
+| Option | What it does |
+|---|---|
+| `width: .Wide` | Sets the text wider, for pages that are mostly tables and code |
+| `contents` | How the list of headings shows the reader's place: `.Rail`, `.Line` or `.Block` |
+| `open_level: 1` | Starts with the outermost folders of the sidebar open |
+| `folded: true` | Starts with the sidebar hidden, until the reader shows it |
+| `banner: .Dithered` | Draws [`Site.banner`](../components/banner.md#across-the-whole-site) with square cells at both ends |
+
+In a language written from right to left, all of it is mirrored.
 
 ## Presets
 
@@ -48,8 +59,17 @@ let theme = bloodydocs.theme.with(bloodydocs.theme.Options {
 
 ## Colors
 
-`accent` colors the marks: the current page, links under the pointer, the main button. `light-dark(a, b)` is plain
-CSS, and gives the light and the dark theme each their own. Check that the light one is dark enough to read on white.
+A palette colors the marks: the current page, links under the pointer, the main button, keywords in code. A neutral tints the
+rest. Choose, and this page follows:
+
+::palettes
+
+Every palette goes with every neutral: text has a contrast of at least 4.5 to 1 in both themes.
+
+### A color of your own
+
+`accent` takes any color in the place of the palette's. `light-dark(a, b)` is plain CSS, and gives the light and the dark theme each their
+own. Check that the light one is dark enough to read on white.
 
 White text stands on `accent_fill`, for which a deeper color may be better. Without it, that is `accent`.
 

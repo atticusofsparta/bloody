@@ -418,6 +418,10 @@ priv struct Page {
     /// How many blocks that can hold headings are open.
     depth: u64
     in_link: bool
+    /// The depth of the open block that is marked `data-example`, or 0 outside of one. What such a
+    /// block shows is not what the page says: its headings are not the page's, and search does not
+    /// find its text.
+    example: u64
     /// Where headings that are only listed would have stood, with their anchors.
     listed: Vec<Listed>
 }
@@ -447,6 +451,7 @@ priv fn write(parsed: str, mut st: Pre, opts: Options) -> Rendered {
         steps: [],
         depth: 0,
         in_link: false,
+        example: 0,
         listed: [],
     }
     walk(mut w, html, 0, html.len(), st, opts)
@@ -517,6 +522,10 @@ priv fn copy_to(mut w: Page, html: str, to: u64) {
 /// Gathers the text up to `to` that has not been gathered.
 priv fn gather_to(mut w: Page, html: str, to: u64) {
     if to <= w.read { return }
+    if w.example > 0 {
+        w.read = to
+        return
+    }
     push_words(mut w.words, html[w.read..to])
     w.read = to
 }
@@ -584,6 +593,10 @@ priv fn walk(mut w: Page, html: str, from: u64, to: u64, st: Pre, opts: Options)
                     copy_to(mut w, html, lt)
                     end_steps(mut w, w.depth, 0)
                 }
+                if w.example == w.depth {
+                    gather_to(mut w, html, lt)
+                    w.example = 0
+                }
                 w.depth -= 1
             }
             at = lt + 2
@@ -625,6 +638,11 @@ priv fn walk(mut w: Page, html: str, from: u64, to: u64, st: Pre, opts: Options)
             write_link(mut w, html, lt, gt, opts)
         } else if holds_blocks(name) {
             w.depth += 1
+            if w.example == 0 && html[lt..gt].contains(" data-example") {
+                gather_to(mut w, html, lt)
+                w.words.gap = true
+                w.example = w.depth
+            }
         }
         if attr_at(html, lt, gt, "id") is .Some(id) { w.anchors.push(html[id.start..id.end].clone()) }
         at = lt + 1
@@ -655,15 +673,20 @@ priv fn write_heading(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -
         rest = end + 1
     }
     let title = heading_text(html[gt + 1..close])
+    let own = w.example == 0
     copy_to(mut w, html, lt)
     gather_to(mut w, html, lt)
-    end_section(mut w)
-    w.id = id.clone()
-    w.heading = title.clone()
+    if own {
+        end_section(mut w)
+        w.id = id.clone()
+        w.heading = title.clone()
+    }
 
     if flags.contains("o") {
-        w.toc.push(Heading { depth: level, id: id.clone(), text: title })
-        w.listed.push(Listed { at: w.out.len(), id: id.clone() })
+        if own {
+            w.toc.push(Heading { depth: level, id: id.clone(), text: title })
+            w.listed.push(Listed { at: w.out.len(), id: id.clone() })
+        }
         w.copied = close + 5
         w.read = close + 5
         return close + 5
@@ -684,9 +707,9 @@ priv fn write_heading(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -
         end_steps(mut w, w.depth, level)
     }
 
-    w.anchors.push(id.clone())
-    if level >= 2 && level <= 4 && !flags.contains("h") { w.toc.push(Heading { depth: level, id: id.clone(), text: title, step }) }
-    w.out.push_str(html[lt..id_end + 1])
+    if own { w.anchors.push(id.clone()) }
+    if own && level >= 2 && level <= 4 && !flags.contains("h") { w.toc.push(Heading { depth: level, id: id.clone(), text: title, step }) }
+    w.out.push_str(html[lt..if own { id_end + 1 } else { lt + 3 }])
     if step > 0 {
         w.out.push_str(" class=\"bd-step\" data-step=\"")
         w.out.push_u64(step)
@@ -697,6 +720,7 @@ priv fn write_heading(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -
     w.read = close
     walk(mut w, html, gt + 1, close, st, opts)
     copy_to(mut w, html, close)
+    if !own { return close + 5 }
     w.out.push_str("<a class=\"bd-anchor\" href=\"#")
     w.out.push_str(id)
     w.out.push_str("\" aria-label=\"Link to this section\">#</a>")

@@ -1,5 +1,5 @@
 ---
-title: UI
+title: Overview
 description: The layouts and components that draw a Bloodydocs site. Use them as they are, change them, or take only one.
 ---
 

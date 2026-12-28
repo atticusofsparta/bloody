@@ -155,6 +155,11 @@ pub fn components() -> Vec<bloodydocs.Component> {
 }
 ```
 
+### An example of something
+
+A component that shows an example puts `data-example` on the element around it. The headings in there stay out of the page's contents and get no
+address, and search leaves its text out.
+
 ## Replace a built-in one
 
 A component of yours with the name of a built-in one is used in its place, on every page:

@@ -26,6 +26,21 @@ description come from there too:
 A root folder of another `kind`, such as a version, gets a menu of its own under the first.
 [Navigation](../../(guide)/writing/navigation.md) has the details.
 
+### Sections that are not folders
+
+`Site.tabs` states them instead. A section holds the page at its address and every page under that:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    tabs: [
+        bloodydocs.Tab { title: "Guide", url: "/docs/guide", icon: "book", description: "Install it and sort a folder" },
+        bloodydocs.Tab { title: "Reference", url: "/docs/reference", icon: "code" },
+    ],
+}
+```
+
 In [the notebook layout](./notebook.md) the parts are tabs in the header, and the menu is in the drawer of small screens alone.
 
 ## Keyboard and screen readers
