@@ -496,14 +496,21 @@ priv fn close_frame(mut st: Plain, opts: Options) {
     add_led(mut st, form_of(frame, opts), frame.first, frame.lead)
 }
 
+/// The Markdown that the component at `found` gives for itself, if it has a way to. Every call for
+/// a page's Markdown goes through here.
+priv fn ask_text(found: u64, props: bloodydocs.Props, opts: Options) -> Option<str> {
+    if opts.components[found].markdown is .Some(render) {
+        let text = render(props)
+        return .Some(text.clone())
+    }
+    .None
+}
+
 /// A container or a `::` line as Markdown.
 priv fn form_of(frame: Frame, opts: Options) -> str {
     let p = frame.props
     if frame.component < opts.components.len() {
-        if opts.components[frame.component].markdown is .Some(render) {
-            let form = render(p)
-            return form.clone()
-        }
+        if ask_text(frame.component, p.clone(), opts) is .Some(form) { return form }
     }
     if is_tone(p.name) {
         let title = if p.label.len() > 0 { p.label.clone() } else { tone_title(if p.name == "callout" { p.attr("tone") } else { p.name }) }
@@ -600,8 +607,7 @@ priv fn end_fence(mut st: Plain, opts: Options) {
     let lead = st.fence_lead.clone()
     st.fence_len = 0
     if fence.component < opts.components.len() {
-        if opts.components[fence.component].markdown is .Some(render) {
-            let form = render(bloodydocs.Props { name: fence.code.lang.clone(), attrs: fence.attrs.clone(), source: code })
+        if ask_text(fence.component, bloodydocs.Props { name: fence.code.lang.clone(), attrs: fence.attrs.clone(), source: code.clone() }, opts) is .Some(form) {
             add_led(mut st, form, first, lead)
             return
         }
@@ -694,8 +700,9 @@ priv fn plain_line(text: str, opts: Options) -> str {
                     out.push_str(line[copied..i])
                     copied = d.end
                     i = d.end
-                    if known && opts.components[found].markdown is .Some(render) {
-                        out.push_str(render(props_of(d)))
+                    let form: Option<str> = if known { ask_text(found, props_of(d), opts) } else { .None }
+                    if form is .Some(text) {
+                        out.push_str(text)
                     } else if d.name != "icon" {
                         out.push_str(d.label)
                     } else if attr_value(d.attrs, "label") is .Some(meaning) {

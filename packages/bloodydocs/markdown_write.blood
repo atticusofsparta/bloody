@@ -315,7 +315,6 @@ priv fn call_component(st: Pre, opts: Options, id: u64) -> str {
         let report = bloodydocs.problem("There is no component named `$name`${meant(name, block_names(opts))}")
         return "$report$body"
     }
-    let render = opts.components[found].render
     if opts.components[found].view {
         let called = st.uses[id].props.name
         let name = st.uses[id].props.label
@@ -332,8 +331,7 @@ priv fn call_component(st: Pre, opts: Options, id: u64) -> str {
         }
         let props = st.uses[id].props.clone()
         props.source = opts.views[at].source.clone()
-        let shown = render(props)
-        return shown.clone()
+        return ask(found, props, opts)
     }
     if opts.components[found].data.len() > 0 {
         let called = st.uses[id].props.name
@@ -342,12 +340,17 @@ priv fn call_component(st: Pre, opts: Options, id: u64) -> str {
             if one.name != name { continue }
             let props = st.uses[id].props.clone()
             props.source = one.value.clone()
-            let shown = render(props)
-            return shown.clone()
+            return ask(found, props, opts)
         }
         return bloodydocs.problem("`::$called` knows no `$name`.")
     }
-    let html = render(st.uses[id].props)
+    ask(found, st.uses[id].props.clone(), opts)
+}
+
+/// What the component at `found` makes of `props`. Every call for a page goes through here.
+priv fn ask(found: u64, props: bloodydocs.Props, opts: Options) -> str {
+    let render = opts.components[found].render
+    let html = render(props)
     html.clone()
 }
 
@@ -813,14 +816,11 @@ priv fn write_code(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -> u
         if index >= st.fences.len() {
             bloodydocs.highlight.push_block(mut w.out, text, html[b.lang.start..b.lang.end], "")
         } else if st.fences[index].component < opts.components.len() {
-            let render = opts.components[st.fences[index].component].render
             if !text.ends_with("\n") { text.push("\n") }
-            let drawn = render(bloodydocs.Props { name: st.fences[index].code.lang.clone(), attrs: st.fences[index].attrs.clone(), source: text })
+            let drawn = ask(st.fences[index].component, bloodydocs.Props { name: st.fences[index].code.lang.clone(), attrs: st.fences[index].attrs.clone(), source: text }, opts)
             w.out.push_str(on_line(drawn.clone(), st.fences[index].line))
         } else if st.fences[index].code.lang == "math" {
-            w.out.push_str("<div>")
             w.out.push_str(on_line(formula_html(text, true), st.fences[index].line))
-            w.out.push_str("</div>")
         } else if st.fences[index].code.lang == "add" {
             bloodydocs.highlight.push_tabs(mut w.out, bloodydocs.highlight.add_versions(text), "bd-code-$index")
         } else if st.fences[index].code.tab.len() > 0 {
