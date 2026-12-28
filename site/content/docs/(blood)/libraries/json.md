@@ -95,8 +95,8 @@ pub fn parse_point(text: str) -> Result<Point, str> {
 }
 
 test "a message for people" {
-    let .Err(message) = parse_point("{\n  \"x\": 1,\n  \"y\": \"two\"\n}") else { return }
-    assert message == "field `y`: expected i64, found Token.Str at 3:8 (byte 19)"
+    let result = parse_point("{\n  \"x\": 1,\n  \"y\": \"two\"\n}")
+    assert result is .Err(message) && message == "field `y`: expected i64, found Token.Str at 3:8 (byte 19)"
 }
 ```
 
