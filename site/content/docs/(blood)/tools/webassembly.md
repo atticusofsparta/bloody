@@ -32,8 +32,9 @@ pub fn add(a: i32, b: i32) -> i32 { a + b }
 
 ### Build a module
 
-```sh
-blood build mix --target wasm32-unknown-unknown --emit cdylib -o mix.wasm
+```console output
+$ blood build mix --target wasm32-unknown-unknown --emit cdylib -o mix.wasm
+ok: built mix -> mix.wasm
 ```
 
 ### Call it
@@ -81,17 +82,26 @@ Three rules save time:
 
 - Write `>>> 0` after a call that returns an address. JavaScript reads large ones as negative.
 - Make a new `Uint8Array` after each call that may allocate. The old one can point to nothing.
-- A `u64` arrives as a `BigInt`.
+- A `u64` arrives as a `BigInt`. Large ones look negative, and `BigInt.asUintN(64, value)` corrects them.
 
 ## Know the limits
 
-- There are no files, sockets or threads. Code that needs `std.sys.Fs` compiles for the browser only when
-  you provide a layer that works there, such as `std.sys.MemFs`.
-- `dbg` prints nothing.
-- After a trap, throw the instance away and make a new one.
+- There are no files, sockets or threads. Code that reaches them does not build, and neither does
+  `std.sys.MemFs`. Put what differs behind a [service](../effects/services.md) of your own, and provide a
+  layer for the browser.
+- `dbg` prints nothing in a release build.
+- A trap, such as a division by zero, arrives as a `RuntimeError`. Throw the instance away and make a new
+  one.
 - `wasm32-wasip1` exists, but links only code that makes no system calls. Even printing fails.
 
 ## Make it small
 
-`--opt z` gives the smallest module. Compress it with Brotli or gzip on your server as well. The
-difference is large.
+`--opt z` gives the smallest module. The two functions on this page come to:
+
+| Built with | Size | After gzip |
+| --- | --- | --- |
+| nothing extra | 2.7 kB | |
+| `--opt z` | 2.1 kB | 1.2 kB |
+
+Modules grow with what they use. A program that counts words with a map is 42 kB. Let your server compress
+them.

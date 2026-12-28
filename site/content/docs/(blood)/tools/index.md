@@ -14,7 +14,7 @@ rebuild.
 | --- | --- |
 | `blood check` | Finds errors without building. |
 | `blood test` | Checks and runs the tests that your change can affect. |
-| `blood run` | Builds and starts the program. |
+| `blood run` | Builds and starts the program, or a single file. |
 | `blood build app.main -o app` | Writes a program you can copy elsewhere. |
 | `blood lint` | Points out code that works but could be better. |
 

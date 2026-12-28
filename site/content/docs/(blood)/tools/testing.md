@@ -15,7 +15,6 @@ fails every time.
 | --- | --- |
 | `blood test` | every test in the project |
 | `blood test cart.blood` | the tests for that file and for the code that calls it |
-| `blood test prices` | the tests of one package in a workspace |
 | `blood test -k discount` | tests with that text in their name |
 | `blood test --tag slow` | tests marked `@tag("slow")` |
 | `blood test --skip-tag slow` | all others |
@@ -34,45 +33,71 @@ ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
 ```
 
 `picked` is how many tests matched and `executed` how many ran. The second can be smaller, because Blood
-remembers the result of a test whose code did not change. `BLOOD_NO_VERDICT_CACHE=1` runs them anyway.
+remembers the result of a test whose code did not change. The line then ends with `cached=` and their
+number. `BLOOD_NO_VERDICT_CACHE=1` runs them anyway.
 
-`refused` counts tests that did not compile.
+`refused` counts tests that do not compile.
 
 ## Repeat a random failure
 
-A test that takes a seed runs with several, 0 to 7 unless you say otherwise:
+A test that takes a seed runs with the seeds 0 to 7, unless you ask for others:
 
-```blood
-test "sorting keeps every item" (seed: u64) {
+```blood title="shop.blood" traps="assert failed"
+namespace shop
+
+pub fn halves(items: u64) -> (u64, u64) {
+    let first = items / 2
+    (first, items - first)
+}
+
+test "the first half is the larger one" (seed: u64) {
     let rng = std.rand.seeded(seed)
-    let items: Vec<u64> = [rng.below(100) for _ in 0..20]
-    let sorted = items.clone()
-    sorted.sort()
-    assert sorted.len() == items.len()
+    let (first, second) = halves(rng.below(100))
+    assert first >= second
 }
 ```
 
 | Command | Runs it with |
 | --- | --- |
-| `blood test -k sorting --seed 5` | seed 5 |
-| `blood test -k sorting --seeds 0:1000` | seeds 0 to 999 |
-| `blood test -k sorting --fuzz 30s` | as many inputs as fit in 30 seconds |
+| `blood test --seed 5` | seed 5 |
+| `blood test --seeds 0:1000` | seeds 0 to 999, and leaves out tests without a seed |
 
-A failure prints a token that starts with `bt1_`. It holds everything that was random in that run:
+A failure prints the seed, and a token that starts with `bt1_`. The last line of the report is the command
+that repeats exactly this run:
 
-```sh
-blood test --replay bt1_...
+```console output
+$ blood test
+...
+  fail cases=1 seed=0: blood failure: assert failed in ... (shop.blood:11)
+17 < 18
+
+  original: bt1_37_shop.the first half is the larger one_0
+  rerun: blood test --replay 'bt1_37_shop.the first half is the larger one_0' --engine native
+...
 ```
 
-Repeat it until the bug is gone. If the same token passes one time and fails the next, the test depends on
-something outside, such as the real clock. [Fakes](../testing/fakes.md) remove that.
+Keep the quotes, because the token holds the name of the test. Repeat it until the bug is gone. If the same
+token passes one time and fails the next, the test depends on something outside, such as the real clock.
+[Fakes](../testing/fakes.md) remove that.
+
+## Search for a bad input
+
+[Property tests](../testing/properties.md) draw their input from a `std.Tape`. For those, Blood can look for
+an input that fails, and steer the search by what each one reaches:
+
+```sh
+blood test --fuzz 30s     # 30 seconds for each test
+blood test --fuzz 1000    # 1000 inputs for each test
+```
+
+Tests that only take a seed are left out. Use `--seeds` for them.
 
 ## See what happened
 
 | Option | Shows |
 | --- | --- |
 | `--show-output` | what passing tests print, too |
-| `--trace` | the last 256 steps of one test, and its variables when it stopped. Name the test after it |
+| `--trace` | the last 256 steps of one test and its variables when it stopped. Give it the name of the test, or a token |
 | `--slowest 5` | the five slowest tests |
 | `--last` | the report of the last run again |
 
@@ -97,5 +122,19 @@ call, add one sanitizer:
 blood test --timeout 20
 ```
 
-That is 20 seconds for each test. Mark a test that needs longer with `@timeout(secs: 90)`. To leave a test
-out for now, use `@skip("why")`. It is counted as skipped, so it is not forgotten.
+That is 20 seconds for each test. A test can set its own limit, be left out, or carry a tag to pick it by:
+
+```blood
+@timeout(secs: 90)
+@tag("slow")
+test "a long calculation ends" {
+    let sum: u64 = 0
+    for n in 0..1_000_000 { sum += n % 7 }
+    assert sum > 0
+}
+
+@skip("waits for the new price list")
+test "prices are up to date" { assert false }
+```
+
+A skipped test is counted, so it is not forgotten.

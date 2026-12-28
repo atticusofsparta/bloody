@@ -59,7 +59,7 @@ jobs:
 
 ## Search longer at night
 
-Tests that take a seed try only a few in a normal run. Give them more time when nobody waits:
+Tests that take a seed try only eight in a normal run. Give them more when nobody waits:
 
 ```yaml title=".github/workflows/nightly.yml"
 name: Nightly
@@ -76,9 +76,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.19
-      - run: blood test --fuzz 60s
+      - run: blood test --seeds 0:1000
       - run: blood test --release
 ```
+
+If you have [property tests](../testing/properties.md), add `blood test --fuzz 60s`, which searches for a
+minute per test. It ends with status 2 when there are none.
 
 A failure prints a `bt1_` token. Use it to [repeat the failure](./testing.md#repeat-a-random-failure) on
 your machine.

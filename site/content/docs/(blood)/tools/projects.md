@@ -37,11 +37,27 @@ The name of the folder becomes the name of the package, with `-` turned into `_`
 
 `package.blood` describes the package. Only `name` is required:
 
-```blood nocheck title="package.blood"
+```blood title="package.blood"
 Package {
     name: "hello"
     version: "0.1.0"
     entry: "hello.main"
+}
+```
+
+```blood title="main.blood" cont
+namespace hello
+
+pub fn greet() -> str {
+    "hello from hello\n"
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(greet())?
+}
+
+test "greets" {
+    assert greet() == "hello from hello\n"
 }
 ```
 
@@ -65,7 +81,7 @@ blood new prices --lib
 
 List them in `workspace.blood`:
 
-```blood nocheck title="shop/workspace.blood"
+```blood title="shop/workspace.blood"
 Workspace {
     members: ["app", "prices"]
 }
@@ -75,7 +91,7 @@ Workspace {
 
 A member uses another by its name, without a source:
 
-```blood nocheck title="shop/app/package.blood"
+```blood title="shop/app/package.blood" cont file=app/package.blood
 Package {
     name: "app"
     entry: "app.main"
@@ -83,20 +99,46 @@ Package {
 }
 ```
 
-Now every command at the top covers all members. Name a folder to narrow it: `blood test prices`.
+Here `prices` calculates and nothing else, so it asks for no access:
+
+```blood title="shop/prices/package.blood" cont file=prices/package.blood
+Package {
+    name: "prices"
+    caps: []
+}
+```
+
+```blood title="shop/prices/lib.blood" cont part file=prices/lib.blood
+namespace prices
+
+pub fn with_tax(cents: u64) -> u64 { cents + cents / 5 }
+
+test "a fifth is added" { assert with_tax(1000) == 1200 }
+```
+
+```blood title="shop/app/main.blood" cont file=app/main.blood
+namespace app
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${prices.with_tax(1000)}\n")?
+}
+```
+
+```console output
+$ blood run app.main
+1200
+```
+
+`blood check`, `blood test` and `blood lint` cover all members. Name a folder to narrow them, as in
+`blood test prices`. `blood run` and `blood build` need the name of the program, because there can be
+several.
 
 A workspace has one `package.lock` and one set of [access grants](./packages.md#approve-access) at its top.
 
 ## Decide when to split
 
 Start with one package. A second one is worth it when you want to publish a part, or limit what it may
-touch. `caps: []` in a package makes sure that nothing in it reads files, the network or the clock:
-
-```blood nocheck title="shop/prices/package.blood"
-Package {
-    name: "prices"
-    caps: []
-}
-```
+touch. With `caps: []`, nothing in a package can open files, the network or the clock by itself. See
+[Limit your own code](./packages.md#limit-your-own-code).
 
 For tidiness alone, a namespace does the job.

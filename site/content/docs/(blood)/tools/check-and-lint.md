@@ -22,30 +22,53 @@ Fix the first error first. Later ones are often its result, so Blood shows only 
 
 ## Find weak spots
 
-`blood lint` looks for code that is correct but suspicious or slow:
+`blood lint` looks for code that is correct but suspicious or slow. This file has two such places:
 
-```blood
+```blood title="settings.blood"
+namespace app
+
 pub fn load(path: str) -> str needs { std.sys.Fs } {
     try { std.sys.Fs.read_text(path)? } catch { _ => "" }
 }
+
+pub fn title() -> str { "Settings".clone() }
 ```
 
-This hides every failure, so a missing file looks the same as an empty one. The linter names the rule,
-`silent_catch`, and the line.
+```console output
+$ blood lint
+warning[empty_catch_swallow] app.load at settings.blood:4:54: `catch` arm silently swallows failure by returning `""`
+  help: propagate with `?`, re-fail, log/handle explicitly, or return a meaningful fallback
+warning[needless_clone] app.title at settings.blood:7:25: copy of a `str` literal
+  help: remove the copy: a literal already owns its value
+summary: 2 finding(s) (2 warning, 0 advice)
+fix: 1 with `blood lint --fix`
+```
+
+The name in brackets is the rule. `load` hides every failure, so a file that cannot be read looks the same
+as an empty one.
 
 There are two kinds of findings:
 
-- **Warnings** are about correctness and speed. With one, `blood lint` ends with status 1.
-- **Advice** is about style. It never changes the status.
+- **Warnings** make `blood lint` end with status 1.
+- **Advice** is for you to judge. It never changes the status.
 
 ## Let Blood fix it
 
-```sh
-blood lint --fix --dry-run   # show the changes
-blood lint --fix             # make them
+`--fix` removes copies that are not needed. The other findings need a decision, so they stay with you. Look
+at the changes first:
+
+```console output
+$ blood lint --fix --dry-run
+...
+lint --fix: 1 sites
+  app.title  settings.blood
+    - "Settings".clone()
+    + "Settings"
+dry run: nothing written
+lint --fix: 1 warnings left unfixed
 ```
 
-Not every rule has a fix. What is left is listed at the end.
+Leave out `--dry-run` to write them.
 
 ## Find code nothing uses
 
@@ -53,15 +76,15 @@ Not every rule has a fix. What is left is listed at the end.
 blood lint --dead
 ```
 
-This starts at `main` and lists what cannot be reached from there, and what only tests use. In a project
-with several programs, name each start with `--entry`.
+After the usual findings, this lists what cannot be reached from `main`, and what only tests use. In a
+project with several programs, name each start with `--entry`. Code that is dead also ends with status 1.
 
 ## Turn a rule off
 
 Put the names in `blood-lint.json`, beside `package.blood` or `workspace.blood`:
 
 ```json title="blood-lint.json"
-{ "allow": ["clone_in_loop"] }
+{ "allow": ["empty_catch_swallow"] }
 ```
 
 That turns the rule off for the whole project. A name that does not exist is an error, so a typing mistake

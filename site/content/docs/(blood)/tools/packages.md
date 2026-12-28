@@ -25,7 +25,7 @@ There are three sources:
 | Git | `blood pkg add github:owner/repo@v1.0.0` | a tag or a full commit. Use `--path` for a folder inside |
 | Workspace | `blood pkg add ../prices` | a package beside yours |
 
-There is no central registry, and a package cannot run anything while it is added or built.
+There is no central registry, and packages have no install scripts.
 
 Use `--test` for a package that only your tests need.
 
@@ -82,9 +82,10 @@ limits above apply to it. Read what the package links before you allow it.
 
 ## Limit your own code
 
-`caps` works for your package too. With it, a function that needs anything else is an error:
+`caps` works for your package too. It lists what the package may connect to the real system. Here that is
+files, and the clock in tests only:
 
-```blood nocheck title="package.blood"
+```blood title="package.blood"
 Package {
     name: "report"
     caps: [.Fs]
@@ -92,7 +93,29 @@ Package {
 }
 ```
 
-`test_caps` is what the tests may use in addition.
+```blood title="report.blood" cont fails=service_wiring
+namespace report
+
+pub fn stamp() -> std.time.Timestamp {
+    provide { std.sys.Clock.Live } { std.sys.Clock.wall() }
+}
+```
+
+```console output
+$ blood check
+[check] rejected service_wiring: cannot provide `std.sys.Clock.Live`: package does not declare capability `.Clock` (report.stamp) at report.blood:4:5 (expr 0)
+...
+```
+
+A function may still say that it needs a clock. Then the caller decides which one it gets:
+
+```blood title="report.blood" cont
+pub fn stamp() -> std.time.Timestamp needs { std.sys.Clock } { std.sys.Clock.wall() }
+
+test "it is later than 2020" {
+    provide { std.sys.Clock.Live } { assert std.time.utc(stamp()).date.year > 2020 }
+}
+```
 
 ## Update and remove
 

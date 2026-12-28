@@ -48,7 +48,9 @@ Other editors that read TextMate grammars can use `blood.tmLanguage.json`.
 
 It does not complete names, rename or format.
 
-No editor extension starts it yet, so set it up by hand. In Neovim 0.11 or newer:
+No editor extension starts it yet, so set it up by hand. An editor needs to know three things: the command
+`blood lsp`, the file ending `.blood`, and that the folder with `workspace.blood` or `package.blood` is the
+root. In Neovim 0.11 or newer, that is:
 
 ```lua title="init.lua"
 vim.lsp.config("blood", {
@@ -59,24 +61,10 @@ vim.lsp.config("blood", {
 vim.lsp.enable("blood")
 ```
 
-In Helix:
-
-```toml title="languages.toml"
-[language-server.blood]
-command = "blood"
-args = ["lsp"]
-
-[[language]]
-name = "blood"
-scope = "source.blood"
-file-types = ["blood"]
-roots = ["workspace.blood", "package.blood"]
-comment-token = "//"
-language-servers = ["blood"]
-```
-
-Any other editor needs the same three things: the command `blood lsp`, the file ending `.blood`, and the
-folder with `workspace.blood` or `package.blood` as the root.
+:::note
+We talked to the server directly to write this list. The Neovim settings follow its documentation, and we
+have not run them.
+:::
 
 ## Without an editor extension
 

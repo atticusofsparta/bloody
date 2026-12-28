@@ -27,11 +27,22 @@ For iPhone and other Apple devices, build a library with `--emit staticlib` and 
 ## Bring the system libraries
 
 Blood can write code for every target, but a program also needs the C library of the system it runs on.
-Point Blood at a copy of it:
+Without it, the last step fails and says what is missing:
 
-- `BLOOD_SYSROOT` is a folder with the libraries and headers of the other system.
-- `BLOOD_MUSL_SYSROOT` is the same for musl.
+```console
+$ blood build words.main --target x86_64-unknown-linux-musl -o words
+error: native link failed for words.main -> words
+link x86_64-unknown-linux-musl: exited 1
+missing musl CRT or static libc for x86_64-unknown-linux-musl: install musl-dev (Debian/Ubuntu) or set BLOOD_MUSL_SYSROOT to a musl sysroot containing usr/lib/x86_64-linux-musl/crt1.o and libc.a
+```
+
+- For musl, install that package or set `BLOOD_MUSL_SYSROOT`.
+- For another Linux, set `BLOOD_SYSROOT` to a folder with the libraries of that system.
 - Apple targets need Xcode, and so a Mac.
+- Windows programs are built on Windows.
+
+A Linux library needs none of this. `--emit staticlib --target aarch64-unknown-linux-gnu` works anywhere,
+because the C library is added later, when someone links it into a program.
 
 If that is trouble, build on the target system instead. A [matrix in continuous
 integration](./continuous-integration.md#test-on-several-systems) does it without any setup.

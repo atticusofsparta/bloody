@@ -44,23 +44,37 @@ ok: built app.main -> app
 `blood build` makes an optimized program. Copy it to another machine with the same system and it runs. It
 needs no Blood and no other files.
 
-A program built on Linux needs a C library at least as new as yours. Build on the oldest system you
-support.
+On Linux, a program uses the C library of the system it runs on, and may refuse to start on a system much
+older than the one it was built on. Build on the oldest system you support.
 
-## Make it faster or smaller
+## Make it smaller or faster
+
+A release build already uses the highest optimization level. These options change that:
 
 | Option | Effect |
 | --- | --- |
-| `--opt 3` | tries harder to be fast |
 | `--opt s`, `--opt z` | prefers small, and very small |
 | `--lto thin` | optimizes across all parts. Slower to build |
-| `--dev` | does not optimize at all |
 | `--symbols` | keeps names and line numbers, for debuggers and profilers |
+| `--dev` | does not optimize at all |
 
-Measure before you keep one of them. See [Profile a program](./profiling.md).
+For a program that counts words, the sizes on Linux are:
 
-A profile tells the compiler what your program really does. Build once to record it, run it on typical
-work, and build again:
+| Built with | Size |
+| --- | --- |
+| nothing extra | 133 kB |
+| `--lto thin` | 131 kB |
+| `--opt s` | 102 kB |
+| `--opt z` | 100 kB |
+| `--symbols` | 411 kB |
+| `--dev` | 293 kB, and eight times slower |
+
+Speed depends on the program. Measure before you keep an option. See [Profile a program](./profiling.md).
+
+### Use a recorded profile
+
+A profile tells the compiler which parts of your program run most. Build once to record it, run it on
+typical work, and build again:
 
 ```sh
 blood build app.main -o app --pgo generate=profiles
@@ -69,7 +83,10 @@ llvm-profdata merge -o merged.profdata profiles
 blood build app.main -o app --pgo use=merged.profdata
 ```
 
-`llvm-profdata` comes with Clang. Record again after large changes.
+`llvm-profdata` must have the same version as the Clang that Blood uses. If it reports a `raw profile version
+mismatch`, try the one with a number in its name, such as `llvm-profdata-20`. Record again after large changes.
+
+This does not help every program. Compare both builds before you ship the second one.
 
 ## Mind older processors
 
@@ -82,13 +99,43 @@ BLOOD_CPU=generic blood build app.main -o app
 
 ## Build a library for C
 
+Mark each function with `@export` and list it in the manifest:
+
+```blood title="package.blood"
+Package {
+    name: "shapes"
+    ffi: Ffi { symbols: ["area"] }
+}
+```
+
+```blood title="shapes.blood" cont
+namespace shapes
+
+/// The area of a rectangle.
+@export("area")
+pub fn area(width: f64, height: f64) -> f64 { width * height }
+```
+
+Then build the library and its header, and use them from C:
+
+```console output
+$ blood build shapes --emit cdylib --emit-header shapes.h -o libshapes.so
+ok: built shapes -> libshapes.so
+```
+
+```c title="main.c"
+#include <stdio.h>
+#include "shapes.h"
+
+int main(void) { printf("%.1f\n", area(2.0, 3.5)); }
+```
+
 ```sh
-blood build shapes --emit cdylib --emit-header shapes.h -o libshapes.so
+clang main.c -L. -lshapes -Wl,-rpath,'$ORIGIN' -o main
 ```
 
 `cdylib` is a shared library. `staticlib` is an archive to link in, for Linux and for Apple devices with an
-Arm processor. The header has every function marked `@export`. Such functions must also be listed in the
-manifest, as the first step of [WebAssembly](./webassembly.md) shows.
+Arm processor.
 
 ## Next
 
