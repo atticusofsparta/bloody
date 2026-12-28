@@ -162,6 +162,10 @@ priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: It
     }
     let links = links_of(r, item)
     for name in item.traits { add_name(r, name, "std", item.name, mut links) }
+    let here = sheet.address
+    for i in 0..links.len() {
+        if links[i].url.starts_with("$here#") { links[i].url = links[i].url[here.len()..].clone() }
+    }
     if links.len() > 0 {
         let base = r.base
         out.push_str(" base=\"$base\" links=\"")
@@ -471,8 +475,8 @@ pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
         let title = section.title
         if section.place.len() > 0 {
             let inside = join_file(up, section.place)
-            let names: Vec<str> = ["index"]
-            for name in push_groups(mut files, section, inside) { names.push(name.clone()) }
+            // The folder's own name leads to its first page, so the list does not repeat it.
+            let names = push_groups(mut files, section, inside)
             push_meta(mut files, inside, title, section.icon, "", names)
             files.push(bloodydocs.File { path: join_file(inside, "index.md"), text: r.front(section.place) })
             continue

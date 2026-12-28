@@ -39,11 +39,13 @@ pub const STYLE: str = r#"
 .bd-prose .bd-api-rows h5, .bd-api-name { margin: 0; font-family: var(--bd-font-mono); font-size: 0.8125rem; font-weight: 500; line-height: 1.5; letter-spacing: 0; color: var(--bd-ink); overflow-wrap: anywhere; }
 .bd-api-rows .bd-api-owner { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bd-api-static .bd-api-owner { position: static; width: auto; height: auto; clip-path: none; }
+/* The link to a row shows once it is open, where its parameters stood */
 .bd-api-rows .bd-anchor { display: none; }
+.bd-prose .bd-api-row[open] > summary .bd-anchor { position: static; display: inline; padding: 0 0 0 0.4rem; opacity: 1; }
 .bd-api-sig { min-width: 0; margin-left: -0.5rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--bd-font-mono); font-size: 0.8125rem; color: var(--bd-muted); }
 .bd-api-row[open] > summary .bd-api-sig { visibility: hidden; }
-.bd-api-row > summary > svg { width: 0.875rem; height: 0.875rem; color: var(--bd-faint); transition: transform 120ms; }
-.bd-api-row[open] > summary > svg { transform: rotate(90deg); }
+.bd-api-row > summary::after { content: ""; grid-area: 1 / 4; justify-self: center; width: 0.4rem; height: 0.4rem; border: solid var(--bd-faint); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); transition: transform 120ms; }
+.bd-api-row[open] > summary::after { transform: translateY(-0.15rem) rotate(135deg); }
 .bd-api-brief { grid-column: 1 / -2; color: var(--bd-muted); }
 .bd-api-row[open] > summary .bd-api-brief { color: var(--bd-ink); }
 .bd-api-chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem; }
@@ -61,7 +63,7 @@ pub const STYLE: str = r#"
 .bd-api-facts dd { margin: 0; overflow-wrap: anywhere; }
 /* A row is raised already, so code in it needs no ground of its own */
 .bd-prose .bd-api-rows :not(pre) > code { padding: 0; border: 0; background: none; font-size: 0.8125rem; }
-.bd-api-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 1rem; }
+.bd-api-open > .bd-api-src { display: block; width: fit-content; margin-left: auto; }
 
 .bd-api-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.1rem 1rem; padding: 0.55rem 0.8rem; }
 .bd-api-entry:target { box-shadow: inset 2px 0 0 var(--bd-accent); }
@@ -80,24 +82,45 @@ pub const STYLE: str = r#"
 .bd-api-none { margin: 0; padding: 0.6rem 0.8rem; background: var(--bd-raised); color: var(--bd-muted); }
 
 /* The first page: what there is */
-.bd-prose .bd-api-index ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 1px; margin: 0 0 1.5rem; padding: 0; border-radius: 10px; overflow: hidden; list-style: none; font-size: 0.875rem; line-height: 1.45; }
+.bd-prose .bd-api-index ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; margin: 0 0 1.5rem; padding: 0; border-radius: 10px; overflow: hidden; list-style: none; font-size: 0.875rem; line-height: 1.45; }
 .bd-prose .bd-api-index li { position: relative; margin: 0; padding: 0.55rem 0.8rem; background: var(--bd-raised); color: var(--bd-muted); }
+.bd-prose .bd-api-index li:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .bd-prose .bd-api-index li:hover { background: var(--bd-active); }
 .bd-prose .bd-api-index a { display: block; color: var(--bd-ink); font-weight: 500; text-decoration: none; }
+.bd-prose .bd-api-index code { padding: 0; border: 0; background: none; font-size: 0.8125rem; }
 .bd-prose .bd-api-index a::after { content: ""; position: absolute; inset: 0; }
 
-@media (max-width: 800px) {
+/* The names in a part of the page, folded under its link in the contents. The script writes them */
+.bd-api-part { display: flex; flex-wrap: wrap; align-items: flex-start; }
+.bd-api-part > a { flex: 1 1 0; min-width: 0; }
+.bd-api-part > button { flex: none; width: 1.5rem; height: 1.625rem; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--bd-faint); cursor: pointer; }
+.bd-api-part > button:hover { background: var(--bd-active); color: var(--bd-ink); }
+.bd-api-part > button::before { content: ""; display: block; width: 0.3125rem; height: 0.3125rem; margin: -0.1rem auto 0; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.bd-api-part > button[aria-expanded="true"]::before { margin-top: 0.1rem; transform: rotate(225deg); }
+.bd-api-part > ol { flex: 0 0 100%; max-height: 15rem; margin-block: 0.125rem 0.375rem; overflow-y: auto; scrollbar-width: thin; }
+.bd-api-part > ol[hidden] { display: none; }
+.bd-api-part > ol a { padding: 0.125rem 0.25rem 0.125rem 1.625rem; border: 0; overflow: hidden; font-family: var(--bd-font-mono); font-size: 0.75rem; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
+.bd-api-part.bd-d3 > ol a { padding-inline-start: 2.25rem; }
+.bd-api-part.bd-d4 > ol a { padding-inline-start: 2.875rem; }
+
+@media (max-width: 640px) {
+  .bd-api-part > button { width: 2.5rem; height: 2.5rem; }
+  .bd-api-part > ol { max-height: 40vh; }
+  .bd-api-part > ol a { padding-block: 0.5rem; }
   .bd-api-row > summary { grid-template-columns: minmax(0, 1fr) 0.875rem; min-height: 2.5rem; }
   .bd-api-row > summary > * { grid-column: 1; }
-  .bd-api-row > summary > svg { grid-column: 2; grid-row: 1; }
+  .bd-api-row > summary::after { grid-area: 1 / 2; }
   .bd-api-sig { margin-left: 0; }
   .bd-api-row[open] > summary .bd-api-sig { display: none; }
   .bd-api-chips { order: 1; justify-content: flex-start; margin-top: 0.3rem; }
   .bd-api-chips:empty { display: none; }
-  .bd-api-entry { grid-template-columns: minmax(0, 1fr); }
+  .bd-api-entry { display: flex; flex-wrap: wrap; gap: 0.1rem 0.65rem; }
   .bd-api-value { text-align: left; }
+  .bd-api-value:has(code)::before { content: "= "; font-family: var(--bd-font-mono); }
+  .bd-api-doc { flex-basis: 100%; }
   .bd-api-head .bd-api-src { margin-left: 0; flex-basis: 100%; }
   .bd-api-filter input { height: 2.5rem; font-size: 1rem; }
+  .bd-prose .bd-api-index ul { grid-template-columns: minmax(0, 1fr); }
 }
 @media print {
   .bd-api-filter { display: none !important; }
@@ -105,8 +128,9 @@ pub const STYLE: str = r#"
 }
 "#
 
-/// Add it to the theme's `script`. It opens the row an address points at, and filters long runs.
-/// Without it every row still opens and closes.
+/// Add it after the theme's `script`. It opens the row an address points at, filters long runs, and
+/// lists the names of a part under its link in the contents. Without it every row still opens and
+/// closes.
 pub const SCRIPT: str = r#"
 (function () {
   'use strict';
@@ -149,5 +173,95 @@ pub const SCRIPT: str = r#"
     none.textContent = shown ? '' : 'No name here contains “' + field.value.trim() + '”.';
     none.hidden = shown > 0;
   });
+
+  // The contents. The part being read shows its names; the button beside a part shows or hides them
+  function contents(nav) {
+    var parts = all('a', nav).map(function (a) { return { link: a, item: a.parentNode, id: decodeURIComponent(a.hash.slice(1)), names: [] }; });
+    var at = null, current = null;
+    all('.bd-article :is(h2, h3, h4, h5)[id]').forEach(function (h) {
+      if (h.closest('.bd-api-row')) { if (at) at.names.push(h); return; }
+      parts.forEach(function (p) { if (p.id === h.id) at = p; });
+    });
+
+    function set(part, open) {
+      if (!part.list) {
+        if (!open) return;
+        part.list = doc.createElement('ol');
+        part.list.hidden = true;
+        part.links = part.names.map(function (h) {
+          var li = doc.createElement('li'), a = doc.createElement('a');
+          a.href = '#' + encodeURIComponent(h.id);
+          a.textContent = a.title = nameOf(h);
+          li.appendChild(a);
+          part.list.appendChild(li);
+          return a;
+        });
+        part.item.appendChild(part.list);
+      }
+      if (part.list.hidden === !open) return;
+      part.list.hidden = !open;
+      part.button.setAttribute('aria-expanded', open);
+      // The theme draws a line beside the links, and measures them again when the window changes
+      window.dispatchEvent(new Event('resize'));
+    }
+
+    parts = parts.filter(function (p) { return p.names.length; });
+    parts.forEach(function (part) {
+      part.item.classList.add('bd-api-part');
+      part.button = doc.createElement('button');
+      part.button.type = 'button';
+      part.button.setAttribute('aria-expanded', 'false');
+      part.button.setAttribute('aria-label', part.link.textContent + ': ' + part.names.length + (part.names.length > 1 ? ' names' : ' name'));
+      part.link.after(part.button);
+      part.button.addEventListener('click', function () {
+        part.kept = !(part.list && !part.list.hidden);
+        set(part, part.kept);
+        follow();
+      });
+    });
+
+    function follow() {
+      var now = null;
+      parts.forEach(function (p) { if (p.link.hasAttribute('aria-current')) now = p; });
+      if (now !== current) {
+        if (current && !current.kept) set(current, false);
+        current = now;
+        if (now) set(now, true);
+      }
+      if (!now || !now.list || now.list.hidden) return;
+      var line = (parseFloat(getComputedStyle(doc.documentElement).scrollPaddingTop) || 80) + 8, here = -1;
+      for (var i = 0; i < now.names.length; i++) {
+        var box = now.names[i].closest('.bd-api-row').getBoundingClientRect();
+        if (box.height && box.top > line) break;
+        if (box.height) here = i;
+      }
+      if (here === now.here) return;
+      if (now.links[now.here]) delete now.links[now.here].dataset.on;
+      now.here = here;
+      var a = now.links[here];
+      if (!a) return;
+      a.dataset.on = '';
+      var list = now.list;
+      if (a.offsetTop < list.scrollTop || a.offsetTop + a.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = a.offsetTop - list.clientHeight / 2;
+    }
+    if (parts.length) followers.push(follow);
+  }
+
+  var followers = [], queued = false;
+  function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  function nameOf(h) {
+    return Array.prototype.filter.call(h.childNodes, function (n) { return n.nodeType === 3; }).map(function (n) { return n.textContent; }).join('').trim();
+  }
+  function queue() {
+    if (queued) return;
+    queued = true;
+    // After the theme has marked the part being read, which it does in a frame of its own
+    requestAnimationFrame(function () { requestAnimationFrame(function () { queued = false; followers.forEach(function (f) { f(); }); }); });
+  }
+  all('.bd-toc, .bd-toc-menu').forEach(contents);
+  if (followers.length) {
+    window.addEventListener('scroll', queue, { passive: true });
+    queue();
+  }
 })();
 "#
