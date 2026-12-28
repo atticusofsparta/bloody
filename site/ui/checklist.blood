@@ -11,34 +11,37 @@ struct Model {
     tab: u64 = 0
     done: [bool; 3] = [true, false, false]
     published: bool = false
+    /// Set by the page, so that the view follows its theme.
+    light: bool = false
 }
 
 /// Draws the checklist from `s`.
 pub fn draw(s: Model, mut v: ui.View<Msg>) {
     let count: u64 = 0
     for ok in s.done { if ok { count += 1 } }
+    let theme: ui.tokens.Theme = if s.light { .Light } else { .Dark }
     let root = v.style(ui.Style { pad: ui.Insets.all(16.0) })
-    let muted = v.style(ui.Style { color: .Some(ui.Theme.dark().muted) })
+    let muted = v.style(ui.Style { color: .Some((if s.light { ui.Theme.light() } else { ui.Theme.dark() }).muted) })
     v.col("root", ui.Box { h: .Fill, gap: 12.0, style: root }, |mut v| {
         v.row("head", ui.Box { align: .Center, gap: 8.0 }, |mut v| {
-            ui.kit.tabs(mut v, "tabs", ["Checklist", "Status"], s.tab, .Pill, .Dark, |i| Msg.Tab(i))
+            ui.kit.tabs(mut v, "tabs", ["Checklist", "Status"], s.tab, .Pill, theme, |i| Msg.Tab(i))
             v.space()
             let tone: ui.kit.BadgeTone = if s.published { .Ok } else if count == 3 { .Accent } else { .Neutral }
             let label = if s.published { "Published" } else { "$count of 3" }
-            ui.kit.badge(mut v, "count", label, tone, .Dark)
+            ui.kit.badge(mut v, "count", label, tone, theme)
         })
         if s.tab == 0 {
             for i in 0..3u64 {
-                ui.kit.switch(mut v, ITEMS[i], ITEMS[i], s.done[i], Msg.Toggle(i), .Dark)
+                ui.kit.switch(mut v, ITEMS[i], ITEMS[i], s.done[i], Msg.Toggle(i), theme)
             }
         } else {
             let status = if s.published { "The release is out." } else { "Finish the checklist, then publish." }
             v.text("status", status, muted)
-            ui.kit.progress_bar(mut v, "bar", count.to_f32() / 3.0, 240.0, .Dark)
+            ui.kit.progress_bar(mut v, "bar", count.to_f32() / 3.0, 240.0, theme)
         }
         v.space()
         let publish = ui.kit.ButtonStyle { kind: .Primary, disabled: count < 3 || s.published }
-        ui.kit.button(mut v, "publish", "Publish", publish, .Dark, Msg.Publish)
+        ui.kit.button(mut v, "publish", "Publish", publish, theme, Msg.Publish)
     })
 }
 

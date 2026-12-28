@@ -2,6 +2,11 @@
 /// lines, `:name[...]` in text and `> [!NOTE]` alerts call components, headings collect into a
 /// table of contents, links to `.md` files become page addresses, and the visible text
 /// collects into sections for search.
+///
+/// A page goes through three steps: `markdown_read.blood` reads it line by line and sets the
+/// components and fences aside, the `md` package turns what is left into HTML, and
+/// `markdown_write.blood` calls the components and writes the page. None of them reads a file:
+/// `expand_includes` does that before, on the page's text.
 namespace bloodydocs.markdown
 
 /// A heading in the page, for the table of contents.
@@ -9,6 +14,8 @@ pub struct Heading {
     pub depth: u64
     pub id: str
     pub text: str
+    /// The number of a heading marked `[step]`, and 0 for any other.
+    pub step: u64 = 0
 }
 
 /// The text under one heading: what search indexes. The text above the first heading has an
@@ -27,6 +34,12 @@ pub struct Rendered {
     /// What is wrong with the page's components: one that does not exist, one never closed,
     /// or what a component reported with `bloodydocs.problem`. Each is also shown in `html`.
     pub problems: Vec<str> = []
+    /// Every address the page links to, once each and in order: a page of the site as
+    /// `/docs/guide/usage#install`, another site by its whole address, and a place in this page
+    /// as `#install`. Mail and phone addresses are left out.
+    pub links: Vec<str> = []
+    /// Every `id` in the page: what a link can point at after a `#`.
+    pub anchors: Vec<str> = []
 }
 
 /// Where the page being rendered lives, so its relative links can be resolved.
@@ -39,82 +52,8 @@ pub struct Options {
     pub components: Vec<bloodydocs.Component> = []
     /// The site's live views, for components that show one.
     pub views: Vec<bloodydocs.LiveView> = []
-}
-
-/// What a fence's info string asked for: ```` ```blood title="main.blood" ````.
-priv struct Code {
-    lang: str
-    title: str
-}
-
-/// A use of a component found by the first pass, filled in by the pass over the parser's HTML.
-priv struct Use {
-    props: bloodydocs.Props
-    /// The component's place in the list, or the list's length when none has that name.
-    component: u64
-    /// For a part: the use it belongs to.
-    owner: u64
-    is_part: bool
-}
-
-/// A container that has been opened and not yet closed.
-@derive(Copy)
-priv struct Open {
-    id: u64
-    /// The part being filled, when `has_part`.
-    part: u64
-    has_part: bool
-    raw: bool
-    /// For a raw container: the containers opened inside it and not yet closed.
-    nested: u64
-    /// Opened by a `> [!NOTE]` line and not by `:::`.
-    alert: bool
-}
-
-/// The state of the two passes around the Markdown parser: the line-by-line pass before it,
-/// which finds the components, and the pass over its HTML, which calls them.
-priv struct Pre {
-    out: std.bytes.Bytes
-    codes: Vec<Code>
-    uses: Vec<Use>
-    stack: Vec<Open>
-    components: Vec<bloodydocs.Component>
-    views: Vec<bloodydocs.LiveView>
-    has_inline: bool
-    /// How many of the open containers the line being read leaves open.
-    low: u64
-    fence_char: u8
-    fence_len: u64
-    in_alert: bool
-    /// Where the second pass is reading, and where the next mark of each kind is.
-    at: u64
-    next_block: u64
-    next_inline: u64
-}
-
-priv struct Directive {
-    name: str
-    label: str
-    target: str
-    attrs: Vec<bloodydocs.Attr>
-    /// Where what was parsed ends.
-    end: u64
-}
-
-/// A component with content is marked by HTML comments around it, which the parser passes
-/// through: `<!--bd:o:N-->` and `<!--bd:c:N-->`, or `<!--bd:l:N-->` for one with nothing to
-/// render. `N` is the use's place in `uses`.
-priv const BLOCK_MARK: str = "<!--bd:"
-
-/// An inline component is marked by private-use characters, which the parser treats as text:
-/// U+E000, the use's number in the digits U+E010 to U+E019, U+E001. A heading's anchor is made
-/// from its letters and digits, so a mark in a heading leaves the anchor alone.
-priv fn inline_open() -> str {
-    let mark = std.bytes.Bytes.new()
-    mark.push_byte(0xEE)
-    mark.push_byte(0x80)
-    mark.push_byte(0x80)
-    mark.to_str() ?? ""
+    /// What `:var[name]` and `:::show{when=name}` read.
+    pub vars: Vec<bloodydocs.Attr> = []
 }
 
 /// Plain Markdown to HTML, with no components: for a component that renders text of its own.
@@ -126,634 +65,33 @@ pub fn to_html(src: str) -> str {
 
 /// Renders the Markdown `src`.
 pub fn render(src: str, opts: Options) -> Rendered {
-    let components = opts.components.clone()
-    let has_inline = false
-    for c in components {
-        if c.inline { has_inline = true }
-    }
-    let st = Pre {
-        out: std.bytes.Bytes.with_capacity(src.len() + 256),
-        codes: [],
-        uses: [],
-        stack: [],
-        components,
-        views: opts.views.clone(),
-        has_inline,
-        low: 0,
-        fence_char: 0,
-        fence_len: 0,
-        in_alert: false,
-        at: 0,
-        next_block: 0,
-        next_inline: 0,
-    }
-    let at: u64 = 0
-    while at < src.len() {
-        let nl = bloodydocs.html.find_or_end(src, "\n", at)
-        let end = if nl > at && src.byte(nl - 1) == '\r' { nl - 1 } else { nl }
-        feed(mut st, src[at..end])
-        at = nl + 1
-    }
-    if st.in_alert { end_alert(mut st) }
-    let unclosed: Vec<str> = []
-    while st.stack.len() > 0 {
-        let top = st.stack[st.stack.len() - 1]
-        unclosed.push(st.uses[top.id].props.name.clone())
-        close_top(mut st)
-    }
-    for name in unclosed {
-        st.out.push_str(bloodydocs.problem("`:::$name` is never closed. End it with a line that holds only `:::`."))
-        st.out.push_byte('\n')
-    }
-    let prepared = st.out.to_str() ?? ""
-    let parsed = to_html(prepared)
-    st.next_block = bloodydocs.html.find_or_end(parsed, BLOCK_MARK, 0)
-    st.next_inline = bloodydocs.html.find_or_end(parsed, inline_open(), 0)
-    let html = expand(parsed, mut st, 0)
-    let page = finish(html, st.codes, opts)
-    page.problems = problems_in(page.html)
-    page
+    let st = read(src, opts)
+    let md_opts = md.Options.plain()
+    md_opts.unsafe_html = true
+    md_opts.heading_ids = false
+    let parsed = md.to_html_with(st.out.to_str() ?? "", md_opts)
+    write(name_headings(parsed), mut st, opts)
 }
 
-/// Reads one line of the page, then adds it to the source of every container it leaves open.
-priv fn feed(mut st: Pre, line: str) {
-    st.low = st.stack.len()
-    feed_line(mut st, line)
-    for i in 0..st.low {
-        let id = st.stack[i].id
-        st.uses[id].props.source.push(line)
-        st.uses[id].props.source.push("\n")
+/// Whether `href` starts with a scheme, such as `https:`.
+priv fn has_scheme(href: str) -> bool {
+    let s: [u8] = href
+    for i in 0..s.len() {
+        if s[i] == ':' { return i > 0 }
+        if s[i] == '/' || s[i] == '#' || s[i] == '?' { return false }
     }
+    false
 }
 
-priv fn feed_line(mut st: Pre, line: str) {
-    if st.in_alert {
-        let quoted = line.trim_start()
-        if quoted.starts_with("> ") {
-            feed_plain(mut st, quoted[2..])
-            return
-        }
-        if quoted.starts_with(">") {
-            feed_plain(mut st, quoted[1..])
-            return
-        }
-        end_alert(mut st)
-    }
-    if st.fence_len == 0 && !top_raw(st) {
-        let tone = alert_kind(line)
-        if tone.len() > 0 {
-            open_use(mut st, Directive { name: tone, label: "", target: "", attrs: [], end: 0 }, true)
-            st.in_alert = true
-            return
-        }
-    }
-    feed_plain(mut st, line)
-}
-
-/// Closes the callout a `> [!NOTE]` line opened, with anything left open inside it.
-priv fn end_alert(mut st: Pre) {
-    st.fence_len = 0
-    st.in_alert = false
-    while st.stack.len() > 0 {
-        let top = st.stack[st.stack.len() - 1]
-        close_top(mut st)
-        if top.alert { break }
-    }
-}
-
-priv fn top_raw(st: Pre) -> bool {
-    let n = st.stack.len()
-    n > 0 && st.stack[n - 1].raw
-}
-
-priv fn feed_plain(mut st: Pre, line: str) {
-    let indent = leading(line, ' ')
-    let text = line[indent..]
-    let raw = top_raw(st)
-    if st.fence_len > 0 {
-        let run = leading(text, st.fence_char)
-        if run >= st.fence_len && text[run..].trim().len() == 0 { st.fence_len = 0 }
-        if !raw {
-            st.out.push_str(line)
-            st.out.push_byte('\n')
-        }
-        return
-    }
-    let ticks = leading(text, '`')
-    let run = if ticks >= 3 { ticks } else { leading(text, '~') }
-    if run >= 3 {
-        let info = text[run..].trim()
-        if !(ticks >= 3 && info.contains("`")) {
-            st.fence_char = text.byte(0)
-            st.fence_len = run
-            if raw { return }
-            if info.len() == 0 {
-                st.out.push_str(line)
-            } else {
-                st.out.push_str(line[0..indent + run])
-                st.out.push_str("bdcode-")
-                st.out.push_u64(st.codes.len())
-                st.codes.push(parse_info(info))
-            }
-            st.out.push_byte('\n')
-            return
-        }
-    }
-    if indent <= 3 && text.starts_with("::") && directive(mut st, text) { return }
-    if raw { return }
-    push_inline(mut st, line)
-    st.out.push_byte('\n')
-}
-
-/// How many times `c` repeats at the start of `s`.
-priv fn leading(s: str, c: u8) -> u64 {
-    let n: u64 = 0
-    while n < s.len() && s.byte(n) == c {
-        n += 1
-    }
-    n
-}
-
-/// The value of `key="..."` in a fence's info string, or empty.
-priv fn attr(info: str, key: str) -> str {
-    let needle = "$key=\""
-    let at = bloodydocs.html.find_or_end(info, needle, 0)
-    if at >= info.len() { return "" }
-    let from = at + needle.len()
-    let to = bloodydocs.html.find_or_end(info, "\"", from)
-    info[from..to].clone()
-}
-
-priv fn parse_info(info: str) -> Code {
-    let space = bloodydocs.html.find_or_end(info, " ", 0)
-    Code { lang: info[0..space].clone(), title: attr(info, "title") }
-}
-
-/// The callout a `> [!NOTE]` line opens, or empty when `line` is not one.
-priv fn alert_kind(line: str) -> str {
-    let text = line.trim()
-    if !text.starts_with("> [!") || !text.ends_with("]") { return "" }
-    let name = text[4..text.len() - 1]
-    if name == "NOTE" { return "note" }
-    if name == "TIP" { return "tip" }
-    if name == "IMPORTANT" { return "important" }
-    if name == "WARNING" { return "warning" }
-    if name == "CAUTION" { return "danger" }
-    ""
-}
-
-/// Whether `b` can follow the first letter of a component's name.
-priv fn is_name(b: u8) -> bool {
-    (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
-}
-
-priv fn is_word(b: u8) -> bool {
-    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-}
-
-/// Where the component name that starts at `from` ends: `from` itself when there is none.
-priv fn name_end(s: str, from: u64) -> u64 {
-    if from >= s.len() || s.byte(from) < 'a' || s.byte(from) > 'z' { return from }
-    let n = from + 1
-    while n < s.len() && is_name(s.byte(n)) {
-        n += 1
-    }
-    n
-}
-
-/// Where the bracket opened at `from` is closed, or the length of `s` when it is not.
-priv fn matching(s: str, from: u64, open: u8, close: u8) -> u64 {
-    let depth: u64 = 0
-    let i = from
-    while i < s.len() {
-        let b = s.byte(i)
-        if b == open {
-            depth += 1
-        } else if b == close {
-            depth -= 1
-            if depth == 0 { return i }
-        }
-        i += 1
-    }
-    s.len()
-}
-
-/// Reads what is written in a component's braces: `key=value`, `key="two words"`, a bare
-/// `flag`, `.class` and `#id`.
-priv fn parse_attrs(text: str) -> Vec<bloodydocs.Attr> {
-    let attrs: Vec<bloodydocs.Attr> = []
-    let i: u64 = 0
-    while i < text.len() {
-        if text.byte(i) == ' ' {
-            i += 1
-            continue
-        }
-        let start = i
-        while i < text.len() && text.byte(i) != ' ' && text.byte(i) != '=' {
-            i += 1
-        }
-        let key = text[start..i]
-        let value = ""
-        if i < text.len() && text.byte(i) == '=' {
-            i += 1
-            if i < text.len() && (text.byte(i) == '"' || text.byte(i) == '\'') {
-                let quote = text.byte(i)
-                let from = i + 1
-                i = from
-                while i < text.len() && text.byte(i) != quote {
-                    i += 1
-                }
-                value = text[from..i].clone()
-                if i < text.len() { i += 1 }
-            } else {
-                let from = i
-                while i < text.len() && text.byte(i) != ' ' {
-                    i += 1
-                }
-                value = text[from..i].clone()
-            }
-        }
-        if key.len() > 1 && key.starts_with(".") {
-            let class = key[1..].clone()
-            add_class(mut attrs, class)
-        } else if key.len() > 1 && key.starts_with("#") {
-            attrs.push(bloodydocs.Attr { name: "id", value: key[1..].clone() })
-        } else if key.len() > 0 {
-            attrs.push(bloodydocs.Attr { name: key.clone(), value })
-        }
-    }
-    attrs
-}
-
-priv fn add_class(mut attrs: Vec<bloodydocs.Attr>, class: str) {
-    for i in 0..attrs.len() {
-        if attrs[i].name == "class" {
-            attrs[i].value.push(" ")
-            attrs[i].value.push(class)
-            return
-        }
-    }
-    attrs.push(bloodydocs.Attr { name: "class", value: class.clone() })
-}
-
-/// Reads `[label](target){attrs}` in `s` from `from`, each of them optional, into `d`.
-priv fn parse_args(s: str, from: u64, mut d: Directive) {
-    let at = from
-    if at < s.len() && s.byte(at) == '[' {
-        let close = matching(s, at, '[', ']')
-        if close >= s.len() {
-            d.end = from
-            return
-        }
-        d.label = s[at + 1..close].clone()
-        at = close + 1
-    }
-    if at < s.len() && s.byte(at) == '(' {
-        let close = matching(s, at, '(', ')')
-        if close < s.len() {
-            d.target = s[at + 1..close].clone()
-            at = close + 1
-        }
-    }
-    if at < s.len() && s.byte(at) == '{' {
-        let close = bloodydocs.html.find_or_end(s, "}", at)
-        if close < s.len() {
-            let inner = s[at + 1..close].clone()
-            d.attrs = parse_attrs(inner)
-            at = close + 1
-        }
-    }
-    d.end = at
-}
-
-/// Reads the text after a directive's colons: `name[label](target){attrs}`, or `name label`.
-/// The name is empty when the text is not a directive.
-priv fn parse_directive(rest: str) -> Directive {
-    let n = name_end(rest, 0)
-    let d = Directive { name: rest[0..n].clone(), label: "", target: "", attrs: [], end: n }
-    if n == 0 || n == rest.len() { return d }
-    let next = rest.byte(n)
-    if next == ' ' {
-        d.label = rest[n..].trim().clone()
-        d.end = rest.len()
-        return d
-    }
-    if next != '[' && next != '(' && next != '{' {
-        d.name = ""
-        return d
-    }
-    parse_args(rest, n, mut d)
-    if rest[d.end..].trim().len() > 0 { d.name = "" }
-    d
-}
-
-/// The place in `components` of the one called `name`, or their number when there is none.
-priv fn find(components: Vec<bloodydocs.Component>, name: str) -> u64 {
-    for i in 0..components.len() {
-        if components[i].name == name { return i }
-    }
-    components.len()
-}
-
-priv fn props_of(d: Directive) -> bloodydocs.Props {
-    bloodydocs.Props { name: d.name.clone(), label: d.label.clone(), target: d.target.clone(), attrs: d.attrs.clone() }
-}
-
-/// Records a use of the component at `found` and answers its number.
-priv fn add_use(mut st: Pre, d: Directive, found: u64) -> u64 {
-    let id = st.uses.len()
-    st.uses.push(Use { props: props_of(d), component: found, owner: id, is_part: false })
-    id
-}
-
-/// Writes the block mark of `kind` for use `id`, on a line of its own.
-priv fn mark(mut st: Pre, kind: u8, id: u64) {
-    st.out.push_str("\n")
-    st.out.push_str(BLOCK_MARK)
-    st.out.push_byte(kind)
-    st.out.push_byte(':')
-    st.out.push_u64(id)
-    st.out.push_str("-->\n\n")
-}
-
-/// Opens a container for the component `d` names. One with no such component is opened all
-/// the same, so that its closing line is its own, and is reported when it is called.
-priv fn open_use(mut st: Pre, d: Directive, alert: bool) {
-    let found = find(st.components, d.name)
-    let raw = found < st.components.len() && st.components[found].raw
-    let id = add_use(mut st, d, found)
-    if !raw { mark(mut st, 'o', id) }
-    st.stack.push(Open { id, part: 0, has_part: false, raw, nested: 0, alert })
-}
-
-priv fn close_top(mut st: Pre) {
-    let n = st.stack.len()
-    if n == 0 { return }
-    let top = st.stack[n - 1]
-    st.stack.truncate(n - 1)
-    if st.stack.len() < st.low { st.low = st.stack.len() }
-    if top.raw {
-        mark(mut st, 'l', top.id)
-        return
-    }
-    if top.has_part { mark(mut st, 'c', top.part) }
-    mark(mut st, 'c', top.id)
-}
-
-/// Starts the next part of the container on top of the stack.
-priv fn start_part(mut st: Pre, d: Directive) {
-    let n = st.stack.len()
-    let top = st.stack[n - 1]
-    if top.has_part { mark(mut st, 'c', top.part) }
-    let id = st.uses.len()
-    st.uses.push(Use { props: props_of(d), component: st.components.len(), owner: top.id, is_part: true })
-    mark(mut st, 'o', id)
-    st.stack[n - 1].part = id
-    st.stack[n - 1].has_part = true
-}
-
-/// Handles a line that starts with `::`. Answers false when it is not a directive after all.
-priv fn directive(mut st: Pre, text: str) -> bool {
-    let colons = leading(text, ':')
-    let rest = text[colons..].trim()
-    let n = st.stack.len()
-    if n > 0 && st.stack[n - 1].raw {
-        // Inside a raw container only its own closing line counts.
-        if colons < 3 { return false }
-        if rest.len() > 0 {
-            st.stack[n - 1].nested += 1
-        } else if st.stack[n - 1].nested > 0 {
-            st.stack[n - 1].nested -= 1
-        } else {
-            close_top(mut st)
-        }
-        return true
-    }
-    if colons >= 3 && rest.len() == 0 {
-        if n == 0 { return false }
-        close_top(mut st)
-        return true
-    }
-    let d = parse_directive(rest)
-    if d.name.len() == 0 { return false }
-    if colons >= 3 {
-        open_use(mut st, d, false)
-        return true
-    }
-    if n > 0 {
-        let owner = st.uses[st.stack[n - 1].id].component
-        if owner < st.components.len() && st.components[owner].part == d.name {
-            start_part(mut st, d)
-            return true
-        }
-    }
-    let found = find(st.components, d.name)
-    if found >= st.components.len() || st.components[found].inline { return false }
-    let id = add_use(mut st, d, found)
-    mark(mut st, 'l', id)
-    true
-}
-
-/// Where the code span that opens with `run` backticks at `from` ends, or just past the
-/// backticks when nothing closes it.
-priv fn code_span_end(line: str, from: u64, run: u64) -> u64 {
-    let j = from + run
-    while j < line.len() {
-        if line.byte(j) == '`' {
-            let r = leading(line[j..], '`')
-            if r == run { return j + r }
-            j += r
-        } else {
-            j += 1
-        }
-    }
-    from + run
-}
-
-/// Writes the mark of inline use `id`.
-priv fn push_inline_mark(mut st: Pre, id: u64) {
-    st.out.push_str(inline_open())
-    let digits = std.bytes.Bytes.new()
-    digits.push_u64(id)
-    let text = digits.to_str() ?? ""
-    for i in 0..text.len() {
-        st.out.push_byte(0xEE)
-        st.out.push_byte(0x80)
-        st.out.push_byte(text.byte(i) + 0x60)
-    }
-    st.out.push_byte(0xEE)
-    st.out.push_byte(0x80)
-    st.out.push_byte(0x81)
-}
-
-/// Writes `line` to the output with each inline component in it replaced by its mark. Code
-/// spans are left alone, and so is a colon after a backslash.
-priv fn push_inline(mut st: Pre, line: str) {
-    if !st.has_inline || !line.contains(":") || !line.contains("[") {
-        st.out.push_str(line)
-        return
-    }
-    let copied: u64 = 0
-    let i: u64 = 0
-    while i < line.len() {
-        let b = line.byte(i)
-        if b == '`' {
-            i = code_span_end(line, i, leading(line[i..], '`'))
-            continue
-        }
-        if b == ':' && (i == 0 || !(is_word(line.byte(i - 1)) || line.byte(i - 1) == ':' || line.byte(i - 1) == '\\')) {
-            let end = name_end(line, i + 1)
-            if end > i + 1 && end < line.len() && line.byte(end) == '[' {
-                let found = find(st.components, line[i + 1..end])
-                if found < st.components.len() && st.components[found].inline {
-                    let d = Directive { name: line[i + 1..end].clone(), label: "", target: "", attrs: [], end }
-                    parse_args(line, end, mut d)
-                    if d.end > end {
-                        st.out.push_str(line[copied..i])
-                        let id = add_use(mut st, d, found)
-                        push_inline_mark(mut st, id)
-                        copied = d.end
-                        i = d.end
-                        continue
-                    }
-                }
-            }
-        }
-        i += 1
-    }
-    st.out.push_str(line[copied..])
-}
-
-/// Calls the component of use `id` with what was gathered for it.
-priv fn call(st: Pre, id: u64) -> str {
-    if id >= st.uses.len() { return "" }
-    let found = st.uses[id].component
-    if found >= st.components.len() {
-        let name = st.uses[id].props.name
-        let body = st.uses[id].props.body
-        let report = bloodydocs.problem("There is no component named `$name`.")
-        return "$report$body"
-    }
-    let render = st.components[found].render
-    if st.components[found].view {
-        let called = st.uses[id].props.name
-        let name = st.uses[id].props.label
-        if name.len() == 0 {
-            return bloodydocs.problem("`::$called` needs the name of a live view, such as `::$called[switches]`.")
-        }
-        let at: u64 = 0
-        while at < st.views.len() && st.views[at].name != name { at += 1 }
-        if at >= st.views.len() {
-            return bloodydocs.problem("There is no live view named `$name`. Add `ui/$name.blood` to the site.")
-        }
-        if !st.views[at].built {
-            return bloodydocs.problem("The live view `$name` has not been compiled. Run `scripts/ui-views.sh`.")
-        }
-        let props = st.uses[id].props.clone()
-        props.source = st.views[at].source.clone()
-        let shown = render(props)
-        return shown.clone()
-    }
-    let html = render(st.uses[id].props)
-    html.clone()
-}
-
-/// The pass over the parser's HTML that calls the components. Copies `html` from where the
-/// pass is reading up to the mark that closes the container being read, `depth` containers
-/// deep, with every component on the way replaced by what it renders.
-priv fn expand(html: str, mut st: Pre, depth: u64) -> str {
-    let out = std.bytes.Bytes.new()
-    let open = inline_open()
-    while st.at < html.len() {
-        if st.next_block < st.at { st.next_block = bloodydocs.html.find_or_end(html, BLOCK_MARK, st.at) }
-        if st.next_inline < st.at { st.next_inline = bloodydocs.html.find_or_end(html, open, st.at) }
-        let m = if st.next_block < st.next_inline { st.next_block } else { st.next_inline }
-        out.push_str(html[st.at..m])
-        if m >= html.len() {
-            st.at = html.len()
-            break
-        }
-        if m == st.next_inline {
-            let p = m + 3
-            let id: u64 = 0
-            while p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) >= 0x90 && html.byte(p + 2) <= 0x99 {
-                id = id * 10 + (html.byte(p + 2) - 0x90).to_u64()
-                p += 3
-            }
-            if p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) == 0x81 { p += 3 }
-            st.at = p
-            out.push_str(call(st, id))
-            continue
-        }
-        let end = bloodydocs.html.find_or_end(html, "-->", m)
-        if end >= html.len() || m + 9 > end {
-            st.at = m + 1
-            out.push_str("<")
-            continue
-        }
-        let kind = html.byte(m + 7)
-        let id = std.num.parse_u64(html[m + 9..end]) ?? st.uses.len()
-        st.at = end + 3
-        if id >= st.uses.len() { continue }
-        if kind == 'c' {
-            if depth > 0 { break }
-            continue
-        }
-        if kind == 'l' {
-            out.push_str(call(st, id))
-            continue
-        }
-        let body = expand(html, mut st, depth + 1)
-        if st.uses[id].is_part {
-            let owner = st.uses[id].owner
-            let part = bloodydocs.Part {
-                label: st.uses[id].props.label.clone(),
-                target: st.uses[id].props.target.clone(),
-                attrs: st.uses[id].props.attrs.clone(),
-                body,
-            }
-            st.uses[owner].props.parts.push(part)
-        } else {
-            st.uses[id].props.body = body
-            out.push_str(call(st, id))
-        }
-    }
-    out.to_str() ?? ""
-}
-
-/// What every problem box in `html` says.
-priv fn problems_in(html: str) -> Vec<str> {
-    let found: Vec<str> = []
-    let open = "<div class=\"bd-problem\" role=\"alert\">"
-    let at: u64 = 0
-    while at < html.len() {
-        let start = bloodydocs.html.find_or_end(html, open, at)
-        if start >= html.len() { break }
-        let from = start + open.len()
-        let end = bloodydocs.html.find_or_end(html, "</div>", from)
-        let inner = html[from..end].clone()
-        let opened = inner.replace("<code>", "`")
-        let ticked = opened.replace("</code>", "`")
-        found.push(bloodydocs.html.unescape(bloodydocs.html.strip_tags(ticked)))
-        at = end
-    }
-    found
-}
-
-/// The address a link in the page at `file` points to. A relative link to a `.md` file becomes
-/// that page's address under `base_url`; anything else is kept.
-pub fn resolve_link(href: str, file: str, base_url: str) -> str {
-    if href.starts_with("#") || href.starts_with("/") || href.contains(":") { return href.clone() }
-    let hash = bloodydocs.html.find_or_end(href, "#", 0)
-    let path = href[0..hash]
-    if !path.ends_with(".md") { return href.clone() }
+/// The address of `path`, written relative to the folder of `file`. Folders named in parentheses
+/// group pages and are in no address.
+priv fn address(path: str, file: str, base_url: str) -> str {
     let parts: Vec<str> = []
     let folder = file.split("/")
     for i in 0..folder.len() {
         if i + 1 < folder.len() { parts.push(folder[i].clone()) }
     }
-    let stem = path[0..path.len() - 3].clone()
-    let steps = stem.split("/")
+    let steps = path.split("/")
     for part in steps {
         if part == ".." {
             if parts.len() > 0 { parts.truncate(parts.len() - 1) }
@@ -761,122 +99,32 @@ pub fn resolve_link(href: str, file: str, base_url: str) -> str {
             parts.push(part.clone())
         }
     }
-    if parts.len() > 0 && parts[parts.len() - 1] == "index" { parts.truncate(parts.len() - 1) }
-    let base = if base_url.ends_with("/") { base_url[0..base_url.len() - 1].clone() } else { base_url.clone() }
-    let url = base
+    let url = if base_url.ends_with("/") { base_url[0..base_url.len() - 1].clone() } else { base_url.clone() }
     for part in parts {
+        if part.starts_with("(") && part.ends_with(")") { continue }
         url.push("/")
         url.push(part)
     }
+    url
+}
+
+/// The address a link in the page at `file` points to. A relative link to a `.md` file becomes
+/// that page's address under `base_url`; anything else is kept.
+pub fn resolve_link(href: str, file: str, base_url: str) -> str {
+    if href.starts_with("#") || href.starts_with("/") || has_scheme(href) { return href.clone() }
+    let hash = bloodydocs.html.find_or_end(href, "#", 0)
+    let path = href[0..hash]
+    if !path.ends_with(".md") { return href.clone() }
+    let stem = path[0..path.len() - 3]
+    let url = address(if stem == "index" { "" } else if stem.ends_with("/index") { stem[0..stem.len() - 6] } else { stem }, file, base_url)
     if url.len() == 0 { url.push("/") }
     url.push(href[hash..])
     url
 }
 
-/// The pass that runs over the parser's HTML.
-priv fn finish(html: str, codes: Vec<Code>, opts: Options) -> Rendered {
-    let out = std.bytes.Bytes.with_capacity(html.len() + html.len() / 2)
-    let toc: Vec<Heading> = []
-    let sections: Vec<Section> = []
-    let id = ""
-    let heading = ""
-    let text = std.bytes.Bytes.new()
-    let copied: u64 = 0
-    let read: u64 = 0
-    let at: u64 = 0
-    while at < html.len() {
-        let lt = bloodydocs.html.find_or_end(html, "<", at)
-        if lt >= html.len() { break }
-        if is_heading(html, lt) {
-            let level = html.byte(lt + 2)
-            let id_end = bloodydocs.html.find_or_end(html, "\"", lt + 8)
-            let close = bloodydocs.html.find_or_end(html, "</h", id_end)
-            if id_end + 1 < html.len() && close < html.len() {
-                let inner = html[id_end + 2..close]
-                let title = bloodydocs.html.squash(bloodydocs.html.strip_tags(inner))
-                let anchor = html[lt + 8..id_end]
-                out.push_str(html[copied..close])
-                out.push_str("<a class=\"bd-anchor\" href=\"#$anchor\" aria-label=\"Link to this section\">#</a>")
-                copied = close
-                push_text(mut text, html[read..lt])
-                push_section(mut sections, id, heading, text)
-                text.clear()
-                id = anchor.clone()
-                heading = title.clone()
-                read = close
-                let depth = (level - '0').to_u64()
-                if depth >= 2 && depth <= 4 { toc.push(Heading { depth, id: anchor.clone(), text: title }) }
-                at = close
-                continue
-            }
-        } else if bloodydocs.html.starts_at(html, lt, "<pre><code") {
-            let open_end = bloodydocs.html.find_or_end(html, ">", lt + 10)
-            let close = bloodydocs.html.find_or_end(html, "</code></pre>", open_end)
-            if close < html.len() {
-                let class = html[lt + 10..open_end]
-                let lang = if class.starts_with(" class=\"language-") { class[17..class.len() - 1] } else { "" }
-                let body = bloodydocs.html.unescape(html[open_end + 1..close])
-                out.push_str(html[copied..lt])
-                if lang.starts_with("bdcode-") {
-                    let index = std.num.parse_u64(lang[7..]) ?? codes.len()
-                    if index < codes.len() {
-                        bloodydocs.highlight.push_block(mut out, body, codes[index].lang, codes[index].title)
-                    } else {
-                        bloodydocs.highlight.push_block(mut out, body, "", "")
-                    }
-                } else {
-                    bloodydocs.highlight.push_block(mut out, body, lang, "")
-                }
-                push_text(mut text, html[read..lt])
-                copied = close + 13
-                read = copied
-                at = copied
-                continue
-            }
-        } else if bloodydocs.html.starts_at(html, lt, "<table>") {
-            out.push_str(html[copied..lt])
-            out.push_str("<div class=\"bd-table\">")
-            copied = lt
-        } else if bloodydocs.html.starts_at(html, lt, "</table>") {
-            out.push_str(html[copied..lt + 8])
-            out.push_str("</div>")
-            copied = lt + 8
-        } else if bloodydocs.html.starts_at(html, lt, "<a href=\"") {
-            let end = bloodydocs.html.find_or_end(html, "\"", lt + 9)
-            if end < html.len() {
-                let href = bloodydocs.html.unescape(html[lt + 9..end])
-                out.push_str(html[copied..lt + 9])
-                bloodydocs.html.push_escaped(mut out, resolve_link(href, opts.file, opts.base_url))
-                out.push_byte('"')
-                if href.starts_with("http://") || href.starts_with("https://") {
-                    out.push_str(" target=\"_blank\" rel=\"noreferrer noopener\"")
-                }
-                copied = end + 1
-            }
-        }
-        at = lt + 1
-    }
-    out.push_str(html[copied..])
-    push_text(mut text, html[read..])
-    push_section(mut sections, id, heading, text)
-    Rendered { html: out.to_str() ?? "", toc, sections }
-}
-
-/// Whether `html` holds `<hN id="` at `at`, the form the parser writes a heading in.
-priv fn is_heading(html: str, at: u64) -> bool {
-    if at + 8 > html.len() || html.byte(at + 1) != 'h' { return false }
-    let level = html.byte(at + 2)
-    level >= '1' && level <= '6' && bloodydocs.html.starts_at(html, at + 3, " id=\"")
-}
-
-priv fn push_text(mut text: std.bytes.Bytes, html: str) {
-    let plain = bloodydocs.html.squash(bloodydocs.html.strip_tags(html))
-    if plain.len() == 0 { return }
-    if text.len() > 0 { text.push_byte(' ') }
-    text.push_str(plain)
-}
-
-priv fn push_section(mut sections: Vec<Section>, id: str, heading: str, text: std.bytes.Bytes) {
-    if text.len() == 0 && heading.len() == 0 { return }
-    sections.push(Section { id: id.clone(), heading: heading.clone(), text: text.to_str() ?? "" })
+/// The address of an image or another file the page at `file` shows. A relative path becomes the
+/// file's place under `base_url`; anything else is kept.
+pub fn resolve_file(src: str, file: str, base_url: str) -> str {
+    if src.len() == 0 || src.starts_with("#") || src.starts_with("/") || has_scheme(src) { return src.clone() }
+    address(src, file, base_url)
 }

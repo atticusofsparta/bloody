@@ -1,0 +1,579 @@
+/// Lexers for the languages of docs pages that Blood's `syntax` package does not read: HTML, CSS,
+/// TOML, YAML and Markdown, and one for shells that leaves addresses, paths and versions whole.
+/// Each reads one line and answers what is still open at its end.
+namespace bloodydocs.highlight
+
+/// A language read here and not by `syntax`.
+@derive(Copy, Eq)
+priv enum Own {
+    None
+    Html
+    Css
+    Toml
+    Yaml
+    Markdown
+    Shell
+}
+
+priv fn own_language(lang: str) -> Own {
+    match lang {
+        "html" | "xml" | "svg" | "vue" | "svelte" => .Html
+        "css" | "scss" | "less" => .Css
+        "toml" | "ini" | "conf" => .Toml
+        "yaml" | "yml" => .Yaml
+        "md" | "markdown" | "mdx" => .Markdown
+        "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "powershell" | "ps1" => .Shell
+        _ => .None
+    }
+}
+
+/// Markdown starts where frontmatter may open.
+priv const MD_TOP: u64 = 1
+priv const MD_FRONTMATTER: u64 = 2
+/// A Markdown state from here up is inside a fence: the state less this is its length.
+priv const MD_FENCE: u64 = 16
+
+priv fn own_start(own: Own) -> u64 {
+    if own is .Markdown { MD_TOP } else { 0 }
+}
+
+priv fn lex_own(own: Own, line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    match own {
+        .Html => lex_html(line, state, mut out)
+        .Css => lex_css(line, state, mut out)
+        .Toml => lex_toml(line, mut out)
+        .Yaml => lex_yaml(line, state, mut out)
+        .Markdown => lex_markdown(line, state, mut out)
+        .Shell => lex_shell(line, state, mut out)
+        .None => state
+    }
+}
+
+priv fn put(mut out: Vec<syntax.Span>, start: u64, end: u64, tone: syntax.Tone) {
+    if end > start { out.push(syntax.Span { start, end, tone }) }
+}
+
+priv fn is_letter(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+/// Where the run of letters, digits, `-` and `_` from `from` ends.
+priv fn word_end(s: [u8], from: u64) -> u64 {
+    let i = from
+    while i < s.len() && (is_letter(s[i]) || is_digit(s[i]) || s[i] == '-') { i += 1 }
+    i
+}
+
+priv fn skip_spaces(s: [u8], from: u64) -> u64 {
+    let i = from
+    while i < s.len() && (s[i] == ' ' || s[i] == '\t') { i += 1 }
+    i
+}
+
+/// Where the string opened by the quote at `from` ends, past its closing quote.
+priv fn string_end(s: [u8], from: u64) -> u64 {
+    let quote = s[from]
+    let i = from + 1
+    while i < s.len() {
+        if s[i] == '\\' && quote == '"' {
+            i += 2
+            continue
+        }
+        if s[i] == quote { return i + 1 }
+        i += 1
+    }
+    s.len()
+}
+
+/// Where a number that starts at `from` ends, with its sign, its unit or the rest of a date.
+priv fn number_end(s: [u8], from: u64) -> u64 {
+    let i = from + 1
+    while i < s.len() && (is_letter(s[i]) || is_digit(s[i]) || s[i] == '.' || s[i] == '%' || s[i] == '-' || s[i] == ':') { i += 1 }
+    i
+}
+
+/// The values of TOML and YAML: strings, numbers, constants, brackets, and a comment at the end.
+priv fn lex_values(line: str, from: u64, mut out: Vec<syntax.Span>) {
+    let s: [u8] = line
+    let i = from
+    while i < s.len() {
+        let b = s[i]
+        let fresh = i == 0 || s[i - 1] == ' ' || s[i - 1] == '[' || s[i - 1] == ',' || s[i - 1] == '{' || s[i - 1] == '\t'
+        if b == '#' && fresh {
+            put(mut out, i, s.len(), .Comment)
+            return
+        }
+        if b == '"' || (b == '\'' && fresh) {
+            let end = string_end(s, i)
+            put(mut out, i, end, .StringLit)
+            i = end
+        } else if fresh && (is_digit(b) || (b == '-' && i + 1 < s.len() && is_digit(s[i + 1]))) {
+            let end = number_end(s, i)
+            put(mut out, i, end, .Number)
+            i = end
+        } else if is_letter(b) {
+            let end = word_end(s, i)
+            let word = line[i..end]
+            if fresh && (word == "true" || word == "false" || word == "null") { put(mut out, i, end, .Constant) }
+            i = end
+        } else {
+            if b == '[' || b == ']' || b == '{' || b == '}' || b == ',' || b == '=' { put(mut out, i, i + 1, .Punctuation) }
+            i += 1
+        }
+    }
+}
+
+priv fn lex_toml(line: str, mut out: Vec<syntax.Span>) -> u64 {
+    let s: [u8] = line
+    let start = skip_spaces(s, 0)
+    if start >= s.len() { return 0 }
+    if s[start] == '#' || s[start] == ';' {
+        put(mut out, start, s.len(), .Comment)
+        return 0
+    }
+    if s[start] == '[' {
+        let end = bloodydocs.html.find_or_end(line, "#", start)
+        put(mut out, start, end, .Type)
+        put(mut out, end, s.len(), .Comment)
+        return 0
+    }
+    let equals = bloodydocs.html.find_or_end(line, "=", start)
+    if equals < s.len() {
+        put(mut out, start, equals, .Property)
+        put(mut out, equals, equals + 1, .Punctuation)
+        lex_values(line, equals + 1, mut out)
+    } else {
+        lex_values(line, start, mut out)
+    }
+    0
+}
+
+/// Where the key at `from` ends, at its colon, or `from` when the text there is not a key.
+priv fn yaml_key(s: [u8], from: u64) -> u64 {
+    let i = from
+    if i < s.len() && (s[i] == '"' || s[i] == '\'') { i = string_end(s, i) }
+    while i < s.len() {
+        if s[i] == ':' && (i + 1 == s.len() || s[i + 1] == ' ') { return i }
+        if s[i] == '#' || s[i] == '{' || s[i] == '[' || s[i] == '"' { return from }
+        i += 1
+    }
+    from
+}
+
+/// The state is one more than the indent of the key whose `|` or `>` text is being read.
+priv fn lex_yaml(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let s: [u8] = line
+    let at = skip_spaces(s, 0)
+    if at >= s.len() { return state }
+    if state > 0 {
+        if at >= state {
+            put(mut out, at, s.len(), .StringLit)
+            return state
+        }
+    }
+    if s[at] == '#' {
+        put(mut out, at, s.len(), .Comment)
+        return 0
+    }
+    if line.trim() == "---" {
+        put(mut out, at, s.len(), .Punctuation)
+        return 0
+    }
+    let indent = at
+    while at + 1 < s.len() && s[at] == '-' && s[at + 1] == ' ' {
+        put(mut out, at, at + 1, .Punctuation)
+        at = skip_spaces(s, at + 1)
+    }
+    let colon = yaml_key(s, at)
+    if colon > at {
+        put(mut out, at, colon, .Property)
+        put(mut out, colon, colon + 1, .Punctuation)
+        let value = line[colon + 1..].trim()
+        if value.starts_with("|") || value.starts_with(">") {
+            put(mut out, colon + 1, s.len(), .Operator)
+            return indent + 1
+        }
+        at = colon + 1
+    }
+    lex_values(line, at, mut out)
+    0
+}
+
+/// The state counts the open braces twice, and is odd inside a comment.
+priv fn lex_css(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let s: [u8] = line
+    let braces = state / 2
+    let i: u64 = 0
+    if state % 2 == 1 {
+        let close = bloodydocs.html.find_or_end(line, "*/", 0)
+        if close >= s.len() {
+            put(mut out, 0, s.len(), .Comment)
+            return state
+        }
+        put(mut out, 0, close + 2, .Comment)
+        i = close + 2
+    }
+    // A name before a colon is a property, unless the line goes on to open a block.
+    let in_value = false
+    while i < s.len() {
+        let b = s[i]
+        if b == '/' && i + 1 < s.len() && s[i + 1] == '*' {
+            let close = bloodydocs.html.find_or_end(line, "*/", i + 2)
+            if close >= s.len() {
+                put(mut out, i, s.len(), .Comment)
+                return braces * 2 + 1
+            }
+            put(mut out, i, close + 2, .Comment)
+            i = close + 2
+        } else if b == '"' || b == '\'' {
+            let end = string_end(s, i)
+            put(mut out, i, end, .StringLit)
+            i = end
+        } else if b == '{' {
+            put(mut out, i, i + 1, .Punctuation)
+            braces += 1
+            in_value = false
+            i += 1
+        } else if b == '}' {
+            put(mut out, i, i + 1, .Punctuation)
+            if braces > 0 { braces -= 1 }
+            in_value = false
+            i += 1
+        } else if b == ';' {
+            put(mut out, i, i + 1, .Punctuation)
+            in_value = false
+            i += 1
+        } else if b == '@' || b == '!' {
+            let end = word_end(s, i + 1)
+            put(mut out, i, end, .Keyword)
+            i = end
+        } else if is_letter(b) || b == '-' && i + 1 < s.len() && (is_letter(s[i + 1]) || s[i + 1] == '-') || ((b == '.' || b == '#') && !in_value && i + 1 < s.len() && is_letter(s[i + 1])) {
+            let end = word_end(s, i + 1)
+            if in_value {
+                if end < s.len() && s[end] == '(' {
+                    put(mut out, i, end, .Function)
+                } else if line[i..end].starts_with("--") {
+                    put(mut out, i, end, .Property)
+                }
+            } else {
+                let block = bloodydocs.html.find_or_end(line, "{", end)
+                let semi = bloodydocs.html.find_or_end(line, ";", end)
+                let colon = skip_spaces(s, end)
+                if colon < s.len() && s[colon] == ':' && (semi < block || (block >= s.len() && braces > 0)) {
+                    put(mut out, i, end, .Property)
+                    put(mut out, colon, colon + 1, .Punctuation)
+                    in_value = true
+                    end = colon + 1
+                } else {
+                    put(mut out, i, end, .Type)
+                }
+            }
+            i = end
+        } else if is_digit(b) || (b == '#' && in_value) || (b == '-' && i + 1 < s.len() && is_digit(s[i + 1])) {
+            let end = number_end(s, i)
+            put(mut out, i, end, .Number)
+            i = end
+        } else {
+            i += 1
+        }
+    }
+    braces * 2
+}
+
+/// The states of HTML: text, inside a tag, and inside a comment.
+priv const IN_TAG: u64 = 1
+priv const IN_COMMENT: u64 = 2
+
+priv fn lex_html(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let s: [u8] = line
+    let now = state
+    let i: u64 = 0
+    while i < s.len() {
+        if now == IN_COMMENT {
+            let close = bloodydocs.html.find_or_end(line, "-->", i)
+            let end = if close < s.len() { close + 3 } else { close }
+            put(mut out, i, end, .Comment)
+            if close >= s.len() { return now }
+            now = 0
+            i = end
+            continue
+        }
+        let b = s[i]
+        if now == IN_TAG {
+            if b == '>' {
+                put(mut out, i, i + 1, .Punctuation)
+                now = 0
+                i += 1
+            } else if b == '"' || b == '\'' {
+                let end = string_end(s, i)
+                put(mut out, i, end, .StringLit)
+                i = end
+            } else if is_letter(b) || b == ':' || b == '@' {
+                let end = word_end(s, i + 1)
+                put(mut out, i, end, .Property)
+                i = end
+            } else {
+                if b == '=' || b == '/' { put(mut out, i, i + 1, .Punctuation) }
+                i += 1
+            }
+            continue
+        }
+        if b == '<' {
+            if bloodydocs.html.starts_at(line, i, "<!--") {
+                now = IN_COMMENT
+                continue
+            }
+            let name = i + 1
+            while name < s.len() && (s[name] == '/' || s[name] == '!' || s[name] == '?') { name += 1 }
+            let end = word_end(s, name)
+            if end > name {
+                put(mut out, i, name, .Punctuation)
+                put(mut out, name, end, .Keyword)
+                now = IN_TAG
+                i = end
+                continue
+            }
+        }
+        if b == '&' {
+            let semi = bloodydocs.html.find_or_end(line, ";", i)
+            if semi < s.len() && semi - i < 10 {
+                put(mut out, i, semi + 1, .Constant)
+                i = semi + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    now
+}
+
+priv fn repeats(s: [u8], from: u64, c: u8) -> u64 {
+    let n = from
+    while n < s.len() && s[n] == c { n += 1 }
+    n - from
+}
+
+/// Text in a line of Markdown: code spans, link targets and inline components.
+priv fn lex_prose(line: str, from: u64, mut out: Vec<syntax.Span>) {
+    let s: [u8] = line
+    let i = from
+    while i < s.len() {
+        let b = s[i]
+        if b == '\\' {
+            i += 2
+        } else if b == '`' {
+            let run = repeats(s, i, '`')
+            let end = i + run
+            while end < s.len() {
+                let r = repeats(s, end, '`')
+                if r == run { break }
+                end += if r > 0 { r } else { 1 }
+            }
+            if end < s.len() {
+                put(mut out, i, end + run, .StringLit)
+                i = end + run
+            } else {
+                i += run
+            }
+        } else if b == ']' && i + 1 < s.len() && s[i + 1] == '(' {
+            let close = bloodydocs.html.find_or_end(line, ")", i)
+            put(mut out, i, i + 2, .Punctuation)
+            put(mut out, i + 2, close, .Property)
+            if close < s.len() { put(mut out, close, close + 1, .Punctuation) }
+            i = close + 1
+        } else if b == '[' || b == ']' || b == '|' {
+            put(mut out, i, i + 1, .Punctuation)
+            i += 1
+        } else if b == ':' && i + 1 < s.len() && is_letter(s[i + 1]) && (i == 0 || s[i - 1] == ' ') {
+            let end = word_end(s, i + 1)
+            if end < s.len() && s[end] == '[' { put(mut out, i, end, .Keyword) }
+            i = end
+        } else if b == '{' {
+            let close = bloodydocs.html.find_or_end(line, "}", i)
+            if close < s.len() {
+                put(mut out, i, close + 1, .Number)
+                i = close + 1
+            } else {
+                i += 1
+            }
+        } else if b == '<' && bloodydocs.html.starts_at(line, i, "<!--") {
+            put(mut out, i, s.len(), .Comment)
+            return
+        } else {
+            i += 1
+        }
+    }
+}
+
+priv fn lex_markdown(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let s: [u8] = line
+    let at = skip_spaces(s, 0)
+    if state == MD_FRONTMATTER || (state == MD_TOP && line.trim() == "---") {
+        if line.trim() == "---" {
+            put(mut out, 0, s.len(), .Punctuation)
+            return if state == MD_TOP { MD_FRONTMATTER } else { 0 }
+        }
+        let _ = lex_yaml(line, 0, mut out)
+        return state
+    }
+    let ticks = repeats(s, at, '`')
+    if state >= MD_FENCE {
+        if ticks >= state - MD_FENCE && line[at + ticks..].trim().len() == 0 {
+            put(mut out, at, s.len(), .Punctuation)
+            return 0
+        }
+        return state
+    }
+    if at >= s.len() { return 0 }
+    if ticks >= 3 && !line[at + ticks..].contains("`") {
+        put(mut out, at, at + ticks, .Punctuation)
+        let lang = word_end(s, at + ticks)
+        put(mut out, at + ticks, lang, .Keyword)
+        lex_values(line, lang, mut out)
+        return MD_FENCE + ticks
+    }
+    let hashes = repeats(s, at, '#')
+    if hashes > 0 && hashes <= 6 && at + hashes < s.len() && s[at + hashes] == ' ' {
+        put(mut out, at, at + hashes, .Keyword)
+        lex_prose(line, at + hashes, mut out)
+        return 0
+    }
+    let colons = repeats(s, at, ':')
+    if colons >= 2 {
+        let end = word_end(s, at + colons)
+        put(mut out, at, end, .Keyword)
+        lex_prose(line, end, mut out)
+        return 0
+    }
+    if s[at] == '>' || ((s[at] == '-' || s[at] == '*' || s[at] == '+') && at + 1 < s.len() && s[at + 1] == ' ') {
+        put(mut out, at, at + 1, .Punctuation)
+        at += 1
+    }
+    lex_prose(line, at, mut out)
+    0
+}
+
+/// A shell line inside a quote opened before it.
+priv const SH_SINGLE: u64 = 1
+priv const SH_DOUBLE: u64 = 2
+/// A shell line that goes on with the command of the line before it.
+priv const SH_CONTINUED: u64 = 3
+
+priv fn is_shell_keyword(word: str) -> bool {
+    match word {
+        "if" | "then" | "elif" | "else" | "fi" | "for" | "in" | "do" | "done" | "while" | "until" | "case" | "esac" | "function" | "export" | "local" | "return" => true
+        _ => false
+    }
+}
+
+/// Where the shell string goes on from `from` closes, past its quote, or 0 when it does not.
+priv fn shell_string_end(s: [u8], from: u64, quote: u8) -> u64 {
+    let i = from
+    while i < s.len() {
+        if s[i] == '\\' && quote == '"' {
+            i += 2
+            continue
+        }
+        i += 1
+        if s[i - 1] == quote { return i }
+    }
+    0
+}
+
+priv fn lex_shell(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let s: [u8] = line
+    let i: u64 = 0
+    // Whether the next word is the name of a command.
+    let names = state != SH_CONTINUED
+    if state == SH_SINGLE || state == SH_DOUBLE {
+        let end = shell_string_end(s, 0, if state == SH_SINGLE { '\'' } else { '"' })
+        if end == 0 {
+            put(mut out, 0, s.len(), .StringLit)
+            return state
+        }
+        put(mut out, 0, end, .StringLit)
+        i = end
+        names = false
+    }
+    while i < s.len() {
+        let b = s[i]
+        if b == ' ' || b == '\t' {
+            i += 1
+            continue
+        }
+        if b == '#' {
+            put(mut out, i, s.len(), .Comment)
+            return 0
+        }
+        if b == '|' || b == '&' || b == ';' || b == '(' || b == ')' || b == '<' || b == '>' {
+            put(mut out, i, i + 1, .Operator)
+            names = b != '<' && b != '>' && b != ')'
+            i += 1
+            continue
+        }
+        // A word: letters and signs, quoted parts and variables, up to a space or an operator.
+        let start = i
+        let plain = i
+        let flag = b == '-' && i + 1 < s.len() && s[i + 1] != ' '
+        let assigned = false
+        let tone: syntax.Tone = if flag { .Property } else if names { .Function } else { .Plain }
+        while i < s.len() && s[i] != ' ' && s[i] != '\t' && s[i] != '|' && s[i] != '&' && s[i] != ';' && s[i] != '(' && s[i] != ')' && s[i] != '<' && s[i] != '>' {
+            if s[i] == '\\' {
+                if i + 1 >= s.len() {
+                    put(mut out, plain, i, tone)
+                    put(mut out, i, s.len(), .Operator)
+                    return SH_CONTINUED
+                }
+                i += 2
+                continue
+            }
+            if s[i] == '"' || s[i] == '\'' {
+                put(mut out, plain, i, tone)
+                let end = shell_string_end(s, i + 1, s[i])
+                if end == 0 {
+                    put(mut out, i, s.len(), .StringLit)
+                    return if s[i] == '"' { SH_DOUBLE } else { SH_SINGLE }
+                }
+                put(mut out, i, end, .StringLit)
+                i = end
+                plain = i
+                continue
+            }
+            if s[i] == '$' && i + 1 < s.len() && (is_letter(s[i + 1]) || s[i + 1] == '{') {
+                put(mut out, plain, i, tone)
+                let end = i + 1
+                if s[end] == '{' {
+                    end = bloodydocs.html.find_or_end(line, "}", i)
+                    if end < s.len() { end += 1 }
+                } else {
+                    while end < s.len() && (is_letter(s[end]) || is_digit(s[end])) { end += 1 }
+                }
+                put(mut out, i, end, .Property)
+                i = end
+                plain = i
+                continue
+            }
+            if s[i] == '=' && names && !assigned && i > start {
+                // `NAME=value` before a command, or alone.
+                put(mut out, plain, i, .Property)
+                put(mut out, i, i + 1, .Operator)
+                assigned = true
+                tone = .Plain
+                plain = i + 1
+            }
+            i += 1
+        }
+        if i > s.len() { i = s.len() }
+        if is_shell_keyword(line[start..i]) && names {
+            put(mut out, start, i, .Keyword)
+            continue
+        }
+        put(mut out, plain, i, tone)
+        if !assigned { names = false }
+    }
+    0
+}

@@ -1,27 +1,128 @@
 /// The browser script of code blocks.
 namespace bloodydocs.components
 
-/// Copy buttons.
-pub const CODE_SCRIPT: str = r#"(function () {
+/// Copy buttons, and the tabs of code that comes in versions. Tabs with a group switch with every
+/// other tab of that group on the page, by the `bd-tab` event, and are remembered. A page can say
+/// the button's words in `data-copy` and `data-copied` on its `html` element.
+pub const CODE_SCRIPT: str = r##"(function () {
   'use strict';
   var doc = document;
+  var words = doc.documentElement.dataset;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
 
   // Copy buttons
-  all('.bd-code').forEach(function (block) {
+  var draw = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
+  var icons = draw + '<rect x="5.75" y="5.75" width="7.5" height="7.5" rx="1.75"/><path d="M10.25 3.25a1.5 1.5 0 0 0-1.25-.5H4.25a1.5 1.5 0 0 0-1.5 1.5V9c0 .5.2 1 .5 1.25"/></svg>' + draw + '<path d="m3.5 8.5 3 3 6-7"/></svg>';
+
+  // The code as it should be pasted: without the lines a diff takes away.
+  function textOf(code) {
+    return all('.bd-line', code).filter(function (line) { return !line.classList.contains('bd-del'); })
+      .map(function (line) { return line.textContent; }).join('\n');
+  }
+  function write(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text);
+    // Pages served without TLS have no clipboard of their own.
+    return new Promise(function (done, fail) {
+      var area = doc.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:fixed;top:0;opacity:0';
+      doc.body.appendChild(area);
+      area.select();
+      var ok = doc.execCommand('copy');
+      area.remove();
+      if (ok) done(); else fail();
+    });
+  }
+  function addCopy(holder, code) {
     var button = doc.createElement('button');
+    var timer;
+    var name = words.copy || 'Copy code';
     button.type = 'button';
     button.className = 'bd-copy';
-    button.textContent = 'Copy';
+    button.setAttribute('aria-label', name);
+    button.innerHTML = icons;
     button.addEventListener('click', function () {
-      var text = block.querySelector('code').innerText;
-      navigator.clipboard.writeText(text).then(function () {
-        button.textContent = 'Copied';
-        setTimeout(function () { button.textContent = 'Copy'; }, 1400);
-      });
+      write(textOf(code)).then(function () {
+        button.setAttribute('data-done', '');
+        button.setAttribute('aria-label', words.copied || 'Copied');
+        clearTimeout(timer);
+        timer = setTimeout(function () {
+          button.removeAttribute('data-done');
+          button.setAttribute('aria-label', name);
+        }, 1600);
+      }, function () {});
+      button.focus({ preventScroll: true });
     });
-    block.appendChild(button);
+    holder.appendChild(button);
+  }
+  all('.bd-code:not([data-nocopy])').forEach(function (block) {
+    if (block.classList.contains('bd-console')) {
+      all('.bd-run', block).forEach(function (run) {
+        var command = run.querySelector('.bd-cmd code');
+        if (command) addCopy(run, command);
+      });
+    } else {
+      var code = block.querySelector('pre code');
+      if (code) addCopy(block, code);
+    }
   });
 
+  // Tabs
+  function choose(tabs, label) {
+    var panels = all(':scope > .bd-code-panel', tabs);
+    if (!panels.some(function (panel) { return panel.dataset.label === label; })) return;
+    var found = false;
+    panels.forEach(function (panel) {
+      var on = !found && panel.dataset.label === label;
+      if (on) found = true;
+      var button = doc.getElementById(panel.getAttribute('aria-labelledby'));
+      panel.toggleAttribute('data-on', on);
+      button.setAttribute('aria-selected', on);
+      button.tabIndex = on ? 0 : -1;
+    });
+  }
+  function chosen(tabs, button) {
+    var label = doc.getElementById(button.getAttribute('aria-controls')).dataset.label;
+    var group = tabs.dataset.group;
+    var before = button.getBoundingClientRect().top;
+    choose(tabs, label);
+    if (group) {
+      try { localStorage.setItem('bd-tab:' + group, label); } catch (e) {}
+      doc.dispatchEvent(new CustomEvent('bd-tab', { detail: { group: group, label: label } }));
+    }
+    // Tabs further up may have changed their height: keep this one where it was.
+    var moved = button.getBoundingClientRect().top - before;
+    if (moved) window.scrollBy({ top: moved, behavior: 'instant' });
+  }
+  var sets = all('.bd-code-tabs');
+  sets.forEach(function (tabs) {
+    var bar = tabs.querySelector('.bd-code-bar');
+    var buttons = all('[role="tab"]', bar);
+    tabs.setAttribute('data-live', '');
+    buttons.forEach(function (button, at) {
+      button.addEventListener('click', function () { chosen(tabs, button); });
+      button.addEventListener('keydown', function (e) {
+        var step = getComputedStyle(bar).direction === 'rtl' ? -1 : 1;
+        var to = { ArrowRight: at + step, ArrowLeft: at - step, Home: 0, End: buttons.length - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        var next = buttons[(to + buttons.length) % buttons.length];
+        next.focus();
+        chosen(tabs, next);
+      });
+    });
+    if (tabs.dataset.group) {
+      try {
+        var kept = localStorage.getItem('bd-tab:' + tabs.dataset.group);
+        if (kept) choose(tabs, kept);
+      } catch (e) {}
+    }
+  });
+  doc.addEventListener('bd-tab', function (e) {
+    sets.forEach(function (tabs) {
+      if (e.detail && tabs.dataset.group === e.detail.group) choose(tabs, e.detail.label);
+    });
+  });
 })();
-"#
+"##

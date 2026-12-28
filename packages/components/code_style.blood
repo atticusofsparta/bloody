@@ -1,22 +1,118 @@
 /// The stylesheet of code blocks.
 namespace bloodydocs.components
 
-/// The classes `bloodydocs.highlight` writes, and the copy button.
+/// The classes `bloodydocs.highlight` writes, the copy button and the tabs.
+///
+/// A block without a title is a well in the page. One with a title is a raised strip that holds
+/// the well 4px from its edge, and so are tabs and consoles.
 pub const CODE_STYLE: str = r#"/* Code */
-.bd-code { position: relative; margin: 0 0 1.25rem; border: 1px solid var(--bd-line); border-radius: 4px; background: var(--bd-raised); }
-.bd-code-title { font-family: var(--bd-font-sans); font-size: 0.8125rem; color: var(--bd-muted); padding: 0.4rem 0.9rem; border-bottom: 1px solid var(--bd-line); }
-.bd-code pre { margin: 0; padding: 0.85rem 0; overflow-x: auto; font-family: var(--bd-font-mono); font-size: 0.84375rem; line-height: 1.6; tab-size: 4; }
-.bd-code code { display: block; width: max-content; min-width: 100%; }
-.bd-line { display: inline-block; min-width: 100%; padding: 0 0.95rem; }
-.bd-copy { position: absolute; top: 0.4rem; right: 0.4rem; font-family: var(--bd-font-sans); font-size: 0.75rem; padding: 0.2rem 0.5rem; border: 1px solid var(--bd-line); border-radius: 4px; background: var(--bd-panel); color: var(--bd-muted); cursor: pointer; opacity: 0; }
-.bd-code:hover .bd-copy, .bd-copy:focus-visible { opacity: 1; }
-.bd-copy:hover { color: var(--bd-ink); border-color: var(--bd-muted); }
+.bd-code, .bd-code-tabs { position: relative; margin: 0 0 1.5rem; border-radius: var(--bd-radius-card); }
+.bd-code { --bd-pad: 0.875rem; border: 1px solid var(--bd-line); background: var(--bd-inset); }
+.bd-code pre { margin: 0; padding: 0.75rem 0; overflow-x: auto; overscroll-behavior-x: contain; border: 0; border-radius: inherit; background: none; color: var(--bd-ink); font-family: var(--bd-font-mono); font-size: 0.8125rem; line-height: 1.3125rem; font-variant-ligatures: none; tab-size: 4; text-align: start; scrollbar-width: thin; scrollbar-color: var(--bd-active) transparent; }
+.bd-code pre:focus-visible { outline-offset: -2px; border-radius: inherit; }
+.bd-code :is(code, samp) { display: grid; width: 100%; min-width: max-content; padding: 0; background: none; font: inherit; }
+.bd-line { display: block; position: relative; min-height: 1.3125rem; padding: 0 var(--bd-pad); white-space: pre; }
+
+/* A title, and what a strip holds */
+.bd-code:has(> .bd-code-title), .bd-console, .bd-code-tabs { padding: 0.25rem; border: 0; background: var(--bd-raised); }
+.bd-code-title { display: flex; align-items: center; gap: 0.5rem; height: 2rem; margin: 0 0 0.25rem; padding: 0 2.5rem 0 0.625rem; overflow: hidden; color: var(--bd-ink); font: 500 0.8125rem/1.25rem var(--bd-font-sans); text-overflow: ellipsis; white-space: nowrap; }
+.bd-code-title > .bd-icon { flex: none; width: 0.9375rem; height: 0.9375rem; color: var(--bd-muted); }
+.bd-code-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bd-code-title ~ pre, .bd-code pre.bd-out, .bd-code-panel .bd-code pre { border: 1px solid var(--bd-line); border-radius: var(--bd-radius-control); background: var(--bd-inset); }
+:is(.bd-code-title ~ pre, .bd-code pre.bd-out, .bd-code-panel .bd-code pre):focus-visible { border-radius: var(--bd-radius-control); }
+
+/* The copy button, which the script adds */
+.bd-copy { position: absolute; top: 0.5625rem; right: 0.5625rem; z-index: 1; display: grid; place-items: center; width: 1.625rem; height: 1.625rem; padding: 0; border: 0; border-radius: var(--bd-radius-control); background: var(--bd-inset); color: var(--bd-muted); cursor: pointer; opacity: 0; transition: opacity 120ms; }
+.bd-code:hover > .bd-copy, .bd-copy:focus-visible, .bd-copy[data-done], .bd-code-title ~ .bd-copy, .bd-run > .bd-copy, .bd-code-panel .bd-copy { opacity: 1; }
+.bd-code-title ~ .bd-copy, .bd-code-panel .bd-code > .bd-copy { top: 0.3125rem; right: 0.3125rem; width: 1.875rem; height: 1.875rem; background: none; }
+.bd-copy:hover { background: var(--bd-active); color: var(--bd-ink); }
+.bd-copy > svg { width: 0.9375rem; height: 0.9375rem; }
+.bd-copy > svg + svg, .bd-copy[data-done] > svg { display: none; }
+.bd-copy[data-done] > svg + svg { display: block; color: var(--bd-tip); }
+
+/* Line numbers */
+.bd-code[data-numbered] :is(code, samp) { counter-reset: bd-line var(--bd-start); }
+.bd-code[data-numbered] .bd-line::before { content: counter(bd-line); counter-increment: bd-line; display: inline-block; width: calc(var(--bd-digits) * 1ch); margin-inline-end: 1.125rem; color: var(--bd-faint); text-align: end; user-select: none; }
+.bd-code[data-numbered] .bd-del::before { content: ""; counter-increment: none; }
+
+/* Lines that are set off */
+.bd-hl { background: color-mix(in srgb, var(--bd-ink) 7%, transparent); }
+.bd-add { background: color-mix(in srgb, var(--bd-tip) 10%, transparent); }
+.bd-del { background: color-mix(in srgb, var(--bd-danger) 10%, transparent); }
+.bd-err { background: color-mix(in srgb, var(--bd-danger) 10%, transparent); box-shadow: inset 2px 0 var(--bd-danger); }
+.bd-warn { background: color-mix(in srgb, var(--bd-warning) 10%, transparent); box-shadow: inset 2px 0 var(--bd-warning); }
+.bd-code[data-diff] { --bd-sign: var(--bd-pad); }
+.bd-code[data-diff] .bd-line { padding-inline-start: calc(var(--bd-pad) + 1.25rem); }
+.bd-code[data-diff][data-numbered] { --bd-sign: calc(var(--bd-pad) + var(--bd-digits) * 1ch + 0.625rem); }
+.bd-code[data-diff][data-numbered] .bd-line { padding-inline-start: var(--bd-pad); }
+.bd-code[data-diff][data-numbered] .bd-line::before { margin-inline-end: 1.875rem; }
+:is(.bd-add, .bd-del)::after { position: absolute; inset-block-start: 0; inset-inline-start: var(--bd-sign); user-select: none; }
+.bd-add::after { content: "+"; color: var(--bd-tip); }
+.bd-del::after { content: "-"; color: var(--bd-danger); }
+.bd-code[data-focus] .bd-line { transition: opacity 150ms; }
+.bd-code[data-focus]:not(:hover, :focus-within) .bd-line:not(.bd-focus) { opacity: 0.4; }
+.bd-code .bd-word { margin: 0 -0.1875rem; padding: 0.0625rem 0.1875rem; border-radius: 4px; background: color-mix(in srgb, var(--bd-ink) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bd-ink) 14%, transparent); color: inherit; }
+
+/* A console: the command on the strip, what it printed in the well */
+.bd-console .bd-run { position: relative; }
+.bd-console .bd-run + .bd-run { margin-top: 0.25rem; }
+.bd-console pre.bd-cmd { padding: 0.34375rem 0; border: 0; border-radius: var(--bd-radius-control); background: none; }
+.bd-console .bd-cmd .bd-line { padding: 0 2.75rem 0 1.75rem; }
+.bd-console .bd-cmd .bd-line:not(.bd-more)::after { content: "$"; position: absolute; inset-block-start: 0; inset-inline-start: 0.625rem; color: var(--bd-faint); user-select: none; }
+.bd-console .bd-out { margin-top: 0.25rem; }
+.bd-console .bd-out .bd-line { color: var(--bd-muted); }
+.bd-console .bd-run > .bd-copy { top: 0.0625rem; right: 0.0625rem; width: 1.875rem; height: 1.875rem; background: var(--bd-raised); }
+.bd-console .bd-run > .bd-copy:hover { background: var(--bd-active); }
+
+/* Versions behind tabs. Before the script runs, or without one, they stand under one another with their names. */
+.bd-code-bar { display: none; gap: 0.125rem; margin: 0 2.25rem 0.25rem 0; overflow-x: auto; scrollbar-width: none; }
+.bd-code-bar > button { display: inline-flex; flex: none; align-items: center; gap: 0.5rem; height: 2rem; padding: 0 0.75rem; border: 0; border-radius: var(--bd-radius-control); background: none; color: var(--bd-muted); font: 500 0.8125rem/1.25rem var(--bd-font-sans); white-space: nowrap; cursor: pointer; }
+.bd-code-bar > button:hover { color: var(--bd-ink); }
+.bd-code-bar > button[aria-selected="true"] { background: var(--bd-active); color: var(--bd-ink); }
+.bd-code-bar > button:focus-visible { outline-offset: -2px; }
+.bd-code-name { padding: 0.375rem 0.625rem; color: var(--bd-ink); font: 500 0.8125rem/1.25rem var(--bd-font-sans); }
+.bd-code-panel .bd-code { position: static; margin: 0; padding: 0; border: 0; border-radius: var(--bd-radius-control); background: none; }
+.bd-code-panel .bd-code-title { height: 1.75rem; padding-right: 0.625rem; color: var(--bd-muted); font-weight: 400; }
+.bd-code-tabs[data-live] > .bd-code-bar { display: flex; }
+.bd-code-tabs[data-live] > .bd-code-panel:not([data-on]), .bd-code-tabs[data-live] .bd-code-name { display: none; }
+@media (scripting: enabled) {
+  .bd-code-bar { display: flex; }
+  .bd-code-panel:not([data-on]), .bd-code-name { display: none; }
+}
+
+@media (pointer: coarse) {
+  .bd-copy, .bd-code-title ~ .bd-copy, .bd-code-panel .bd-code > .bd-copy, .bd-console .bd-run > .bd-copy { opacity: 1; width: 2.5rem; height: 2.5rem; padding: 0.5rem; background-clip: content-box; }
+  .bd-code > .bd-copy { top: 0.1875rem; right: 0.1875rem; }
+  .bd-code-title { height: 2.5rem; padding-right: 3rem; }
+  .bd-code-title ~ .bd-copy, .bd-code-panel .bd-code > .bd-copy { top: 0.25rem; right: 0.25rem; }
+  .bd-code > pre:first-child .bd-line { padding-inline-end: 3rem; }
+  .bd-code-panel .bd-code > pre .bd-line { padding-inline-end: var(--bd-pad); }
+  .bd-code-bar { margin-right: 2.75rem; }
+  .bd-code-bar > button { height: 2.5rem; }
+  .bd-console pre.bd-cmd { padding: 0.59375rem 0; }
+  .bd-console .bd-run > .bd-copy { top: 0; right: 0; }
+  .bd-console .bd-cmd .bd-line { padding-right: 3rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bd-copy, .bd-code[data-focus] .bd-line { transition: none; }
+}
+@media print {
+  .bd-copy, .bd-code-bar { display: none; }
+  .bd-code-panel:not([data-on]), .bd-code-name, .bd-code-tabs[data-live] > .bd-code-panel:not([data-on]), .bd-code-tabs[data-live] .bd-code-name { display: block; }
+  .bd-code :is(code, samp) { min-width: 0; }
+  .bd-line { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .bd-code[data-focus] .bd-line:not(.bd-focus) { opacity: 1; }
+}
+
+/* What the words of code are */
 .tk-k { color: var(--bd-tk-k); }
 .tk-s { color: var(--bd-tk-s); }
 .tk-n, .tk-o { color: var(--bd-tk-n); }
 .tk-t { color: var(--bd-tk-t); }
 .tk-f { color: var(--bd-tk-f); }
-.tk-c { color: var(--bd-muted); font-style: italic; }
+.tk-c { color: var(--bd-tk-c); }
+:is(.bd-hl, .bd-add, .bd-del, .bd-err, .bd-warn) .tk-c { color: var(--bd-muted); }
+.tk-p { color: var(--bd-tk-t); }
 .tk-u, .tk-x { color: var(--bd-muted); }
 .tk-add { color: var(--bd-tip); }
 .tk-del { color: var(--bd-danger); }

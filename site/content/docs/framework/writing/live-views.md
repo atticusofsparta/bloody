@@ -17,10 +17,13 @@ an interface would do less than the interface itself.
 
 | Setting | Does |
 |---|---|
-| `height=200` | Sets the height in pixels. Without it a view is 240 tall |
-| `theme=light` | Gives the view a light backdrop, for one drawn in Blood's light theme |
-| `title="A counter"` | Names the view for screen readers |
-| `source` | Shows the view's Blood source under it |
+| `height=200` | Sets the height in pixels. Without it a view is 240 tall. The reader can drag the lower edge |
+| `title="A counter"` | The title over the view. Without it, the view's name |
+| `source` | Shows the view's Blood source from the start. Without it a button does |
+| `nosource` | Leaves out the source and its button |
+| `theme=light` | Holds the view to one theme, `light` or `dark`. Without it the view [follows the page](#light-and-dark) |
+
+The buttons over a view show its source, switch its theme and start it again.
 
 A page that names a view the site lacks, or one that has not been compiled, shows the
 problem where the view would be, and `build` stops.
@@ -59,11 +62,32 @@ Package {
     name: "preview"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "ui.web", source: .Blood }
     ]
-    ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*"] }
+    ffi: Ffi { symbols: ["open_surface", "close_surface", "theme_surface", "step_surface", "edit_surface", "read_surface_*"] }
 }
 ```
+
+## Light and dark
+
+A view follows the page's theme when its `Model` has this field, which the page sets:
+
+```blood
+struct Model {
+    light: bool = false
+}
+```
+
+`draw` then chooses its theme from it, and hands that to the widgets:
+
+```blood
+let theme: ui.tokens.Theme = if s.light { .Light } else { .Dark }
+ui.kit.button(mut v, "add", "Add one", ui.kit.ButtonStyle { kind: .Primary }, theme, Msg.Add)
+```
+
+The view changes with the page and keeps its state. A view without the field is drawn on a dark
+ground in both themes, and has no button to switch it.
 
 ## Compile the views
 
@@ -95,6 +119,4 @@ packages.
 
 - A view is drawn, so its words are not text in the page: they cannot be selected, found
   with the browser's search, or found by the site's search. Keep prose and code in Markdown.
-- A view does not follow the site's light and dark switch. It is drawn in the theme its code
-  names, `.Dark` or `.Light`.
 - Each view is a program of its own. Two views on a page do not share a model.

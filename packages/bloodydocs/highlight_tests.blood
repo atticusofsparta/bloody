@@ -1,0 +1,149 @@
+namespace bloodydocs.highlight
+
+priv fn block(c: Code) -> str {
+    let out = std.bytes.Bytes.new()
+    push_code(mut out, c)
+    out.to_str() ?? ""
+}
+
+/// The text of a block with its tags gone and its entities read.
+priv fn shown(c: Code) -> str {
+    bloodydocs.html.strip_tags(block(c))
+}
+
+test "blood code is highlighted and escaped" {
+    let html = lines("let x: u64 = 1 // a < b", "blood")
+    assert html.contains("<span class=\"tk-k\">let</span>")
+    assert html.contains("<span class=\"tk-c\">// a &lt; b</span>")
+    assert !html.contains("a < b")
+}
+
+test "an unknown language is written plain, one span per line" {
+    assert lines("a\nb", "nope") == "<span class=\"bd-line\">a</span>\n<span class=\"bd-line\">b</span>"
+}
+
+test "text outside ASCII survives in every language" {
+    let text = "a = \"é 漢字 🙂\" # naïve — ok"
+    for lang in ["blood", "toml", "yaml", "css", "html", "md", "sh", "nope"] {
+        assert bloodydocs.html.strip_tags(lines(text, lang)) == text
+    }
+}
+
+test "a title comes with the icon of the language or the one named" {
+    let html = block(Code { text: "x", lang: "sh", title: "a <b>" })
+    assert html.starts_with("<figure class=\"bd-code\" data-lang=\"sh\"><figcaption class=\"bd-code-title\">")
+    assert html.contains("a &lt;b&gt;</span></figcaption>")
+    let named = block(Code { text: "x", lang: "sh", title: "t", icon: "check" })
+    assert named.contains(bloodydocs.icon("check"))
+}
+
+test "line numbers start where they are told" {
+    assert !block(Code { text: "x" }).contains("data-numbered")
+    assert block(Code { text: "x", numbered: true }).contains(" data-numbered style=\"--bd-start:0;--bd-digits:2\"")
+    assert block(Code { text: "x", numbered: true, start: 1204 }).contains("--bd-start:1203;--bd-digits:4")
+}
+
+test "lines are highlighted by number" {
+    let html = block(Code { text: "a\nb\nc\nd", marked: [LineRange { first: 1, last: 1 }, LineRange { first: 3, last: 9 }] })
+    assert html.contains("<span class=\"bd-line bd-hl\">a</span>\n<span class=\"bd-line\">b</span>\n<span class=\"bd-line bd-hl\">c</span>\n<span class=\"bd-line bd-hl\">d</span>")
+}
+
+test "a note marks its line and leaves the code" {
+    let html = block(Code { text: "old() // [!code --]\nnew() // [!code ++]\nkeep()", lang: "nope" })
+    assert html.contains("<span class=\"bd-line bd-del\">old()</span>\n<span class=\"bd-line bd-add\">new()</span>\n<span class=\"bd-line\">keep()</span>")
+    assert html.contains(" data-diff>")
+}
+
+test "notes are read in every kind of comment" {
+    for line in ["x # [!code focus]", "x // [!code focus]", "x -- [!code focus]", "x /* [!code focus] */", "x <!-- [!code focus] -->", "x {/* [!code focus] */}", "x ; [!code focus]", "x [!code focus]"] {
+        let html = block(Code { text: line.clone() })
+        assert html.contains("<span class=\"bd-line bd-focus\">x</span>")
+        assert html.contains(" data-focus")
+    }
+}
+
+test "a line that held only notes disappears, and they are about the lines after it" {
+    let html = block(Code { text: "a\n  // [!code highlight:2]\nb\nc\nd\n# [!code error] [!code focus]\ne" })
+    assert html.contains("<span class=\"bd-line\">a</span>\n<span class=\"bd-line bd-hl\">b</span>\n<span class=\"bd-line bd-hl\">c</span>\n<span class=\"bd-line\">d</span>\n<span class=\"bd-line bd-focus bd-err\">e</span></code>")
+}
+
+test "a note's count starts at its own line when the line has code" {
+    let html = block(Code { text: "a // [!code warning:2]\nb\nc" })
+    assert html.contains("<span class=\"bd-line bd-warn\">a</span>\n<span class=\"bd-line bd-warn\">b</span>\n<span class=\"bd-line\">c</span>")
+}
+
+test "the rest of a comment stays when its note goes" {
+    assert shown(Code { text: "x // why [!code highlight]" }) == "x // why"
+    assert shown(Code { text: "f(/* [!code highlight] */ y)" }) == "f( y)"
+}
+
+test "words are set off, across tokens and for as many lines as asked" {
+    let html = block(Code { text: "// [!code word:let x]\nlet x = 1\nlet x = 2", lang: "blood" })
+    assert html.contains("<mark class=\"bd-word\"><span class=\"tk-k\">let</span> x</mark>")
+    assert bloodydocs.html.strip_tags(html) == "let x = 1\nlet x = 2"
+    let once = block(Code { text: "# [!code word:ab:1]\nab ab\nab" })
+    assert once.contains("<mark class=\"bd-word\">ab</mark> <mark class=\"bd-word\">ab</mark></span>\n<span class=\"bd-line\">ab</span>")
+    assert block(Code { text: "# [!code word:a\\:1]\na:1" }).contains("<mark class=\"bd-word\">a:1</mark>")
+}
+
+test "a note that is shown or unknown is left in the code" {
+    assert shown(Code { text: "x // [\\!code ++]" }) == "x // [!code ++]"
+    assert shown(Code { text: "x // [!code nonsense]" }) == "x // [!code nonsense]"
+    assert shown(Code { text: "x // [!code ++" }) == "x // [!code ++"
+}
+
+test "a console block parts commands from what they print" {
+    let html = block(Code { text: "$ blood new app\n$ cd app\n$ blood run \\\n    --release\nhello\n\n  bye\n\n$ ls", lang: "console" })
+    assert html.starts_with("<figure class=\"bd-code bd-console\" data-lang=\"console\"><div class=\"bd-run\"><pre class=\"bd-cmd\" tabindex=\"0\"><code>")
+    let text = bloodydocs.html.strip_tags(html)
+    assert text.starts_with("blood new app\ncd app\nblood run \\\n    --release")
+    assert html.contains("<pre class=\"bd-out\" tabindex=\"0\"><samp><span class=\"bd-line\">hello</span>\n<span class=\"bd-line\"></span>\n<span class=\"bd-line\">  bye</span></samp></pre></div><div class=\"bd-run\">")
+    assert !html.contains("$ ")
+}
+
+test "versions stand behind tabs with ids of their own" {
+    let out = std.bytes.Bytes.new()
+    push_tabs(mut out, [Code { text: "a", tab: "Linux", group: "os" }, Code { text: "b", tab: "mac\"OS" }], "x")
+    let html = out.to_str()?
+    assert html.starts_with("<div class=\"bd-code-tabs\" data-group=\"os\"><div class=\"bd-code-bar\" role=\"tablist\">")
+    assert html.contains("<button type=\"button\" role=\"tab\" id=\"x-tab-0\" aria-controls=\"x-0\" aria-selected=\"true\">Linux</button>")
+    assert html.contains("aria-selected=\"false\" tabindex=\"-1\">mac&quot;OS</button>")
+    assert html.contains("role=\"tabpanel\" id=\"x-1\" aria-labelledby=\"x-tab-1\" data-label=\"mac&quot;OS\"><div class=\"bd-code-name\">mac&quot;OS</div>")
+}
+
+test "packages are added by command or in the manifest" {
+    let versions = add_versions("http\n\ngithub:ada/plot@v1.2.0\n../shared --test\n")
+    assert versions[0].text == "blood pkg add http\nblood pkg add github:ada/plot@v1.2.0\nblood pkg add ../shared --test"
+    assert versions[1].text == "Dep { name: \"http\", source: .Blood }\nDep { name: \"plot\", source: .Git { url: \"https://github.com/ada/plot\", tag: \"v1.2.0\" } }\nDep { name: \"shared\", source: .Path { path: \"../shared\" } }"
+}
+
+test "HTML, CSS, TOML, YAML and Markdown are highlighted" {
+    assert lines("<a href=\"x\">t</a>", "html") == "<span class=\"bd-line\"><span class=\"tk-u\">&lt;</span><span class=\"tk-k\">a</span> <span class=\"tk-p\">href</span><span class=\"tk-u\">=</span><span class=\"tk-s\">\"x\"</span><span class=\"tk-u\">&gt;</span>t<span class=\"tk-u\">&lt;/</span><span class=\"tk-k\">a</span><span class=\"tk-u\">&gt;</span></span>"
+    let css = lines("a:hover { color: #fff; }\n/* x\ny */\n.b {\n  --c: var(--d);\n}", "css")
+    assert css.contains("<span class=\"tk-p\">color</span><span class=\"tk-u\">:</span> <span class=\"tk-n\">#fff</span>")
+    assert css.contains("<span class=\"tk-c\">y */</span>")
+    assert css.contains("<span class=\"tk-f\">var</span>(<span class=\"tk-p\">--d</span>)")
+    let toml = lines("[a] # b\nk = [1, \"x\"]", "toml")
+    assert toml.contains("<span class=\"tk-t\">[a] </span><span class=\"tk-c\"># b</span>")
+    assert toml.contains("<span class=\"tk-s\">\"x\"</span>")
+    let yaml = lines("on: true\nrun: |\n  blood test\n- name: x # y", "yaml")
+    assert yaml.contains("<span class=\"tk-p\">on</span><span class=\"tk-u\">:</span> <span class=\"tk-o\">true</span>")
+    assert yaml.contains("  <span class=\"tk-s\">blood test</span>")
+    assert yaml.contains("<span class=\"tk-c\"># y</span>")
+    let text = lines("---\ntitle: A\n---\n# Hi `x`\n```blood\n# no\n```\n:::note[T]", "md")
+    assert text.contains("<span class=\"tk-p\">title</span>")
+    assert text.contains("<span class=\"tk-k\">#</span> Hi <span class=\"tk-s\">`x`</span>")
+    assert text.contains("<span class=\"bd-line\"># no</span>")
+    assert text.contains("<span class=\"tk-k\">:::note</span>")
+}
+
+test "a shell line shows its command, flags and strings, and leaves addresses whole" {
+    let line = lines("curl -fsSL https://x.dev/v1.2.0/a.sh | sh # go", "sh")
+    assert line == "<span class=\"bd-line\"><span class=\"tk-f\">curl</span> <span class=\"tk-p\">-fsSL</span> https://x.dev/v1.2.0/a.sh <span class=\"tk-x\">|</span> <span class=\"tk-f\">sh</span> <span class=\"tk-c\"># go</span></span>"
+    let set = lines("PORT=80 ./run --name=\"a b\" $$HOME/x", "sh")
+    assert set.contains("<span class=\"tk-p\">PORT</span><span class=\"tk-x\">=</span>80 <span class=\"tk-f\">./run</span> <span class=\"tk-p\">--name=</span><span class=\"tk-s\">\"a b\"</span> <span class=\"tk-p\">$$HOME</span>/x")
+    let long = lines("a \\\n  b 'x\ny' c\nif d; then", "sh")
+    assert long.contains("<span class=\"bd-line\">  b <span class=\"tk-s\">'x</span></span>")
+    assert long.contains("<span class=\"bd-line\"><span class=\"tk-s\">y'</span> c</span>")
+    assert long.contains("<span class=\"tk-k\">if</span> <span class=\"tk-f\">d</span>")
+}
