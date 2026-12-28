@@ -183,17 +183,18 @@ for dir in "$out"/host/*/; do
     [[ -d "$views/$(basename "$dir")" ]] || rm -rf "$dir"
 done
 
-# The browser host, from the copy of `ui.web` that Blood fetched for the build.
-host="$(find "$stage/.blood/pkgs" -path '*/js/host.js' -print -quit 2>/dev/null || true)"
-shader="$(find "$stage/.blood/pkgs" -path '*/linux/shaders.wgsl.inc' -print -quit 2>/dev/null || true)"
-if [[ -z "$host" || -z "$shader" ]]; then
-    echo "ui-views: could not find Blood's browser host under $stage/.blood/pkgs" >&2
+# The browser host, from the packages that Blood fetched for the build. Blood keeps those
+# read-only in a cache of its own, so the copies are given ordinary permissions.
+folder_of() { (cd "$stage" && "$blood" pkg info "$1") | sed -n 's/^ *cached: //p'; }
+web="$(folder_of ui.web)"
+native="$(folder_of ui)"
+if [[ ! -f "$web/js/host.js" || ! -f "$native/linux/shaders.wgsl.inc" ]]; then
+    echo "ui-views: Blood's browser host is not in its packages \`ui.web\` and \`ui\`" >&2
     exit 1
 fi
-# Blood keeps fetched packages read-only, so the copies are given ordinary permissions.
 for js in abi.js trap.js host.js window.js render.js editor.js; do
-    install -m 0644 "$(dirname "$host")/$js" "$out/host/$js"
+    install -m 0644 "$web/js/$js" "$out/host/$js"
 done
-install -m 0644 "$shader" "$out/host/ui.wgsl"
+install -m 0644 "$native/linux/shaders.wgsl.inc" "$out/host/ui.wgsl"
 
 echo "ui-views: ${#names[@]} views in $out ($built modules rebuilt)"
