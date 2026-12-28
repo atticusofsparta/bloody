@@ -17,7 +17,7 @@ namespace docs
 /// `:pkg[md]`: the name of one of Blood's packages, linked to its source.
 pub fn pkg(p: bloody.Props) -> str {
     let name = bloody.html.escape(p.label)
-    let root = "https://github.com/anomalyco/blood/tree/v0.0.19/pkg"
+    let root = "https://github.com/anomalyco/blood/tree/v0.0.26/pkg"
     "<a href=\"$root/$name\"><code>$name</code></a>"
 }
 ```

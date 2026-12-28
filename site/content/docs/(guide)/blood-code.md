@@ -35,6 +35,13 @@ cp -R ../bloody/scripts .
 
 The packages you document have to be in the same workspace: `members: ["tidy", "packages/*", "docs"]`.
 
+The script runs `bloody.reference`, and later the site draws with it. Add one more line to `deps` in the site's
+`package.blood`:
+
+```text title="docs/package.blood"
+Dep { name: "bloody.reference", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
+```
+
 ### Plan the pages
 
 `reference/plan.json`, in the site's folder, states which pages there are and what is on each.
@@ -77,6 +84,7 @@ A name brings everything under it: `tidy.Rule` its fields and its methods, and `
 
 ```console
 $ scripts/reference.sh docs
+reference: wrote docs/capture.blood, the program that reads the code; commit it
 reference: tidy: 3 public names, 0 of them on no page
 reference: 3 declarations on 2 pages
 reference: wrote errors.json, rules.json
@@ -86,13 +94,7 @@ With `--left` it lists the public names that are on no page.
 
 ### Draw the pages
 
-Add one more line to `deps` in the site's `package.blood`:
-
-```text title="docs/package.blood"
-Dep { name: "bloody.reference", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
-```
-
-Then hand what the package makes to the site:
+Hand what the package makes to the site:
 
 ```blood title="docs/main.blood" deps=bloody
 namespace docs
