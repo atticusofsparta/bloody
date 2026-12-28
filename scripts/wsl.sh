@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Runs a command on a copy of this project inside the Linux filesystem.
 #
-# Blood's package cache needs real Unix file permissions, which a Windows drive mounted in
-# WSL (/mnt/c/...) cannot give. This script copies the project to a folder under your Linux
-# home, runs the command there, and copies back what belongs in the project: package.lock and the
-# files that scripts/reference.sh writes.
+# WSL reads a Windows drive (/mnt/c/...) slowly: there a site of 100 pages takes seconds to build,
+# not a tenth of one. This script copies the project to a folder under your Linux home, runs the
+# command there, and copies back what belongs in the project: package.lock and the files that
+# scripts/reference.sh writes.
 #
 # The next run replaces the copy, and removes what is not in the project. The built site (`out` in a
 # folder of the project), the compiled live views and Blood's own files are kept.
@@ -24,10 +24,8 @@ mkdir -p "$dst" || exit 1
 rsync -rt --delete \
     --exclude '.blood' --exclude '.git' --exclude '.bloody' --exclude '/out' --exclude '/*/out' --exclude 'package.lock' \
     "$src/" "$dst/" || exit 1
-# The lock file is Blood's to write, so it is only handed over when the copy has none.
-if [ -f "$src/package.lock" ] && [ ! -f "$dst/package.lock" ]; then
-    cp "$src/package.lock" "$dst/package.lock"
-fi
+# Whatever a command here did to the lock file is in the project since, so the project's is the newer.
+if [ -f "$src/package.lock" ]; then cp "$src/package.lock" "$dst/package.lock"; fi
 
 # The files of every folder that has a plan for scripts/reference.sh.
 captured() {
