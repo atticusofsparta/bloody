@@ -10,7 +10,7 @@ pub struct Crumb {
     pub icon: str = ""
 }
 
-/// The way to the page at `url`: the root folders it is in, then the folders inside those, without
+/// The way to the page at `url`: the sections it is in, then the folders inside those, without
 /// the page itself. Empty for a page at the top and for an address that is no page.
 pub fn Source.breadcrumb(s: Source, url: str) -> Vec<Crumb> {
     let trail: Vec<Crumb> = []
@@ -18,7 +18,15 @@ pub fn Source.breadcrumb(s: Source, url: str) -> Vec<Crumb> {
         if tab.active { trail.push(Crumb { title: tab.title.clone(), url: tab.url.clone(), icon: tab.icon.clone() }) }
     }
     let inner: Vec<Crumb> = []
-    if climb(s.sidebar(url), url, mut inner) { trail.append_cloned(inner) }
+    if !climb(s.sidebar(url), url, mut inner) { return trail }
+    // A section of `Site.tabs` can be a folder of the tree as well. Then the way goes on from there.
+    let from: u64 = 0
+    for i in 0..inner.len() {
+        for step in trail {
+            if step.url.len() > 0 && step.url == inner[i].url { from = i + 1 }
+        }
+    }
+    for i in from..inner.len() { trail.push(inner[i].clone()) }
     trail
 }
 

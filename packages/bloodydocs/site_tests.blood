@@ -114,6 +114,34 @@ test "broken links stop the build, with where they are and what was meant" {
     }
 }
 
+test "a stated section leads to a page in every language, or stops the build" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Home\n---\n" },
+            File { path: "guide.md", text: "---\ntitle: Guide\n---\n" },
+        ])?
+        site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+        site.tabs = [Tab { title: "Start", url: "/docs" }, Tab { title: "Guides", url: "/docs/guide" }]
+        assert build_error(site) == ""
+        assert site.in_language("de").load()?.tabs("/de/docs/guide")[1].active
+        // A language names them in its own words.
+        site.locales[1].tabs = [Tab { title: "Anfang", url: "/docs" }, Tab { title: "Anleitung", url: "/docs/guide" }]
+        assert build_error(site) == ""
+        let german = site.in_language("de")
+        let tabs = german.load()?.tabs("/de/docs/guide")
+        assert tabs[1].title == "Anleitung" && tabs[1].url == "/de/docs/guide" && tabs[1].active
+        assert german.in_language("en").load()?.tabs("/docs")[0].title == "Start"
+
+        site.locales[1].tabs[0].url = "/docs/anfang"
+        assert build_error(site).contains("Site.locales, `de`: tabs")
+        site.locales[1].tabs = []
+        site.tabs[1].url = "/docs/giude"
+        let why = build_error(site)
+        assert why.contains("Site.tabs") && why.contains("`Guides`") && why.contains("did you mean `/docs/guide`?")
+        assert why.split("`Guides`").len() == 2
+    }
+}
+
 test "links to files, routes and Markdown twins are right" {
     provide { std.sys.MemFs } {
         let site = site_with([File { path: "index.md", text: "[a](/files/a.pdf) [b](/) [c](/docs.md) [d](/llms.txt) ![e](/e.png)\n" }])?
