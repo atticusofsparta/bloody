@@ -38,7 +38,7 @@ priv fn push_crumbs(mut out: std.bytes.Bytes, trail: Vec<bloody.Crumb>, title: s
 }
 
 priv fn push_contents_list(mut out: std.bytes.Bytes, toc: Vec<bloody.markdown.Heading>) {
-    out.push_str("<ol>")
+    out.push_str("<div class=\"bd-toc-list\"><ol>")
     for h in toc {
         let depth = if h.depth < 2 { 2 } else if h.depth > 4 { 4 } else { h.depth }
         out.push_str("<li class=\"bd-d$depth\"><a href=\"#")
@@ -47,15 +47,24 @@ priv fn push_contents_list(mut out: std.bytes.Bytes, toc: Vec<bloody.markdown.He
         esc(mut out, h.text)
         out.push_str("</a></li>")
     }
-    out.push_str("</ol>")
+    out.push_str("</ol><i class=\"bd-toc-thumb\"></i></div>")
 }
 
-/// The contents beside the article. The script draws the line that follows the reader.
+/// How far down the page the reader is, as a ring that fills. The script turns it.
+priv const RING: str = r#"<svg class="bd-ring" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke-width="2" aria-hidden="true"><circle cx="7" cy="7" r="5.5"/><circle cx="7" cy="7" r="5.5" pathLength="1" stroke-dasharray="0 1"/></svg>"#
+
+/// The contents beside the article: the title with how far the reader is, and the headings along a
+/// line. The script moves the thumb over the headings in view.
 priv fn push_contents(mut out: std.bytes.Bytes, f: Frame) {
     if f.toc.len() == 0 { return }
-    out.push_str("<nav class=\"bd-toc\" aria-labelledby=\"bd-toc-title\"><p id=\"bd-toc-title\">")
+    out.push_str("<nav class=\"bd-toc\" aria-labelledby=\"bd-toc-title\"><div class=\"bd-toc-head\">")
+    out.push_str(glyph("contents"))
+    out.push_str("<span id=\"bd-toc-title\">")
     esc(mut out, f.words.on_this_page)
-    out.push_str("</p>")
+    out.push_str("</span><span class=\"bd-read bd-js\" aria-hidden=\"true\">")
+    out.push_str("<span class=\"bd-read-amount\"></span>")
+    out.push_str(RING)
+    out.push_str("</span></div>")
     push_contents_list(mut out, f.toc)
     out.push_str("</nav>\n")
 }
@@ -64,7 +73,9 @@ priv fn push_contents(mut out: std.bytes.Bytes, f: Frame) {
 /// names the heading being read.
 priv fn push_contents_menu(mut out: std.bytes.Bytes, f: Frame) {
     if f.toc.len() == 0 { return }
-    out.push_str("<details class=\"bd-menu bd-toc-menu\"><summary class=\"bd-pill\"><svg class=\"bd-ring\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke-width=\"2\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"6\"/><circle cx=\"8\" cy=\"8\" r=\"6\" pathLength=\"1\"/></svg><span class=\"bd-toc-now\">")
+    out.push_str("<details class=\"bd-menu bd-toc-menu\"><summary class=\"bd-pill\">")
+    out.push_str(RING)
+    out.push_str("<span class=\"bd-toc-now\">")
     esc(mut out, f.words.on_this_page)
     out.push_str("</span>")
     out.push_str(glyph("chevron-down"))

@@ -132,7 +132,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
 
   // The banner stays closed until its text changes
   var banner = doc.querySelector('.bd-news-close');
-  if (banner) banner.addEventListener('click', function () { save('localStorage', 'bd-banner', root.dataset.banner); delete root.dataset.banner; });
+  if (banner) banner.addEventListener('click', function () { save('localStorage', 'bd-banner', root.dataset.banner); delete root.dataset.banner; window.dispatchEvent(new Event('resize')); });
 
   // Copy the page as Markdown
   all('.bd-copy-page').forEach(function (button) {
@@ -217,118 +217,106 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
 })();
 "#
 
-/// Served as part of `assets/bloody.js`: what follows the reader down the page. The line
-/// under the bar, the page's name in it, the contents beside the article and those in the bar.
+/// Served as part of `assets/bloody.js`: what follows the reader down the page. The line under the
+/// bar, the thumb beside the headings in view, how far down the page is, and the heading named in
+/// the bar.
+///
+/// Where everything is gets read when the page is laid out anew and then kept, so that scrolling
+/// reads one number and lays nothing out.
 priv const CONTENTS_SCRIPT: str = r#"(function () {
   'use strict';
   var doc = document, root = doc.documentElement;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
-  var bar = doc.querySelector('.bd-strip'), title = doc.querySelector('.bd-title h1'), article = doc.querySelector('.bd-article');
-  var side = doc.querySelector('.bd-toc'), menu = doc.querySelector('.bd-toc-menu'), dock = doc.querySelector('.bd-dock');
-  var lists = [side, menu].filter(Boolean).map(function (el) { return all('a', el); });
-  var heads = lists.length ? lists[0].map(function (a) { return doc.getElementById(decodeURIComponent(a.hash.slice(1))); }) : [];
-  var now = doc.querySelector('.bd-toc-now'), usual = now && now.textContent;
-  function flag(name, on) { if (on) { if (!(name in root.dataset)) root.dataset[name] = ''; } else if (name in root.dataset) delete root.dataset[name]; }
+  var bar = doc.querySelector('.bd-strip'), title = doc.querySelector('.bd-title h1'), article = doc.querySelector('.bd-article'), dock = doc.querySelector('.bd-dock');
+  var menu = doc.querySelector('.bd-toc-menu'), now = doc.querySelector('.bd-toc-now'), usual = now && now.textContent;
+  // The list beside the article, and the one in the bar
+  var lists = all('.bd-toc-list').map(function (box) { return { box: box, links: all('a', box), thumb: box.querySelector('.bd-toc-thumb'), rows: [] }; });
+  var heads = lists.length ? lists[0].links.map(function (a) { return doc.getElementById(decodeURIComponent(a.hash.slice(1))); }) : [];
+  var rings = all('.bd-ring circle + circle'), amounts = all('.bd-read-amount'), percent;
+  try { percent = new Intl.NumberFormat(root.lang, { style: 'percent' }); } catch (e) {}
+  function flag(name, on) { if (on !== (name in root.dataset)) { if (on) root.dataset[name] = ''; else delete root.dataset[name]; } }
 
-  // The line beside the contents: straight down each level, a stair of two cells between levels
-  var rail = side && root.dataset.contents !== 'block' && side.querySelector('ol'), lit, cell, points = [];
-  function drawRail() {
-    if (!rail || !rail.offsetParent) return;
-    var stepped = root.dataset.contents !== 'line', rtl = getComputedStyle(rail).direction === 'rtl' ? -1 : 1;
-    var d = '', x = 0;
-    points = lists[0].map(function (a) {
-      var level = stepped ? (/bd-d3/.test(a.parentNode.className) ? 1 : /bd-d4/.test(a.parentNode.className) ? 2 : 0) : 0;
-      return { x: level * 10, top: a.offsetTop, bottom: a.offsetTop + a.offsetHeight };
+  var at = {}, first = -2, last = -2, shown = -1, said;
+  function measure() {
+    var y = window.scrollY, box = bar && bar.getBoundingClientRect(), style = bar && getComputedStyle(bar);
+    at.height = window.innerHeight;
+    at.end = root.scrollHeight - at.height;
+    // The bar covers the top of the window, unless it scrolls away with the page
+    at.stuck = bar && style.position === 'sticky' ? (parseFloat(style.top) || 0) + box.height : 0;
+    at.bar = box ? box.bottom + y : 0;
+    at.foot = dock ? at.height - dock.getBoundingClientRect().top : 0;
+    at.title = title ? title.getBoundingClientRect().bottom + y : 0;
+    at.heads = heads.map(function (h) { return h ? h.getBoundingClientRect().top + y : NaN; });
+    lists.forEach(function (list) {
+      list.height = list.box.clientHeight;
+      list.rows = list.height ? list.links.map(function (a) { return [a.offsetTop, a.offsetTop + a.offsetHeight]; }) : [];
     });
-    points.forEach(function (p, i) {
-      if (!i) { x = p.x; d = 'M' + (rtl < 0 ? 23.5 - x : x + 0.5) + ' ' + p.top; }
-      else if (p.x !== x) {
-        var steps = Math.abs(p.x - x) / 5, by = p.x > x ? 5 : -5;
-        d += 'V' + (p.top - steps * 2.5 + 0.5);
-        for (var n = 0; n < steps; n++) d += (n ? 'v5' : '') + 'h' + by * rtl;
-        x = p.x;
-      }
-    });
-    if (points.length) d += 'V' + points[points.length - 1].bottom;
-    var h = points.length ? points[points.length - 1].bottom : 0;
-    if (!lit) {
-      ['', ' bd-rail-lit'].forEach(function (more) {
-        var svg = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-        svg.setAttribute('class', 'bd-rail' + more);
-        svg.setAttribute('aria-hidden', 'true');
-        svg.appendChild(doc.createElementNS('http://www.w3.org/2000/svg', 'path'));
-        rail.appendChild(svg);
-        lit = svg;
-      });
-      cell = doc.createElement('span');
-      cell.className = 'bd-rail-cell';
-      rail.appendChild(cell);
-      rail.dataset.rail = '';
-    }
-    all('.bd-rail', rail).forEach(function (svg) {
-      svg.setAttribute('width', 24);
-      svg.setAttribute('height', h);
-      svg.firstChild.setAttribute('d', d);
-    });
+    first = last = -2;
   }
 
   function follow() {
-    // What can be read: between the bar, unless it has scrolled away, and the dock
-    var top = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0, bottom = dock ? dock.getBoundingClientRect().top : window.innerHeight;
-    flag('scrolled', window.scrollY > 4);
-    if (title) flag('past', title.getBoundingClientRect().bottom < top);
-    if (!heads.length) return;
-    // In view: every heading on the screen, and the one above it whose text still fills the top
-    var first = -1, last = -1, above = -1;
-    heads.forEach(function (h, i) {
-      if (!h) return;
-      var y = h.getBoundingClientRect().top;
-      if (y < top + 8) above = i;
-      else if (y < bottom - 24) { if (first < 0) first = i; last = i; }
-    });
-    var atEnd = window.scrollY + window.innerHeight >= root.scrollHeight - 2;
-    if (above >= 0 && (first < 0 || heads[first].getBoundingClientRect().top > top + 140)) { first = above; if (last < 0) last = above; }
-    if (first < 0) { first = last = -1; }
-    lists.forEach(function (links) {
-      links.forEach(function (a, i) {
-        if (i >= first && i <= last && first >= 0) a.dataset.on = ''; else delete a.dataset.on;
-        if (i === first) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current');
-      });
-    });
-    if (rail && points.length) {
-      var p = points[first], q = points[last];
-      rail.style.setProperty('--bd-from', p ? p.top + 'px' : '0px');
-      rail.style.setProperty('--bd-to', q ? q.bottom + 'px' : '0px');
-      cell.hidden = !p;
-      if (p) {
-        rail.style.setProperty('--bd-x', (getComputedStyle(rail).direction === 'rtl' ? 2 - p.x : p.x - 2) + 'px');
-        rail.style.setProperty('--bd-y', Math.round((p.top + Math.min(p.bottom, p.top + 26)) / 2 - 2) + 'px');
-      }
-    }
-    if (side && first >= 0 && side.scrollHeight > side.clientHeight) {
-      var a = lists[0][first], t = a.offsetTop - side.clientHeight / 2;
-      if (Math.abs(side.scrollTop - t) > side.clientHeight / 4) side.scrollTop = t;
-    }
-    if (now) {
-      now.textContent = first >= 0 && 'past' in root.dataset ? lists[lists.length - 1][first].textContent : usual;
-      var box = article.getBoundingClientRect(), span = box.height - (bottom - top);
-      menu.style.setProperty('--bd-progress', span <= 0 ? 0 : atEnd ? 1 : Math.max(0, Math.min(1, (top - box.top) / span)).toFixed(3));
-    }
-  }
+    var y = window.scrollY, top = at.stuck || Math.max(0, at.bar - y), bottom = at.height - at.foot;
+    var places = lists.map(function (list) { return list.rows.length ? list.box.scrollTop : 0; });
+    flag('scrolled', y > 4);
+    flag('short', at.end < 8);
 
-  // The menu opens at the heading being read
-  if (menu) menu.addEventListener('toggle', function () {
-    var a = menu.querySelector('a[aria-current]'), sheet = menu.querySelector('.bd-sheet');
-    if (menu.open && a) sheet.scrollTop = a.offsetTop - sheet.clientHeight / 2;
-  });
+    var part = at.end < 8 || y >= at.end - 2 ? 1 : Math.max(0, y / at.end);
+    if (Math.abs(part - shown) > 0.002 || part === 1 && shown !== 1) {
+      shown = part;
+      rings.forEach(function (ring) { ring.style.strokeDasharray = part.toFixed(3) + ' 1'; });
+      var words = percent ? percent.format(part) : Math.round(part * 100) + '%';
+      if (words !== said) { said = words; amounts.forEach(function (one) { one.textContent = words; }); }
+    }
+    if (!heads.length) return;
+
+    // In view: every heading on the screen, and the one above it whose text still fills the top
+    var from = -1, to = -1, above = -1;
+    at.heads.forEach(function (h, i) {
+      if (h - y < top + 8) above = i;
+      else if (h - y < bottom - 24) { if (from < 0) from = i; to = i; }
+    });
+    if (above >= 0 && (from < 0 || at.heads[from] - y > top + 140)) { from = above; if (to < 0) to = above; }
+    if (now) {
+      var name = from >= 0 && at.title - y < top ? lists[0].links[from].textContent : usual;
+      if (now.textContent !== name) now.textContent = name;
+    }
+    if (from === first && to === last) return;
+    first = from;
+    last = to;
+    lists.forEach(function (list, n) {
+      list.links.forEach(function (a, i) {
+        var on = first >= 0 && i >= first && i <= last;
+        if (on !== ('on' in a.dataset)) { if (on) a.dataset.on = ''; else delete a.dataset.on; }
+        if (i === first) a.setAttribute('aria-current', 'true'); else if (a.hasAttribute('aria-current')) a.removeAttribute('aria-current');
+      });
+      if (!list.rows.length) return;
+      var up = first >= 0 ? list.rows[first][0] : 0, down = first >= 0 ? list.rows[last][1] : 0;
+      list.thumb.style.transform = 'translateY(' + up + 'px) scaleY(' + (down - up) + ')';
+      // A list longer than the window keeps the part being read in sight
+      if (first >= 0 && (up < places[n] + 24 || down > places[n] + list.height - 24)) list.box.scrollTop = (up + Math.min(down, up + list.height)) / 2 - list.height / 2;
+    });
+  }
 
   var queued = false;
   function queue() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; follow(); }); } }
+  function again() { measure(); queue(); }
+  // The menu opens at the heading being read
+  if (menu) menu.addEventListener('toggle', function () {
+    if (!menu.open) return;
+    measure();
+    follow();
+    var a = menu.querySelector('a[aria-current]'), sheet = menu.querySelector('.bd-sheet');
+    if (a) sheet.scrollTop = a.offsetTop - sheet.clientHeight / 2;
+  });
   window.addEventListener('scroll', queue, { passive: true });
-  window.addEventListener('resize', function () { drawRail(); queue(); });
-  if (side && window.ResizeObserver) new ResizeObserver(function () { drawRail(); queue(); }).observe(side);
-  if (article && window.ResizeObserver) new ResizeObserver(queue).observe(article);
-  drawRail();
+  window.addEventListener('resize', again);
+  window.addEventListener('load', again);
+  if (window.ResizeObserver) {
+    var watch = new ResizeObserver(again);
+    if (article) watch.observe(article);
+    lists.forEach(function (list) { watch.observe(list.box.querySelector('ol')); });
+  }
+  measure();
   follow();
 })();
 "#
