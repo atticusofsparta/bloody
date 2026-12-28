@@ -106,7 +106,8 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
 }
 
 /// The menus that switch between root folders: one for the parts of the site and, inside those,
-/// one for each other choice, such as the version. Nothing where there is only one.
+/// one for each other choice, such as the version. Nothing where there is only one, or where the
+/// reader is in none of them: the tree then lists the parts itself.
 priv fn push_switchers(mut out: std.bytes.Bytes, f: Frame) {
     let groups = tab_groups(f)
     for i in 0..groups.len() {
@@ -116,10 +117,11 @@ priv fn push_switchers(mut out: std.bytes.Bytes, f: Frame) {
 
 priv fn push_switcher(mut out: std.bytes.Bytes, tabs: Vec<bloodydocs.Tab>, class: str, label: str) {
     if tabs.len() < 2 { return }
-    let at: u64 = 0
+    let at = tabs.len()
     for i in 0..tabs.len() {
         if tabs[i].active { at = i }
     }
+    if at == tabs.len() { return }
     out.push_str("<details class=\"bd-menu $class\"><summary class=\"bd-well\">")
     out.push_str(glyph(tabs[at].icon))
     out.push_str("<span class=\"bd-sr\">")
@@ -141,10 +143,12 @@ priv fn push_switcher(mut out: std.bytes.Bytes, tabs: Vec<bloodydocs.Tab>, class
     out.push_str("</div></details>\n")
 }
 
-/// The site's links that are words, as rows above the tree. A link with links under it opens.
-priv fn push_side_links(mut out: std.bytes.Bytes, f: Frame) {
+/// The site's links that are words, as rows above the tree. A link with links under it opens. Links
+/// to one of `parts` are left out, for a list that names those as well.
+priv fn push_side_links(mut out: std.bytes.Bytes, f: Frame, parts: Vec<bloodydocs.Tab>) {
     let nodes: Vec<bloodydocs.Node> = []
     for link in f.links {
+        if link.items.len() == 0 && leads_to_part(parts, link.url) { continue }
         if link.items.len() > 0 {
             let children: Vec<bloodydocs.Node> = []
             for item in link.items { children.push(link_node(item)) }
@@ -183,7 +187,7 @@ priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blood
         push_search_field(mut out, site, f)
     }
     out.push_str("<div class=\"bd-side-scroll\">\n")
-    push_side_links(mut out, f)
+    push_side_links(mut out, f, if tree { [] } else { main_tabs(f) })
     if tree {
         // The part names the folders in the reader's own record of which are open.
         let part = ""

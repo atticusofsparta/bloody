@@ -437,6 +437,24 @@ test "the shapes of icons are written once on a page" {
     assert bloodydocs.icon("x").starts_with(open[..open.len() - 6])
 }
 
+test "the foot of a route names each place once" {
+    let f = Frame {
+        links: [bloodydocs.Link { text: "Read", url: "/docs/ui" }, bloodydocs.Link { text: "Blog", url: "/blog" }],
+        ..frame("/", [tab("Language", "/docs/language", false), tab("Ui", "/docs/ui", false)])
+    }
+    let foot = std.bytes.Bytes.new()
+    push_footer(mut foot, test_site(), f)
+    assert times(made(foot), "href=\"/docs/ui\"") == 1
+    assert made(foot).contains("href=\"/blog\">Blog")
+    let links = std.bytes.Bytes.new()
+    push_side_links(mut links, f, main_tabs(f))
+    assert !made(links).contains("Read")
+    // Outside every part there is nothing to switch from.
+    let menu = std.bytes.Bytes.new()
+    push_switchers(mut menu, f)
+    assert menu.len() == 0
+}
+
 /// Every word of the interface, replaced.
 priv fn other_words() -> bloodydocs.Labels {
     bloodydocs.Labels {
