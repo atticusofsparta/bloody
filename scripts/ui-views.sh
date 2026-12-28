@@ -64,7 +64,14 @@ fi
 
 mkdir -p "$stage/preview" "$out/host"
 toolchain="$(grep -oE 'toolchain: "[^"]+"' "$root/workspace.blood" || true)"
-printf 'Workspace {\n    members: ["preview"]\n    %s\n}\n' "$toolchain" > "$stage/workspace.blood"
+printf 'Workspace {\n    members: ["preview"]\n    %s\n}\n' "$toolchain" > "$stage/workspace.new"
+# Another version of Blood brings its own packages, and compiles every view anew.
+if cmp -s "$stage/workspace.new" "$stage/workspace.blood"; then
+    rm "$stage/workspace.new"
+else
+    mv "$stage/workspace.new" "$stage/workspace.blood"
+    rm -f "$stage/package.lock"
+fi
 cmp -s "$views/package.blood" "$stage/preview/package.blood" || cp "$views/package.blood" "$stage/preview/package.blood"
 if [[ ! -f "$stage/package.lock" || "$stage/preview/package.blood" -nt "$stage/package.lock" ]]; then
     (cd "$stage" && "$blood" pkg lock)
@@ -77,7 +84,7 @@ stale() {
     local module="$1" file
     shift
     [[ -f "$module" ]] || return 0
-    for file in "$@" "$views/package.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood,runs.blood,frame.html,pack.awk}; do
+    for file in "$@" "$views/package.blood" "$stage/workspace.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood,runs.blood,frame.html,pack.awk}; do
         [[ "$module" -nt "$file" ]] || return 0
     done
     return 1
