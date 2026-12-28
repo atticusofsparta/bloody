@@ -1,6 +1,6 @@
 ---
 title: Includes and variables
-description: Write a text or a number once and use it on many pages, and show code from the files that are compiled and tested.
+description: Reuse a text or a number on many pages, and show code from the files that are compiled and tested.
 icon: layers
 keywords: [snippet, partial]
 ---

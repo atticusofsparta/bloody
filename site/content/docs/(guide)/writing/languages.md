@@ -77,7 +77,6 @@ The readers of each language get:
 - the default language's page where a translation is missing, marked as being in that language
 - a menu that leads to the same page in another language
 - a search index of their own
-- a layout from right to left in Arabic, Hebrew, Persian and other languages written that way
 - `hreflang` links between translations, for search engines
 
 A link to `./install.md` leads to the translation that the reader is in.
@@ -101,6 +100,11 @@ let german = bloodydocs.Locale {
 
 `footer` and [`tabs`](./navigation.md#sections-that-are-not-folders) work the same way. What you leave out is taken from `Site`. `links` replaces
 all of the site's links, and their addresses name the language.
+
+### Right to left
+
+Arabic, Hebrew, Persian and other languages that are written from right to left turn the layout around. The code of the language decides it, and
+there is nothing to set.
 
 ## What is not translated
 
