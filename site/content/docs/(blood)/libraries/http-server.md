@@ -157,5 +157,7 @@ headers and the body.
 - Put one API below another: `@http.mount(path: "/teams/{team}/notes")`.
 - Publish a description of the API: `Notes.contract().openapi()` returns an OpenAPI document as a
   string.
+- Send a long answer in pieces, or push events: see [HTTP streaming](./http-streaming.md).
+- Refuse callers who ask too often: see [Caches and rate limits](./caches-and-limits.md#limit-how-often).
 - Call the API from another Blood program: [the generated client](./http-client.md#call-a-blood-api)
   comes with the same `derive`.

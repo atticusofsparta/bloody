@@ -27,6 +27,9 @@ csv
 | read and write JSON | `std.json` | [JSON](./json.md) |
 | answer HTTP requests | `http` | [HTTP servers](./http-server.md) |
 | call an HTTP API | `http` | [HTTP clients](./http-client.md) |
+| push events to a browser | `http` | [HTTP streaming](./http-streaming.md) |
+| remember answers, limit callers | `cache`, `ratelimit` | [Caches and rate limits](./caches-and-limits.md) |
+| calculate with money | `decimal` | [Money and decimals](./decimals.md) |
 | store data | `sql`, `bsqlite`, `pg` | [SQL](./sql.md) |
 | draw a terminal interface | `tui` | [Terminal interfaces](./terminal-interfaces.md) |
 | open a window | `ui` | [Native UI](../ui/index.md) |

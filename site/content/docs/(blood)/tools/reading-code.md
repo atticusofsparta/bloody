@@ -29,7 +29,7 @@ Put quotes around the pattern, or your shell may replace the `*`.
 | `blood map src/cart.blood` | one file |
 | `blood map --kind type 'std.time.*'` | only types. Also `fn`, `trait`, `impl` and `test` |
 | `blood map --outline` | the shape of the project |
-| `blood map --deps` | which parts use which |
+| `blood map --deps` | which folder uses which, and how often |
 
 ## Read one definition
 
@@ -66,18 +66,52 @@ error: not found: definition `std.sys.Meta` — branch main has no such definiti
 
 ## Find who uses something
 
-```sh
-blood show --callers cart.total
+Take this small file:
+
+```blood title="cart.blood"
+namespace cart
+
+@derive(std.Eq)
+pub struct Item { name: str, cents: u64 }
+
+pub fn total(items: [Item]) -> u64 {
+    let sum: u64 = 0
+    for item in items { sum += item.cents }
+    sum
+}
+
+pub fn receipt(items: [Item]) -> str { "${items.len()} items, ${total(items)} cents" }
 ```
 
-Run this before you change a function. `--kind types` does the same for the places that use a type.
+```console output
+$ blood show --callers cart.total
+callers of cart.total (1 direct):
+  cart.receipt  cart.blood:12
+```
+
+Run this before you change a function. With `--kind types` you get the places that use a type:
+
+```console output
+$ blood show --callers --kind types cart.Item
+callers of cart.Item (2 direct, types):
+  cart.total  cart.blood:6
+  cart.receipt  cart.blood:12
+```
 
 ## See generated code
 
 `@derive` writes code for you. This prints it:
 
-```sh
-blood show --expanded cart.Item
+```console output
+$ blood show --expanded cart.Item
+// @derive cart.Eq_for_Item
+namespace cart;
+
+impl std.Eq for Item {
+    fn eq(v0: Item, v1: Item) -> bool {
+        std.Eq.eq(v0.name, v1.name) && std.Eq.eq(v0.cents, v1.cents)
+    }
+}
 ```
 
 ## Read about the language
