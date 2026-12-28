@@ -3,7 +3,7 @@ title: Search dialog
 description: Finds pages, headings and lines of text as you type, without a server.
 ---
 
-:::frame[Search dialog]{site=window page="/docs/guide" part=".bd-search" search="undo" width=900 height=760}
+:::frame[Search dialog]{site=window page="/docs/guide" part=".bd-search" search="undo" width=900 height=760 phone}
 ```blood nocheck
 bloodydocs.theme.search_dialog(site, src, view.spot(src))
 ```

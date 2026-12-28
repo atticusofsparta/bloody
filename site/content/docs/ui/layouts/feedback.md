@@ -3,7 +3,7 @@ title: Feedback
 description: Asks under each page whether it helped, and takes the answer to where you work.
 ---
 
-:::frame[Feedback]{site=window page="/docs/guide/install" part=".bd-feedback" height=1800}
+:::frame[Feedback]{site=window page="/docs/guide/install" part=".bd-feedback" height=1800 phone}
 ```blood nocheck
 bloodydocs.theme.feedback(site, src, view.spot(src))
 ```

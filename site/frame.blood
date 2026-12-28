@@ -12,7 +12,8 @@ priv fn number_in(s: str, low: u64, high: u64) -> bool {
 /// a wide screen and a phone, and under it the code blocks the frame holds. `{part=".bd-sidebar"}`
 /// cuts out the first thing that selector finds. `width` and `height` are the window the sample is
 /// drawn in, `open` a menu to open at the start, and `search` a word to search for. `{ground}` lays a part
-/// on the color of the window, for those that lie on it.
+/// on the color of the window, for those that lie on it, and `{phone}` draws one in the window of a
+/// phone where there is no more room than that.
 pub fn frame(p: bloodydocs.Props) -> str {
     let part = p.attr("part")
     let width = if p.has("width") { p.attr("width") } else { "1280" }
@@ -30,6 +31,7 @@ pub fn frame(p: bloodydocs.Props) -> str {
     out.push_str("<div class=\"demo\">\n<div class=\"frame")
     if part.len() > 0 { out.push_str(" frame-part") }
     if p.has("ground") { out.push_str(" frame-ground") }
+    if p.has("phone") { out.push_str(" frame-phone") }
     out.push_byte('"')
     for name in ["part", "open", "search"] {
         if p.has(name) { out.push_str(" data-$name=\"${bloodydocs.html.escape(p.attr(name))}\"") }
@@ -69,7 +71,11 @@ pub const FRAME_SCRIPT: str = r#"(function () {
   'use strict';
   document.querySelectorAll('.frame').forEach(function (box) {
     var stage = box.querySelector('.frame-stage'), frame = stage.querySelector('iframe'), set = box.dataset;
-    var wide = +set.width, high = +set.height;
+    var wide = +set.width, high = +set.height, buttons = box.querySelectorAll('.bd-segments button');
+    function pick(to) {
+      wide = to;
+      buttons.forEach(function (b) { b.setAttribute('aria-pressed', String(+b.dataset.width === to)); });
+    }
     function inside() { try { return frame.contentDocument && frame.contentDocument.body ? frame.contentDocument : null; } catch (e) { return null; } }
     function whole() {
       var space = stage.clientWidth, scale = Math.min(1, space / wide);
@@ -80,16 +86,21 @@ pub const FRAME_SCRIPT: str = r#"(function () {
     }
     // The part, with whatever menu is open in it, moved to the corner of the stage.
     function cut() {
-      var doc = inside(), el = doc && doc.querySelector(set.part);
+      var doc = inside(), el = doc && doc.querySelector(set.part), room = box.clientWidth - parseFloat(getComputedStyle(box).paddingLeft) * 2;
       if (!el) return;
+      var width = (box.classList.contains('frame-phone') && room < 480 ? 390 : wide) + 'px';
+      if (frame.style.width !== width) frame.style.width = width;
       var r = el.getBoundingClientRect(), left = r.left, top = r.top, right = r.right, bottom = r.bottom;
       el.querySelectorAll('details[open] > .bd-sheet').forEach(function (sheet) {
         var s = sheet.getBoundingClientRect();
-        left = Math.min(left, s.left - 8); right = Math.max(right, s.right + 8); top = Math.min(top, s.top - 8); bottom = Math.max(bottom, s.bottom + 12);
+        // With room for its shadow, as far as there is any.
+        left = Math.min(left, s.left - 24); right = Math.max(right, s.right + 24); top = Math.min(top, s.top - 12); bottom = Math.max(bottom, s.bottom + 40);
       });
       // Only ever taller: the sample says when it has a new size, and is measured again.
       if (bottom > parseFloat(frame.style.height)) frame.style.height = Math.ceil(bottom) + 'px';
-      var scale = Math.min(1, (box.clientWidth - parseFloat(getComputedStyle(box).paddingLeft) * 2) / (right - left));
+      var spare = right - left - room;
+      if (spare > 0 && right - left > r.width) { left += Math.min(spare / 2, 24); right -= Math.min(spare / 2, 24); }
+      var scale = Math.min(1, room / (right - left));
       stage.style.width = Math.ceil((right - left) * scale) + 'px';
       stage.style.height = Math.ceil((bottom - top) * scale) + 'px';
       frame.style.transform = 'scale(' + scale + ') translate(' + -left + 'px,' + -top + 'px)';
@@ -101,7 +112,7 @@ pub const FRAME_SCRIPT: str = r#"(function () {
       if (!doc || doc.URL === 'about:blank') return;
       if (set.part) {
         var alone = doc.createElement('style');
-        alone.textContent = 'html{overflow:hidden}html,body{background:none!important}body{visibility:hidden}' + set.part + '{visibility:visible}.bd-search[open]{position:fixed;inset:0 auto auto 0;margin:0;max-height:none;box-shadow:none}';
+        alone.textContent = 'html{overflow:hidden}html,body{background:none!important}body{visibility:hidden}' + set.part + '{visibility:visible}.bd-search[open]{position:fixed;inset:0 auto auto 0;margin:0;height:auto;max-height:none;box-shadow:none}';
         doc.head.appendChild(alone);
         doc.addEventListener('toggle', fit, true);
         doc.defaultView.addEventListener('resize', fit);
@@ -122,13 +133,8 @@ pub const FRAME_SCRIPT: str = r#"(function () {
     }
     frame.addEventListener('load', begin);
     new ResizeObserver(fit).observe(box);
-    box.querySelectorAll('.bd-segments button').forEach(function (button) {
-      button.addEventListener('click', function () {
-        wide = +button.dataset.width;
-        box.querySelectorAll('.bd-segments button').forEach(function (b) { b.setAttribute('aria-pressed', String(b === button)); });
-        fit();
-      });
-    });
+    buttons.forEach(function (button) { button.addEventListener('click', function () { pick(+button.dataset.width); fit(); }); });
+    if (buttons.length && stage.clientWidth < 560) pick(390);
     begin(); fit();
   });
 })();

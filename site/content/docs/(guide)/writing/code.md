@@ -22,7 +22,7 @@ A button copies the code: without line numbers, without the marks below, and wit
 | You write | What it does |
 |---|---|
 | `title="main.blood"` | A bar with a name. It has the icon of the language |
-| `icon=terminal` | Another [icon](./components.md#icons) in that bar |
+| `icon=terminal` | Another [icon](../../ui/components/icon.md) in that bar |
 | `lineNumbers` | Numbers the lines. `lineNumbers=40` starts at 40 |
 | `{1,3-5}` | Marks lines 1, 3, 4 and 5 |
 | `noCopy` | Leaves out the copy button |

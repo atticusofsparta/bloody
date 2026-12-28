@@ -23,7 +23,7 @@ Some *slanted* and **strong** text, `code`, and ~~a mistake~~.
 Four things of GitHub's differ:
 
 - An address in running text is a link when it is written as `<https://example.com>`. A bare one is plain text.
-- There are no footnotes. A [term](./components.md#terms) explains a word where it stands.
+- There are no footnotes. A [term](../../ui/components/term.md) explains a word where it stands.
 - There is no typesetting of math.
 - HTML is passed through as you wrote it. Markdown inside an HTML block needs a blank line before and after it.
 

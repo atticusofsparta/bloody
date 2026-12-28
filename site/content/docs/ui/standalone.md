@@ -98,4 +98,4 @@ and the server.
 ## A site without the components
 
 `Site.components` adds to the built-in ones. A theme of your own does not have to use their style and script:
-[Replace the theme](../(guide)/customize/layouts.md) shows what one is made of.
+[Replace the theme](./layouts/index.md#your-own-layout) shows what one is made of.
