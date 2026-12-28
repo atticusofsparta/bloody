@@ -1,0 +1,49 @@
+namespace bloodydocs.markdown
+
+test "a formula in an address or in what stands for an image is text" {
+    let html = render("[a](/b$$x$$/c) ![The $$x < y$$ axis](/p.png)\n", Options { math: true }).html
+    assert html.contains("href=\"/b$$x$$/c\"") && html.contains("alt=\"The $$x &lt; y$$ axis\"")
+    assert !html.contains("<math")
+}
+
+priv fn math_page(src: str) -> Rendered {
+    render(src, Options { math: true })
+}
+
+test "dollars make formulas when the option is on" {
+    let page = math_page("Let $$x^2$$ and $$$$y$$$$ be.\n\n$$$$\n\\frac{a}{b}\n\n+ c\n$$$$\n\n$$$$ z $$$$\n\nEnd.\n")
+    assert page.problems.len() == 0
+    assert page.html.contains("Let <math data-search=\"off\"><msup><mi>x</mi><mn>2</mn></msup></math> and <span class=\"bd-math\"><math display=\"block\" data-search=\"off\"><mi>y</mi></math></span> be.</p>")
+    assert page.html.contains("<span class=\"bd-math\"><math display=\"block\" data-search=\"off\"><mfrac><mi>a</mi><mi>b</mi></mfrac><mo form=\"infix\">+</mo><mi>c</mi></math></span>")
+    assert page.html.contains("<mi>z</mi>")
+    assert page.sections[0].text == "Let and be. End."
+}
+
+test "dollars of prose are dollars" {
+    assert !math_page("It costs $$5 and $$10, or a $$ b, or \\$$x$$ and `$$y$$`.\n").html.contains("<math")
+    assert !render("Let $$x$$ be.\n\n$$$$\ny\n$$$$\n", Options {}).html.contains("<math")
+}
+
+test "a fence and inline code can be formulas in any page" {
+    let page = render("```math\nx + 1\n```\n\nSo `\\pi{:math}`.\n", Options {})
+    assert page.html.contains("<span class=\"bd-math\"><math display=\"block\"") && page.html.contains("So <math data-search=\"off\"><mi>π</mi></math>.")
+}
+
+test "formulas stand in lists and components" {
+    let page = math_page("1. a\n\n   $$$$\n   x\n   $$$$\n\n2. b $$y$$\n")
+    assert page.html.contains("<mi>x</mi></math></span>")
+    assert page.html.split("<li>").len() == 3
+}
+
+test "a mistake in a formula is a problem at its line" {
+    let page = math_page("a\n\nb $$\\fraq$$ c\n\n$$$$\n\\zzzz\n$$$$\n\n$$$$\nx\n")
+    assert page.problems.len() == 3
+    assert page.problems[0].contains("`\\fraq`") && page.problem_lines[0] == 3
+    assert page.problems[1].contains("`\\zzzz`") && page.problem_lines[1] == 5
+    assert page.problems[2].contains("never closed") && page.problem_lines[2] == 9
+}
+
+test "Markdown for programs keeps formulas as they are written" {
+    let text = "Let $$x^{[1](2)}$$ be.\n\n$$$$\n\\begin{aligned}\n  a &= b \\\\\n  [c](d.md)\n\\end{aligned}\n$$$$\n"
+    assert to_markdown(text, Options { math: true, base_url: "/docs" }) == text
+}

@@ -138,6 +138,8 @@ pub struct Server {
     priv errors: Vec<Error>
     /// Broken links and wrong components, once `checked`.
     priv problems: Vec<Error>
+    /// What is likely a mistake, once `checked`.
+    priv noted: Vec<Error>
     priv checked: bool
     /// The page that `check_next` looks at next.
     priv next: u64
@@ -161,6 +163,7 @@ pub fn Server.new(site: Site) -> Server {
         read: false,
         errors: [],
         problems: [],
+        noted: [],
         checked: false,
         next: 0,
         kept: Map.new(),
@@ -253,6 +256,7 @@ pub fn Server.check_next(mut s: Server) -> bool needs { std.sys.Fs } {
     let bodies: Vec<Vec<bloodydocs.markdown.Rendered>> = []
     for which in 0..s.sources.len() { bodies.push(all_bodies(mut s, which)) }
     s.problems = s.known.problems(s.sources, bodies)
+    s.noted = s.known.notes(s.sources, bodies)
     s.checked = true
     true
 }
@@ -263,8 +267,8 @@ pub fn Server.wrong(s: Server) -> Vec<Error> {
     s.problems.clone()
 }
 
-/// What is worth saying about the content and is not wrong: see `Site.notes`.
-pub fn Server.notes(s: Server) -> Vec<Error> { s.known.notes(s.sources) }
+/// What the last check found that is worth saying and is not wrong: see `Site.notes`.
+pub fn Server.notes(s: Server) -> Vec<Error> { s.noted.clone() }
 
 /// The state the pages ask for: a number that changes with the content, and the error to show.
 priv fn state_json(s: Server) -> str {

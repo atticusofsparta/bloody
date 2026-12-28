@@ -57,6 +57,8 @@ Order the sidebar, and divide a big site.
 Tabs, callouts, steps, diagrams and more.
 ::card[Documenting Blood code](./blood-code.md){icon=hash}
 API pages from your comments and signatures.
+::card[OpenAPI](./openapi/index.md){icon=code}
+Pages for an HTTP API, from the file that describes it.
 ::card[Theme](../ui/theme/index.md){icon=sliders}
 Your colors, typefaces and layout.
 ::card[Deploying](./deploy.md){icon=globe}
@@ -83,6 +85,7 @@ off.
 | `bloodydocs.theme` | The usual theme: layouts, stylesheet and browser script |
 | `bloodydocs.components` | The [components](./writing/components.md) pages call by name |
 | `bloodydocs.reference` | [API pages](./blood-code.md) made from Blood code |
+| `bloodydocs.openapi` | [API pages](./openapi/index.md) made from an OpenAPI file |
 | `bloodydocs.cli` | The program that [starts a new site](./quick-start.md) |
 
 ## Before you build on it

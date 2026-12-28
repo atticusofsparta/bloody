@@ -58,6 +58,30 @@ priv fn say(mut out: std.bytes.Bytes, label: str) {
     }
 }
 
+/// Appends the title of a component as the page renders it, or `label` when it has none.
+priv fn show(mut out: std.bytes.Bytes, title: str, label: str) {
+    if title.len() > 0 { out.push_str(title) } else { say(mut out, label) }
+}
+
+/// `title` for a place that is a link or a button already: without links of its own.
+priv fn unlinked(title: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(title.len())
+    let at: u64 = 0
+    while at < title.len() {
+        let open = bloodydocs.html.find_or_end(title, "<a ", at)
+        let close = bloodydocs.html.find_or_end(title, "</a>", at)
+        let next = std.num.min(open, close)
+        out.push_str(title[at..next])
+        at = bloodydocs.html.find_or_end(title, ">", next) + 1
+    }
+    out.to_str() ?? ""
+}
+
+/// `title` for an attribute: its words alone. `label` stands in for one that is empty.
+priv fn words_of(title: str, label: str) -> str {
+    if title.len() > 0 { bloodydocs.html.strip_tags(title) } else { label.clone() }
+}
+
 /// Appends ` name="value"`, or nothing when the value is empty.
 priv fn put(mut out: std.bytes.Bytes, name: str, value: str) {
     if value.len() == 0 { return }

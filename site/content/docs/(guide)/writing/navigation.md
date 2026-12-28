@@ -114,6 +114,24 @@ content/docs/
 The menu leads to the same page of the other version, when it has one: from `v2/install` to `v1/install`. The
 kinds can be nested, versions inside a part of the site for example.
 
+### Sections that are not folders
+
+When the parts of your site do not match its folders, state them in `Site.tabs`. The reader gets the same menu:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    tabs: [
+        bloodydocs.Tab { title: "Start", url: "/docs" },
+        bloodydocs.Tab { title: "Guides", url: "/docs/guides", icon: "book" },
+    ],
+}
+```
+
+A section holds the page at its address and every page under it, and `check` looks at the addresses. The sidebar is not divided by them: it
+shows the same tree in each.
+
 ## Links around the docs
 
 `Site.links` are the links of the header and, on a docs page, above the tree of the sidebar.

@@ -1,0 +1,39 @@
+namespace bloodydocs.markdown
+
+/// The addresses that `text` is linked to.
+priv fn linked(text: str) -> str {
+    let html = html_of(text)
+    let out = ""
+    let at = bloodydocs.html.find_or_end(html, "<a href=\"", 0)
+    while at < html.len() {
+        let end = bloodydocs.html.find_or_end(html, "\"", at + 9)
+        if out.len() > 0 { out.push(" ") }
+        out.push(bloodydocs.html.unescape(html[at + 9..end]))
+        at = bloodydocs.html.find_or_end(html, "<a href=\"", end)
+    }
+    out
+}
+
+test "bare addresses are links" {
+    assert html_of("See https://x.dev/a?b=1&c=2#d now.\n").contains("See <a href=\"https://x.dev/a?b=1&amp;c=2#d\" target=\"_blank\" rel=\"noreferrer noopener\">https://x.dev/a?b=1&amp;c=2#d</a> now.")
+    assert html_of("www.x.dev\n").contains("<a href=\"http://www.x.dev\" target=\"_blank\" rel=\"noreferrer noopener\">www.x.dev</a>")
+    assert html_of("Ask me@x.dev.\n").contains("<a href=\"mailto:me@x.dev\">me@x.dev</a>.")
+    assert linked("**https://a.dev** (http://b.dev/c) ftp://c.dev mailto:d@e.dev\n") == "https://a.dev http://b.dev/c ftp://c.dev mailto:d@e.dev"
+    assert linked("| a |\n|---|\n| https://a.dev |\n\n- https://b.dev\n") == "https://a.dev https://b.dev"
+    assert linked("http://localhost:3000/docs\n") == "http://localhost:3000/docs"
+    assert page_of("https://x.dev\n").links.len() == 1
+}
+
+test "the punctuation of a sentence is not part of an address" {
+    assert linked("https://a.dev. https://b.dev, https://c.dev! https://d.dev: https://e.dev?\n") == "https://a.dev https://b.dev https://c.dev https://d.dev https://e.dev"
+    assert linked("(https://a.dev/x) https://b.dev/y_(z) (https://c.dev/y_(z))\n") == "https://a.dev/x https://b.dev/y_(z) https://c.dev/y_(z)"
+    assert linked("\"https://a.dev\" 'https://b.dev' https://c.dev/?q=a& https://d.dev/a.b/c.\n") == "https://a.dev https://b.dev https://c.dev/?q=a https://d.dev/a.b/c"
+    assert linked("a.b-c_d+e@x-y.dev- a@b a@b.c_ @x.dev x@.dev\n") == ""
+    assert linked("a.b-c_d+e@x-y.dev, f@g.co\n") == "mailto:a.b-c_d+e@x-y.dev mailto:f@g.co"
+}
+
+test "addresses in links, code and tags are left alone" {
+    assert linked("[https://a.dev](https://b.dev) <https://c.dev> `https://d.dev` ![https://e.dev](/e.png)\n") == "https://b.dev https://c.dev"
+    assert linked("```\nhttps://a.dev\n```\n\n<span title=\"https://b.dev\">x</span> <!-- https://c.dev -->\n") == ""
+    assert linked("https:// http:/x xhttps://a.dev \\https:/b www. www.x\n") == ""
+}

@@ -16,6 +16,8 @@ priv struct Row {
     group: str = ""
     icon: str = ""
     open: bool = false
+    /// The summary as the page renders it.
+    title: str = ""
 }
 
 priv fn push_details(mut out: std.bytes.Bytes, row: Row, summary: str, body: str) {
@@ -26,7 +28,7 @@ priv fn push_details(mut out: std.bytes.Bytes, row: Row, summary: str, body: str
     out.push_str("><summary>")
     out.push_str(bloodydocs.icon(row.icon))
     out.push_str("<span class=\"bd-summary\">")
-    say(mut out, summary)
+    show(mut out, row.title, summary)
     out.push_str("</span>")
     out.push_str(bloodydocs.icon("chevron-right"))
     out.push_str("</summary><div class=\"bd-details-body\">\n")
@@ -43,7 +45,7 @@ pub fn details(p: bloodydocs.Props) -> str {
     if !icon_fits(icon) { return no_icon(icon) }
     let out = std.bytes.Bytes.new()
     let summary = if p.label.len() > 0 { p.label.clone() } else { p.labels.details.clone() }
-    push_details(mut out, Row { id: p.attr("id"), icon, open: p.has("open") }, summary, p.body)
+    push_details(mut out, Row { id: p.attr("id"), icon, open: p.has("open"), title: p.title.clone() }, summary, p.body)
     out.to_str() ?? ""
 }
 
@@ -73,7 +75,7 @@ pub fn accordion(p: bloodydocs.Props) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("<div class=\"bd-accordion\">\n")
     for part in p.parts {
-        push_details(mut out, Row { id: part.attr("id"), group: group.clone(), icon: part.attr("icon"), open: part.has("open") }, part.label, part.body)
+        push_details(mut out, Row { id: part.attr("id"), group: group.clone(), icon: part.attr("icon"), open: part.has("open"), title: part.title.clone() }, part.label, part.body)
     }
     out.push_str("</div>\n")
     out.to_str() ?? ""
@@ -106,9 +108,9 @@ pub fn toc(p: bloodydocs.Props) -> str {
     let items = list.to_str() ?? ""
     let out = std.bytes.Bytes.new()
     out.push_str("<nav class=\"bd-contents\"")
-    put(mut out, "aria-label", title)
+    put(mut out, "aria-label", words_of(p.title, title))
     out.push_byte('>')
-    push_details(mut out, Row { icon: "list", open: p.has("open") }, title, "<ul>\n$items</ul>")
+    push_details(mut out, Row { icon: "list", open: p.has("open"), title: p.title.clone() }, title, "<ul>\n$items</ul>")
     out.push_str("</nav>\n")
     out.to_str() ?? ""
 }

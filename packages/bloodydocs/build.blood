@@ -182,6 +182,7 @@ priv fn render_options(site: Site, src: Source) -> bloodydocs.markdown.Options {
         vars: site.vars.clone(),
         pages: moved_pages(src),
         sizes: src.sizes.clone(),
+        math: site.math,
         labels: site.labels.clone(),
     }
 }
@@ -307,6 +308,7 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
     for src in sources { rendered.push(known.in_language(src.lang).render_all(src)) }
     let problems = known.problems(sources, rendered)
     if problems.len() > 0 { fail joined(problems) }
+    let notes = known.notes(sources, rendered)
 
     let out = Output { dir: site.out.clone() }
     let records: u64 = 0
@@ -359,7 +361,7 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
     if file_exists(site.ui_built) { copy_tree(mut out, site.ui_built, "assets/ui")? }
     if file_exists(site.public_dir) { copy_tree(mut out, site.public_dir, "")? }
     let removed = sweep(mut out)?
-    Built { pages, records, out: out.dir, removed, notes: known.notes(sources) }
+    Built { pages, records, out: out.dir, removed, notes: notes }
 }
 
 /// The files that send the reader on to the first page: at the top of the site when it has no home

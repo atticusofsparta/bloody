@@ -1,0 +1,91 @@
+/// Formulas in a page: `$...$` in a line of text, and `$$` around an equation that stands alone,
+/// both read when `Options.math` is on. A fence in `math` is an equation in any page.
+namespace bloodydocs.markdown
+
+/// Where the formula that starts at the dollar at `at` ends, or `at` when none does. As the dollars
+/// of prose are not formulas, the first has no space after it, and the last none before it and no
+/// digit after it.
+priv fn formula_end(line: str, at: u64) -> u64 {
+    let s: [u8] = line
+    let n = s.len()
+    if at + 1 < n && s[at + 1] == '$' {
+        let close = bloodydocs.html.find_or_end(line, "$$$$", at + 2)
+        return if close < n && close > at + 2 { close + 2 } else { at }
+    }
+    if at + 1 >= n || s[at + 1] == ' ' { return at }
+    let i = at + 1
+    while i < n {
+        if s[i] == '\\' {
+            i += 2
+            continue
+        }
+        if s[i] == '$' {
+            let fits = i > at + 1 && s[i - 1] != ' ' && !(i + 1 < n && is_digit(s[i + 1]))
+            return if fits { i + 1 } else { at }
+        }
+        i += 1
+    }
+    at
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn add_formula(mut st: Pre, kind: Kind, move tex: str) -> u64 {
+    let id = st.uses.len()
+    st.uses.push(Use { kind, props: bloodydocs.Props { source: tex }, component: 0, owner: 0, line: st.line })
+    id
+}
+
+/// Writes the mark of the formula `text`, its dollars included.
+priv fn push_formula(mut st: Pre, text: str) {
+    let id = if text.starts_with("$$$$") {
+        add_formula(mut st, .Equation, text[2..text.len() - 2].clone())
+    } else {
+        add_formula(mut st, .Formula, text[1..text.len() - 1].clone())
+    }
+    push_inline_mark(mut st, id)
+}
+
+/// Starts the equation that `text` opens. Answers false when it is one in a line of text.
+priv fn start_math(mut st: Pre, text: str) -> bool {
+    if !text.starts_with("$$$$") { return false }
+    let close = bloodydocs.html.find_or_end(text, "$$$$", 2)
+    if close < text.len() && text[close + 2..].trim().len() > 0 { return false }
+    let id = add_formula(mut st, .Equation, text[2..close].clone())
+    mark(mut st, 'l', id, st.place.holds.len())
+    st.place.prose = false
+    if close >= text.len() {
+        st.in_math = id + 1
+        st.fence_level = st.place.holds.len()
+    }
+    true
+}
+
+/// Reads a line of the open equation.
+priv fn feed_math(mut st: Pre, text: str) {
+    let id = st.in_math - 1
+    let close = bloodydocs.html.find_or_end(text, "$$$$", 0)
+    st.uses[id].props.source.push("\n")
+    st.uses[id].props.source.push(text[0..close])
+    if close >= text.len() { return }
+    st.in_math = 0
+    if text[close + 2..].trim().len() > 0 { report(mut st, "What follows the `$$$$` that ends an equation is not shown. Start it on a line of its own.") }
+}
+
+/// Ends the open equation where the page or the quote it is in ends.
+priv fn cut_math(mut st: Pre) {
+    if st.in_math == 0 { return }
+    st.reports.push("The equation is never closed. End it with a line that holds only `$$$$`.")
+    st.report_lines.push(st.uses[st.in_math - 1].line)
+    st.in_math = 0
+}
+
+/// The formula `tex` as HTML, with what is wrong with it after it.
+priv fn formula_html(tex: str, alone: bool) -> str {
+    let drawn = bloodydocs.math.draw(tex, alone)
+    let html = if alone { "<span class=\"bd-math\">${drawn.html}</span>" } else { drawn.html.clone() }
+    for problem in drawn.problems { html.push(bloodydocs.problem(problem)) }
+    html
+}

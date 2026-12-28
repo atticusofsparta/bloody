@@ -165,10 +165,22 @@ priv fn say_wrong(server: Server, said: str) -> str needs { std.sys.Stdio } {
 priv fn say_new_notes(server: Server, mut told: Vec<Error>) needs { std.sys.Stdio } {
     if !server.checked || server.errors.len() > 0 { return }
     for e in server.notes() {
-        if told.contains(e) { continue }
+        let known = false
+        for one in told {
+            // The line it is on moves with what is written above it.
+            if one.message == e.message && unnumbered(one.path) == unnumbered(e.path) { known = true }
+        }
+        if known { continue }
         std.sys.Stdio.eprintln("bloodydocs: note: ${e.path}: ${e.message}")
         told.push(e.clone())
     }
+}
+
+/// `path` without the number of a line at its end.
+priv fn unnumbered(path: str) -> str {
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) >= '0' && path.byte(end - 1) <= '9' { end -= 1 }
+    if end > 0 && end < path.len() && path.byte(end - 1) == ':' { path[0..end - 1].clone() } else { path.clone() }
 }
 
 /// Serves the site until the program is stopped.
