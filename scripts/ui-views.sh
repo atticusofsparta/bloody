@@ -84,16 +84,18 @@ stale() {
     local module="$1" file
     shift
     [[ -f "$module" ]] || return 0
-    for file in "$@" "$views/package.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood,runs.blood,frame.html,pack.awk}; do
+    for file in "$@" "$views/package.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood.txt,runs.blood.txt,frame.html,pack.awk}; do
         [[ "$module" -nt "$file" ]] || return 0
     done
     return 1
 }
 
-# Empties the staging package but for its manifest, and puts the exports in.
+# Empties the staging package but for its manifest, and puts the exports in. They are kept as
+# `.blood.txt`, so that a project with a copy of this folder does not compile them as its own.
 clear_stage() {
     find "$stage/preview" -name '*.blood' ! -name package.blood -delete
-    cp "$here/wasm/frame.blood" "$here/wasm/runs.blood" "$stage/preview/"
+    cp "$here/wasm/frame.blood.txt" "$stage/preview/frame.blood"
+    cp "$here/wasm/runs.blood.txt" "$stage/preview/runs.blood"
 }
 
 # Compiles what is staged for $1 to the module $2.
