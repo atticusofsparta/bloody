@@ -1,0 +1,90 @@
+namespace site
+
+priv fn empty_source() -> bloodydocs.Source {
+    bloodydocs.Source { base_url: "/docs", pages: [], tree: [] }
+}
+
+/// Docs with one page in one folder, and a page beside it.
+priv fn small_source() -> bloodydocs.Source {
+    bloodydocs.Source {
+        base_url: "/docs",
+        pages: [bloodydocs.Page {
+            url: "/docs", file: "index.md", title: "Start", description: "Where to begin.", icon: "book", full: false,
+            body: "Hello.\n\n## One\n\nFirst.\n\n### Inside\n\n## Two\n\nSecond.\n",
+        }],
+        tree: [
+            bloodydocs.Node.Folder {
+                name: "Basics", url: "", icon: "layers", open: false,
+                children: [bloodydocs.Node.Page { name: "Start", url: "/docs", icon: "book", external: false }],
+            },
+            bloodydocs.Node.Folder {
+                name: "Later", url: "", icon: "", open: false,
+                children: [bloodydocs.Node.Page { name: "More", url: "/docs/more", icon: "", external: false }],
+            },
+        ],
+    }
+}
+
+test "the page in the framework part renders without problems" {
+    assert render(site.site(), empty_source(), SAMPLE_PAGE, "").problems.len() == 0
+}
+
+test "the homepage says what it is, and links to the docs and the language" {
+    let html = home(site.site(), empty_source())
+    assert html.contains("<h1 id=\"bd-h-title\">Docs for Blood, written in Blood.</h1>")
+    assert html.contains("href=\"/docs\">Read the docs</a>")
+    assert html.contains("https://blood-lang.org")
+    assert html.contains("This is a community site")
+}
+
+test "the window shows the first page of the docs, up to its second heading" {
+    let html = home(site.site(), small_source())
+    assert html.contains("<h2 class=\"bd-h-h1\">Start</h2>")
+    assert html.contains("First.")
+    assert !html.contains("Second.")
+}
+
+test "the window's sidebar opens the folder that holds the page" {
+    let html = home(site.site(), small_source())
+    assert html.contains("<details open><summary class=\"bd-row\">")
+    assert html.contains("<a class=\"bd-row\" aria-current=\"page\" href=\"/docs\">")
+    assert html.contains("<details><summary class=\"bd-row\"><span>Later</span>")
+}
+
+test "the window's contents list every heading of the page" {
+    let html = home(site.site(), small_source())
+    for part in ["href=\"/docs#one\">One</a>", "href=\"/docs#inside\">Inside</a>", "href=\"/docs#two\">Two</a>"] {
+        assert html.contains(part)
+    }
+}
+
+test "without a first page there is no window" {
+    assert !home(site.site(), empty_source()).contains("bd-h-docs\"")
+}
+
+test "the line beside the contents steps in and out with the headings" {
+    let toc: Vec<bloodydocs.markdown.Heading> = []
+    for depth in [2u64, 3, 2] {
+        toc.push(bloodydocs.markdown.Heading { depth, id: "a", text: "A" })
+    }
+    assert rail(toc) == "M0.5 0V22.5h5v5h5V49.5h-5v5h-5V81"
+}
+
+test "a link to a page that is not there goes to the first page of the docs" {
+    assert page_or_docs(site.site(), empty_source(), "/framework/quick-start") == "/docs"
+}
+
+test "every address follows the site's root" {
+    let own = site.site()
+    own.root = "/preview"
+    let html = home(own, empty_source())
+    assert html.contains("src=\"/preview/art/horizon.png\"")
+    assert html.contains("href=\"/preview/docs\"")
+    assert !html.contains("src=\"/art/")
+}
+
+test "tiles stay dark on a light page" {
+    // The theme's colors are pairs, and `color-scheme` picks one of each.
+    assert bloodydocs.theme.TOKENS.contains("light-dark(")
+    assert HOME_STYLE.contains("color-scheme: dark")
+}

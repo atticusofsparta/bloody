@@ -1,0 +1,45 @@
+namespace art
+
+const DOT: str = "struct Params {
+  // @range(0, 1) default(0.5)
+  low: f32,
+  // @xy default(0.25, 0.75)
+  place: vec2f,
+}
+fn shade(uv: vec2f, px: vec2f) -> vec4f {
+  return vec4f(params.low, params.place.x, params.place.y, 1.0);
+}
+"
+
+test "a picture is drawn one pixel for each cell, with its settings" {
+    let sh = shader.load_source("dot", DOT)?
+    let image = draw(sh, Picture { name: "dot", scene: "dot", w: 3, h: 2, settings: [set("low", "1")] }, 0.0)?
+    assert image.w == 3 && image.h == 2
+    assert image.pixels.len() == 24
+    assert image.pixels[0] == 255 && image.pixels[1] == 64 && image.pixels[2] == 191 && image.pixels[3] == 255
+}
+
+test "a browser is told a picture's size, its controls and where they lie" {
+    let sh = shader.load_source("dot", DOT)?
+    let text = describe(sh, Picture { name: "dot", scene: "dot", w: 3, h: 2 })?
+    assert text.starts_with("\"dot\":{\"scene\":\"dot\",\"w\":3,\"h\":2,\"params\":[1056964608,")
+    assert text.contains("\"layout\":[{\"key\":\"low\",\"type\":\"f32\",\"offset\":0},{\"key\":\"place\",\"type\":\"vec2f\",\"offset\":8}]")
+    assert text.ends_with("}")
+}
+
+test "an icon file lists where each picture starts" {
+    let file = icon_file([16, 32], [[1, 2, 3], [4, 5]])
+    assert file.len() == 6 + 32 + 5
+    assert file[2] == 1 && file[4] == 2
+    assert file[6] == 16 && file[14] == 3 && file[18] == 38
+    assert file[22] == 32 && file[30] == 2 && file[34] == 41
+    assert file[38] == 1 && file[41] == 4
+}
+
+test "no two pictures share a name" {
+    let names: Vec<str> = []
+    for picture in pictures() {
+        assert !names.contains(picture.name)
+        names.push(picture.name.clone())
+    }
+}
