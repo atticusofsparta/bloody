@@ -18,6 +18,7 @@ pub enum Per {
 
 /// How an API is shown. Every setting has a default.
 pub struct Options {
+    /// Whether each operation or each tag has a page.
     pub per: Per = .Operation
     /// The title of the API's first page and of its folder. Empty for the one in the file.
     pub title: str = ""
@@ -55,9 +56,11 @@ priv struct Group {
 
 /// An API, read and ready to be made into pages.
 pub struct Api {
-    pub tree: Tree
+    /// The file itself.
+    priv tree: Tree
     /// The folder its pages are in, inside the content folder.
     pub folder: str
+    /// How it is shown.
     pub options: Options
     /// What is wrong with the file. The API's first page shows it, and a site with such a page is not
     /// built.
@@ -75,7 +78,7 @@ pub fn load(file: str, folder: str, options: Options) -> Api needs { std.sys.Fs 
             ""
         }
     }
-    if problems.len() > 0 { return Api { tree: Tree.new(), folder: folder.clone(), options: options.clone(), problems } }
+    if problems.len() > 0 { return Api { tree: new_tree(), folder: folder.clone(), options: options.clone(), problems } }
     let api = parse(text, folder, options)
     for problem in api.problems { problems.push("$file: $problem") }
     api.problems = problems
@@ -84,16 +87,16 @@ pub fn load(file: str, folder: str, options: Options) -> Api needs { std.sys.Fs 
 
 /// The API that `text` describes.
 pub fn parse(text: str, folder: str, options: Options) -> Api {
-    let api = Api { tree: Tree.new(), folder: folder.clone(), options: options.clone() }
+    let api = Api { tree: new_tree(), folder: folder.clone(), options: options.clone() }
     let tree = read_tree(text) catch {
         bloodydocs.Error { message, .. } => {
             api.problems.push("The file $message.")
             return api
         }
     }
-    let version = tree.text(1, "openapi")
-    if tree.get(1, "swagger") > 0 {
-        api.problems.push("This is a file of version ${tree.text(1, "swagger")}, from before OpenAPI 3. A converter such as `swagger2openapi` brings it up to date.")
+    let version = text_at(tree, 1, "openapi")
+    if child(tree, 1, "swagger") > 0 {
+        api.problems.push("This is a file of version ${text_at(tree, 1, "swagger")}, from before OpenAPI 3. A converter such as `swagger2openapi` brings it up to date.")
         return api
     }
     if !version.starts_with("3.") {
@@ -101,7 +104,7 @@ pub fn parse(text: str, folder: str, options: Options) -> Api {
         return api
     }
     let found: Vec<str> = []
-    tree.link(mut found)
+    link_refs(mut tree, mut found)
     for problem in found { api.problems.push("$problem.") }
     for name in options.samples {
         if !LANGUAGES.split(" ").contains(name) { api.problems.push("There are no example requests in `$name`. The languages are ${LANGUAGES.replace(" ", ", ")}.") }
@@ -130,11 +133,11 @@ pub fn add(mut site: bloodydocs.Site, file: str, folder: str, options: Options) 
 /// and those without a tag at the end.
 priv fn groups_of(t: Tree, l: Labels) -> Vec<Group> {
     let groups: Vec<Group> = []
-    for tag in t.list(1, "tags") {
-        let name = t.text(tag, "name")
-        let shown = t.text(tag, "x-displayName")
-        if shown.len() == 0 { shown = t.text(tag, "summary") }
-        groups.push(Group { title: if shown.len() > 0 { shown } else { name.clone() }, slug: slug(name), doc: t.text(tag, "description") })
+    for tag in list_at(t, 1, "tags") {
+        let name = text_at(t, tag, "name")
+        let shown = text_at(t, tag, "x-displayName")
+        if shown.len() == 0 { shown = text_at(t, tag, "summary") }
+        groups.push(Group { title: if shown.len() > 0 { shown } else { name.clone() }, slug: slug(name), doc: text_at(t, tag, "description") })
     }
     for i in 0..groups.len() {
         if groups[i].slug.len() == 0 || groups[i].slug == "index" { groups[i].slug = "tag-${i + 1}" }

@@ -11,7 +11,7 @@ priv fn input_of(t: Tree, name: str, place: str, schema: u64, required: bool) ->
         input.choices = ["true", "false"]
         return input
     }
-    for value in t.items(said(t, s, "enum")) {
+    for value in items_in(t, said(t, s, "enum")) {
         if t.nodes[value].kind != .Nothing { input.choices.push(t.nodes[value].text.clone()) }
     }
     if types.len() == 1 && (types[0] == "integer" || types[0] == "number") { input.kind = "number" }
@@ -30,7 +30,7 @@ priv fn input_of(t: Tree, name: str, place: str, schema: u64, required: bool) ->
 
 /// How a list or an object of the parameter is written, for the script.
 priv fn list_style(t: Tree, p: Parameter) -> str {
-    let style = t.text(p.node, "style")
+    let style = text_at(t, p.node, "style")
     if style == "deepObject" { return "deep" }
     if p.place == "query" && explodes(t, p.node, "query") { return "each" }
     match style {
@@ -46,15 +46,15 @@ priv fn trial_of(t: Tree, op: Operation, servers: Vec<Server>, prefix: str, l: L
         let input = input_of(t, p.name, p.place, p.schema, p.required)
         if p.media.len() > 0 { input.kind = "text" }
         if input.list.len() > 0 { input.list = list_style(t, p) }
-        let style = t.text(p.node, "style")
+        let style = text_at(t, p.node, "style")
         if p.place == "path" && (style == "label" || style == "matrix") { input.list = style }
         if worth_showing(t, p) {
             let value = parameter_value(t, p)
-            input.value = if input.kind == "json" || p.media.len() > 0 { bloodydocs.html.squash(value.json(1)) } else { joined_value(value, 1, ",") }
+            input.value = if input.kind == "json" || p.media.len() > 0 { bloodydocs.html.squash(json_at(value, 1)) } else { joined_value(value, 1, ",") }
         }
         trial.inputs.push(input)
     }
-    let holder = t.follow(t.get(op.node, "requestBody"))
+    let holder = follow(t, child(t, op.node, "requestBody"))
     let found = media_of(t, holder)
     if found.len() == 0 { return trial }
     let media = found[likely_media(found)]
@@ -69,14 +69,14 @@ priv fn trial_of(t: Tree, op: Operation, servers: Vec<Server>, prefix: str, l: L
                 if said_flag(t, shape_of(t, field), "readOnly") { continue }
                 let input = input_of(t, name, "body", field, is_required(t, s, name))
                 if samples.len() > 0 && !input.file {
-                    let at = samples[0].value.get(1, name)
-                    if at > 0 { input.value = if input.kind == "json" { bloodydocs.html.squash(samples[0].value.json(at)) } else { joined_value(samples[0].value, at, ",") } }
+                    let at = child(samples[0].value, 1, name)
+                    if at > 0 { input.value = if input.kind == "json" { bloodydocs.html.squash(json_at(samples[0].value, at)) } else { joined_value(samples[0].value, at, ",") } }
                 }
                 trial.inputs.push(input)
             }
         }
-        .File => trial.inputs.push(Input { name: l.body.clone(), place: "file", kind: "text", file: true, required: t.flag(holder, "required") })
-        .Json(value) => { trial.body = value.json(1) }
+        .File => trial.inputs.push(Input { name: l.body.clone(), place: "file", kind: "text", file: true, required: flag_at(t, holder, "required") })
+        .Json(value) => { trial.body = json_at(value, 1) }
         .Text(text) => { trial.body = text.clone() }
         .None => ()
     }

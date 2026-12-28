@@ -108,14 +108,14 @@ priv fn rows_of(t: Tree, op: Operation, place: str, l: Labels) -> Vec<Row> {
         if p.place != place { continue }
         let w = Walk { way: .Sent, labels: l.clone() }
         let row = describe(t, shape_of(t, p.schema), p.name, mut w)
-        let doc = t.text(p.node, "description")
+        let doc = text_at(t, p.node, "description")
         if doc.len() > 0 { row.doc = doc.trim().clone() }
         if p.required { row.marks.push("required") }
-        if t.flag(p.node, "deprecated") && !row.marks.contains("deprecated") { row.marks.push("deprecated") }
+        if flag_at(t, p.node, "deprecated") && !row.marks.contains("deprecated") { row.marks.push("deprecated") }
         if p.media.len() > 0 { row.limits.push(fill(l.written_as, "`${p.media}`")) }
-        let example = t.get(p.shown, "example")
+        let example = child(t, p.shown, "example")
         if example > 0 { row.example = value_text(t, example) }
-        let style = t.text(p.node, "style")
+        let style = text_at(t, p.node, "style")
         if place == "query" && types_of(t, shape_of(t, p.schema)).contains("array") {
             let how = ""
             if style == "spaceDelimited" { how = l.spaces.clone() }
@@ -154,20 +154,20 @@ priv fn body_forms(t: Tree, holder: u64, way: Way, l: Labels) -> Vec<Form> {
 }
 
 priv fn key_of(t: Tree, need: Need, l: Labels) -> Key {
-    let key = Key { name: need.name.clone(), title: need.name.clone(), place: "", doc: t.text(need.node, "description").trim().clone() }
-    match t.text(need.node, "type") {
+    let key = Key { name: need.name.clone(), title: need.name.clone(), place: "", doc: text_at(t, need.node, "description").trim().clone() }
+    match text_at(t, need.node, "type") {
         "apiKey" => {
             key.title = l.api_key.clone()
-            key.place = t.text(need.node, "in")
-            key.field = t.text(need.node, "name")
+            key.place = text_at(t, need.node, "in")
+            key.field = text_at(t, need.node, "name")
         }
         "http" => {
-            let scheme = std.text.lower(t.text(need.node, "scheme"))
+            let scheme = std.text.lower(text_at(t, need.node, "scheme"))
             if scheme == "basic" {
                 key.title = l.password_login.clone()
                 key.place = "basic"
             } else {
-                let format = t.text(need.node, "bearerFormat")
+                let format = text_at(t, need.node, "bearerFormat")
                 key.title = if format.len() > 0 { "${l.bearer} ($format)" } else { l.bearer.clone() }
                 if scheme != "bearer" { key.title = fill(l.other_scheme, "`$scheme`") }
                 key.place = "bearer"
@@ -176,11 +176,11 @@ priv fn key_of(t: Tree, need: Need, l: Labels) -> Key {
         "oauth2" => {
             key.title = l.oauth.clone()
             key.place = "bearer"
-            let flows = t.items(t.get(need.node, "flows"))
+            let flows = items_in(t, child(t, need.node, "flows"))
             for flow in flows {
                 let which = if flows.len() > 1 { " (${flow_name(t.nodes[flow].key)})" } else { "" }
                 for (field, label) in [("authorizationUrl", l.sign_in_at.clone()), ("deviceAuthorizationUrl", l.sign_in_at.clone()), ("tokenUrl", l.token_at.clone()), ("refreshUrl", l.renew_at.clone())] {
-                    let url = t.text(flow, field)
+                    let url = text_at(t, flow, field)
                     if url.len() > 0 { key.links.push(Choice { value: "$label$which", doc: url }) }
                 }
             }
@@ -188,15 +188,15 @@ priv fn key_of(t: Tree, need: Need, l: Labels) -> Key {
         "openIdConnect" => {
             key.title = l.open_id.clone()
             key.place = "bearer"
-            key.links.push(Choice { value: l.set_up_from.clone(), doc: t.text(need.node, "openIdConnectUrl") })
+            key.links.push(Choice { value: l.set_up_from.clone(), doc: text_at(t, need.node, "openIdConnectUrl") })
         }
         "mutualTLS" => key.title = l.certificate.clone()
         _ => ()
     }
     for scope in need.scopes {
         let doc = ""
-        for flow in t.items(t.get(need.node, "flows")) {
-            if doc.len() == 0 { doc = t.text(t.get(flow, "scopes"), scope) }
+        for flow in items_in(t, child(t, need.node, "flows")) {
+            if doc.len() == 0 { doc = text_at(t, child(t, flow, "scopes"), scope) }
         }
         key.scopes.push(Choice { value: scope.clone(), doc })
     }
@@ -224,28 +224,28 @@ priv fn doors_of(t: Tree, op: Operation, l: Labels) -> Vec<Door> {
 
 priv fn answers_of(t: Tree, op: Operation, prefix: str, l: Labels) -> Vec<Answer> {
     let answers: Vec<Answer> = []
-    for entry in t.items(t.get(op.node, "responses")) {
+    for entry in items_in(t, child(t, op.node, "responses")) {
         let code = t.nodes[entry].key.clone()
         if code.starts_with("x-") { continue }
-        let from = t.follow(entry)
+        let from = follow(t, entry)
         let headers: Vec<Row> = []
-        for header in t.items(t.get(from, "headers")) {
-            let node = t.follow(header)
+        for header in items_in(t, child(t, from, "headers")) {
+            let node = follow(t, header)
             let w = Walk { way: .Answered, labels: l.clone() }
-            let row = describe(t, shape_of(t, t.get(node, "schema")), t.nodes[header].key, mut w)
-            let doc = t.text(node, "description")
+            let row = describe(t, shape_of(t, child(t, node, "schema")), t.nodes[header].key, mut w)
+            let doc = text_at(t, node, "description")
             if doc.len() > 0 { row.doc = doc.trim().clone() }
             headers.push(row)
         }
-        answers.push(Answer { id: "$prefix${std.text.lower(code)}", code, doc: t.text(from, "description").trim().clone(), headers, forms: body_forms(t, from, .Answered, l) })
+        answers.push(Answer { id: "$prefix${std.text.lower(code)}", code, doc: text_at(t, from, "description").trim().clone(), headers, forms: body_forms(t, from, .Answered, l) })
     }
     answers
 }
 
 /// The example of an answer as text: JSON, or what the file states for another type.
 priv fn sample_text(t: Tree, media: Media, sample: Sample) -> str {
-    if is_json(media.name) || !is_leaf(sample.value, 1) { return sample.value.json(1) }
-    let stated = t.get(media.node, "example") > 0 || t.get(media.node, "examples") > 0
+    if is_json(media.name) || !is_leaf(sample.value, 1) { return json_at(sample.value, 1) }
+    let stated = child(t, media.node, "example") > 0 || child(t, media.node, "examples") > 0
     let bare = bare_media(media.name)
     if stated || bare == "text/plain" { sample.value.nodes[1].text.clone() } else { "" }
 }
@@ -263,8 +263,8 @@ priv fn lang_of(media: str) -> str {
 priv fn answer_codes(t: Tree, op: Operation) -> Vec<Code> {
     let codes: Vec<Code> = []
     let others: Vec<Code> = []
-    for entry in t.items(t.get(op.node, "responses")) {
-        let found = media_of(t, t.follow(entry))
+    for entry in items_in(t, child(t, op.node, "responses")) {
+        let found = media_of(t, follow(t, entry))
         if found.len() == 0 { continue }
         let media = found[likely_media(found)]
         for sample in examples_of(t, media.node, media.schema, .Answered) {
@@ -287,14 +287,14 @@ priv fn request_codes(api: Api, op: Operation, server: str) -> Vec<Code> {
     let t = api.tree
     let codes: Vec<Code> = []
     for key in ["x-codeSamples", "x-code-samples"] {
-        for item in t.list(op.node, key) {
-            let lang = t.text(item, "lang")
-            let label = t.text(item, "label")
+        for item in list_at(t, op.node, key) {
+            let lang = text_at(t, item, "lang")
+            let label = text_at(t, item, "label")
             let small = std.text.lower(lang)
-            codes.push(Code { label: if label.len() > 0 { label } else { lang }, lang: if small == "shell" || small == "curl" { "sh" } else { small }, text: t.text(item, "source").trim().clone() })
+            codes.push(Code { label: if label.len() > 0 { label } else { lang }, lang: if small == "shell" || small == "curl" { "sh" } else { small }, text: text_at(t, item, "source").trim().clone() })
         }
     }
-    let body = t.follow(t.get(op.node, "requestBody"))
+    let body = follow(t, child(t, op.node, "requestBody"))
     let found = media_of(t, body)
     let media: Option<Media> = .None
     let sample: Option<Tree> = .None
@@ -320,7 +320,7 @@ priv fn request_codes(api: Api, op: Operation, server: str) -> Vec<Code> {
 /// The bodies the file shows when there are several: the code of the request has only the first.
 priv fn body_codes(t: Tree, op: Operation, l: Labels) -> Vec<Code> {
     let codes: Vec<Code> = []
-    let found = media_of(t, t.follow(t.get(op.node, "requestBody")))
+    let found = media_of(t, follow(t, child(t, op.node, "requestBody")))
     if found.len() == 0 { return codes }
     let media = found[likely_media(found)]
     let samples = examples_of(t, media.node, media.schema, .Sent)
@@ -352,11 +352,11 @@ priv fn push_exchange(mut out: std.bytes.Bytes, t: Tree, op: Operation, f: Frame
         push_title(mut out, f, title, id)
         push_block<Table>(mut out, l, "api-fields", Table { id: "${f.prefix}$place", rows })
     }
-    let holder = t.follow(t.get(op.node, "requestBody"))
+    let holder = follow(t, child(t, op.node, "requestBody"))
     let forms = body_forms(t, holder, .Sent, l)
     if forms.len() > 0 {
         push_title(mut out, f, l.request_body, "request-body")
-        push_block<Body>(mut out, l, "api-body", Body { id: "${f.prefix}body", required: op.hook || t.flag(holder, "required"), doc: t.text(holder, "description").trim().clone(), forms })
+        push_block<Body>(mut out, l, "api-body", Body { id: "${f.prefix}body", required: op.hook || flag_at(t, holder, "required"), doc: text_at(t, holder, "description").trim().clone(), forms })
     }
     let answers = answers_of(t, op, f.prefix, l)
     if answers.len() > 0 {
@@ -371,15 +371,15 @@ priv fn push_operation(mut out: std.bytes.Bytes, api: Api, op: Operation, doc: s
     let l = api.options.labels
     let (servers, server) = api.servers(op)
     out.push_str("::::api-operation\n::part[Operation]\n\n")
-    let line = RequestLine { method: op.method.clone(), path: op.path.clone(), hook: op.hook, deprecated: t.flag(op.node, "deprecated") }
+    let line = RequestLine { method: op.method.clone(), path: op.path.clone(), hook: op.hook, deprecated: flag_at(t, op.node, "deprecated") }
     if !op.hook { line.servers = servers.clone() }
     push_block<RequestLine>(mut out, l, "api-request", line)
     if api.options.playground && !op.hook { push_block<Trial>(mut out, l, "api-try", trial_of(t, op, servers, f.prefix, l)) }
     push_text(mut out, doc)
-    let more = t.get(op.node, "externalDocs")
-    if t.text(more, "url").len() > 0 {
-        let about = t.text(more, "description")
-        push_text(mut out, "[${if about.len() > 0 { about } else { l.read_more.clone() }}](${t.text(more, "url")})")
+    let more = child(t, op.node, "externalDocs")
+    if text_at(t, more, "url").len() > 0 {
+        let about = text_at(t, more, "description")
+        push_text(mut out, "[${if about.len() > 0 { about } else { l.read_more.clone() }}](${text_at(t, more, "url")})")
     }
 
     out.push_str("::part[Examples]\n\n")
@@ -406,25 +406,25 @@ priv fn push_operation(mut out: std.bytes.Bytes, api: Api, op: Operation, doc: s
     out.push_str("::part[Details]\n\n")
     let ways = doors_of(t, op, l)
     // `security: []` takes back what the file asks of every operation, which is worth a word.
-    if ways.len() > 0 || (t.get(op.node, "security") > 0 && t.get(1, "security") > 0) {
+    if ways.len() > 0 || (child(t, op.node, "security") > 0 && child(t, 1, "security") > 0) {
         push_title(mut out, f, l.authorization, "authorization")
         push_block<Access>(mut out, l, "api-auth", Access { ways })
     }
     push_exchange(mut out, t, op, f, l)
-    let calls = t.items(t.get(op.node, "callbacks"))
+    let calls = items_in(t, child(t, op.node, "callbacks"))
     if calls.len() > 0 {
         push_title(mut out, f, l.callbacks, "callbacks")
         for call in calls {
             let name = t.nodes[call].key
-            for entry in t.items(t.follow(call)) {
-                let around = t.follow(entry)
-                for node in t.items(around) {
+            for entry in items_in(t, follow(t, call)) {
+                let around = follow(t, entry)
+                for node in items_in(t, around) {
                     if !is_method(t.nodes[node].key) { continue }
                     let inner = Operation { method: t.nodes[node].key.clone(), path: t.nodes[entry].key.clone(), node, around, hook: true }
                     let id = "${f.prefix}${slug(name)}"
                     push_title(mut out, Frame { level: "${f.level}#", prefix: f.prefix.clone() }, heading_text(words_of(slug(name))), slug(name))
                     push_block<RequestLine>(mut out, l, "api-request", RequestLine { method: inner.method.clone(), path: inner.path.clone(), hook: true })
-                    push_text(mut out, t.text(node, "description"))
+                    push_text(mut out, text_at(t, node, "description"))
                     push_exchange(mut out, t, inner, Frame { level: "${f.level}##", prefix: "$id." }, l)
                 }
             }
@@ -445,7 +445,7 @@ priv fn push_front(mut out: std.bytes.Bytes, api: Api, title: str, description: 
 /// The page of one operation.
 priv fn Api.operation_page(api: Api, op: Operation) -> str {
     let out = std.bytes.Bytes.with_capacity(8192)
-    let (lead, rest) = split_lead(api.tree.text(op.node, "description"))
+    let (lead, rest) = split_lead(text_at(api.tree, op.node, "description"))
     push_front(mut out, api, op.title, lead, ["full: true", "badge: ${std.text.upper(op.method)}"])
     push_operation(mut out, api, op, rest, Frame { level: "##", prefix: "" })
     out.to_str() ?? ""
@@ -459,7 +459,7 @@ priv fn Api.group_page(api: Api, group: Group) -> str {
     push_text(mut out, rest)
     for op in group.operations {
         out.push_str("## ${heading_text(op.title)} [#${op.id}]\n\n")
-        push_operation(mut out, api, op, api.tree.text(op.node, "description"), Frame { level: "###", prefix: "${op.id}." })
+        push_operation(mut out, api, op, text_at(api.tree, op.node, "description"), Frame { level: "###", prefix: "${op.id}." })
         out.push_byte('\n')
     }
     out.to_str() ?? ""
@@ -489,35 +489,35 @@ priv fn Api.address(api: Api, group: Group, op: Operation, flat: bool) -> str {
 priv fn Api.front(api: Api, groups: Vec<Group>, flat: bool) -> str {
     let t = api.tree
     let l = api.options.labels
-    let info = t.get(1, "info")
+    let info = child(t, 1, "info")
     let out = std.bytes.Bytes.with_capacity(8192)
-    let (lead, rest) = split_lead(t.text(info, "description"))
-    if lead.len() == 0 { lead = t.text(info, "summary") }
+    let (lead, rest) = split_lead(text_at(t, info, "description"))
+    if lead.len() == 0 { lead = text_at(t, info, "summary") }
     push_front(mut out, api, api.title(), lead, [])
     if api.problems.len() > 0 { push_block<Vec<str>>(mut out, l, "api-problems", api.problems) }
     let facts: Vec<Choice> = []
-    let version = t.text(info, "version")
+    let version = text_at(t, info, "version")
     if version.len() > 0 { facts.push(Choice { value: l.version.clone(), doc: version }) }
     if api.options.server.len() > 0 {
         facts.push(Choice { value: l.server.clone(), doc: "`${api.options.server}`" })
     } else {
-        for item in t.list(1, "servers") {
+        for item in list_at(t, 1, "servers") {
             let server = server_of(t, item)
             facts.push(Choice { value: if server.doc.len() > 0 { server.doc } else { l.server.clone() }, doc: "`${if server.url.len() > 0 { server.url } else { "/" }}`" })
         }
     }
-    let contact = t.get(info, "contact")
-    let write_to = if t.text(contact, "url").len() > 0 { t.text(contact, "url") } else { t.text(contact, "email") }
+    let contact = child(t, info, "contact")
+    let write_to = if text_at(t, contact, "url").len() > 0 { text_at(t, contact, "url") } else { text_at(t, contact, "email") }
     if write_to.len() > 0 {
-        let name = if t.text(contact, "name").len() > 0 { t.text(contact, "name") } else { write_to.clone() }
+        let name = if text_at(t, contact, "name").len() > 0 { text_at(t, contact, "name") } else { write_to.clone() }
         facts.push(Choice { value: l.contact.clone(), doc: "[$name](${if write_to.contains("@") && !write_to.contains("/") { "mailto:$write_to" } else { write_to }})" })
     }
-    let license = t.get(info, "license")
-    if t.text(license, "name").len() > 0 {
-        let url = t.text(license, "url")
-        facts.push(Choice { value: l.license.clone(), doc: if url.len() > 0 { "[${t.text(license, "name")}]($url)" } else { t.text(license, "name") } })
+    let license = child(t, info, "license")
+    if text_at(t, license, "name").len() > 0 {
+        let url = text_at(t, license, "url")
+        facts.push(Choice { value: l.license.clone(), doc: if url.len() > 0 { "[${text_at(t, license, "name")}]($url)" } else { text_at(t, license, "name") } })
     }
-    let terms = t.text(info, "termsOfService")
+    let terms = text_at(t, info, "termsOfService")
     if terms.len() > 0 { facts.push(Choice { value: l.terms.clone(), doc: "[$terms]($terms)" }) }
     if facts.len() > 0 { push_block<Vec<Choice>>(mut out, l, "api-facts", facts) }
     push_text(mut out, rest)
@@ -526,7 +526,7 @@ priv fn Api.front(api: Api, groups: Vec<Group>, flat: bool) -> str {
         push_text(mut out, group.doc)
         out.push_str(":::api-list\n")
         for op in group.operations {
-            let after = if t.flag(op.node, "deprecated") { " (${l.deprecated})" } else { "" }
+            let after = if flag_at(t, op.node, "deprecated") { " (${l.deprecated})" } else { "" }
             out.push_str("- `${std.text.upper(op.method)}` [${heading_text(op.title)}](${api.address(group, op, flat)}) `${op.path}`$after\n")
         }
         out.push_str(":::\n\n")
@@ -536,7 +536,7 @@ priv fn Api.front(api: Api, groups: Vec<Group>, flat: bool) -> str {
 
 priv fn Api.title(api: Api) -> str {
     if api.options.title.len() > 0 { return api.options.title.clone() }
-    let title = api.tree.text(api.tree.get(1, "info"), "title")
+    let title = text_at(api.tree, child(api.tree, 1, "info"), "title")
     if title.len() > 0 { title } else { "API" }
 }
 

@@ -5,13 +5,13 @@ namespace bloodydocs.reference
 
 /// One definition the compiler lists.
 @derive(std.Json)
-pub struct Known {
-    pub name: str
-    pub file: str = ""
-    pub kind: str
-    pub visibility: str = "pub"
-    pub sig: str = ""
-    pub doc: str = ""
+priv struct Known {
+    name: str
+    file: str = ""
+    kind: str
+    visibility: str = "pub"
+    sig: str = ""
+    doc: str = ""
 }
 
 /// What `blood map --sig --docs --json` prints, as far as it is read here.
@@ -21,11 +21,11 @@ priv struct Listing {
 }
 
 /// The code of one `Origin`: what the compiler lists, and every file it names, read.
-pub struct Code {
-    pub origin: str
-    pub known: Vec<Known>
-    pub files: Vec<str>
-    pub scanned: Vec<Scanned>
+priv struct Code {
+    origin: str
+    known: Vec<Known>
+    files: Vec<str>
+    scanned: Vec<Scanned>
 }
 
 /// Where a declaration goes: its page and its place there.
@@ -36,7 +36,7 @@ priv struct Seat {
 }
 
 /// Reads what `blood map --sig --docs --json` printed.
-pub fn read_listing(text: str) -> Vec<Known> fails { std.json.Bad } {
+priv fn read_listing(text: str) -> Vec<Known> fails { std.json.Bad } {
     let listing: Listing = std.json.decode<Listing>(text)?
     let known: Vec<Known> = []
     for k in listing.sigs {
@@ -54,7 +54,7 @@ priv fn is_type(kind: str) -> bool {
 
 /// Whether `name` is what `pattern` asks for: that name and everything under it, or for one that
 /// ends in `*` everything that starts so.
-pub fn fits(pattern: str, name: str) -> bool {
+priv fn fits(pattern: str, name: str) -> bool {
     if pattern.ends_with("*") { return name.starts_with(pattern[0..pattern.len() - 1]) }
     if !name.starts_with(pattern) { return false }
     name.len() == pattern.len() || name.byte(pattern.len()) == '.'
@@ -87,7 +87,7 @@ priv fn rank_in(topic: Topic, name: str, file: str) -> Option<u64> {
 
 /// The declaration as Blood code, without its body, its visibility and its attributes, and with
 /// its whole name.
-pub fn code_text(decl: Decl, name: str) -> str {
+priv fn code_text(decl: Decl, name: str) -> str {
     let head = if decl.head.starts_with("pub ") { decl.head[4..].clone() } else { decl.head.clone() }
     let at = bloodydocs.html.find_or_end(head, decl.name, 0)
     let out = head[0..at].clone()
@@ -204,7 +204,7 @@ priv fn add_trait(mut traits: Vec<Vec<str>>, at: u64, label: str) {
 
 /// Sorts what `code` declares onto the pages of `sheets` that come from the same origin, and
 /// answers the names that are on none.
-pub fn capture(mut sheets: Vec<Sheet>, mine: Vec<bool>, code: Code) -> Vec<str> {
+priv fn capture(mut sheets: Vec<Sheet>, mine: Vec<bool>, code: Code) -> Vec<str> {
     let left: Vec<str> = []
     let names: Map<str, u64> = Map.new()
     for i in 0..code.known.len() { names.insert(code.known[i].name.clone(), i) }
@@ -329,7 +329,7 @@ priv fn find_seat(sheets: Vec<Sheet>, mine: Vec<bool>, name: str, file: str) -> 
 }
 
 /// The file a page's declarations are kept in: one on each line, so that a change reads well.
-pub fn Sheet.to_json(sheet: Sheet) -> str {
+priv fn sheet_json(sheet: Sheet) -> str {
     let out = std.bytes.Bytes.with_capacity(65536)
     out.push_byte('{')
     if sheet.doc.len() > 0 {
