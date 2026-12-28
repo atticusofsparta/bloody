@@ -8,14 +8,23 @@ pub const HOME_SCRIPT: str = r#"(function () {
   if (!page) return;
   function all(sel) { return Array.prototype.slice.call(page.querySelectorAll(sel)); }
 
-  // A cell is a whole number of device pixels, so its edges stay sharp at every zoom.
+  // A cell is a whole number of device pixels and starts on one, so its edges stay sharp at every
+  // zoom, and a canvas lands on exactly the pixels of the picture under it.
   var arts = all('.bd-h-art');
   function fit() {
     var d = window.devicePixelRatio || 1;
-    arts.forEach(function (el) { el.style.setProperty('--cell', Math.max(1, Math.round(getComputedStyle(el).getPropertyValue('--size') * d)) / d + 'px'); });
+    arts.forEach(function (el) {
+      el.style.setProperty('--cell', Math.max(1, Math.round(getComputedStyle(el).getPropertyValue('--size') * d)) / d + 'px');
+      el.style.translate = 'none';
+    });
+    arts.map(function (el) {
+      var r = el.getBoundingClientRect(), x = (r.left + window.scrollX) * d, y = (r.top + window.scrollY) * d;
+      return (Math.round(x) - x) / d + 'px ' + (Math.round(y) - y) / d + 'px';
+    }).forEach(function (by, i) { arts[i].style.translate = by; });
   }
   fit();
   window.addEventListener('resize', fit);
+  window.addEventListener('load', fit);
 
   all('.bd-h-copy').forEach(function (button) {
     var label = button.textContent, timer;

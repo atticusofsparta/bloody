@@ -128,7 +128,8 @@ fn sky(c: vec2f, size: vec2f) -> vec3f {
   let base = floor(level);
   let idx = i32(base) + i32(step(bayer8(c), level - base));
   let r = hash32(c + vec2f(17.0, 91.0));
-  let calm = length((c / size - vec2f(0.5, 0.37)) / vec2f(0.56, 0.2)) < 1.0;
+  // no star touches the name
+  let calm = abs(c.x / size.x - 0.5) < 0.46 && abs(c.y / size.y - 0.385) < 0.185;
   if (d > 3.0 && idx < 4 && !calm && r.x < 0.003) { return mix(ramp(idx), vec3f(1.0, 0.90, 0.87), 0.25 + 0.6 * r.z); }
   return ramp(clamp(idx, 0, 7));
 }

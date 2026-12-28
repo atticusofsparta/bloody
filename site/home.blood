@@ -135,8 +135,8 @@ priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
     false
 }
 
-priv fn push_tree_link(mut out: std.bytes.Bytes, icon: str, name: str, url: str, current: str) {
-    let here = if url == current { " aria-current=\"page\"" } else { "" }
+priv fn push_tree_link(mut out: std.bytes.Bytes, icon: str, name: str, url: str, reading: bool) {
+    let here = if reading { " aria-current=\"page\"" } else { "" }
     let mark = bloodydocs.icon(icon)
     out.push_str("<a class=\"bd-row\"$here href=\"")
     esc(mut out, url)
@@ -153,7 +153,7 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
             bloodydocs.Node.Page { name, url, icon, external, .. } => {
                 if external { continue }
                 out.push_str("<li>")
-                push_tree_link(mut out, icon, name, url, current)
+                push_tree_link(mut out, icon, name, url, url == current)
                 out.push_str("</li>")
             }
             bloodydocs.Node.Folder { name, url, icon, children, .. } => {
@@ -161,7 +161,7 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                 let state = if url == current || holds(children, current) { " open" } else { "" }
                 let turn = bloodydocs.icon("chevron-right")
                 out.push_str("<li class=\"$kind\">")
-                if url.len() > 0 { push_tree_link(mut out, icon, name, url, current) }
+                if url.len() > 0 { push_tree_link(mut out, icon, name, url, url == current) }
                 if children.len() > 0 {
                     let label = bloodydocs.html.escape(name)
                     if url.len() > 0 {
@@ -457,7 +457,7 @@ priv fn push_framework(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blo
     let page = SAMPLE_HEAD.clone()
     page.push(SAMPLE_PAGE)
     push_file(mut out, "index.md", "md", page)
-    out.push_str("</div>\n<div class=\"bd-h-get\">\n<div class=\"bd-h-tile bd-h-code bd-h-run\"><pre><code><span class=\"bd-line\"><i>$</i> blood build docs.main -o docs/site</span>\n<span class=\"bd-line\"><i>$</i> cd docs &amp;&amp; ./site build</span>\n<span class=\"bd-line bd-h-out\">bloodydocs: wrote 2 pages and 6 search records to out/ in 138 ms</span></code></pre></div>\n<div class=\"bd-h-tile bd-h-result\"><div class=\"bd-h-article\"><h3 class=\"bd-h-h1\">Get started</h3><p class=\"bd-h-sub\">Sort a folder in one command.</p><div class=\"bd-prose\">")
+    out.push_str("</div>\n<div class=\"bd-h-get\">\n<div class=\"bd-h-tile bd-h-code bd-h-run\"><pre><code><span class=\"bd-line\"><i>$</i> blood build docs.main -o docs/site</span>\n<span class=\"bd-line\"><i>$</i> cd docs &amp;&amp; ./site build</span>\n<span class=\"bd-line bd-h-out\">bloodydocs: wrote 2 pages and 6 search records to out/ in 102 ms</span></code></pre></div>\n<div class=\"bd-h-tile bd-h-result\"><div class=\"bd-h-article\"><h3 class=\"bd-h-h1\">Get started</h3><p class=\"bd-h-sub\">Sort a folder in one command.</p><div class=\"bd-prose\">")
     out.push_str(render(site, src, SAMPLE_PAGE, "").html)
     out.push_str("</div></div></div>\n</div>\n</div>\n</section>\n")
 }
