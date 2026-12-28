@@ -79,6 +79,8 @@ pub struct Section {
     pub folder: str = ""
     /// The name of the `Origin` they come from. Empty for the first.
     pub origin: str = ""
+    /// Keeps the section in the plan and out of everything else: it is not captured and not shown.
+    pub off: bool = false
     pub groups: Vec<Group>
 }
 
@@ -126,6 +128,8 @@ pub struct Reference {
     pub places: Map<str, str>
     /// The whole name of every short name the prelude gives.
     pub prelude: Map<str, str>
+    /// What could not be loaded, and what to do about it.
+    pub problems: Vec<str> = []
 }
 
 /// `folder/name`, without folders that are only there to group: `(core)`.
@@ -191,26 +195,115 @@ priv fn bad_json(path: str, at: u64) -> bloodydocs.Error {
     bloodydocs.Error { path: path.clone(), message: "is not a reference file this version can read (byte $at)" }
 }
 
-/// Reads `plan.json` at `path`.
+/// Reads `plan.json` at `path`, without the sections that are off and the origins only they use.
 pub fn read_plan(path: str) -> Plan needs { std.sys.Fs } fails { bloodydocs.Error } {
     let text = bloodydocs.read_text(path)?
-    try { std.json.decode<Plan>(text)? } catch { std.json.Bad { at, .. } => fail bad_json(path, at) }
+    let plan = try { std.json.decode<Plan>(text)? } catch { std.json.Bad { at, .. } => fail bad_json(path, at) }
+    let sections: Vec<Section> = []
+    for section in plan.sections {
+        if !section.off { sections.push(section.clone()) }
+    }
+    let origins: Vec<Origin> = []
+    for i in 0..plan.origins.len() {
+        let used = false
+        for section in sections {
+            if section.origin == plan.origins[i].name || (i == 0 && section.origin.len() == 0) { used = true }
+        }
+        // The first stays: it is the one a section means when it names none.
+        if used || i == 0 { origins.push(plan.origins[i].clone()) }
+    }
+    plan.sections = sections
+    plan.origins = origins
+    plan
+}
+
+priv fn read_captured(path: str) -> Captured needs { std.sys.Fs } fails { bloodydocs.Error } {
+    let text = bloodydocs.read_text(path)?
+    try { std.json.decode<Captured>(text)? } catch { std.json.Bad { at, .. } => fail bad_json(path, at) }
+}
+
+/// `plan` with only the pages that `kept` is true for, in the order of `Plan.sheets`.
+priv fn Plan.only(plan: Plan, kept: Vec<bool>) -> Plan {
+    let out = plan.clone()
+    out.sections = []
+    let at: u64 = 0
+    for section in plan.sections {
+        let left = section.clone()
+        left.groups = []
+        for group in section.groups {
+            let some = group.clone()
+            some.topics = []
+            for topic in group.topics {
+                if kept[at] { some.topics.push(topic.clone()) }
+                at += 1
+            }
+            if some.topics.len() > 0 { left.groups.push(some.clone()) }
+        }
+        if left.groups.len() > 0 { out.sections.push(left.clone()) }
+    }
+    out
 }
 
 /// Loads the reference in the folder `dir`: its `plan.json` and the file of each page the plan
 /// describes. `base` is the address it is served under, such as `/docs/reference`.
-pub fn load(dir: str, base: str) -> Reference needs { std.sys.Fs } fails { bloodydocs.Error } {
-    let plan = read_plan("$dir/plan.json")?
-    let sheets = plan.sheets()
-    for i in 0..sheets.len() {
-        let name = sheets[i].path
-        let path = "$dir/$name.json"
-        let text = bloodydocs.read_text(path)?
-        let captured = try { std.json.decode<Captured>(text)? } catch { std.json.Bad { at, .. } => fail bad_json(path, at) }
-        sheets[i].doc = captured.doc.clone()
-        sheets[i].items = captured.items.clone()
+///
+/// A page whose file is missing or cannot be read is left out, and so is the whole reference when
+/// its plan is: the site is built without them. `Reference.problems` says what is wrong and how to
+/// put it right, and `load` prints it.
+pub fn load(dir: str, base: str) -> Reference needs { std.sys.Fs, std.sys.Stdio } {
+    let r = load_quietly(dir, base)
+    for problem in r.problems { std.sys.Stdio.eprintln("reference: $problem") }
+    r
+}
+
+/// What `load` does, without printing.
+pub fn load_quietly(dir: str, base: str) -> Reference needs { std.sys.Fs } {
+    let problems: Vec<str> = []
+    let plan = try { read_plan("$dir/plan.json")? } catch {
+        bloodydocs.Error { path, message } => {
+            problems.push("$path: $message. The site has no reference without it.")
+            Plan { title: "", origins: [], sections: [] }
+        }
     }
-    Reference.make(plan, sheets, base)
+    let sheets: Vec<Sheet> = []
+    let kept: Vec<bool> = []
+    let bad: Vec<str> = []
+    for sheet in plan.sheets() {
+        let name = sheet.path
+        let captured = try { read_captured("$dir/$name.json")? } catch {
+            bloodydocs.Error { path, message } => {
+                bad.push("$path $message")
+                Captured { items: [] }
+            }
+        }
+        if captured.items.len() == 0 {
+            kept.push(false)
+            continue
+        }
+        kept.push(true)
+        let full = sheet.clone()
+        full.doc = captured.doc.clone()
+        full.items = captured.items.clone()
+        sheets.push(full.clone())
+    }
+    if bad.len() > 0 {
+        let count = bad.len()
+        let all = kept.len()
+        problems.push("$count of $all pages are left out, because their files are missing or out of date:")
+        for i in 0..bad.len() {
+            if i == 5 && bad.len() > 6 {
+                let more = bad.len() - 5
+                problems.push("  and $more more")
+                break
+            }
+            let what = bad[i]
+            problems.push("  $what")
+        }
+        problems.push("Run scripts/reference.sh to write them; its first lines say how.")
+    }
+    let r = Reference.make(plan.only(kept), sheets, base)
+    r.problems = problems
+    r
 }
 
 /// A reference of `sheets`, with every name in them findable.
