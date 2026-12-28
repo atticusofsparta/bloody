@@ -34,7 +34,7 @@ csv
 | draw a terminal interface | `tui` | [Terminal interfaces](./terminal-interfaces.md) |
 | open a window | `ui` | [Native UI](../../ui/index.md) |
 
-The [API reference](/docs/reference/std) lists every name in `std`.
+The [API reference](/docs/reference) lists every name in `std`.
 
 ## Read the tables
 
