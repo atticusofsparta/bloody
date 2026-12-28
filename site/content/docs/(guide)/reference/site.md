@@ -10,9 +10,9 @@ A `Site` needs a `theme`. Everything else has a default.
 let site = bloodydocs.Site { title: "Tidy", theme: bloodydocs.theme.standard() }
 ```
 
-::type[bloodydocs.Site]{skip="history, facts, versions"}
+::type[bloodydocs.Site]{skip="history, facts, versions, shared"}
 
-`history`, `facts` and `versions` are filled in by `run` and `build`, for the theme.
+`history`, `facts`, `versions` and `shared` are filled in by `run` and `build`, for the theme.
 
 ## Links [#link]
 

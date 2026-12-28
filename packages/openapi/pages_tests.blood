@@ -1,0 +1,194 @@
+namespace bloodydocs.openapi
+
+/// A small API with one of most things.
+priv const PETS: str = "openapi: 3.1.0
+info: {title: Pets, version: '2', description: Animals and their people.}
+servers: [{url: /v1}]
+security: [{token: []}]
+tags: [{name: pets, x-displayName: All pets, description: The animals.}, {name: unused}]
+paths:
+  /pets/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}, example: 7}
+    get:
+      operationId: getPet
+      tags: [pets]
+      summary: Look at a pet
+      description: What is known of one animal.
+      parameters:
+        - {name: fields, in: query, schema: {type: array, items: {type: string}}}
+        - {name: X-Trace, in: header, deprecated: true, schema: {type: string}}
+      responses:
+        '200': {description: The pet., content: {application/json: {schema: {$$ref: '#/components/schemas/Pet'}}}}
+        '404': {}
+    put:
+      tags: [pets]
+      security: []
+      requestBody: {required: true, content: {application/json: {schema: {$$ref: '#/components/schemas/Pet'}}}}
+      responses: {'204': {description: Kept.}}
+  /health:
+    get: {responses: {'200': {description: Up.}}}
+webhooks:
+  petFound:
+    post:
+      requestBody: {content: {application/json: {schema: {$$ref: '#/components/schemas/Pet'}}}}
+      responses: {'200': {description: Heard.}}
+components:
+  securitySchemes: {token: {type: http, scheme: bearer}}
+  schemas:
+    Pet:
+      type: object
+      required: [name]
+      properties:
+        id: {type: integer, readOnly: true, example: 7}
+        name: {type: string, maxLength: 40, example: Rex, description: What it is called.}
+        kind: {type: string, enum: [cat, dog], default: dog}
+        parent: {$$ref: '#/components/schemas/Pet'}
+"
+
+priv fn page_at(files: Vec<bloodydocs.File>, path: str) -> str {
+    for file in files {
+        if file.path == path { return file.text.clone() }
+    }
+    "no file $path"
+}
+
+priv fn drawn(text: str) -> bloodydocs.markdown.Rendered {
+    let body = try { bloodydocs.split_frontmatter(text)?.body } catch { bloodydocs.BadFrontmatter { .. } => "bad frontmatter" }
+    bloodydocs.markdown.render(body, bloodydocs.markdown.Options { components: components() })
+}
+
+/// Whether an `id` is in `html` more than once: the first that is, or empty.
+priv fn twice_in(html: str) -> str {
+    let seen: Map<str, bool> = Map.new()
+    let at: u64 = 0
+    while at < html.len() {
+        at = bloodydocs.html.find_or_end(html, " id=\"", at)
+        if at >= html.len() { break }
+        let end = bloodydocs.html.find_or_end(html, "\"", at + 5)
+        let id = html[at + 5..end].clone()
+        if seen.contains(id) { return id }
+        seen.insert(id, true)
+        at = end
+    }
+    ""
+}
+
+test "every operation has a page, in a folder for its tag" {
+    let files = parse(PETS, "api", Options {}).files()
+    let paths: Vec<str> = []
+    for file in files { paths.push(file.path.clone()) }
+    for path in ["api/index.md", "api/meta.json", "api/pets/get-pet.md", "api/pets/meta.json", "api/operations/get-health.md", "api/webhooks/pet-found.md"] {
+        assert paths.contains(path)
+    }
+    let meta = page_at(files, "api/meta.json")
+    assert meta.contains("\"title\": \"Pets\"") && meta.contains("\"pages\": [\"pets\", \"operations\", \"webhooks\"]")
+    assert page_at(files, "api/pets/meta.json").contains("\"title\": \"All pets\"")
+    let page = page_at(files, "api/pets/get-pet.md")
+    assert page.starts_with("---\ntitle: \"Look at a pet\"\ndescription: \"What is known of one animal.\"\nfull: true\nbadge: GET\n---\n")
+}
+
+test "a page for each tag holds all of its operations" {
+    let files = parse(PETS, "api", Options { per: .Tag, root: true, icon: "", tags: ["reference"], playground: true }).files()
+    assert files.len() == 5
+    let page = page_at(files, "api/pets.md")
+    assert page.contains("tags: [\"reference\"]")
+    assert page.contains("## Look at a pet [#get-pet]")
+    let done = drawn(page)
+    assert twice_in(done.html) == ""
+    assert done.html.contains("id=\"get-pet.responses\"")
+    let meta = page_at(files, "api/meta.json")
+    assert meta.contains("\"root\": true") && meta.contains("[\"index\", \"pets\"") && !meta.contains("icon")
+}
+
+test "an operation shows what it takes, what it answers and who may call it" {
+    let files = parse(PETS, "api", Options { origin: "https://pets.test" }).files()
+    let done = drawn(page_at(files, "api/pets/get-pet.md"))
+    let html = done.html
+    assert twice_in(html) == ""
+    let titles: Vec<str> = []
+    for heading in done.toc { titles.push(heading.text.clone()) }
+    assert std.text.join(titles, ", ") == "Authorization, Path parameters, Query parameters, Headers, Responses"
+    assert html.contains("Bearer token") && html.contains("in the header <code>Authorization: Bearer …</code>")
+    assert html.contains("What it is called.") && html.contains("at most 40 characters")
+    assert html.contains(">deprecated<") && html.contains("Pet, as above") && html.contains(">required<")
+    // The answer without a description says what its code means.
+    assert html.contains(">Not found<")
+    // The server without a host is on the site's own.
+    assert html.contains("https://pets.test/v1/pets/7")
+    assert !html.contains(":::") && !html.contains("::part") && !html.contains("bd-oa-try")
+}
+
+test "who may call an operation is its own say, then the file's" {
+    let files = parse(PETS, "api", Options {}).files()
+    let put = files.len()
+    for i in 0..files.len() {
+        if files[i].text.contains("badge: PUT") { put = i }
+    }
+    assert put < files.len()
+    let html = drawn(files[put].text).html
+    assert html.contains("Anyone can call this.")
+    // What only an answer has is not part of a request.
+    assert !html.contains("id=\"body.id\"") && html.contains("id=\"body.name\"")
+}
+
+test "a webhook is told from the side of who gets it" {
+    let html = drawn(page_at(parse(PETS, "api", Options { playground: true }).files(), "api/webhooks/pet-found.md")).html
+    assert html.contains("The API sends this request to your server.")
+    assert !html.contains("curl") && !html.contains("bd-oa-try") && html.contains("Rex")
+}
+
+test "the panel is there only when it is asked for, and keeps no secret" {
+    let html = drawn(page_at(parse(PETS, "api", Options { playground: true }).files(), "api/pets/get-pet.md")).html
+    assert html.contains("<details class=\"bd-oa-try\" id=\"try\" data-search=\"off\">")
+    assert html.contains("data-method=\"GET\" data-path=\"/pets/{id}\"")
+    assert html.contains("type=\"password\"") && html.contains("autocomplete=\"off\"")
+    for word in ["localStorage", "sessionStorage", "document.cookie", "indexedDB"] { assert !SCRIPT.contains(word) }
+    assert SCRIPT.contains("credentials: 'omit'")
+}
+
+test "an API speaks the site's words" {
+    let labels = Labels { responses: "Antworten", required: "nötig", at_most: "höchstens {1}", characters: "{1} Zeichen", operations: "Aufrufe", example_request: "Beispiel", panel: PanelLabels { send: "Senden", fill_in: "Erst {1} ausfüllen." } }
+    let files = parse(PETS, "api", Options { labels, playground: true }).files()
+    let html = drawn(page_at(files, "api/pets/get-pet.md")).html
+    for word in [">nötig<", "höchstens 40 Zeichen", "Beispiel", ">Senden</button>", "Erst {1} ausfüllen."] { assert html.contains(word) }
+    // The anchor stays what it was, so that links do not break with the language.
+    assert html.contains("<h2 id=\"responses\">Antworten")
+    assert page_at(files, "api/operations/meta.json").contains("Aufrufe")
+    // English words travel with no page.
+    assert !page_at(parse(PETS, "api", Options { playground: true }).files(), "api/pets/get-pet.md").contains("at_most")
+}
+
+test "what is wrong with a file is said on its first page" {
+    let old = parse("{\"swagger\": \"2.0\", \"paths\": {}}", "api", Options {})
+    assert old.problems.len() == 1 && old.problems[0].contains("before OpenAPI 3")
+    assert drawn(page_at(old.files(), "api/index.md")).html.contains("before OpenAPI 3")
+    assert parse("openapi: 3.0.0\npaths: {}", "api", Options {}).problems[0].contains("no operations")
+    assert parse("just text", "api", Options {}).problems.len() == 1
+    assert parse("a: [1, ", "api", Options {}).problems.len() == 1
+    let lost = parse("openapi: 3.0.0\npaths: {/a: {get: {parameters: [{$$ref: '#/components/parameters/Nope'}], responses: {}}}}", "api", Options { samples: ["cobol"] })
+    assert lost.problems.len() == 2 && lost.problems[0].contains("Nope") && lost.problems[1].contains("cobol")
+}
+
+test "a file that is not there is a problem and not a crash" {
+    provide { std.sys.MemFs } {
+        let api = load("nowhere.yaml", "api", Options {})
+        assert api.problems.len() == 1 && api.problems[0].starts_with("nowhere.yaml ")
+        assert api.files().len() == 2
+    }
+}
+
+test "add gives a site the pages, and the components once" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("pets.yaml", PETS)?
+        std.sys.write_text("pets.json", "{\"openapi\": \"3.0.1\", \"info\": {\"title\": \"J\"}, \"paths\": {\"/a\": {\"get\": {\"responses\": {}}}}}")?
+        let site = bloodydocs.Site { theme: bloodydocs.Theme.plain(), title: "T", origin: "https://t.test" }
+        add(mut site, "pets.yaml", "one", Options {})
+        let n = site.components.len()
+        add(mut site, "pets.json", "two", Options {})
+        assert site.components.len() == n
+        assert page_at(site.files, "one/pets/get-pet.md").contains("https://t.test/v1/pets/7")
+        // One tag, or none, needs no folder of its own.
+        assert page_at(site.files, "two/get-a.md").contains("badge: GET")
+    }
+}

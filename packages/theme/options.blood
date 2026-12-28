@@ -11,6 +11,12 @@ pub enum Layout {
     /// In a header across the whole window, with the root folders as a row of tabs in it. The
     /// sidebar below holds the pages alone. It suits a site with three or more root folders.
     Notebook
+    /// On top of the sidebar, as in `.Window`. The page fills the window, and the sidebar and the
+    /// bar float over it on panes that let a little of it through.
+    Floating
+    /// In a dock at the foot of the window, with the contents, the arrows to the next pages and the
+    /// search button. The article has nothing beside it, and the sidebar opens over it.
+    Dock
 }
 
 /// How round the corners of every part are: see `bloodydocs.theme.Options.radius`.
@@ -89,7 +95,8 @@ priv const GEIST_MONO_STAND_IN: str = r#"@font-face { font-family: "Geist Mono s
 /// The theme's settings, for `bloodydocs.theme.with`. `Options {}` is the usual look.
 pub struct Options {
     /// Where the site's name, the search field and the root folders are: on top of the sidebar
-    /// (`.Window`, the default) or in a header across the top (`.Notebook`).
+    /// (`.Window`, the default), in a header across the top (`.Notebook`), on a sidebar that floats
+    /// over the page (`.Floating`), or in a dock at the foot of the window (`.Dock`).
     pub layout: Layout = .Window
     /// The corners of panels, cards, buttons and fields: `.Round` (the default), `.Small` or
     /// `.Square`.
@@ -117,7 +124,7 @@ pub struct Options {
     pub mono: Face = Face {}
     /// Folders this deep in the sidebar start open: `1` opens the outermost ones.
     pub open_level: u64 = 0
-    /// Whether the sidebar can be hidden on wide screens.
+    /// Whether the sidebar can be hidden on wide screens. In `.Dock` it always is.
     pub collapsible: bool = true
     /// Whether it starts hidden there, until the reader shows it. Their choice is remembered.
     pub folded: bool = false
@@ -132,7 +139,7 @@ pub struct Options {
     /// Whether the browser fetches a page when the pointer rests on a link to it.
     pub prefetch: bool = true
     /// Your own header, on pages outside the docs and across the top of the notebook layout. This
-    /// and the five below are functions that answer HTML. Each has a usual one that yours can call
+    /// and the ones below are functions that answer HTML. Each has a usual one that yours can call
     /// and add to: `bloodydocs.theme.header` here. On small screens the bar with the menu button
     /// stays above it.
     pub header: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
@@ -140,6 +147,13 @@ pub struct Options {
     pub footer: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
     /// What is under the site's name in the sidebar, in the place of `bloodydocs.theme.sidebar_top`.
     pub sidebar_top: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
+    /// A few words of your own between that and the page tree, such as which version this is. The
+    /// theme has none, and draws nothing where this answers an empty text.
+    pub sidebar_notice: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
+    /// What a row of the page tree says, in the place of `bloodydocs.theme.sidebar_row`: a page, a
+    /// folder or a link. The usual row is the icon, the name and the page's `badge`. The link around
+    /// the row, its arrow and the mark of the page being read stay the theme's.
+    pub sidebar_row: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Node) -> str> = .None
     /// The foot of the sidebar, in the place of `bloodydocs.theme.sidebar_end`.
     pub sidebar_end: Option<fn(bloodydocs.Site, bloodydocs.Source, bloodydocs.Spot) -> str> = .None
     /// What comes before the text of a page, in the place of `bloodydocs.theme.article_top`.
@@ -171,11 +185,11 @@ priv fn yes(b: bool) -> str {
 priv fn settings_of(o: Options) -> Vec<bloodydocs.Attr> {
     let level = o.open_level
     [
-        bloodydocs.Attr { name: "layout", value: if o.layout is .Notebook { "notebook" } else { "window" } },
+        bloodydocs.Attr { name: "layout", value: match o.layout { .Window => "window", .Notebook => "notebook", .Floating => "floating", .Dock => "dock" } },
         bloodydocs.Attr { name: "contents", value: match o.contents { .Rail => "rail", .Line => "line", .Block => "block" } },
         bloodydocs.Attr { name: "open", value: "$level" },
         bloodydocs.Attr { name: "collapsible", value: yes(o.collapsible) },
-        bloodydocs.Attr { name: "folded", value: yes(o.collapsible && o.folded) },
+        bloodydocs.Attr { name: "folded", value: yes(o.collapsible && o.folded && o.layout != .Dock) },
         bloodydocs.Attr { name: "search", value: yes(o.search) },
         bloodydocs.Attr { name: "actions", value: yes(o.actions) },
         bloodydocs.Attr { name: "assistants", value: yes(o.assistants) },
@@ -190,6 +204,7 @@ priv fn pieces_of(o: Options) -> Vec<bloodydocs.OwnPiece> {
     if o.header is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.Header), draw }) }
     if o.footer is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.Footer), draw }) }
     if o.sidebar_top is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.SidebarTop), draw }) }
+    if o.sidebar_notice is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.SidebarNotice), draw }) }
     if o.sidebar_end is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.SidebarEnd), draw }) }
     if o.article_top is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.ArticleTop), draw }) }
     if o.article_end is .Some(draw) { own.push(bloodydocs.OwnPiece { name: own_name(.ArticleEnd), draw }) }
@@ -278,7 +293,8 @@ pub fn with(options: Options) -> bloodydocs.Theme {
         style: join([
             TOKENS.clone(), face_style(options.sans, "--bd-font-sans", SANS), face_style(options.mono, "--bd-font-mono", MONO),
             style_of(options), BASE_STYLE.clone(), SHELL_STYLE.clone(), SIDEBAR_STYLE.clone(),
-            ARTICLE_STYLE.clone(), SEARCH_STYLE.clone(), HOME_STYLE.clone(),
+            ARTICLE_STYLE.clone(), SEARCH_STYLE.clone(), HOME_STYLE.clone(), layout_style(options.layout),
+            if options.sidebar_notice is .Some(_) { NOTICE_STYLE.clone() } else { "" },
             if options.banner is .Dithered { DITHERED_BANNER.clone() } else { "" },
             bloodydocs.components.CODE_STYLE.clone(), bloodydocs.components.STYLE.clone(), LAST_STYLE.clone(),
         ]),
@@ -290,5 +306,6 @@ pub fn with(options: Options) -> bloodydocs.Theme {
         icons: OWN_ICONS.split(" "),
         settings: settings_of(options),
         pieces: pieces_of(options),
+        row: options.sidebar_row,
     }
 }

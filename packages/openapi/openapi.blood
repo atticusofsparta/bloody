@@ -1,0 +1,164 @@
+/// Pages about an HTTP API, made from the file that describes it: OpenAPI 3.0 or 3.1, in JSON or YAML.
+/// The file is read when the site starts and its pages exist only in the program, as if they were in
+/// the content folder.
+///
+/// ```blood
+/// bloodydocs.openapi.add(mut site, "openapi/pets.yaml", "pets", bloodydocs.openapi.Options {})
+/// ```
+namespace bloodydocs.openapi
+
+/// What gets a page of its own.
+@derive(Copy, Eq)
+pub enum Per {
+    /// Each operation. The pages are in a folder for each tag.
+    Operation
+    /// Each tag, with all of its operations under one another.
+    Tag
+}
+
+/// How an API is shown. Every setting has a default.
+pub struct Options {
+    pub per: Per = .Operation
+    /// The title of the API's first page and of its folder. Empty for the one in the file.
+    pub title: str = ""
+    /// The folder's icon in the sidebar, one of `bloodydocs.ICONS`.
+    pub icon: str = "code"
+    /// Whether the API is a part of the site with a sidebar of its own.
+    pub root: bool = false
+    /// Whether a page has a panel that fills in a request and sends it from the reader's browser. The
+    /// API has to allow the site's address to call it (CORS).
+    pub playground: bool = false
+    /// The languages of the example requests, in this order: `curl`, `javascript`, `python`, `go` and
+    /// `blood`. Empty leaves them out.
+    pub samples: Vec<str> = ["curl", "javascript", "python", "go", "blood"]
+    /// The address of the API, in place of the servers in the file.
+    pub server: str = ""
+    /// Where a server is that the file gives without a host, such as `/v1`, for the example requests.
+    /// `add` sets it to the site's own `origin`.
+    pub origin: str = ""
+    /// Words added to the `tags` of every page. With `reference` they are held in the search index
+    /// that loads later, below the site's other pages.
+    pub tags: Vec<str> = []
+    /// The words the pages write themselves.
+    pub labels: Labels = Labels {}
+}
+
+/// Some of an API's operations under one name.
+priv struct Group {
+    title: str
+    /// Its folder, or its page when each tag has one.
+    slug: str
+    /// Markdown.
+    doc: str = ""
+    operations: Vec<Operation> = []
+}
+
+/// An API, read and ready to be made into pages.
+pub struct Api {
+    pub tree: Tree
+    /// The folder its pages are in, inside the content folder.
+    pub folder: str
+    pub options: Options
+    /// What is wrong with the file. The API's first page shows it, and a site with such a page is not
+    /// built.
+    pub problems: Vec<str> = []
+}
+
+/// Reads the OpenAPI file at `file`, relative to where the program runs. Its pages will be in `folder`
+/// of the content, such as `reference/pets`. A file that cannot be read makes an API with a problem
+/// and without operations.
+pub fn load(file: str, folder: str, options: Options) -> Api needs { std.sys.Fs } {
+    let problems: Vec<str> = []
+    let text = try { bloodydocs.read_text(file)? } catch {
+        bloodydocs.Error { message, .. } => {
+            problems.push("$file $message")
+            ""
+        }
+    }
+    if problems.len() > 0 { return Api { tree: Tree.new(), folder: folder.clone(), options: options.clone(), problems } }
+    let api = parse(text, folder, options)
+    for problem in api.problems { problems.push("$file: $problem") }
+    api.problems = problems
+    api
+}
+
+/// The API that `text` describes.
+pub fn parse(text: str, folder: str, options: Options) -> Api {
+    let api = Api { tree: Tree.new(), folder: folder.clone(), options: options.clone() }
+    let tree = read_tree(text) catch {
+        bloodydocs.Error { message, .. } => {
+            api.problems.push("The file $message.")
+            return api
+        }
+    }
+    let version = tree.text(1, "openapi")
+    if tree.get(1, "swagger") > 0 {
+        api.problems.push("This is a file of version ${tree.text(1, "swagger")}, from before OpenAPI 3. A converter such as `swagger2openapi` brings it up to date.")
+        return api
+    }
+    if !version.starts_with("3.") {
+        api.problems.push("This is not an OpenAPI 3 file: it has no line such as `openapi: 3.1.0`.")
+        return api
+    }
+    let found: Vec<str> = []
+    tree.link(mut found)
+    for problem in found { api.problems.push("$problem.") }
+    for name in options.samples {
+        if !LANGUAGES.split(" ").contains(name) { api.problems.push("There are no example requests in `$name`. The languages are ${LANGUAGES.replace(" ", ", ")}.") }
+    }
+    api.tree = tree
+    if operations_of(api.tree).len() == 0 { api.problems.push("The file has no operations: nothing under `paths` or `webhooks`.") }
+    api
+}
+
+/// Reads the OpenAPI file at `file` and adds its pages to `site`, in `folder` of the content, with the
+/// components, the styles and the script they need. It can be called again for another API.
+pub fn add(mut site: bloodydocs.Site, file: str, folder: str, options: Options) needs { std.sys.Fs } {
+    let set = options.clone()
+    if set.origin.len() == 0 { set.origin = site.origin.clone() }
+    let api = load(file, folder, set)
+    for page in api.files() { site.files.push(page.clone()) }
+    for one in site.components {
+        if one.name == "api-operation" { return }
+    }
+    site.components.append_cloned(components())
+    site.style.push(STYLE)
+    site.theme.script.push(SCRIPT)
+}
+
+/// The operations by their first tag: the tags in the order of the file's own list, then the others,
+/// and those without a tag at the end.
+priv fn groups_of(t: Tree, l: Labels) -> Vec<Group> {
+    let groups: Vec<Group> = []
+    for tag in t.list(1, "tags") {
+        let name = t.text(tag, "name")
+        let shown = t.text(tag, "x-displayName")
+        if shown.len() == 0 { shown = t.text(tag, "summary") }
+        groups.push(Group { title: if shown.len() > 0 { shown } else { name.clone() }, slug: slug(name), doc: t.text(tag, "description") })
+    }
+    for i in 0..groups.len() {
+        if groups[i].slug.len() == 0 || groups[i].slug == "index" { groups[i].slug = "tag-${i + 1}" }
+    }
+    let plain = Group { title: l.operations.clone(), slug: "operations" }
+    let hooks = Group { title: l.webhooks.clone(), slug: "webhooks" }
+    for op in operations_of(t) {
+        if op.tags.len() == 0 {
+            if op.hook { hooks.operations.push(op.clone()) } else { plain.operations.push(op.clone()) }
+            continue
+        }
+        let name = slug(op.tags[0])
+        let at = groups.len()
+        for i in 0..groups.len() {
+            if groups[i].slug == name { at = i }
+        }
+        if at == groups.len() { groups.push(Group { title: op.tags[0].clone(), slug: name }) }
+        groups[at].operations.push(op.clone())
+    }
+    groups.push(plain)
+    groups.push(hooks)
+    let used: Vec<Group> = []
+    for group in groups {
+        if group.operations.len() > 0 { used.push(group.clone()) }
+    }
+    used
+}

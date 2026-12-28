@@ -11,12 +11,14 @@ priv enum Piece {
     Footer
     Sidebar
     SidebarTop
+    SidebarNotice
     SidebarEnd
     SectionSwitcher
     PageTree
     SideLinks
     SearchButton
     SearchDialog
+    Dock
     ThemeSwitch
     LanguageMenu
     Breadcrumb
@@ -37,6 +39,7 @@ priv fn own_name(piece: Piece) -> str {
         .Header => "header"
         .Footer => "footer"
         .SidebarTop => "sidebar_top"
+        .SidebarNotice => "sidebar_notice"
         .SidebarEnd => "sidebar_end"
         .ArticleTop => "article_top"
         .ArticleEnd => "article_end"
@@ -72,7 +75,7 @@ priv fn push_piece(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodyd
         .SidebarEnd => push_sidebar_end(mut out, site, src, f)
         .SectionSwitcher => push_switchers(mut out, f)
         .PageTree => push_page_tree(mut out, site, src, f)
-        .SideLinks => push_side_links(mut out, f, [])
+        .SideLinks => push_side_links(mut out, site, src, f, [])
         .SearchButton => push_search_field(mut out, site, f)
         .SearchDialog => push_search(mut out, site, f)
         .ThemeSwitch => push_theme_switch(mut out, f)
@@ -80,6 +83,9 @@ priv fn push_piece(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodyd
         .Contents => push_contents(mut out, f)
         .ContentsMenu => push_contents_menu(mut out, f)
         .Breadcrumb => push_crumbs(mut out, src.breadcrumb(f.url), if f.page is .Some(i) { src.pages[i].title } else { "" }, f, "bd-crumbs")
+        .Dock => push_dock(mut out, site, src, f)
+        // The theme has nothing to say there.
+        .SidebarNotice => ()
         _ => if f.page is .Some(i) { push_page_piece(mut out, site, src, f, i, piece) }
     }
 }
@@ -127,8 +133,8 @@ pub fn footer(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot
     drawn_alone(site, src, at, .Footer)
 }
 
-/// The whole sidebar, which is a drawer on small screens: the site's name, `sidebar_top`, the links,
-/// the page tree and `sidebar_end`.
+/// The whole sidebar, which is a drawer on small screens: the site's name, `sidebar_top`, what
+/// `Options.sidebar_notice` answers, the links, the page tree and `sidebar_end`.
 pub fn sidebar(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
     drawn_alone(site, src, at, .Sidebar)
 }
@@ -154,6 +160,33 @@ pub fn section_switcher(site: bloodydocs.Site, src: bloodydocs.Source, at: blood
 /// The tree of the pages in this section, with folders that open and the page being read marked.
 pub fn page_tree(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
     drawn_alone(site, src, at, .PageTree)
+}
+
+/// What a row of the page tree says: the icon and the name of `node`, which is a page, a folder or a
+/// link, and the badge of a page that has one. The link or the button around it is the tree's own.
+/// The usual `Options.sidebar_row`.
+pub fn sidebar_row(_site: bloodydocs.Site, _src: bloodydocs.Source, node: bloodydocs.Node) -> str {
+    let out = std.bytes.Bytes.new()
+    match node {
+        bloodydocs.Node.Page { name, icon, badge, .. } => {
+            push_plain(mut out, icon, name)
+            if badge.len() > 0 {
+                out.push_str(" <small>")
+                esc(mut out, badge)
+                out.push_str("</small>")
+            }
+        }
+        bloodydocs.Node.Folder { name, icon, .. } => push_plain(mut out, icon, name)
+        bloodydocs.Node.Separator { name, icon } => push_plain(mut out, icon, name)
+    }
+    out.to_str() ?? ""
+}
+
+/// The dock at the foot of the window, the whole navigation of `dock_layout`: the site's mark, the
+/// button that opens the sidebar and names the page, the contents, the arrows to the pages before
+/// and after, and the search button.
+pub fn dock(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot) -> str {
+    drawn_alone(site, src, at, .Dock)
 }
 
 /// The site's links as rows like those of the page tree. Links that are icons are left out.

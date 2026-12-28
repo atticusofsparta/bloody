@@ -1,0 +1,291 @@
+# The example behind /docs/openapi/shelter. The shelter and its API are made up.
+openapi: 3.1.0
+info:
+  title: Shelter API
+  version: 2.4.0
+  summary: Pets, the people who take them home, and the visits in between.
+  description: |
+    This API is made up. It is here to show what `bloodydocs.openapi` makes of a file.
+
+    Every answer is JSON. A list comes in pages of at most 100: send the `next` of one page as the
+    `cursor` of the following request, until there is no `next`.
+  contact: {name: The shelter's desk, email: desk@example.com}
+  license: {name: MIT, url: https://opensource.org/license/mit}
+servers:
+  - {url: https://api.example.com/v2, description: Production}
+  - {url: https://sandbox.example.com/v2, description: Sandbox}
+security:
+  - token: []
+tags:
+  - {name: pets, x-displayName: Pets, description: The animals that live at the shelter.}
+  - {name: visits, x-displayName: Visits, description: A person meets a pet before they take it home.}
+  - {name: events, x-displayName: Events, description: What the shelter tells your server.}
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      tags: [pets]
+      summary: List pets
+      description: The pets that match every filter, those that arrived last first.
+      security: [{token: []}, {}]
+      parameters:
+        - {name: kind, in: query, description: Only animals of these kinds., schema: {type: array, items: {$ref: "#/components/schemas/Kind"}}, example: [cat, dog], style: form, explode: false}
+        - {name: ready, in: query, description: Only pets that can go home now., schema: {type: boolean, default: false}}
+        - {$ref: "#/components/parameters/Limit"}
+        - {$ref: "#/components/parameters/Cursor"}
+      responses:
+        "200":
+          description: A page of pets.
+          headers:
+            X-Total: {description: How many pets match in all., schema: {type: integer, example: 42}}
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/Pet"}}
+                  next: {type: [string, "null"], description: The `cursor` of the next page. `null` on the last one.}
+        "401": {$ref: "#/components/responses/NoToken"}
+    post:
+      operationId: addPet
+      tags: [pets]
+      summary: Add a pet
+      description: |
+        Registers a pet that has just arrived.
+
+        A pet is not `ready` until a vet has seen it, so a new one never is. The `chip` is what tells
+        two pets apart: adding a pet whose chip is known already answers with `409`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewPet"}
+            examples:
+              cat:
+                summary: A cat
+                value: {name: Miso, kind: cat, born: "2024-05-02", traits: {indoor: true, lives: 9}}
+              dog:
+                summary: A dog
+                value: {name: Otto, kind: dog, chip: "985112004567890", traits: {walks: 3, off_leash: false}}
+      responses:
+        "201":
+          description: The pet is registered.
+          headers:
+            Location: {description: The address of the new pet., schema: {type: string, format: uri-reference}}
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Pet"}}
+        "401": {$ref: "#/components/responses/NoToken"}
+        "409":
+          description: There is a pet with this chip.
+          content:
+            application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}
+  /pets/{petId}:
+    parameters:
+      - {name: petId, in: path, required: true, description: The pet's `id`., schema: {type: string, pattern: "^pet_[a-z0-9]+$", example: pet_7f3k}}
+    get:
+      operationId: getPet
+      tags: [pets]
+      summary: Get a pet
+      security: [{token: []}, {}]
+      responses:
+        "200":
+          description: The pet.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Pet"}}
+        "404": {$ref: "#/components/responses/NoPet"}
+    patch:
+      operationId: updatePet
+      tags: [pets]
+      summary: Change a pet
+      description: Changes the fields that are sent and leaves the others.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: {type: string, minLength: 1, maxLength: 60, example: Miso}
+                ready: {type: boolean, description: Whether a vet has seen it., example: true}
+                notes: {type: [string, "null"], maxLength: 2000}
+      responses:
+        "200":
+          description: The pet as it is now.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Pet"}}
+        "404": {$ref: "#/components/responses/NoPet"}
+    delete:
+      operationId: removePet
+      tags: [pets]
+      summary: Remove a pet
+      description: Takes a pet off the books for good, with its photos and visits.
+      security: [{oauth: ["pets:remove"]}]
+      responses:
+        "204": {description: The pet is gone.}
+        "404": {$ref: "#/components/responses/NoPet"}
+  /pets/{petId}/photos:
+    parameters:
+      - {name: petId, in: path, required: true, description: The pet's `id`., schema: {type: string, example: pet_7f3k}}
+    post:
+      operationId: addPhoto
+      tags: [pets]
+      summary: Add a photo
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [photo]
+              properties:
+                photo: {type: string, format: binary, description: A JPEG or PNG of at most 8 MB.}
+                caption: {type: string, maxLength: 140, example: Asleep on the radiator}
+      responses:
+        "201":
+          description: The photo is stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url]
+                properties:
+                  url: {type: string, format: uri}
+        "413": {description: The photo is too large.}
+  /visits:
+    post:
+      operationId: bookVisit
+      tags: [visits]
+      summary: Book a visit
+      requestBody:
+        required: true
+        content:
+          application/json: {schema: {$ref: "#/components/schemas/NewVisit"}}
+      responses:
+        "201":
+          description: The visit is booked.
+          content:
+            application/json: {schema: {$ref: "#/components/schemas/Visit"}}
+        "422":
+          description: The shelter is closed then, or the pet has a visitor already.
+          content:
+            application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}
+      callbacks:
+        reminder:
+          "{$request.body#/remind_at}":
+            post:
+              description: Sent a day before the visit, when the booking has a `remind_at`.
+              requestBody:
+                content:
+                  application/json: {schema: {$ref: "#/components/schemas/Visit"}}
+              responses:
+                "200": {description: Your server has it. Anything else is tried again for an hour.}
+webhooks:
+  petReady:
+    post:
+      operationId: petReady
+      tags: [events]
+      summary: A pet can go home
+      description: Sent when a vet has cleared a pet.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event, pet]
+              properties:
+                event: {const: pet.ready}
+                pet: {$ref: "#/components/schemas/Pet"}
+      responses:
+        "200": {description: Your server has it.}
+components:
+  securitySchemes:
+    token: {type: http, scheme: bearer, description: "A token from your account's settings."}
+    oauth:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://api.example.com/oauth/authorize
+          tokenUrl: https://api.example.com/oauth/token
+          scopes: {"pets:remove": Remove pets for good}
+  parameters:
+    Limit: {name: limit, in: query, description: How many to answer with at most., schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
+    Cursor: {name: cursor, in: query, description: Where the page starts., schema: {type: string}}
+  responses:
+    NoToken:
+      description: The token is missing or no longer valid.
+      content:
+        application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}
+    NoPet:
+      description: There is no such pet.
+      content:
+        application/problem+json: {schema: {$ref: "#/components/schemas/Problem"}}
+  schemas:
+    Kind:
+      type: string
+      enum: [cat, dog, rabbit]
+    NewPet:
+      type: object
+      required: [name, kind]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 60, description: What it is called., example: Miso}
+        kind: {$ref: "#/components/schemas/Kind"}
+        born: {type: string, format: date, description: The day it was born. An estimate is fine.}
+        chip: {type: string, pattern: "^[0-9]{15}$", description: The number on its microchip., example: "985112004567890"}
+        traits:
+          description: What only this kind of animal has.
+          oneOf:
+            - {$ref: "#/components/schemas/CatTraits"}
+            - {$ref: "#/components/schemas/DogTraits"}
+    Pet:
+      allOf:
+        - {$ref: "#/components/schemas/NewPet"}
+        - type: object
+          required: [id, ready, arrived]
+          properties:
+            id: {type: string, readOnly: true, example: pet_7f3k}
+            ready: {type: boolean, description: Whether it can go home.}
+            arrived: {type: string, format: date-time}
+            siblings: {type: array, description: Pets it came with and should leave with., items: {$ref: "#/components/schemas/Pet"}}
+            box: {type: integer, deprecated: true, description: The number of its box. Use `place` instead.}
+            place: {type: string, description: Where it sleeps., example: "Hall 2, box 14"}
+    CatTraits:
+      type: object
+      properties:
+        indoor: {type: boolean, description: Whether it has to stay inside.}
+        lives: {type: integer, minimum: 0, maximum: 9, default: 9}
+    DogTraits:
+      type: object
+      properties:
+        walks: {type: integer, minimum: 1, description: How many walks it needs in a day., example: 3}
+        off_leash: {type: boolean, description: Whether it comes when it is called.}
+    NewVisit:
+      type: object
+      required: [pet, at, visitor]
+      properties:
+        pet: {type: string, description: The pet's `id`., example: pet_7f3k}
+        at: {type: string, format: date-time}
+        visitor:
+          type: object
+          required: [name, email]
+          properties:
+            name: {type: string, example: Ada Park}
+            email: {type: string, format: email}
+        remind_at: {type: string, format: uri, description: An address of yours that is told a day before., example: "https://example.com/hooks/visit"}
+    Visit:
+      allOf:
+        - {$ref: "#/components/schemas/NewVisit"}
+        - type: object
+          required: [id, state]
+          properties:
+            id: {type: string, example: vis_20c1}
+            state:
+              enum: [booked, done, missed]
+              x-enumDescriptions: {booked: It is still to come., done: They met., missed: Nobody came.}
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        title: {type: string, description: What went wrong, example: Not found}
+        status: {type: integer, description: The status code of the answer., example: 404}
+        detail: {type: string, description: "What to do about it, for a person."}

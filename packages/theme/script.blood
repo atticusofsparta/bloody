@@ -66,14 +66,14 @@ pub const SCRIPT: str = r#"(function () {
   var opener = doc.querySelector('.bd-drawer-open');
   var narrow = matchMedia('(max-width: 879.98px)');
   if (sidebar && opener) {
-    var others = all('.bd-topbar, .bd-header, .bd-news, .bd-panel, .bd-route, .bd-footer, .bd-skip');
+    var others = all('.bd-topbar, .bd-dock, .bd-header, .bd-news, .bd-panel, .bd-route, .bd-footer, .bd-skip');
     var drawer = function (open) {
       if (open === ('drawer' in root.dataset)) return;
       if (open) root.dataset.drawer = ''; else delete root.dataset.drawer;
       others.forEach(function (el) { el.inert = open; });
       opener.setAttribute('aria-expanded', String(open));
       if (open) { sidebar.setAttribute('role', 'dialog'); sidebar.setAttribute('aria-modal', 'true'); sidebar.querySelector('.bd-drawer-close').focus(); }
-      else { sidebar.removeAttribute('role'); sidebar.removeAttribute('aria-modal'); if (narrow.matches) opener.focus(); }
+      else { sidebar.removeAttribute('role'); sidebar.removeAttribute('aria-modal'); if (opener.getClientRects().length) opener.focus(); }
     };
     opener.setAttribute('role', 'button');
     opener.setAttribute('aria-expanded', 'false');
@@ -99,7 +99,7 @@ pub const SCRIPT: str = r#"(function () {
   }
 
   // The sidebar on wide screens: hidden and shown, its folders and its place kept between pages
-  var toggle = doc.querySelector('.bd-side-toggle');
+  var toggle = doc.querySelector('.bd-side-toggle'), dock = doc.querySelector('.bd-dock');
   function setSidebar(open) {
     if (open) delete root.dataset.sidebar; else root.dataset.sidebar = 'closed';
     save('localStorage', 'bd-sidebar', open ? 'open' : 'closed');
@@ -108,10 +108,12 @@ pub const SCRIPT: str = r#"(function () {
   if (toggle) {
     toggle.setAttribute('aria-expanded', String(root.dataset.sidebar !== 'closed'));
     toggle.addEventListener('click', function () { setSidebar(root.dataset.sidebar === 'closed'); });
+  }
+  if (toggle || dock) {
     doc.addEventListener('keydown', function (e) {
-      if (e.key.toLowerCase() === 'b' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !typing(e) && !narrow.matches) {
+      if (e.key.toLowerCase() === 'b' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !typing(e) && (dock || !narrow.matches)) {
         e.preventDefault();
-        setSidebar(root.dataset.sidebar === 'closed');
+        if (dock) drawer(!('drawer' in root.dataset)); else setSidebar(root.dataset.sidebar === 'closed');
       }
     });
   }
@@ -222,7 +224,7 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   var doc = document, root = doc.documentElement;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   var bar = doc.querySelector('.bd-strip'), title = doc.querySelector('.bd-title h1'), article = doc.querySelector('.bd-article');
-  var side = doc.querySelector('.bd-toc'), menu = doc.querySelector('.bd-toc-menu');
+  var side = doc.querySelector('.bd-toc'), menu = doc.querySelector('.bd-toc-menu'), dock = doc.querySelector('.bd-dock');
   var lists = [side, menu].filter(Boolean).map(function (el) { return all('a', el); });
   var heads = lists.length ? lists[0].map(function (a) { return doc.getElementById(decodeURIComponent(a.hash.slice(1))); }) : [];
   var now = doc.querySelector('.bd-toc-now'), usual = now && now.textContent;
@@ -271,7 +273,8 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   }
 
   function follow() {
-    var top = bar ? bar.getBoundingClientRect().bottom : 0, bottom = window.innerHeight;
+    // What can be read: between the bar, unless it has scrolled away, and the dock
+    var top = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0, bottom = dock ? dock.getBoundingClientRect().top : window.innerHeight;
     flag('scrolled', window.scrollY > 4);
     if (title) flag('past', title.getBoundingClientRect().bottom < top);
     if (!heads.length) return;
@@ -283,7 +286,7 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
       if (y < top + 8) above = i;
       else if (y < bottom - 24) { if (first < 0) first = i; last = i; }
     });
-    var atEnd = window.scrollY + bottom >= root.scrollHeight - 2;
+    var atEnd = window.scrollY + window.innerHeight >= root.scrollHeight - 2;
     if (above >= 0 && (first < 0 || heads[first].getBoundingClientRect().top > top + 140)) { first = above; if (last < 0) last = above; }
     if (first < 0) { first = last = -1; }
     lists.forEach(function (links) {
@@ -312,6 +315,12 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
       menu.style.setProperty('--bd-progress', span <= 0 ? 0 : atEnd ? 1 : Math.max(0, Math.min(1, (top - box.top) / span)).toFixed(3));
     }
   }
+
+  // The menu opens at the heading being read
+  if (menu) menu.addEventListener('toggle', function () {
+    var a = menu.querySelector('a[aria-current]'), sheet = menu.querySelector('.bd-sheet');
+    if (menu.open && a) sheet.scrollTop = a.offsetTop - sheet.clientHeight / 2;
+  });
 
   var queued = false;
   function queue() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; follow(); }); } }

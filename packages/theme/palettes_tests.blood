@@ -100,3 +100,42 @@ test "every palette can be read on every neutral, in both themes" {
     }
     assert low == ""
 }
+
+/// The share of the raised surface in a pane, out of 100.
+priv fn pane_share() -> f64 {
+    let parts = layout_style(.Floating).split("--bd-pane: color-mix(in srgb, var(--bd-raised) ")
+    let rest = parts[1]
+    let share = std.num.parse_u64(rest[0..bloodydocs.html.find_or_end(rest, "%", 0)]) ?? 0
+    share.to_f64()
+}
+
+priv fn mixed(a: Color, b: Color, share: f64) -> Color {
+    let rest = 100.0 - share
+    Color { r: (a.r * share + b.r * rest) / 100.0, g: (a.g * share + b.g * rest) / 100.0, b: (a.b * share + b.b * rest) / 100.0 }
+}
+
+test "a pane over the page can be read whatever is behind it" {
+    let share = pane_share()
+    assert share > 80.0 && share < 100.0
+    let neutrals: [Neutral] = [.Gray, .Cool, .Warm]
+    let low = ""
+    for n in 0..neutrals.len() {
+        let css = TOKENS.clone()
+        css.push(style_of(Options { neutral: neutrals[n] }))
+        for dark in [false, true] {
+            for behind in ["#000000", "#ffffff"] {
+                let pane = mixed(color_in(css, "--bd-raised", dark), hex(behind), share)
+                let ink = color_in(css, "--bd-ink", dark)
+                for text in ["ink", "muted"] {
+                    let color = color_in(css, "--bd-$text", dark)
+                    // On the pane, and for ink on the row being read, which is a little ink over it.
+                    let ratio = contrast(color, pane)
+                    if ratio < 4.5 { low.push("neutral $n dark $dark: $text over $behind $ratio\n") }
+                }
+                let row = contrast(ink, mixed(ink, pane, 9.0))
+                if row < 4.5 { low.push("neutral $n dark $dark: the row over $behind $row\n") }
+            }
+        }
+    }
+    assert low == ""
+}

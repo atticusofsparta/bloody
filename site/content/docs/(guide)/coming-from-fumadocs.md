@@ -18,6 +18,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | `fumadocs-core` | [`bloodydocs`](../headless/index.md) |
 | `fumadocs-ui` | [`bloodydocs.theme` and `bloodydocs.components`](../ui/index.md) |
 | `fumadocs-mdx` | Part of the core: [the content source](../headless/source.md) |
+| `fumadocs-openapi` | [`bloodydocs.openapi`](./openapi/index.md) |
 | `create-fumadocs-app` | [`bloodydocs new`](./quick-start.md) |
 | `defineDocs`, `loader()` | `Site.content` and `Site.base_url`, read by [`site.load()`](../headless/commands.md) |
 | `page.mdx` | [`page.md`](./writing/pages.md) |
@@ -92,8 +93,7 @@ This moves files.
 ```
 
 It names each file with a component or an icon it does not know, or a link that leads nowhere, and notes each `.mdx` file that is
-still there, since those are not read. JSX that is left over is not an error:
-it is taken for HTML, so look for `<` followed by a capital letter yourself.
+still there, since those are not read. It also names each line where JSX, an `import` or an `export` is left, with what to write in its place.
 :::
 
 ## What there is not
@@ -110,7 +110,6 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Ask AI, an MCP server | No. A menu opens the page in Claude or ChatGPT, and [the Markdown](./language-models.md) is there for other programs |
 | Collections with schemas of their own | No. There is one content folder, and [a blog](./writing/feeds.md) is a folder in it. Unknown keys in frontmatter are kept in `page.extra` as text |
 | Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |
-| Reference pages from an OpenAPI file | No |
 | Type hovers in code (Twoslash) | No |
 | Math | No |
 | All kinds of Mermaid diagram | [Five](../ui/components/mermaid.md): flowcharts, sequences, states, classes and entities |

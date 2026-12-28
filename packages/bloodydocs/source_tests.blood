@@ -78,12 +78,12 @@ test "a folder named with ... is shown in place" {
         std.sys.Fs.make_dir_all("/flat/api")?
         std.sys.write_text("/flat/intro.md", "---\ntitle: Intro\n---\nHi.\n")?
         std.sys.write_text("/flat/api/a.md", "---\ntitle: A\n---\na\n")?
-        std.sys.write_text("/flat/api/b.md", "---\ntitle: B\n---\nb\n")?
+        std.sys.write_text("/flat/api/b.md", "---\ntitle: B\nbadge: New\n---\nb\n")?
         std.sys.write_text("/flat/meta.json", "{\"pages\": [\"intro\", \"---API---\", \"...api\", \"...\"]}")?
         let src = Source.load("/flat", "/docs")?
         assert src.tree.len() == 4
         let flat = match src.tree[3] {
-            Node.Page { name, url, icon: _, external: _ } => name == "B" && url == "/docs/api/b",
+            Node.Page { name, url, badge, .. } => name == "B" && url == "/docs/api/b" && badge == "New",
             _ => false
         }
         assert flat
@@ -299,6 +299,62 @@ test "tabs switch between root folders, and versions keep the page" {
             if tab.title == "v2" { assert tab.url == "/docs/api/v2" }
         }
     }
+}
+
+priv fn active_in(src: Source, url: str) -> str {
+    let names = ""
+    for tab in src.tabs(url) {
+        if tab.active { names.push(tab.title) }
+    }
+    names
+}
+
+/// The way to `url` on a site with folders in folders that states a section at each of `sections`.
+priv fn steps_of(sections: Vec<str>, url: str) -> str {
+    provide { std.sys.MemFs } {
+        let site = made_of([
+            page_file("index.md"), page_file("guide/index.md"), page_file("guide/two.md"),
+            page_file("guide/deep/index.md"), page_file("guide/deep/one.md"),
+        ])
+        for part in sections { site.tabs.push(Tab { title: "Learn", url: "/docs/$part" }) }
+        let src = site.load() catch { _ => return "no source" }
+        let said = ""
+        for step in src.breadcrumb(url) {
+            if said.len() > 0 { said.push(" > ") }
+            said.push(step.title)
+        }
+        said
+    }
+}
+
+test "sections that a site states take the place of root folders" {
+    provide { std.sys.MemFs } {
+        let site = rooted()
+        site.root = "/project"
+        site.tabs = [
+            Tab { title: "All", url: "/docs" },
+            Tab { title: "Versions", url: "/docs/api/v1", description: "The first", icon: "book" },
+            Tab { title: "Api", url: "/docs/api" },
+            Tab { title: "Blog", url: "https://blog.example" },
+        ]
+        let src = site.load()?
+        let tabs = src.tabs("/project/docs")
+        assert tabs.len() == 4
+        assert tabs[1].url == "/project/docs/api/v1" && tabs[1].description == "The first" && tabs[1].icon == "book"
+        assert tabs[3].url == "https://blog.example"
+        // The longest address around a page is its section, and a name that only starts alike is not.
+        assert active_in(src, "/project/docs") == "All"
+        assert active_in(src, "/project/docs/api/two") == "Api"
+        assert active_in(src, "/project/docs/api/v1/old") == "Versions"
+        assert active_in(src, "/project/docs/api/v10") == "Api"
+        assert active_in(src, "/elsewhere") == ""
+    }
+    assert steps_of(["guide"], "/docs/guide/deep/one") == "Learn > Deep"
+    assert steps_of(["guide/deep"], "/docs/guide/deep/one") == "Learn"
+    assert steps_of([], "/docs/guide/deep/one") == "Guide > Deep"
+    assert is_under("/guide", "/")
+    assert is_under("/guide", "/guide")
+    assert !is_under("/guides", "/guide")
 }
 
 test "previous and next stay in the root folder" {

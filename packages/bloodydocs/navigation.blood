@@ -10,7 +10,7 @@ pub struct Crumb {
     pub icon: str = ""
 }
 
-/// The way to the page at `url`: the root folders it is in, then the folders inside those, without
+/// The way to the page at `url`: the sections it is in, then the folders inside those, without
 /// the page itself. Empty for a page at the top and for an address that is no page.
 pub fn Source.breadcrumb(s: Source, url: str) -> Vec<Crumb> {
     let trail: Vec<Crumb> = []
@@ -18,7 +18,15 @@ pub fn Source.breadcrumb(s: Source, url: str) -> Vec<Crumb> {
         if tab.active { trail.push(Crumb { title: tab.title.clone(), url: tab.url.clone(), icon: tab.icon.clone() }) }
     }
     let inner: Vec<Crumb> = []
-    if climb(s.sidebar(url), url, mut inner) { trail.append_cloned(inner) }
+    if !climb(s.sidebar(url), url, mut inner) { return trail }
+    // A section of `Site.tabs` can be a folder of the tree as well. Then the way goes on from there.
+    let from: u64 = 0
+    for i in 0..inner.len() {
+        for step in trail {
+            if step.url.len() > 0 && step.url == inner[i].url { from = i + 1 }
+        }
+    }
+    for i in from..inner.len() { trail.push(inner[i].clone()) }
     trail
 }
 
@@ -89,7 +97,7 @@ pub fn Site.home_url(site: Site) -> str {
 }
 
 /// The links of `Site.links` that belong on a page: one of the docs, or with `docs` off one the
-/// program draws, such as the home page. See `Link.on`.
+/// program draws, such as the home page. See `Link.on`. Their addresses start with `Site.root`.
 pub fn Site.links_on(site: Site, docs: bool) -> Vec<Link> {
     let out: Vec<Link> = []
     for link in site.links {
@@ -98,9 +106,16 @@ pub fn Site.links_on(site: Site, docs: bool) -> Vec<Link> {
             .Home => !docs
             .Docs => docs
         }
-        if here { out.push(link.clone()) }
+        if here { out.push(link_in_root(site, link)) }
     }
     out
+}
+
+/// `link` and those under it with addresses that start with `Site.root`.
+priv fn link_in_root(site: Site, link: Link) -> Link {
+    let items: Vec<Link> = []
+    for item in link.items { items.push(link_in_root(site, item)) }
+    Link { url: site.in_root(link.url), items, ..link.clone() }
 }
 
 /// Where `page` can be edited: its file under `Site.edit_url`. Empty without one, and for a page

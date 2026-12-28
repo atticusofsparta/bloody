@@ -48,7 +48,7 @@ let site = bloodydocs.Site {
 }
 ```
 
-It is written as it is, on every page, and `check` does not look at the files it names. Bloodydocs itself loads nothing from other sites and counts nobody.
+It is written as it is, on every page. `check` reports a file of this site that it names and that is not there. Bloodydocs itself loads nothing from other sites and counts nobody.
 
 ## Check it
 
@@ -164,9 +164,9 @@ let site = bloodydocs.Site {
 }
 ```
 
-The addresses that the site makes start with it. Those you write yourself have to state it: `/tidy/docs` in `Site.links`, for
-example. In pages, link to files, as `./install.md`, and there is nothing to change. `check` finds what you missed. The folder `out`
-stays as it was.
+The addresses that the site makes start with it, and so do those in `links`, `image` and `favicon`, which you write without it. In the HTML of
+`head`, `banner` and routes, state it yourself: `/tidy/count.js`. In pages, link to files, as `./install.md`, and there is nothing to
+change. `check` finds what you missed. The folder `out` stays as it was.
 
 ## Docs at the root
 

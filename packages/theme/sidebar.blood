@@ -19,52 +19,58 @@ priv fn push_row(mut out: std.bytes.Bytes, url: str, current: str) {
     out.push_byte('>')
 }
 
-/// What a row says: its icon and its name.
+/// What the row of `node` says: what the site's own function answers, or its icon and its name.
+priv fn push_said(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, node: bloodydocs.Node) {
+    if site.theme.row is .Some(draw) {
+        out.push_str(draw(site, src, node))
+        return
+    }
+    out.push_str(sidebar_row(site, src, node))
+}
+
+/// An icon and a name with no element of its own.
 priv fn push_plain(mut out: std.bytes.Bytes, icon: str, name: str) {
     out.push_str(glyph(icon))
     esc(mut out, name)
 }
 
-/// The rows of `nodes`. `depth` counts the folders above them, and folders up to `open_level`
-/// deep start open. An `<li>` ends where the next one starts, so its end tag is left out.
-priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current: str, depth: u64, open_level: u64) {
+/// The rows of `nodes` on the page `current`. `open` levels of folders start open. An `<li>` ends
+/// where the next one starts, so its end tag is left out.
+priv fn push_tree(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, nodes: Vec<bloodydocs.Node>, current: str, open_levels: u64) {
     out.push_str("<ul>")
     for node in nodes {
         match node {
-            bloodydocs.Node.Page { name, url, icon, external, .. } => {
+            bloodydocs.Node.Page { url, external, .. } => {
                 out.push_str("<li>")
                 if external && !leaves(url) {
                     out.push_str("<a target=\"_blank\" href=\"")
                     esc(mut out, url)
                     out.push_str("\">")
-                    out.push_str(glyph(icon))
-                    esc(mut out, name)
                 } else {
                     push_row(mut out, url, current)
-                    push_plain(mut out, icon, name)
                 }
+                push_said(mut out, site, src, node)
                 out.push_str("</a>")
             }
-            bloodydocs.Node.Folder { name, url, icon, open, children, collapsible, .. } => {
+            bloodydocs.Node.Folder { name, url, open, children, collapsible, .. } => {
                 out.push_str(if collapsible { "<li>" } else { "<li class=\"bd-fixed\">" })
                 if url.len() > 0 {
                     push_row(mut out, url, current)
-                    push_plain(mut out, icon, name)
+                    push_said(mut out, site, src, node)
                     out.push_str("</a>")
                 }
                 if !collapsible {
                     // Always open: a name over its pages, with nothing to press.
                     if url.len() == 0 {
                         out.push_str("<span>")
-                        out.push_str(glyph(icon))
-                        esc(mut out, name)
+                        push_said(mut out, site, src, node)
                         out.push_str("</span>")
                     }
                 } else if url.len() > 0 && children.len() == 0 {
                     continue
                 } else {
                     let inside = node.holds(current)
-                    out.push_str(if open || inside || depth < open_level { "<details open><summary" } else { "<details><summary" })
+                    out.push_str(if open || inside || open_levels > 0 { "<details open><summary" } else { "<details><summary" })
                     if url.len() > 0 {
                         // The folder has a page of its own: the row leads there, and the arrow
                         // beside it opens the folder.
@@ -73,12 +79,11 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                         out.push_str("\">")
                     } else {
                         out.push_byte('>')
-                        out.push_str(glyph(icon))
-                        esc(mut out, name)
+                        push_said(mut out, site, src, node)
                     }
                     out.push_str("</summary>")
                 }
-                push_tree(mut out, children, current, depth + 1, open_level)
+                push_tree(mut out, site, src, children, current, if open_levels > 0 { open_levels - 1 } else { 0 })
                 if collapsible { out.push_str("</details>") }
             }
             bloodydocs.Node.Separator { name, icon } => {
@@ -134,7 +139,7 @@ priv fn push_switcher(mut out: std.bytes.Bytes, tabs: Vec<bloodydocs.Tab>, class
 
 /// The site's links that are words, as rows above the tree. A link with links under it opens. Links
 /// to one of `parts` are left out, for a list that names those as well.
-priv fn push_side_links(mut out: std.bytes.Bytes, f: Frame, parts: Vec<bloodydocs.Tab>) {
+priv fn push_side_links(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, parts: Vec<bloodydocs.Tab>) {
     let nodes: Vec<bloodydocs.Node> = []
     for link in f.links {
         if link.items.len() == 0 && leads_to_part(parts, link.url) { continue }
@@ -150,7 +155,7 @@ priv fn push_side_links(mut out: std.bytes.Bytes, f: Frame, parts: Vec<bloodydoc
     out.push_str("<nav class=\"bd-tree bd-side-links\" aria-label=\"")
     esc(mut out, f.words.links)
     out.push_str("\">")
-    push_tree(mut out, nodes, f.url, 0, 0)
+    push_tree(mut out, site, src, nodes, f.url, 0)
     out.push_str("</nav>\n")
 }
 
@@ -173,8 +178,18 @@ priv fn push_page_tree(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blo
     esc(mut out, f.words.pages)
     out.push_str("\">")
     let level = std.num.parse_u64(setting(site, "open")) ?? 0
-    push_tree(mut out, src.sidebar(f.url), f.url, 0, level)
+    push_tree(mut out, site, src, src.sidebar(f.url), f.url, level)
     out.push_str("</nav>\n")
+}
+
+/// The site's own few words between the top of the sidebar and the tree, when it has any.
+priv fn push_notice(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
+    let own = std.bytes.Bytes.new()
+    push_own(mut own, site, src, f, .SidebarNotice)
+    if own.len() == 0 { return }
+    out.push_str("<div class=\"bd-notice\">")
+    out.push_str(own.to_str() ?? "")
+    out.push_str("</div>\n")
 }
 
 /// The row at the foot of the sidebar: links that are icons, the languages and the theme.
@@ -199,9 +214,12 @@ priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blood
     out.push_str("\">")
     out.push_str(glyph("x"))
     out.push_str("</a></div>\n")
-    if f.docs { push_own(mut out, site, src, f, .SidebarTop) }
+    if f.docs {
+        push_own(mut out, site, src, f, .SidebarTop)
+        push_notice(mut out, site, src, f)
+    }
     out.push_str("<div class=\"bd-side-scroll\">\n")
-    push_side_links(mut out, f, if f.docs { [] } else { main_tabs(f) })
+    push_side_links(mut out, site, src, f, if f.docs { [] } else { main_tabs(f) })
     if f.docs {
         push_page_tree(mut out, site, src, f)
     } else if main_tabs(f).len() > 0 {

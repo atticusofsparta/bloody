@@ -379,6 +379,8 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
     for locale in site.locales {
         all.push(Alternate { lang: locale.code.clone(), name: locale.name.clone(), url: docs_url_in(site, locale.code) })
     }
+    let stated: Vec<Tab> = []
+    for tab in site.tabs { stated.push(Tab { url: tab_url(site, tab), ..tab.clone() }) }
     Source {
         base_url: ld.base_url,
         pages: ld.pages,
@@ -388,11 +390,17 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         included: held.included.clone(),
         lang,
         languages: all,
+        stated,
         by_url: ld.by_url,
         by_path: ld.by_path,
         notes: ld.notes,
         icons: ld.icons,
     }
+}
+
+/// Where one of `Site.tabs` leads in the site's current language.
+priv fn tab_url(site: Site, tab: Tab) -> str {
+    if is_external(tab.url) { tab.url.clone() } else { site.route_url(tab.url) }
 }
 
 /// Where the picture that the page `file` names `image` is served: beside the page, or from the
@@ -809,7 +817,7 @@ priv fn place_entry(mut ld: Loader, key: str, file: str, place: Place, mut nodes
     if !key.ends_with("/") {
         if add_page(mut ld, key, place)? is .Some(at) {
             let page = ld.pages[at]
-            nodes.push(Node.Page { name: page.title.clone(), url: page.url.clone(), icon: page.icon.clone(), external: false })
+            nodes.push(Node.Page { name: page.title.clone(), url: page.url.clone(), icon: page.icon.clone(), external: false, badge: attr_in(page.extra, "badge") })
         }
         return
     }
@@ -820,7 +828,7 @@ priv fn place_entry(mut ld: Loader, key: str, file: str, place: Place, mut nodes
         // A folder with an index and nothing else is a page.
         if add_page(mut ld, "$folder/index", place)? is .Some(index) {
             let page = ld.pages[index]
-            nodes.push(Node.Page { name: page.title.clone(), url: page.url.clone(), icon: page.icon.clone(), external: false })
+            nodes.push(Node.Page { name: page.title.clone(), url: page.url.clone(), icon: page.icon.clone(), external: false, badge: attr_in(page.extra, "badge") })
         }
         return
     }

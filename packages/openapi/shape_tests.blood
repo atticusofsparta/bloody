@@ -1,0 +1,147 @@
+namespace bloodydocs.openapi
+
+/// A `$ref` to the schema `name`, which is how an operation has it.
+priv fn to_schema(mut t: Tree, name: str) -> u64 {
+    let at = t.add(0, 0, .Object, "", "")
+    let _ = t.add(at, 0, .Text, "$$ref", "#/components/schemas/$name")
+    at
+}
+
+/// The rows of the schema `name` in `text`, one line for each.
+priv fn told(text: str, name: str, way: Way) -> str {
+    let t = read_tree(text) catch { bloodydocs.Error { message, .. } => return message.clone() }
+    let problems: Vec<str> = []
+    t.link(mut problems)
+    let at = to_schema(mut t, name)
+    let w = Walk { way }
+    let row = describe(t, shape_of(t, at), "", mut w)
+    let out = ""
+    push_told(mut out, row, 0)
+    out
+}
+
+priv fn push_told(mut out: str, row: Row, depth: u64) {
+    out.push("  ".repeat(depth))
+    let role = if row.role.len() > 0 { "(${row.role}) " } else { "" }
+    out.push("$role${row.name}: ${row.kind}")
+    for limit in row.limits { out.push(", $limit") }
+    for mark in row.marks { out.push(" [$mark]") }
+    if row.default.len() > 0 { out.push(" = ${row.default}") }
+    for choice in row.choices { out.push(" | ${choice.value}") }
+    if row.doc.len() > 0 { out.push(" # ${row.doc}") }
+    out.push("\n")
+    for inner in row.rows { push_told(mut out, inner, depth + 1) }
+}
+
+/// An example of the schema `name` in `text`, on one line.
+priv fn made(text: str, name: str, way: Way) -> str {
+    let t = read_tree(text) catch { bloodydocs.Error { message, .. } => return message.clone() }
+    let problems: Vec<str> = []
+    t.link(mut problems)
+    let example = example_of(t, to_schema(mut t, name), way)
+    bloodydocs.html.squash(example.json(1))
+}
+
+priv const AWKWARD: str = r##"
+components:
+  schemas:
+    Limits:
+      type: object
+      required: [id, size]
+      properties:
+        id: {type: string, format: uuid, readOnly: true}
+        size: {type: integer, minimum: 1, maximum: 100, default: 20, description: How many.}
+        above: {type: number, minimum: 0, exclusiveMinimum: true}
+        below: {type: number, exclusiveMaximum: 5, multipleOf: 0.5}
+        word: {type: string, minLength: 8, pattern: "^[a-z]+$"}
+        old: {type: string, deprecated: true}
+        key: {type: string, writeOnly: true}
+        when: {type: [string, "null"], format: date}
+        mode: {enum: [fast, slow, null], x-enumDescriptions: {fast: Spends more.}}
+        tags: {type: array, minItems: 2, uniqueItems: true, items: {type: string, enum: [a, b]}}
+        flags: {type: object, additionalProperties: {type: boolean}}
+        pair: {type: array, prefixItems: [{type: string}, {type: integer}]}
+        any: {}
+    Node:
+      type: object
+      properties:
+        name: {type: string}
+        parent: {$ref: "#/components/schemas/Node"}
+        children: {type: array, items: {$ref: "#/components/schemas/Node"}}
+    Cat:
+      allOf:
+        - $ref: "#/components/schemas/Animal"
+        - type: object
+          required: [lives]
+          properties:
+            lives: {type: integer, maximum: 9}
+    Dog:
+      type: object
+      properties:
+        kind: {type: string}
+        barks: {type: boolean}
+    Animal:
+      type: object
+      required: [kind]
+      properties:
+        kind: {type: string}
+    Either:
+      oneOf:
+        - $ref: "#/components/schemas/Cat"
+        - $ref: "#/components/schemas/Dog"
+      discriminator:
+        propertyName: kind
+        mapping: {cat: "#/components/schemas/Cat", hound: Dog}
+    Maybe:
+      type: object
+      properties:
+        pet: {anyOf: [{$ref: "#/components/schemas/Dog"}, {type: "null"}], description: Or none.}
+        told: {allOf: [{$ref: "#/components/schemas/Dog"}], description: Said beside it.}
+        beside: {$ref: "#/components/schemas/Dog", description: Said here in 3.1.}
+        id: {oneOf: [{type: string}, {type: integer}]}
+"##
+
+test "limits, marks and values are told in words" {
+    let sent = told(AWKWARD, "Limits", .Sent)
+    assert sent.contains("  size: integer, 1 to 100 [required] = 20 # How many.\n")
+    assert sent.contains("  above: number, above 0\n")
+    assert sent.contains("  below: number, below 5, a multiple of 0.5\n")
+    assert sent.contains("  word: string, at least 8 characters, matches `^[a-z]+$$`\n")
+    assert sent.contains("  old: string [deprecated]\n")
+    assert sent.contains("  key: string [write only]\n")
+    assert sent.contains("  when: string or null, date\n")
+    assert sent.contains("  mode: string or null | \"fast\" | \"slow\"\n")
+    assert sent.contains("  tags: array of string, at least 2 items, no repeats | \"a\" | \"b\"\n")
+    assert sent.contains("  flags: map of boolean\n")
+    assert sent.contains("  pair: array of any\n    (place) Item 1: string\n    (place) Item 2: integer\n")
+    assert sent.contains("  any: any\n")
+    assert !sent.contains("id: string")
+    let answered = told(AWKWARD, "Limits", .Answered)
+    assert answered.contains("  id: string, uuid [read only] [required]\n")
+    assert !answered.contains("  key: ")
+}
+
+test "a schema inside itself ends" {
+    assert told(AWKWARD, "Node", .Sent) == ": Node\n  name: string\n  parent: Node, as above\n  children: array of Node, as above\n"
+    assert made(AWKWARD, "Node", .Sent) == "{ \"name\": \"string\", \"children\": [] }"
+}
+
+test "allOf is one schema, and the forms of oneOf say what marks them" {
+    assert told(AWKWARD, "Cat", .Sent) == ": Cat\n  kind: string [required]\n  lives: integer, at most 9 [required]\n"
+    assert told(AWKWARD, "Either", .Sent) == ": Either\n  (form) Cat: , when `kind` is `cat`\n    kind: string [required]\n    lives: integer, at most 9 [required]\n  (form) Dog: , when `kind` is `hound`\n    kind: string\n    barks: boolean\n"
+    assert made(AWKWARD, "Either", .Sent) == "{ \"kind\": \"cat\", \"lives\": 1 }"
+}
+
+test "a form or null is that form, and words beside a ref count" {
+    let said = told(AWKWARD, "Maybe", .Sent)
+    assert said.contains("  pet: Dog or null # Or none.\n    kind: string\n")
+    assert said.contains("  told: Dog # Said beside it.\n    kind: string\n")
+    assert said.contains("  beside: Dog # Said here in 3.1.\n    kind: string\n")
+    assert said.contains("  id: string or integer\n")
+}
+
+test "an example keeps to the limits and the way it is sent" {
+    let sent = made(AWKWARD, "Limits", .Sent)
+    assert sent == "{ \"size\": 20, \"above\": 1, \"below\": 0.5, \"word\": \"stringxx\", \"key\": \"string\", \"when\": \"2026-01-15\", \"mode\": \"fast\", \"tags\": [\"a\"], \"flags\": { \"name\": true }, \"pair\": [\"string\", 1], \"any\": null }"
+    assert made(AWKWARD, "Limits", .Answered).starts_with("{ \"id\": \"3fa85f64-5717-4562-b3fc-2c963f66afa6\", \"size\": 20,")
+}

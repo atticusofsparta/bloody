@@ -91,8 +91,9 @@ pub struct Alternate {
 
 /// One entry of the page tree.
 pub enum Node {
-    /// A link to a page, or to another site when `external` is set.
-    Page { name: str, url: str, icon: str, external: bool }
+    /// A link to a page, or to another site when `external` is set. `badge` is a word beside the
+    /// name, from the `badge` in the page's frontmatter.
+    Page { name: str, url: str, icon: str, external: bool, badge: str = "" }
     /// A folder. `url` is its index page, or empty when it has none. `root` is `true` for a root
     /// folder, or its type.
     Folder {
@@ -151,6 +152,8 @@ pub struct Source {
     pub lang: str = ""
     /// Every language of the site, with the address of its docs.
     pub languages: Vec<Alternate> = []
+    /// The sections of `Site.tabs`, with their addresses in this language.
+    pub stated: Vec<Tab> = []
     /// What is worth knowing and is not wrong, such as a file that is not read: `check`, `build` and
     /// `dev` print it.
     pub notes: Vec<Error> = []
@@ -181,8 +184,9 @@ pub fn Source.sidebar(s: Source, url: str) -> Vec<Node> {
 
 /// The root folders a reader at `url` can switch between: those beside each root folder around the
 /// page, outermost first. On a page in none, the outermost ones with no type. Empty when the site
-/// has no root folders.
+/// has no root folders. A site that states its sections in `Site.tabs` has those.
 pub fn Source.tabs(s: Source, url: str) -> Vec<Tab> {
+    if s.stated.len() > 0 { return stated_tabs(s.stated, url) }
     let around: Vec<u64> = []
     let page = s.find(url)
     if page is .Some(i) {
@@ -215,6 +219,27 @@ pub fn Source.tabs(s: Source, url: str) -> Vec<Tab> {
         }
     }
     tabs
+}
+
+/// `stated` with the one around `url` active in each group: of two that both hold it, the one with
+/// the longer address.
+priv fn stated_tabs(stated: Vec<Tab>, url: str) -> Vec<Tab> {
+    let tabs: Vec<Tab> = []
+    for tab in stated {
+        let active = is_under(url, tab.url)
+        for other in stated {
+            if other.kind == tab.kind && other.level == tab.level && other.url.len() > tab.url.len() && is_under(url, other.url) { active = false }
+        }
+        tabs.push(Tab { active, ..tab.clone() })
+    }
+    tabs
+}
+
+/// Whether `url` is `top` or an address under it. Everything is under `/`.
+priv fn is_under(url: str, top: str) -> bool {
+    if url == top { return true }
+    let folder = if top.ends_with("/") { top.clone() } else { "$top/" }
+    url.starts_with(folder)
 }
 
 priv fn root_tab(root: Root, url: str, active: bool) -> Tab {

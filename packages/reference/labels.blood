@@ -1,0 +1,86 @@
+/// The words of a reference, in English unless the site says otherwise.
+namespace bloodydocs.reference
+
+/// Every word the reference writes itself. A site sets `Reference.labels` before it asks for the
+/// files and the components: `Labels { methods: "Methoden" }` changes one of them.
+///
+/// `{1}` in a text stands for what is put there, such as a number.
+@derive(std.Json)
+pub struct Labels {
+    /// The heading of a page's structs, enums and aliases.
+    pub types: str = "Types"
+    /// The heading of a page's traits.
+    pub traits: str = "Traits"
+    /// The heading of a page's functions, and the label of what a trait or a service asks for.
+    pub functions: str = "Functions"
+    /// The heading of a page's constants.
+    pub constants: str = "Constants"
+    /// The heading of a page's services.
+    pub services: str = "Services"
+    /// The heading of a page's layers and bundles.
+    pub layers: str = "Layers"
+    /// The label of the functions called on a type, and not on a value of it.
+    pub on_the_type: str = "Called on the type"
+    /// The label of the functions called on a value of a type.
+    pub methods: str = "Methods"
+    /// The label of what a struct holds.
+    pub fields: str = "Fields"
+    /// The label of what an enum can be.
+    pub variants: str = "Variants"
+    /// Before the traits a type has.
+    pub implements: str = "Implements"
+    /// On the row of a function, before the services it uses.
+    pub needs: str = "needs"
+    /// On the row of a function, before the errors it can end with.
+    pub fails: str = "fails"
+    /// Before a service that a layer uses.
+    pub layer_needs: str = "Needs"
+    /// Before an error that building a layer can end with.
+    pub layer_fails: str = "Fails with"
+    /// Before what has to be true when a layer is built.
+    pub layer_requires: str = "Requires"
+    /// Before what is true once a layer is built.
+    pub layer_ensures: str = "Ensures"
+    /// On a field without a default.
+    pub required: str = "required"
+    /// On a function a trait or a service writes itself.
+    pub has_default: str = "has a default"
+    /// On a type that can be used without its namespace.
+    pub prelude: str = "prelude"
+    /// The field over a long run of rows.
+    pub filter: str = "Filter {1} names"
+    /// Under that field when nothing fits, with what was typed.
+    pub filter_empty: str = "No name here contains “{1}”."
+}
+
+/// `labels` as the attribute `words` of a component on a page, or empty when they are the English
+/// ones, which the components know. An attribute ends at a brace, so the braces are left out.
+priv fn words_attr(labels: Labels) -> str {
+    let text = std.json.encode<Labels>(labels)
+    if text == std.json.encode<Labels>(Labels {}) { return "" }
+    let inner = text[1..text.len() - 1].clone()
+    " words='${inner.replace("'", "\\u0027").replace("{", "\\u007b").replace("}", "\\u007d")}'"
+}
+
+/// The words in `text`, or the English ones when it is not what `words_attr` and a page's data write.
+priv fn read_labels(text: str) -> Labels {
+    try { std.json.decode<Labels>(text)? } catch { std.json.Bad { .. } => Labels {} }
+}
+
+/// The words a component was given in its attribute.
+priv fn labels_in(words: str) -> Labels {
+    if words.len() == 0 { return Labels {} }
+    read_labels("{$words}")
+}
+
+/// The heading of the part of a page called `part`.
+priv fn part_title(part: str, l: Labels) -> str {
+    match part {
+        "Services" => l.services.clone()
+        "Layers" => l.layers.clone()
+        "Traits" => l.traits.clone()
+        "Functions" => l.functions.clone()
+        "Constants" => l.constants.clone()
+        _ => l.types.clone()
+    }
+}
