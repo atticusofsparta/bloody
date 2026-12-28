@@ -3,7 +3,10 @@ namespace bloodydocs.components
 
 /// Appends a button of a view's toolbar, for the script to bring to life.
 priv fn push_tool(mut out: std.bytes.Bytes, action: str, icons: [str], label: str) {
-    out.push_str("<button type=\"button\" class=\"bd-tool\" data-do=\"$action\" aria-label=\"$label\" title=\"$label\">")
+    out.push_str("<button type=\"button\" class=\"bd-tool\" data-do=\"$action\"")
+    put(mut out, "aria-label", label)
+    put(mut out, "title", label)
+    out.push_byte('>')
     for icon in icons { out.push_str(bloodydocs.icon(icon)) }
     out.push_str("</button>")
 }
@@ -37,10 +40,12 @@ pub fn ui(p: bloodydocs.Props) -> str {
     out.push_str("<span class=\"bd-bar-title\">")
     esc(mut out, title)
     out.push_str("</span><span class=\"bd-tools\">")
-    if !p.has("nosource") { push_tool(mut out, "source", ["code"], "Source") }
-    if theme.len() == 0 { push_tool(mut out, "theme", ["sun", "moon"], "Light or dark") }
-    push_tool(mut out, "reload", ["refresh"], "Start again")
-    out.push_str("</span></figcaption>\n<div class=\"bd-ui-stage\" style=\"height:${height}px\"><noscript>This live example needs JavaScript.</noscript></div>\n")
+    if !p.has("nosource") { push_tool(mut out, "source", ["code"], p.labels.view_source) }
+    if theme.len() == 0 { push_tool(mut out, "theme", ["sun", "moon"], p.labels.view_theme) }
+    push_tool(mut out, "reload", ["refresh"], p.labels.view_reload)
+    out.push_str("</span></figcaption>\n<div class=\"bd-ui-stage\" style=\"height:${height}px\"><noscript>")
+    esc(mut out, p.labels.view_script)
+    out.push_str("</noscript></div>\n")
     if !p.has("nosource") {
         out.push_str(if p.has("source") { "<div class=\"bd-ui-source\">\n" } else { "<div class=\"bd-ui-source bd-ui-source-closed\">\n" })
         out.push_str("<pre><code class=\"language-blood\">")

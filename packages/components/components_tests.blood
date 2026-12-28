@@ -526,3 +526,22 @@ test "a callout without a label is titled with its own name" {
     let alert = html_of("> [!CAUTION]\n> x\n")
     assert alert.contains(">Caution</") && alert.contains("bd-callout-danger")
 }
+
+test "components speak the language of the site" {
+    let opts = bloodydocs.markdown.Options { components: all(), labels: bloodydocs.Labels.of("de") }
+    let html = bloodydocs.markdown.render("> [!WARNING]\n> a\n\n:::tip\nb\n:::\n\n:::details\nc\n:::\n\n:::banner{#x}\nd\n:::\n\n```mermaid\nsequenceDiagram\n  A->>B: e\n```\n", opts).html
+    for words in [">Warnung<", ">Tipp<", ">Details<", "aria-label=\"Ankündigung\"", "aria-label=\"Ausblenden\"", "aria-label=\"Diagramm. A nach B: e.\""] {
+        assert html.contains(words)
+    }
+}
+
+test "the scripts know the usual words" {
+    let known = bloodydocs.Labels {}.for_scripts(true)
+    let from = bloodydocs.html.find_or_end(SCRIPT, "var WORDS = {", 0) + "var WORDS = {".len()
+    let end = bloodydocs.html.find_or_end(SCRIPT, "};", from)
+    let entries = SCRIPT[from..end].replace("\",\"", "\"\n\"").split("\n")
+    assert entries.len() == 23
+    for entry in entries { assert known.contains(entry) }
+    assert known.contains("\"copy_code\":\"Copy code\"") && CODE_SCRIPT.contains("'Copy code'")
+    assert known.contains("\"copied\":\"Copied\"") && CODE_SCRIPT.contains("'Copied'")
+}

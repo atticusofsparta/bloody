@@ -1,10 +1,14 @@
 // Tests the browser's half of search against an index that Blood wrote.
 //
-//   node scripts/search-test.mjs                  the sample in search_tests.blood
+//   node scripts/search-test.mjs                  the sample in search_tests.blood, then the
+//                                                 questions in search_questions_tests.blood
 //   node scripts/search-test.mjs site/out         sizes and times for a built site
 //   node scripts/search-test.mjs site/out "text"  what a query finds there
+//   node scripts/search-test.mjs site/out --questions list.txt
+//                                                 how often the questions in a file, a line
+//                                                 `what readers type | page` each, find their page
 //
-// `blood test` checks that Blood still writes the sample's index byte for byte, so together the
+// `blood test` checks that Blood still writes both indexes byte for byte, so together the
 // two show that both halves divide text into words in the same way.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -33,9 +37,15 @@ async function open(files, url, asked = []) {
   return window.bloodydocsSearch(url)
 }
 
-const [folder, text] = process.argv.slice(2)
-if (folder) await measure(folder, text)
-else await sample()
+const LEAST_FIRST = 27, LEAST_THREE = 29
+
+const [folder, text, list] = process.argv.slice(2)
+if (text === '--questions') await questionsOf(folder, list)
+else if (folder) await measure(folder, text)
+else {
+  await sample()
+  await questions()
+}
 
 async function sample() {
   const files = { '/assets/search.json': constant('search_tests.blood', 'INDEX'), '/assets/search-text.json': constant('search_tests.blood', 'TEXT') }
@@ -63,6 +73,11 @@ async function sample() {
   test('and not marked', search.query('handling the error').some((h) => /<mark>the/i.test(h.html)), false)
   test('but found when they are all there is', pages('the').includes('errors'), true)
   test('a title counts for more than text', pages('error').split(' ')[0], 'errors')
+  test('a question finds what it is about', [pages("How do I install the compiler?").split(' ')[0], pages("what's an error").split(' ')[0]], ['install', 'errors'])
+  test('and marks nothing of how it is asked', search.query('how do I handle errors').some((h) => /<mark>how/i.test(h.html)), false)
+  test('other forms of a word count', [pages('handled').split(' ')[0], pages('growing').split(' ')[0]], ['errors', 'std/vec'])
+  test('and are marked whole', first('list of handles', 'page'), 'Error <mark>handling</mark>')
+  test('words that are close together count for more', search.query('version compiler')[1].url, '/docs/install#install-the-compiler')
   test('accents may be left out', first('cafe', 'text').includes('<mark>café</mark>'), true)
   test('text is escaped', first('cafe', 'text').includes('&lt;b&gt;no&lt;/b&gt; &amp; left'), true)
   test('Japanese is found without spaces', [pages('検索'), pages('東京')], ['ja', 'ja'])
@@ -151,4 +166,47 @@ async function measure(folder, text) {
   }).sort((a, b) => a[0] - b[0])
   const at = (p) => times[Math.min(times.length - 1, Math.floor(times.length * p))][0].toFixed(2)
   console.log(`${times.length} queries: median ${at(0.5)} ms, 95% ${at(0.95)} ms, slowest ${at(1)} ms (${times.at(-1)[1]})`)
+}
+
+/// Asks each of `lines`, written `what a reader types | page or-page`, and counts how often one of
+/// those pages comes first and among the first three.
+function ask(search, lines, known, quiet) {
+  const count = { first: 0, three: 0, all: 0 }
+  for (const line of lines.split(/\r?\n/)) {
+    if (!line.includes('|') || line.startsWith('#')) continue
+    const [query, wanted] = line.split('|').map((part) => part.trim())
+    const pages = search.query(query, { limit: 100 }).filter((hit) => hit.kind === 'page').map((hit) => hit.url.replace(/^\/docs\/?/, ''))
+    for (const page of wanted.split(' ')) assert(known.includes(`"/docs/${page}"`), `there is no page ${page}`)
+    const at = pages.findIndex((page) => wanted.split(' ').includes(page)) + 1
+    count.all++
+    if (at === 1) count.first++
+    if (at && at < 4) count.three++
+    if (at !== 1 && !quiet) console.log(`${String(at || '-').padStart(3)}  ${query}  (${pages.slice(0, 3).join(', ')})`)
+  }
+  console.log(`${count.first} of ${count.all} questions find their page first, ${count.three} among the first three`)
+  return count
+}
+
+/// The questions of search_questions_tests.blood, asked of the index in it. Fewer that find their
+/// page than when the ranking was last worked on are an error.
+async function questions() {
+  const file = 'search_questions_tests.blood'
+  const files = { '/assets/search.json': constant(file, 'ANSWERS'), '/assets/search-text.json': constant(file, 'ANSWERS_TEXT') }
+  const search = await open(files, '/assets/search.json')
+  await search.load()
+  await search.full
+  const { first, three } = ask(search, constant(file, 'QUESTIONS'), files['/assets/search.json'])
+  assert(first >= LEAST_FIRST && three >= LEAST_THREE, 'the questions find less than they did')
+}
+
+/// The questions in the file `list`, asked of a built site.
+async function questionsOf(folder, list) {
+  const files = {}
+  for (const name of ['search.json', 'search-text.json', 'search-more.json'])
+    if (fs.existsSync(path.join(folder, 'assets', name))) files[`/assets/${name}`] = fs.readFileSync(path.join(folder, 'assets', name), 'utf8')
+  const search = await open(files, '/assets/search.json')
+  await search.load()
+  search.query('a')
+  await search.full
+  ask(search, fs.readFileSync(list, 'utf8'), Object.values(files).join(''))
 }

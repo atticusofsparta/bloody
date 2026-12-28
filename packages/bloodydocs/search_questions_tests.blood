@@ -1,0 +1,152 @@
+/// Whether search puts the page a reader looks for first. The site is a small one that exists only
+/// here: the docs of a web server that nobody wrote, with pages that share most of their words.
+/// `node scripts/search-test.mjs` asks the questions, and `blood test` checks that `ANSWERS` is still
+/// the index Blood makes of the pages.
+namespace bloodydocs
+
+/// What readers type, and the page they look for: one of those named. Ask more of them here when a
+/// reader did not find something.
+priv const QUESTIONS: str = r#"
+how do I install it | install
+upgrade to version 2 | upgrade
+breaking changes | upgrade
+change the port | configuration
+config file | configuration
+where do secrets go | environment
+environment variables | environment
+docker | deploy/docker
+how to deploy to a server | deploy/server
+systemd | deploy/server
+custom error page | errors
+what happens when a handler fails | errors
+404 | errors
+route with parameters | routes
+wildcard | routes
+server.listen | api/server
+listen | api/server
+router.group | api/router
+why is my server slow | performance
+cache static files | performance static
+serve a folder of images | static
+write a test for a route | testing
+fake clock | testing
+log requests | logging
+json logs | logging
+hot reload | quick-start
+hello world | quick-start
+cors | middleware
+check if the user is signed in | middleware
+instal | install
+"#
+
+priv const PAGES: [(str, str); 16] = [
+    ("install.md", "---\ntitle: Install\ndescription: Get the harbor command on Linux, macOS and Windows.\n---\n\nDownload the archive for your system and put `harbor` on your path.\n\n## Linux and macOS\n\nUnpack the archive in `/usr/local`. Run `harbor version` to see that it works.\n\n## Windows\n\nRun the installer. It adds the command to the path of the user.\n\n## Build from source\n\nYou need a C compiler. The server is built in a minute.\n"),
+    ("quick-start.md", "---\ntitle: Your first server\ndescription: Write a server that answers one route, and run it.\nkeywords: [hello world, getting started]\n---\n\nAfter you install harbor, make a folder and a file `main.hb` in it.\n\n## Answer a request\n\nA route has a path and a handler. This one answers every request to `/` with a line of text.\n\n## Run it\n\n`harbor dev` starts the server on port 8080. It starts again when a file changes, so you see each change at once.\n\n## Where to go next\n\nRead about routes, errors and how to deploy the server.\n"),
+    ("configuration.md", "---\ntitle: Configuration\ndescription: Every setting of harbor.toml, such as the port and the limits of a request.\n---\n\nThe server reads `harbor.toml` when it starts. A setting that is left out has its default.\n\n## Port and address\n\n`port` is 8080 and `address` is `127.0.0.1` unless you set them.\n\n## Limits\n\n`max_body` is the largest request the server reads. `timeout` ends a request that takes too long.\n\n## Settings from the environment\n\nA setting can also come from an environment variable.\n"),
+    ("environment.md", "---\ntitle: Environment variables\ndescription: Give the server passwords and keys without writing them in a file.\nkeywords: [secrets, env]\n---\n\nEvery setting has a variable whose name starts with `HARBOR_`, such as `HARBOR_PORT`.\n\n## Passwords and keys\n\nKeep a password out of the configuration file and out of Git. Set a variable on the server and read it with `env.get`.\n\n## The .env file\n\nIn development the server reads a file called `.env`.\n"),
+    ("routes.md", "---\ntitle: Routes\ndescription: Match the path of a request and hand it to a handler.\n---\n\nRoutes are tried in the order they are written.\n\n## Parameters\n\nA part of the path that starts with a colon, such as `/users/:id`, is a parameter. The handler reads it by its name.\n\n## Wildcards\n\nA star at the end of a path matches everything after it, which is how a folder of static files is served.\n\n## Groups\n\nRoutes that share the start of their path can be put in a group.\n"),
+    ("middleware.md", "---\ntitle: Middleware\ndescription: Run code before and after the handler of a route.\n---\n\nMiddleware wraps a handler: it sees the request first and the answer last.\n\n## Check who is signed in\n\nLook for the user in the session and answer 401 when there is none. The handler is not called.\n\n## Allow other sites to call yours\n\n`cors` adds the headers a browser asks for before a page of another site may call the server.\n"),
+    ("errors.md", "---\ntitle: Handle errors\ndescription: What the server answers when a handler fails or no route matches.\n---\n\nA handler that fails answers 500, and the error is written to the log.\n\n## Your own error pages\n\nGive the server a function that draws the page for a status, such as 404 when nothing is at the address.\n\n## Errors you expect\n\nAnswer 400 with a message when the request is wrong. Do not let the handler fail for it.\n"),
+    ("static.md", "---\ntitle: Static files\ndescription: Serve a folder of pictures, styles and scripts.\n---\n\n`static` serves every file in a folder under a path.\n\n## Names with a hash\n\nA browser may keep a file for a year when its name changes with its contents.\n\n## Compressed files\n\nThe server sends `style.css.gz` in place of `style.css` when it is there.\n"),
+    ("logging.md", "---\ntitle: Logging\ndescription: Write a line for each request, as text or as JSON.\n---\n\nThe server writes its log to standard error.\n\n## One line for each request\n\nThe line has the method, the path, the status and the time the handler took.\n\n## JSON\n\nSet `log.format` to `json` for a program that collects the lines of many servers.\n\n## Levels\n\n`log.level` hides what matters less than a warning.\n"),
+    ("testing.md", "---\ntitle: Test a server\ndescription: Call routes from a test without opening a port.\n---\n\n`server.request` hands a request to the server and gives back the answer. Nothing listens on a port.\n\n## Check an answer\n\nCompare the status and the body with what the route should answer.\n\n## Time in tests\n\nA fake clock lets a test move the time forward, to see a session or a cache run out.\n"),
+    ("performance.md", "---\ntitle: Performance\ndescription: Find what makes a server slow, and keep answers in a cache.\n---\n\nMeasure before you change anything: the log has the time each request took.\n\n## Profile a handler\n\n`harbor profile` shows where the time goes while the server answers requests.\n\n## Cache answers\n\nKeep an answer for some seconds when it is slow to make and the same for every user. Static files are kept already.\n\n## More than one worker\n\n`workers` sets how many requests are handled at the same time.\n"),
+    ("upgrade.md", "---\ntitle: Upgrade from version 1\ndescription: What changed in version 2 and what you have to change.\n---\n\nInstall version 2 beside version 1 and run the tests of your server with it.\n\n## Changes that break a server\n\nRoutes are now tried in order. `on_error` is called with the request too.\n\n## Settings with a new name\n\n`listen_port` is `port` in the configuration file.\n"),
+    ("deploy/docker.md", "---\ntitle: Docker\ndescription: Put the server in a small image.\n---\n\nThe image needs the one file that `harbor build` writes, and no shell.\n\n## The Dockerfile\n\nCopy the file and set the port. Listen on every address, not only on `127.0.0.1`.\n\n## Settings\n\nGive the container its configuration in environment variables.\n"),
+    ("deploy/server.md", "---\ntitle: Deploy to your own server\ndescription: Run the program as a service on Linux, behind a proxy.\n---\n\nCopy the file that `harbor build` writes to the server.\n\n## A service of systemd\n\nThe service starts the program again when it stops, and at every start of the machine.\n\n## Behind nginx\n\nLet the proxy handle certificates and hand each request to the port of the server.\n"),
+    ("api/server.md", "---\ntitle: server\ndescription: The functions that make, start and stop a server.\n---\n\n## server.new\n\nMakes a server with a configuration and no routes.\n\n## server.listen\n\nOpens the port and answers requests until `server.stop` is called. Fails when the port is taken.\n\n## server.request\n\nAnswers one request without a connection, for tests.\n"),
+    ("api/router.md", "---\ntitle: router\ndescription: The functions that add routes to a server.\n---\n\n## router.get\n\nAdds a route for the method GET.\n\n## router.group\n\nAdds routes under a path they share, with middleware of their own.\n\n## router.on_error\n\nSets the function that answers when a handler fails.\n"),
+]
+
+/// `assets/search.json` of that site.
+priv const ANSWERS: str = r#"{"version":1,"text":"search-text.json?v=1ce32bdbb463c1fb","docs":56,"tags":[],"trails":[[],["Api"],["Deploy"]],"pages":[
+["/docs/configuration","Configuration",0,-1,3],
+["/docs/environment","Environment variables",0,-1,2],
+["/docs/errors","Handle errors",0,-1,2],
+["/docs/install","Install",0,-1,3],
+["/docs/logging","Logging",0,-1,3],
+["/docs/middleware","Middleware",0,-1,2],
+["/docs/performance","Performance",0,-1,3],
+["/docs/quick-start","Your first server",0,-1,3],
+["/docs/routes","Routes",0,-1,3],
+["/docs/static","Static files",0,-1,2],
+["/docs/testing","Test a server",0,-1,2],
+["/docs/upgrade","Upgrade from version 1",0,-1,2],
+["/docs/api/router","router",1,-1,3],
+["/docs/api/server","server",1,-1,3],
+["/docs/deploy/docker","Docker",2,-1,2],
+["/docs/deploy/server","Deploy to your own server",2,-1,2]],
+"heads":["port-and-address","Port and address","limits","Limits","settings-from-the-environment","Settings from the environment","passwords-and-keys","Passwords and keys","the-env-file","The .env file","your-own-error-pages","Your own error pages","errors-you-expect","Errors you expect","linux-and-macos","Linux and macOS","windows","Windows","build-from-source","Build from source","one-line-for-each-request","One line for each request","json","JSON","levels","Levels","check-who-is-signed-in","Check who is signed in","allow-other-sites-to-call-yours","Allow other sites to call yours","profile-a-handler","Profile a handler","cache-answers","Cache answers","more-than-one-worker","More than one worker","answer-a-request","Answer a request","run-it","Run it","where-to-go-next","Where to go next","parameters","Parameters","wildcards","Wildcards","groups","Groups","names-with-a-hash","Names with a hash","compressed-files","Compressed files","check-an-answer","Check an answer","time-in-tests","Time in tests","changes-that-break-a-server","Changes that break a server","settings-with-a-new-name","Settings with a new name","routerget","router.get","routergroup","router.group","routeron_error","router.on_error","servernew","server.new","serverlisten","server.listen","serverrequest","server.request","the-dockerfile","The Dockerfile","settings","Settings","a-service-of-systemd","A service of systemd","behind-nginx","Behind nginx"],
+"lengths":"iBPSJbZJaVSXONMTPQKXTSZMXLZTWKVYWOSQRcMTaPJIHMJJJSIUTIVQP",
+"words":"A1B27D.0.0.1A400C1C4A500A8080AaBboutBddDressDsBfterBgainBllowCreadyCsoBnCdCotherCswerGsCythingBrchiveBsksAbackBeforeChindCsideBodyBreakCowserBuildEtAcacheCllEedCnBertificatesBhangeGdGsCeckBlockBodeCllectsDonCmeDmandDpareEilerEressedCnfigurationDnectionDtainerEentsCpyCrsBssAdefaultCployCvDelopmentBoCckerGfileCwnloadBrawsAeachBndDsCvD.getDironmentBrrorFsBveryFthingBxpectAfailEsCkeBileEsCndCrstBolderCrDmatDwardBromBunctionIsAgetDtingBitCveEsBoCesBroupFsBzAhandEleGdGrEsCrborG.tomlG_portCshBbBeadersClloBidesBowAidBmageBnCstallHerBsBtAjsonAkeepCptCysAlargestCstBeftCssCtDsCvelFsBimitsCneEsDuxCstenG_portGsBocalCgD.formatElevelDgingCngCokAmacDhineDosCinE.hbCkeEsCnyCtchFesDtersCxD_bodyCyBeasureCssageCthodBiddlewareCnuteBoreCveAnameEsBeedEsCwCxtBginxBoCneCtDhingCwAofBnC_errorCceCeClyBpeningEsBrderBsBtherButBwnApageEsCrameterJsDtCsswordIsCthBerformanceBicturesBlaceBortBrofileDgramDxyButAquickAreadEsCquestHsBouteFrG.getIroupHon_errorFsBunAsameBcriptsBecondsDretsCeDsCndsCrveFdFrG.listenHnewHrequestHstopGsFsEiceCssionCtDsDtingHsBhareCellCouldDwsBignedCteEsBlowBmallBomeCurceBtandardDrEtFedFsDticEusCopEsCyleF.cssJ.gzFsBuchBystemGdAtakenEsBestEingEsCxtBhanDtCeDmDyBimeEoutBoCmlCoDkBriedAunderClessCpackCtilBpgradeBserEsCrAvariableIsBersionAwarningBhatCereCileCoDseBildcardsCndowsCthEoutBorkerGsEsDldBrapsCiteFsEingEtenCongAyearBouDrEs",
+"places":"vCB CiD CiD S mB Q O CyB tBCHCPCDBHCBCZC 4B 1CG DGM0C YOsBA lBGMK 2B0B pBC uB G rCC DCHCLC oB SQAGFCSBG PKbGABCDGAkBEA qB UA oB oC lBGCA rDGDC uC EkC xCC oBa bCoCE a rBGDCc pBGfG MYoBO G4B uD qBKXG vCG 2BMLC nBCjBC sC lBG gB 8B G VGC qC a nCC BDImCKI iD oD kC mDC oB nCI A 4BxBB 2B M S lDD nDC U Q dGBCKK2B -B E JBABG K HGBD-C OBCKyBJC PDDCkB BGGkBEMiBE -B TC S PKqCE sC JGABGkBCKAMQAC uBODBDC rBG kBNB yBKDK fC gB sC HCTCzBB QoC 1CGHG KJGhCG zBB K JGG2C oC 5BC sB gCXC hCC mC 7BGyB PB-C wB PKCKFKAFCGFGAc oC BKHILKAUECsBE BK I lCC yB oB zBB iB wBGE 8B lDK nBClBC VDca Y nBC 3BC dGDG KfGCU uB JGBC E kB A iB S6C sC iB jBC BGDC dGBGU gB VGBCzCG yCNCE yC oC W OMCAG gB iB dD E mB VGBC sD VGBC yB yB uBCpBG rBGyB gBO 7BG PGuB iB E E oBa qB S e2B lBHyB a xBC sC IyBGNC lCC a kD zCCLC 5BC vDC PGuCE mB SS-B Q2B wC tDC 7CC wCJC 2B fCRCBGAsBA mD pCG gD 6BU VGBC pBC AJIgC RCmCRB QW RC 8B 9BC 8B K JGBC UCEUFGAAAAU rBD jCG mC BGBGEsBRKJINIEG tBG gBpCGA rDGC UqBjBG zBC KsB ACGuB BGDIMJGBCEEJGFGNIGRGK sBCuB PGVGNGAUK 1CDBCBCBC 3CC 5CC 7CC 4BBHEHGGDGCE WALGNGDCUAbG uBA jCG uB JB WeU kB mC jCG -B ACDGAABGAIAKBGAFHCAMBJEBCDGHHBGBGBCBGFHC hDC _CC oCZC gD gB iC rDGBG mBkB CGUkC wBoB BKEA HCrCCVC gCW kD qC sB nBC oB pBC rBGC lDG uB bC c -B zBCMbGO zBB AGtBIEuB uBODH QMqB 9CGC sD nCI mC mC jCG BGGGqB U tDC gD E pCHC pCC tCCAS dGW iBNC xCC HCFC5CC CFG 6Bc eKACbG E pBCPCxBB BK EqC eK 6BU iCU C W gD vCD YMG 8B W GAA JB-C W3BP iB PGSHGeDK sBLC sB nBC I _BC VGDC lCCNC JG_BGY xBC wB W zBB kB dGVG cmCE JG OqB S kC TC RChBB3BB pBC"}
+"#
+
+/// `assets/search-text.json` of that site.
+priv const ANSWERS_TEXT: str = r#"["Every setting of harbor.toml, such as the port and the limits of a request. The server reads harbor.toml when it starts. A setting that is left out has its default.",
+"port is 8080 and address is 127.0.0.1 unless you set them.",
+"max_body is the largest request the server reads. timeout ends a request that takes too long.",
+"A setting can also come from an environment variable.",
+"Give the server passwords and keys without writing them in a file. Every setting has a variable whose name starts with HARBOR_, such as HARBOR_PORT.",
+"Keep a password out of the configuration file and out of Git. Set a variable on the server and read it with env.get.",
+"In development the server reads a file called .env.",
+"What the server answers when a handler fails or no route matches. A handler that fails answers 500, and the error is written to the log.",
+"Give the server a function that draws the page for a status, such as 404 when nothing is at the address.",
+"Answer 400 with a message when the request is wrong. Do not let the handler fail for it.",
+"Get the harbor command on Linux, macOS and Windows. Download the archive for your system and put harbor on your path.",
+"Unpack the archive in /usr/local. Run harbor version to see that it works.",
+"Run the installer. It adds the command to the path of the user.",
+"You need a C compiler. The server is built in a minute.",
+"Write a line for each request, as text or as JSON. The server writes its log to standard error.",
+"The line has the method, the path, the status and the time the handler took.",
+"Set log.format to json for a program that collects the lines of many servers.",
+"log.level hides what matters less than a warning.",
+"Run code before and after the handler of a route. Middleware wraps a handler: it sees the request first and the answer last.",
+"Look for the user in the session and answer 401 when there is none. The handler is not called.",
+"cors adds the headers a browser asks for before a page of another site may call the server.",
+"Find what makes a server slow, and keep answers in a cache. Measure before you change anything: the log has the time each request took.",
+"harbor profile shows where the time goes while the server answers requests.",
+"Keep an answer for some seconds when it is slow to make and the same for every user. Static files are kept already.",
+"workers sets how many requests are handled at the same time.",
+"Write a server that answers one route, and run it. After you install harbor, make a folder and a file main.hb in it.",
+"A route has a path and a handler. This one answers every request to / with a line of text.",
+"harbor dev starts the server on port 8080. It starts again when a file changes, so you see each change at once.",
+"Read about routes, errors and how to deploy the server.",
+"Match the path of a request and hand it to a handler. Routes are tried in the order they are written.",
+"A part of the path that starts with a colon, such as /users/:id, is a parameter. The handler reads it by its name.",
+"A star at the end of a path matches everything after it, which is how a folder of static files is served.",
+"Routes that share the start of their path can be put in a group.",
+"Serve a folder of pictures, styles and scripts. static serves every file in a folder under a path.",
+"A browser may keep a file for a year when its name changes with its contents.",
+"The server sends style.css.gz in place of style.css when it is there.",
+"Call routes from a test without opening a port. server.request hands a request to the server and gives back the answer. Nothing listens on a port.",
+"Compare the status and the body with what the route should answer.",
+"A fake clock lets a test move the time forward, to see a session or a cache run out.",
+"What changed in version 2 and what you have to change. Install version 2 beside version 1 and run the tests of your server with it.",
+"Routes are now tried in order. on_error is called with the request too.",
+"listen_port is port in the configuration file.",
+"The functions that add routes to a server.",
+"Adds a route for the method GET.",
+"Adds routes under a path they share, with middleware of their own.",
+"Sets the function that answers when a handler fails.",
+"The functions that make, start and stop a server.",
+"Makes a server with a configuration and no routes.",
+"Opens the port and answers requests until server.stop is called. Fails when the port is taken.",
+"Answers one request without a connection, for tests.",
+"Put the server in a small image. The image needs the one file that harbor build writes, and no shell.",
+"Copy the file and set the port. Listen on every address, not only on 127.0.0.1.",
+"Give the container its configuration in environment variables.",
+"Run the program as a service on Linux, behind a proxy. Copy the file that harbor build writes to the server.",
+"The service starts the program again when it stops, and at every start of the machine.",
+"Let the proxy handle certificates and hand each request to the port of the server."]
+"#
+
+test "the index that the questions are asked of is up to date" {
+    provide { std.sys.MemFs } {
+        let site = Site { theme: Theme.plain(), content: "/none", out: "/out" }
+        for page in PAGES { site.files.push(File { path: page.0.clone(), text: page.1.clone() }) }
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/out/assets/search-text.json")? == ANSWERS_TEXT
+        assert std.sys.Fs.read_text("/out/assets/search.json")? == ANSWERS
+    }
+}

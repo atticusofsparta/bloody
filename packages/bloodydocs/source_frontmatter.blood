@@ -8,16 +8,29 @@ pub struct Frontmatter {
     pub title: str = ""
     pub description: str = ""
     pub icon: str = ""
+    /// Whether the page uses the full width, without a table of contents. Left out, it does not.
     pub full: bool = false
+    /// Whether the page is not ready: it is left out of the site, in `dev` too. Left out, the page is
+    /// published.
     pub draft: bool = false
-    /// Words the page is also found by.
+    /// Words the page is also found by, which count like those of a heading.
     pub tags: Vec<str> = []
+    /// What readers call the subject of the page when they search and the page does not, such as
+    /// `regex` for one about regular expressions. They count like the title.
+    pub keywords: Vec<str> = []
     /// The day the page last changed, as `2026-12-28`.
     pub updated: str = ""
+    /// The day the page was published, as `2026-12-28`: for a post of a blog or a changelog. The
+    /// pages with one are what a `Feed` holds.
+    pub date: str = ""
     /// Whether the page shows its table of contents.
     pub toc: bool = true
-    /// Whether search, the sitemap, `llms.txt` and search engines see the page.
+    /// Whether search, the sitemap, feeds, `llms.txt` and search engines see the page. `noindex: true`
+    /// is the same as `index: false`.
     pub index: bool = true
+    /// The picture social cards show for the page, in place of the site's: an address, or a file
+    /// beside the page or in the public folder.
+    pub image: str = ""
     /// Every other setting, as it was written, for a theme of your own.
     pub extra: Vec<Attr> = []
 }
@@ -45,10 +58,10 @@ priv enum Setting {
     List(Vec<str>)
 }
 
-priv const SETTINGS: str = "title description icon full draft tags updated toc index"
+priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image date"
 
-/// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter, or
-/// with one that never closes, is all Markdown.
+/// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter is all
+/// Markdown.
 pub fn split_frontmatter(text: str) -> Document fails { BadFrontmatter } {
     let start: u64 = if text.starts_with("\u{FEFF}") { 3 } else { 0 }
     let all = Document { frontmatter: Frontmatter {}, body: text[start..].clone(), line: 1 }
@@ -67,7 +80,18 @@ pub fn split_frontmatter(text: str) -> Document fails { BadFrontmatter } {
         lines.push(line.trim_end().clone())
         at = nl + 1
     }
-    all
+    // `---` can also be a line across the page: it opens settings when one follows it.
+    if lines.len() == 0 || !is_setting(lines[0]) { return all }
+    let end: u64 = 1
+    while end < lines.len() && (is_setting(lines[end]) || is_continued(lines, end) || is_item(lines[end])) { end += 1 }
+    fail BadFrontmatter { line: end + 2, message: "comes after the settings, which never end: write `---` on a line of its own here" }
+}
+
+/// Whether `line` is `name: value`, with a name of one word.
+priv fn is_setting(line: str) -> bool {
+    let colon = setting_colon(line)
+    if colon == 0 || colon >= line.len() || !is_letter(line.byte(0)) { return false }
+    !line[0..colon].contains(" ")
 }
 
 priv fn read_settings(lines: Vec<str>) -> Frontmatter fails { BadFrontmatter } {
@@ -322,6 +346,20 @@ priv fn setting_flag(key: str, setting: Setting, line: u64) -> bool fails { BadF
     fail BadFrontmatter { line, message: "`$key` should be `true` or `false`, not `$text`" }
 }
 
+/// A list, or text with commas between its items.
+priv fn setting_list(setting: Setting) -> Vec<str> {
+    match setting {
+        Setting.List(items) => items.clone()
+        Setting.Text(text) => {
+            let out: Vec<str> = []
+            for item in text.split(",") {
+                if item.trim().len() > 0 { out.push(item.trim().clone()) }
+            }
+            out
+        }
+    }
+}
+
 priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fails { BadFrontmatter } {
     if key == "title" {
         fm.title = setting_text(key, setting, line)?
@@ -338,18 +376,17 @@ priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fa
     } else if key == "index" {
         fm.index = setting_flag(key, setting, line)?
     } else if key == "updated" {
-        fm.updated = setting_day(setting_text(key, setting, line)?, line)?
+        fm.updated = setting_day(key, setting_text(key, setting, line)?, line)?
+    } else if key == "date" {
+        fm.date = setting_day(key, setting_text(key, setting, line)?, line)?
+    } else if key == "noindex" {
+        fm.index = !setting_flag(key, setting, line)?
+    } else if key == "image" {
+        fm.image = setting_text(key, setting, line)?
     } else if key == "tags" {
-        match setting {
-            Setting.List(items) => {
-                for item in items { fm.tags.push(item.clone()) }
-            }
-            Setting.Text(text) => {
-                for item in text.split(",") {
-                    if item.trim().len() > 0 { fm.tags.push(item.trim().clone()) }
-                }
-            }
-        }
+        fm.tags = setting_list(setting)
+    } else if key == "keywords" {
+        fm.keywords = setting_list(setting)
     } else {
         let meant = nearest(key, SETTINGS.split(" "))
         if meant.len() > 0 { fail BadFrontmatter { line, message: "`$key` is not a setting; did you mean `$meant`?" } }
@@ -362,8 +399,8 @@ priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fa
 }
 
 /// The day `text` starts with, which may go on with a time.
-priv fn setting_day(text: str, line: u64) -> str fails { BadFrontmatter } {
-    let wrong = "`updated` should be a day such as `2026-12-28`, not `$text`"
+priv fn setting_day(key: str, text: str, line: u64) -> str fails { BadFrontmatter } {
+    let wrong = "`$key` should be a day such as `2026-12-28`, not `$text`"
     if text.len() < 10 || (text.len() > 10 && text.byte(10) != 'T' && text.byte(10) != ' ') {
         fail BadFrontmatter { line, message: wrong }
     }

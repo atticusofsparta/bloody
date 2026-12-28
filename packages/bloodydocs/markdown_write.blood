@@ -275,6 +275,7 @@ priv fn call(st: Pre, opts: Options, id: u64) -> str {
         }
         let props = st.uses[id].props.clone()
         props.source = opts.views[at].source.clone()
+        props.labels = opts.labels.clone()
         let shown = render(props)
         return shown.clone()
     }
@@ -288,12 +289,15 @@ priv fn call(st: Pre, opts: Options, id: u64) -> str {
             if one.name != name { continue }
             let props = st.uses[id].props.clone()
             props.source = one.value.clone()
+            props.labels = opts.labels.clone()
             let shown = render(props)
             return shown.clone()
         }
         return bloodydocs.problem("`::$called` knows no `$name`.")
     }
-    let html = render(st.uses[id].props)
+    let props = st.uses[id].props.clone()
+    props.labels = opts.labels.clone()
+    let html = render(props)
     html.clone()
 }
 
@@ -742,7 +746,7 @@ priv fn write_code(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -> u
         } else if st.fences[index].component < opts.components.len() {
             let render = opts.components[st.fences[index].component].render
             if !text.ends_with("\n") { text.push("\n") }
-            let drawn = render(bloodydocs.Props { name: st.fences[index].code.lang.clone(), attrs: st.fences[index].attrs.clone(), source: text })
+            let drawn = render(bloodydocs.Props { name: st.fences[index].code.lang.clone(), attrs: st.fences[index].attrs.clone(), source: text, labels: opts.labels.clone() })
             w.out.push_str(drawn)
         } else if st.fences[index].code.lang == "add" {
             bloodydocs.highlight.push_tabs(mut w.out, bloodydocs.highlight.add_versions(text), "bd-code-$index")
