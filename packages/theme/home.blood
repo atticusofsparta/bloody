@@ -43,17 +43,17 @@ priv fn push_header_tabs(mut out: std.bytes.Bytes, f: Frame) {
     out.push_str("</nav>")
 }
 
-/// The header across the top of a page. With `docs` it carries the root folders as tabs.
-priv fn push_header(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, docs: bool) {
+/// The header across the top of a page. In the docs it carries the root folders as tabs.
+priv fn push_header(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
     out.push_str("<header class=\"bd-header\"><div class=\"bd-header-in\">")
     push_brand(mut out, site)
-    if docs { push_header_tabs(mut out, f) }
+    if f.docs { push_header_tabs(mut out, f) }
     push_header_links(mut out, f)
     out.push_str("<div class=\"bd-header-end\">")
     push_search_field(mut out, site, f)
     push_icon_links(mut out, site, f)
     push_languages(mut out, site, src, f)
-    push_theme_switch(mut out, f, "head")
+    push_theme_switch(mut out, f)
     for link in f.links {
         if !link.button || link.items.len() > 0 { continue }
         out.push_str("<a class=\"bd-button\"")
@@ -117,22 +117,34 @@ priv fn push_footer(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
     out.push_str("</nav></div></footer>\n")
 }
 
-/// The document around a route: the site's header and footer, and `body` as wide as the window.
-/// A bare route gets neither.
-pub fn route(site: bloodydocs.Site, src: bloodydocs.Source, route: bloodydocs.Route, body: str, dev: bool) -> str {
-    let url = site.route_url(route.url)
-    let f = frame_for(site, src, if url.len() == 0 { "/" } else { url }, false, dev)
-    let out = std.bytes.Bytes.with_capacity(body.len() + 16384)
-    push_open(mut out, site, f, if route.bare { "bare" } else { "home" }, route.title, route.description)
-    if !route.bare {
-        push_header(mut out, site, src, f, false)
+/// A whole page outside the docs, with `inside` between the header and the footer, or alone when
+/// it is `bare`.
+priv fn home_document(site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, titles: Titles, bare: bool, inside: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(inside.len() + 16384)
+    push_open(mut out, site, f, if bare { "bare" } else { "home" }, titles.title, titles.description)
+    if !bare {
+        push_own(mut out, site, src, f, .Header)
         push_topbar(mut out, site, f)
-        push_sidebar(mut out, site, src, f, false)
+        push_sidebar(mut out, site, src, f)
     }
     out.push_str("<main class=\"bd-route\" id=\"content\">\n")
-    out.push_str(body)
+    out.push_str(inside)
     out.push_str("</main>\n")
-    if !route.bare { push_footer(mut out, site, f) }
+    if !bare { push_own(mut out, site, src, f, .Footer) }
     push_close(mut out, site, f)
     share_icons(out.to_str() ?? "")
+}
+
+/// The home layout: a whole document with `inside`, as wide as the window, between the site's
+/// header and its footer.
+pub fn home_layout(site: bloodydocs.Site, src: bloodydocs.Source, at: bloodydocs.Spot, inside: str) -> str {
+    home_document(site, src, frame_for(site, src, at), titles_of(site, src, at), false, inside)
+}
+
+/// `bloodydocs.Theme.route` of the standard theme: the home layout around what a `Route` drew, or
+/// nothing around it when the route is bare.
+pub fn route(site: bloodydocs.Site, src: bloodydocs.Source, route: bloodydocs.Route, body: str, dev: bool) -> str {
+    let url = site.route_url(route.url)
+    let f = frame_for(site, src, bloodydocs.Spot { url: if url.len() == 0 { "/" } else { url }, docs: false, dev })
+    home_document(site, src, f, Titles { title: route.title.clone(), description: route.description.clone() }, route.bare, body)
 }
