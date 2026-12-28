@@ -91,8 +91,10 @@ priv struct Pre {
     hidden: bool
     fence_char: u8
     fence_len: u64
-    /// How many quotes and list items the open fence or equation is in.
+    /// How many quotes and list items the open fence, equation or raw HTML is in.
     fence_level: u64
+    /// The line the open fence or the open raw HTML starts on.
+    fence_line: u64
     /// The use the open equation is, plus one, or 0.
     in_math: u64
     /// What ends the raw HTML being read, such as `</script>`, or empty.
@@ -164,6 +166,7 @@ priv fn read(src: str, opts: Options) -> Pre {
         fence_char: 0,
         fence_len: 0,
         fence_level: 0,
+        fence_line: 0,
         in_math: 0,
         html_end: "",
         in_note: 0,
@@ -194,13 +197,31 @@ priv fn report(mut st: Pre, text: str) {
     st.report_lines.push(st.line)
 }
 
+/// Notes a problem with line `line`.
+priv fn report_at(mut st: Pre, line: u64, text: str) {
+    st.reports.push(text.clone())
+    st.report_lines.push(line)
+}
+
+/// How to end the open fence, for messages.
+priv fn fence_end(st: Pre) -> str {
+    if st.fence_char == '`' { return "a line that holds only ${st.fence_len} backticks" }
+    "a line that holds only `${"~".repeat(st.fence_len)}`"
+}
+
 /// Closes what is open where the page ends.
 priv fn end_page(mut st: Pre) {
     cut_math(mut st)
     st.marker = ""
-    if st.stack.len() > 0 && (st.fence_len > 0 || st.html_end.len() > 0) {
-        // Code or a comment that is never closed would take the ends of the containers in.
-        push_holds(mut st.out, st.place, 0, if st.fence_len > 0 { st.fence_level } else { st.place.holds.len() })
+    let cut = st.fence_len > 0 || st.html_end.len() > 0
+    if cut {
+        if st.fence_len > 0 {
+            report_at(mut st, st.fence_line, "This code block is never closed, so the rest of the page is code. End it with ${fence_end(st)}.")
+        } else {
+            report_at(mut st, st.fence_line, "This HTML is never closed, so the rest of the page is part of it. End it with `${st.html_end}`.")
+        }
+        // It would take the ends of the containers in, and the problems shown below the page.
+        push_holds(mut st.out, st.place, 0, st.fence_level)
         for _ in 0..st.fence_len { st.out.push_byte(st.fence_char) }
         st.out.push_str(st.html_end)
         st.out.push_byte('\n')
@@ -209,18 +230,18 @@ priv fn end_page(mut st: Pre) {
     st.html_end = ""
     st.in_note = 0
     let open = st.stack.len()
-    leave(mut st, open)
+    leave(mut st, open, !cut)
     st.place = new_place()
 }
 
-/// Closes the innermost `count` containers, and reports those that a `:::` should have closed.
-priv fn leave(mut st: Pre, count: u64) {
+/// Closes the innermost `count` containers. With `noted`, those that a `:::` should have closed are
+/// reported.
+priv fn leave(mut st: Pre, count: u64, noted: bool) {
     for _ in 0..count {
         let top = st.stack[st.stack.len() - 1]
-        if !top.alert {
+        if noted && !top.alert {
             let name = st.uses[top.id].props.name.clone()
-            st.reports.push("`:::$name` is never closed. End it with a line that holds only `:::`.")
-            st.report_lines.push(st.uses[top.id].line)
+            report_at(mut st, st.uses[top.id].line, "`:::$name` is never closed. End it with a line that holds only `:::`.")
         }
         close_top(mut st)
     }
@@ -250,11 +271,18 @@ priv fn feed(mut st: Pre, opts: Options, line: str) {
 priv fn feed_line(mut st: Pre, opts: Options, line: str) {
     let ended = enter(mut st.place, line)
     if st.place.depth < st.fence_level {
-        // The quote or list item that a fence or an equation is in has ended, and so has that.
+        // The quote or list item that a fence, raw HTML or an equation is in has ended, and so has that.
+        if st.fence_len > 0 {
+            report_at(mut st, st.fence_line, "This code block is never closed: the list item or the quote it is in ends before it. Indent every line of it like the first, and end it with ${fence_end(st)}.")
+        } else if st.html_end.len() > 0 {
+            report_at(mut st, st.fence_line, "This HTML is never closed: the list item or the quote it is in ends before `${st.html_end}`.")
+        }
         st.fence_len = 0
+        st.html_end = ""
+        st.fence_level = 0
         cut_math(mut st)
     }
-    leave(mut st, ended)
+    leave(mut st, ended, true)
     if !st.place.lazy { st.place.holds.truncate(st.place.depth) }
     if st.fence_len > 0 {
         feed_fence(mut st, line)
@@ -340,6 +368,7 @@ priv fn start_fence(mut st: Pre, text: str) -> bool {
     st.fence_char = text.byte(0)
     st.fence_len = run
     st.fence_level = st.place.holds.len()
+    st.fence_line = st.line
     true
 }
 
@@ -439,7 +468,11 @@ priv fn start_html(mut st: Pre, line: str, text: str) -> bool {
     let end = html_end_of(text)
     if end.len() == 0 { return false }
     pass_on(mut st, line, line[st.place.at..])
-    if !text[1..].contains(end) { st.html_end = end }
+    if !text[1..].contains(end) {
+        st.html_end = end
+        st.fence_line = st.line
+        st.fence_level = st.place.holds.len()
+    }
     st.place.prose = false
     true
 }

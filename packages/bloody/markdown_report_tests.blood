@@ -25,6 +25,20 @@ test "a component that is not there is a problem at its line" {
     assert first("> [!NOPE]\n> x\n") == "1: There is no callout `[!NOPE]`. GitHub's are `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` and `[!CAUTION]`."
 }
 
+test "code that is never closed is a problem at the line it starts on" {
+    assert first("a\n\n```sh\nb\n\n## c\n") == "3: This code block is never closed, so the rest of the page is code. End it with a line that holds only 3 backticks."
+    assert first("~~~~\nb\n~~~\n") == "1: This code block is never closed, so the rest of the page is code. End it with a line that holds only `~~~~`."
+    assert first("1. a\n\n   ```sh\n   b\n```\n").starts_with("3: This code block is never closed: the list item or the quote it is in ends before it.")
+    assert first("> <pre>\n> b\n\nc :kbd[x]\n") == "1: This HTML is never closed: the list item or the quote it is in ends before `</pre>`."
+    assert first("a\n<!-- b\n\nc\n") == "2: This HTML is never closed, so the rest of the page is part of it. End it with `-->`."
+    // The containers it took in are not what is wrong.
+    let page = render(":::note\n```sh\na\n:::\n\nb\n", own_options())
+    assert page.problems.len() == 1 && page.problem_lines[0] == 2
+    // The problem stands below the code, not in it.
+    assert page.html.contains("</figure></x-note>") && page.html.ends_with("</div>\n")
+    assert render("```sh\na\n", own_options()).html.contains("</figure>")
+}
+
 test "prose with colons is left alone" {
     for text in ["At 10:30[1] or a :thing, and 10:30.", "std::vec[0] a::b[c] x:y[z]", "::and so on", "A \\:kdb[x] and `:kdb[x]`.", ":: [x]", ":-) :[x]", "[a]: b", "[!note] x", "> [!like this]"] {
         assert first("$text\n") == ""
