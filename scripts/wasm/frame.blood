@@ -23,6 +23,19 @@ pub fn close_surface(handle: u64) -> bool {
     std.hot.try_box_drop<State>(handle)
 }
 
+/// Tells a running view which theme the page has. False when the view keeps to its own: it follows
+/// the page when its `Model` has a field `light: bool`, which `follow` in theme.blood sets.
+/// `scripts/ui-views.sh` writes that file for each view.
+@export("theme_surface")
+pub fn theme_surface(handle: u64, light: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !follow(mut s.model, light) { return false }
+    s.surface.shell.core.theme = if light { .Light } else { .Dark }
+    s.surface.win.pending = s.surface.win.pending.join(ui.engine.FrameKind.Rebuild { cause: ui.engine.Cause.Open })
+    true
+}
+
 @export("step_surface")
 pub fn step_surface(
     handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32, mut header: [u32],

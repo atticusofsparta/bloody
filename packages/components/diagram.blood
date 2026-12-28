@@ -1,0 +1,176 @@
+/// Diagrams written as Mermaid and drawn when the site is built, by Blood's own `mermaid` package.
+namespace bloodydocs.components
+
+/// Widths of the characters from space to `~` in a neo-grotesque typeface, in thousandths of the
+/// type's size.
+priv const WIDTHS: [u16; 95] = [
+    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556, 556,
+    556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667, 611, 778,
+    722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611, 278,
+    278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556,
+    556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+]
+
+/// Measures text for the layout. The page's typeface is not known when the site is built, so the
+/// widths carry some slack.
+@derive(Copy)
+priv struct PageText {
+    slack: f32 = 1.07
+}
+
+impl mermaid.TextMeasure for PageText {
+    fn measure_line(m: Self, text: str, font: mermaid.FontSpec) -> mermaid.TextBox {
+        let sum: u64 = 0
+        for i in 0..text.len() {
+            let b = text.byte(i)
+            if b >= 32 && b <= 126 {
+                sum += WIDTHS[(b - 32).to_u64()].to_u64()
+            } else if b >= 192 {
+                // The first byte of a character outside ASCII. Those of three bytes and more are
+                // mostly as wide as they are tall.
+                sum += if b >= 224 { 1000 } else { 580 }
+            }
+        }
+        mermaid.TextBox { w: sum.to_f32() / 1000.0 * font.size_pt * m.slack, h: font.size_pt * 1.4 }
+    }
+
+    fn measure_wrap(m: Self, text: str, font: mermaid.FontSpec, max_w: f32) -> mermaid.TextBox {
+        let line = m.measure_line(text, font)
+        if max_w <= 0.0 || line.w <= max_w { return line }
+        mermaid.TextBox { w: max_w, h: line.h * std.f32.ceil(line.w / max_w), wrapped: true }
+    }
+}
+
+/// The colors the package is told to draw with. None is meant to be seen: each stands for one of
+/// the theme's custom properties, and `themed` puts the property in its place, so that a diagram
+/// follows light and dark.
+priv const INKS: [(u32, str); 9] = [
+    (0xfe0101ff, "--bd-ink"),
+    (0xfe0202ff, "--bd-muted"),
+    (0xfe0303ff, "--bd-inset"),
+    (0xfe0404ff, "--bd-line"),
+    (0xfe0505ff, "--bd-active"),
+    (0xfe0606ff, "--bd-line-strong"),
+    (0xfe0707ff, "--bd-muted"),
+    (0xfe0808ff, "--bd-raised"),
+    (0xfe0909ff, "--bd-line"),
+]
+
+priv fn ink(at: u64) -> color.Rgba {
+    color.from_rgba_u32(INKS[at].0)
+}
+
+priv fn diagram_style() -> mermaid.Style {
+    mermaid.Style {
+        text: ink(0),
+        muted: ink(1),
+        surface: ink(2),
+        surface_border: ink(3),
+        node_fill: ink(4),
+        node_border: ink(5),
+        line: ink(6),
+        cluster_fill: ink(7),
+        cluster_border: ink(8),
+        label_bg: ink(7),
+        font_pt: 13.0,
+        edge_font_pt: 12.0,
+        title_font_pt: 13.0,
+        max_width: 640.0,
+        padding: 4.0,
+        node_spacing: 28.0,
+        rank_spacing: 44.0,
+        node_pad_x: 14.0,
+        node_pad_y: 9.0,
+        stroke_width: 1.25,
+        thick_stroke_width: 2.5,
+    }
+}
+
+/// `svg` with the theme's custom properties where the stand-in colors were.
+priv fn themed(move svg: str) -> str {
+    let out = move svg
+    for pair in INKS {
+        let digits = std.bytes.Bytes.new()
+        digits.push_byte('"')
+        digits.push_byte('#')
+        for shift in 0..6u64 {
+            let d = (pair.0 >> (28 - shift * 4).to_u32()) & 15
+            digits.push_byte(if d < 10 { '0' + d.to_u8() } else { 'a' + (d - 10).to_u8() })
+        }
+        digits.push_byte('"')
+        let hex = digits.to_str() ?? ""
+        out = out.replace(hex, "\"var(${pair.1})\"")
+    }
+    out
+}
+
+/// What a diagram says, for a reader who cannot see it: each connection as a sentence.
+priv fn spoken(chart: mermaid.Flowchart) -> str {
+    let text = ""
+    let said: u64 = 0
+    for i in 0..chart.edges.len() {
+        let edge = chart.edges.at(mermaid.EdgeId.of(i))
+        if edge.line is .Invisible { continue }
+        if said == 40 { break }
+        said += 1
+        if text.len() > 0 { text.push(" ") }
+        text.push(chart.nodes.at(edge.from).label.replace("\n", " "))
+        text.push(" to ")
+        text.push(chart.nodes.at(edge.to).label.replace("\n", " "))
+        if edge.label is .Some(label) {
+            text.push(": ")
+            text.push(label.replace("\n", " "))
+        }
+        text.push(".")
+    }
+    text
+}
+
+/// A ```` ```mermaid ```` code block, or `:::mermaid[Caption]`: a flowchart, drawn as SVG when the
+/// site is built. `title="..."` or the label is its caption. Blood's package draws flowcharts
+/// (`flowchart` and `graph`) and no other kind of Mermaid diagram.
+pub fn diagram(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "title", "mermaid")
+    if wrong.len() > 0 { return wrong }
+    let style = diagram_style()
+    let caption = if p.has("title") { p.attr("title") } else { p.label.clone() }
+    let report = ""
+    let said = ""
+    let svg = try {
+        let chart = mermaid.parse_flowchart(p.source, mermaid.Limits {})?
+        said = spoken(chart)
+        let scene = mermaid.layout_flowchart(chart, style, PageText {})?
+        mermaid.to_svg_bare(scene, style)
+    } catch {
+        mermaid.Error.Empty => {
+            report = "A `mermaid` block is empty. Start it with `flowchart LR` and one connection on each line, such as `a --> b`."
+            ""
+        }
+        mermaid.Error.UnsupportedDiagram { header, .. } => {
+            report = "`$header` is a kind of Mermaid diagram that cannot be drawn yet. Only `flowchart` and `graph` can."
+            ""
+        }
+        mermaid.Error.Syntax { line, message, .. } => {
+            report = "Line $line of a `mermaid` block does not read as a flowchart: $message."
+            ""
+        }
+        mermaid.Error.LimitExceeded { limit, .. } => {
+            report = "A `mermaid` block is too large to draw: it goes over a limit of $limit. Split it into two."
+            ""
+        }
+    }
+    if report.len() > 0 { return bloodydocs.problem(report) }
+    let out = std.bytes.Bytes.with_capacity(svg.len() + 1024)
+    out.push_str("<figure class=\"bd-diagram\"><div class=\"bd-diagram-stage\" role=\"img\" tabindex=\"0\"")
+    put(mut out, "aria-label", if caption.len() > 0 { "$caption. $said" } else { "Diagram. $said" })
+    out.push_byte('>')
+    out.push_str(themed(move svg))
+    out.push_str("</div>")
+    if caption.len() > 0 {
+        out.push_str("<figcaption>")
+        say(mut out, caption)
+        out.push_str("</figcaption>")
+    }
+    out.push_str("</figure>\n")
+    out.to_str() ?? ""
+}
