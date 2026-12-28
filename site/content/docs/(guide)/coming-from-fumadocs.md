@@ -44,8 +44,11 @@ Markdown and writes HTML files, and pages cannot run code.
 | `[!code highlight]`, `title=`, `tab=`, `lineNumbers` | [The same](./writing/code.md) |
 | `defineI18n`, translations | [`Site.locales`](./writing/languages.md) |
 | Orama search | [Built in](./writing/search.md) |
+| The feedback component | [`Site.feedback`](./writing/pages.md#ask-whether-a-page-helped) |
 | `llms.txt` routes | [Always written](./language-models.md) |
 | `DocsLayout`, `NotebookLayout` | [`layout: .Window`, `layout: .Notebook`](../ui/theme/index.md#layout) |
+| Slots of a layout | [`header`, `sidebar_top`, `article_end` and three more](../ui/theme/options.md), functions in the theme's options |
+| Components of a layout, such as the sidebar | [Functions](/docs/api/theme), such as `bloodydocs.theme.page_tree` |
 | `HomeLayout` | [A route](./customize/pages.md) |
 | MDX components | [Components written in Blood](./customize/components.md) |
 | `--color-fd-*` properties | [`--bd-*` properties](../ui/theme/index.md#your-own-css) |
@@ -99,7 +102,7 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Pages rendered on a server, or shown only to some readers | No. Every page is a file |
 | Search by Algolia, Orama Cloud and others | No, only the built-in search |
 | Another key for search | No |
-| Ask AI, an MCP server | No, only [the Markdown](./language-models.md) such programs read |
+| Ask AI, an MCP server | No. A menu opens the page in Claude or ChatGPT, and [the Markdown](./language-models.md) is there for other programs |
 | Collections with schemas of their own, such as a blog | No. There is one content folder. Unknown keys in frontmatter are kept in `page.extra` as text |
 | Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |
 | Reference pages from an OpenAPI file | No |
@@ -111,9 +114,8 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | A picture for link previews made for each page | No. One for the whole site |
 | Language packs for the interface | No. You write the words, and [some stay English](./writing/languages.md#what-is-not-translated) |
 | The Flux, Glass and Spacious layouts | No |
-| Slots to replace the footer or the list of headings alone | No. [Replace the whole page function](../ui/layouts/index.md#your-own-layout), or use CSS |
 | Installing one component's source with a command | No. The packages are in your project already |
-| Feedback buttons, export as an e-book | No |
+| Export as an e-book | No |
 
 ## What there is besides
 

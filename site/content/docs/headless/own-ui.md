@@ -115,7 +115,7 @@ pub fn main() -> u8 needs { bloodydocs.System } {
 ```
 
 `dev`, `build` and `check` work as they do with the standard theme. The pages that `bloodydocs new` writes call components, such as
-`:::tip`, which this UI does not have. `check` names them: take them out, or [add ours](#use-some-of-ours).
+`:::tip`, which this UI does not have. `check` names them: take them out, or [add ours](#only-the-components).
 
 ## What yours has to do
 
@@ -127,7 +127,50 @@ pub fn main() -> u8 needs { bloodydocs.System } {
 
 ## Use some of ours
 
-A theme names the components that its pages can call. These are the built-in ones, with their style and script:
+Our UI is made of pieces, and each is a function you can call: the page tree, the section menu, the search dialog, the list of headings,
+the links to the next page. All of them take the site, the content and `view.spot(src)`, which says where the reader is.
+
+This page has a document of its own around four of ours:
+
+```blood title="docs/ui.blood" deps=bloodydocs
+namespace docs
+
+pub fn ui() -> bloodydocs.Theme {
+    let theme = bloodydocs.theme.standard()
+    theme.page = docs.page
+    theme.style.push("body { display: grid; grid-template-columns: 15rem minmax(0, 44rem); gap: 3rem; padding: 2rem; }")
+    theme
+}
+
+priv fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
+    let page = src.pages[view.index]
+    let at = view.spot(src)
+    let title = bloodydocs.html.escape(page.title)
+    let head = site.head_tags(page.title, page.description, page.url)
+    let css = site.asset_url("bloodydocs.css")
+    let js = site.asset_url("bloodydocs.js")
+    let reload = if view.dev { "<script>${bloodydocs.RELOAD_SCRIPT}</script>" } else { "" }
+    let search = bloodydocs.theme.search_button(site, src, at)
+    let dialog = bloodydocs.theme.search_dialog(site, src, at)
+    let tree = bloodydocs.theme.page_tree(site, src, at)
+    let after = bloodydocs.theme.neighbors(site, src, at)
+    let out = std.bytes.Bytes.new()
+    out.push_str("<!doctype html>\n<html lang=\"${site.lang}\">\n<head><meta charset=\"utf-8\"><title>$title</title>\n")
+    out.push_str("$head<link rel=\"stylesheet\" href=\"$css\"><script>${bloodydocs.theme.THEME_SCRIPT}</script></head>\n")
+    out.push_str("<body>\n<aside>$search$tree</aside>\n")
+    out.push_str("<main class=\"bd-prose\"><h1>$title</h1>\n${view.body.html}$after</main>\n")
+    out.push_str("$dialog<script src=\"$js\" defer></script>$reload\n</body></html>\n")
+    out.to_str() ?? ""
+}
+```
+
+It takes the stylesheet, the script and the components from the standard theme, since the pieces need them. `THEME_SCRIPT` has to be in the
+`<head>`: it sets light or dark before anything is drawn, and shows the pieces that need JavaScript, such as the search button. [The API](/docs/api/theme)
+lists every piece. To change one piece and keep the rest of our layout, name it in [the theme's options](../ui/theme/options.md).
+
+### Only the components
+
+To give the UI at the top of this page the components that pages call, add them with their style and script:
 
 ```blood deps=bloodydocs
 let ui = bloodydocs.Theme.plain()
@@ -139,8 +182,5 @@ ui.script.push(bloodydocs.components.CODE_SCRIPT)
 ui.script.push(bloodydocs.components.SCRIPT)
 ```
 
-With the example above, start from `docs.ui()` in place of `Theme.plain()`. The components draw with [custom
+Start from `docs.ui()` there, in place of `Theme.plain()`. The components draw with [custom
 properties](../ui/theme/index.md#your-own-css), such as `--bd-accent`. `TOKENS` defines them all, and yours can come after it.
-
-Or start from the other end: take the whole standard theme, and [replace the one function](../ui/layouts/index.md#your-own-layout) that
-draws a page.

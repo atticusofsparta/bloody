@@ -128,6 +128,26 @@ let site = bloodydocs.Site {
 }
 ```
 
+## Ask whether a page helped
+
+`feedback` puts the question "Was this page helpful?" at the end of each page, with room for a message:
+
+```blood deps=bloodydocs
+let site = bloodydocs.Site {
+    title: "Tidy",
+    theme: bloodydocs.theme.standard(),
+    github: "https://github.com/you/tidy",
+    feedback: .Issue { label: "docs" },
+}
+```
+
+| Value | Where the answer goes |
+|---|---|
+| `.Off` | The question is not asked. The usual one |
+| `.Issue { label: "docs" }` | Opens a new issue on GitHub, filled in, for the reader to send |
+| `.Discussion { category: "ideas" }` | The same with a discussion |
+| `.Post { url: "https://example.com/feedback" }` | Sends it as JSON to an address of yours |
+
 ## Pages without a file
 
 `Site.files` adds pages that your program writes. Each has a path, as if it were a file in the content folder, and

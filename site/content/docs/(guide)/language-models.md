@@ -35,9 +35,15 @@ Each file starts with the title, then the page's address when the site has an `o
 
 ## For readers
 
-"Copy page", at the top of every page, copies this Markdown, for pasting into a chat with an assistant. The menu beside it opens it, and
-the page's source where [`edit_url`](./writing/pages.md#an-edit-this-page-link) is set. To leave both out, set `actions: false` in [the
-theme's options](../ui/theme/index.md).
+"Copy page", at the top of every page, copies this Markdown, for pasting into a chat with an assistant. The menu beside it shows the
+Markdown, leads to the page's source where [`edit_url`](./writing/pages.md#an-edit-this-page-link) is set, and opens the page in Claude or
+ChatGPT.
+
+Those two are links that carry a question with the address of the page's Markdown. Nothing is sent until the reader follows one. They
+need `Site.origin`, since the assistant has to find the page.
+
+In [the theme's options](../ui/theme/options.md), `assistants: false` leaves out the two links, and `actions: false` the button and its
+menu.
 
 The page's `<head>` names the Markdown as its alternate, so a program that has the page can find it.
 
