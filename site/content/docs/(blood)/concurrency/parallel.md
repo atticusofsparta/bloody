@@ -51,18 +51,17 @@ test "brightens every pixel" {
 
 ## Is it worth it?
 
-Handing work to other cores takes time too. This is what a list of 100 items took on a computer with
-16 threads, in a release build:
+Handing work to other cores takes time too. This is about what a list of 100 items took in a release
+build, on a computer with 16 threads that was also busy with other work:
 
-| Work for each item | A loop with `map` | `par_map` |
+| Work for each item | `map` | `par_map` |
 |---|---|---|
-| 2 nanoseconds | 0.2 µs | 52 µs |
-| 0.1 microseconds | 12 µs | 194 µs |
-| 1.2 microseconds | 118 µs | 188 µs |
-| 29 microseconds | 2,889 µs | 536 µs |
+| 1 ns | 0.07 µs | 5 µs |
+| 0.8 µs | 84 µs | 200 µs |
+| 22 µs | 2,150 µs | 400 µs |
 
-So short work is far quicker on one core, and `par_map` pays off once the whole list takes
-milliseconds.
+Short work is quicker on one core. `par_map` pays off once the whole list takes milliseconds. Where
+the line is depends on the computer, so [measure](../performance/profiling.md) your own case.
 
 Measure with [`blood bench`](../performance/profiling.md) before and after. More cores do not help
 when the time goes into waiting for memory or for a lock.

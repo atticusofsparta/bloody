@@ -63,7 +63,8 @@ or `.dylib` on macOS.
 
 ## What an exported function may look like
 
-- It takes and returns numbers, `bool`, slices, pointers and `@repr(C)` structs.
+- It takes numbers, `bool`, slices, pointers and `@repr(C)` structs. For text, take `[u8]` or a
+  `std.ffi.CStr`, not `str`.
 - A slice becomes a pointer and a length in the header.
 - It cannot return a slice. Let the caller pass memory to fill, as `mut out: [u8]`, and return how much
   you wrote.

@@ -20,7 +20,7 @@ description: Map the Go you know to Blood, and learn the two ideas Go does not h
 | `interface` that a type satisfies silently | `trait` with an explicit `impl` |
 | `interface` for a dependency | `service` |
 | `context.Context` | The `scope` that the code runs in |
-| `go f()`, `sync.WaitGroup` | `scope { fork { f() } }` |
+| `go f()`, then `wg.Wait()` | `let t = fork { f() }` in a `scope`, then `t.join_ok()` |
 | `make(chan int, 8)` | `std.sync.Channel.new<i64>(8)` |
 | `select` with a timeout | `with_timeout`, `race` |
 | `fmt.Sprintf("%d", n)` | `"$n"` |
