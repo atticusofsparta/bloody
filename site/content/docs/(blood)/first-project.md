@@ -5,7 +5,7 @@ icon: rocket
 ---
 
 You are going to build `spend`. It reads a list of what you paid for, and prints how much went to
-each category. It takes about 20 minutes, and uses the parts of Blood you will need every day.
+each category. On the way you use the parts of Blood that you will need every day.
 
 :::steps
 ### Create the project

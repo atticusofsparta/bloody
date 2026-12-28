@@ -43,7 +43,8 @@ wsl --install
 ### Install Blood
 
 ```sh
-curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+curl -fsSLO \
+  https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
 sh install.sh
 ```
 
