@@ -33,7 +33,7 @@ The views are drawn on a canvas, so you cannot select or search their text. Unde
 :::cards
 ::card[Your first window](/docs/ui/first-window){icon=window}
 Open a window and put a button in it.
-::card[Model, messages and draw](/docs/ui/the-loop){icon=code}
+::card[Model, messages and draw](/docs/ui/the-loop){icon=file-code}
 The one idea everything else rests on.
 ::card[The kit](/docs/ui/kit){icon=grid}
 Ready-made controls, each running live.

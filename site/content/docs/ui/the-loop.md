@@ -1,7 +1,7 @@
 ---
 title: Model, messages and draw
 description: How a ui program holds its state, draws it and changes it.
-icon: code
+icon: file-code
 ---
 
 A `ui` program has four parts. The model is all it remembers. A message is one thing that can happen. `draw` describes the window for a model, and `on` changes the model when a message arrives.
