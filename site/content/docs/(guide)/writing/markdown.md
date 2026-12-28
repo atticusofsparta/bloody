@@ -108,7 +108,7 @@ note that nothing refers to. To explain a single word, a [term](../../ui/compone
 
 ## Math
 
-Write a formula in LaTeX, in a `math` block or between backticks that end in `{:math}`:
+Write a formula in LaTeX, in a `math` block or in the line, as `` `x^2{:math}` ``:
 
 :::demo
 The first `n{:math}` numbers add up to:
