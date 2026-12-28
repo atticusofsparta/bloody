@@ -1,12 +1,14 @@
 // Tests the browser's half of search against an index that Blood wrote.
 //
-//   node scripts/search-test.mjs                  the sample in search_tests.blood
+//   node scripts/search-test.mjs                  the sample in search_tests.blood, then the
+//                                                 questions in search_questions_tests.blood
 //   node scripts/search-test.mjs site/out         sizes and times for a built site
 //   node scripts/search-test.mjs site/out "text"  what a query finds there
-//   node scripts/search-test.mjs site/out --queries  whether the questions of search-queries.txt
-//                                                 find the page a reader looks for
+//   node scripts/search-test.mjs site/out --questions list.txt
+//                                                 how often the questions in a file, a line
+//                                                 `what readers type | page` each, find their page
 //
-// `blood test` checks that Blood still writes the sample's index byte for byte, so together the
+// `blood test` checks that Blood still writes both indexes byte for byte, so together the
 // two show that both halves divide text into words in the same way.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -35,10 +37,15 @@ async function open(files, url, asked = []) {
   return window.bloodydocsSearch(url)
 }
 
-const [folder, text] = process.argv.slice(2)
-if (text === '--queries') await questions(folder)
+const LEAST_FIRST = 27, LEAST_THREE = 29
+
+const [folder, text, list] = process.argv.slice(2)
+if (text === '--questions') await questionsOf(folder, list)
 else if (folder) await measure(folder, text)
-else await sample()
+else {
+  await sample()
+  await questions()
+}
 
 async function sample() {
   const files = { '/assets/search.json': constant('search_tests.blood', 'INDEX'), '/assets/search-text.json': constant('search_tests.blood', 'TEXT') }
@@ -161,9 +168,39 @@ async function measure(folder, text) {
   console.log(`${times.length} queries: median ${at(0.5)} ms, 95% ${at(0.95)} ms, slowest ${at(1)} ms (${times.at(-1)[1]})`)
 }
 
-/// Asks every question of search-queries.txt, and fails when fewer find their page than did when
-/// the ranking was last worked on.
-async function questions(folder) {
+/// Asks each of `lines`, written `what a reader types | page or-page`, and counts how often one of
+/// those pages comes first and among the first three.
+function ask(search, lines, known, quiet) {
+  const count = { first: 0, three: 0, all: 0 }
+  for (const line of lines.split(/\r?\n/)) {
+    if (!line.includes('|') || line.startsWith('#')) continue
+    const [query, wanted] = line.split('|').map((part) => part.trim())
+    const pages = search.query(query, { limit: 100 }).filter((hit) => hit.kind === 'page').map((hit) => hit.url.replace(/^\/docs\/?/, ''))
+    for (const page of wanted.split(' ')) assert(known.includes(`"/docs/${page}"`), `there is no page ${page}`)
+    const at = pages.findIndex((page) => wanted.split(' ').includes(page)) + 1
+    count.all++
+    if (at === 1) count.first++
+    if (at && at < 4) count.three++
+    if (at !== 1 && !quiet) console.log(`${String(at || '-').padStart(3)}  ${query}  (${pages.slice(0, 3).join(', ')})`)
+  }
+  console.log(`${count.first} of ${count.all} questions find their page first, ${count.three} among the first three`)
+  return count
+}
+
+/// The questions of search_questions_tests.blood, asked of the index in it. Fewer that find their
+/// page than when the ranking was last worked on are an error.
+async function questions() {
+  const file = 'search_questions_tests.blood'
+  const files = { '/assets/search.json': constant(file, 'ANSWERS'), '/assets/search-text.json': constant(file, 'ANSWERS_TEXT') }
+  const search = await open(files, '/assets/search.json')
+  await search.load()
+  await search.full
+  const { first, three } = ask(search, constant(file, 'QUESTIONS'), files['/assets/search.json'])
+  assert(first >= LEAST_FIRST && three >= LEAST_THREE, 'the questions find less than they did')
+}
+
+/// The questions in the file `list`, asked of a built site.
+async function questionsOf(folder, list) {
   const files = {}
   for (const name of ['search.json', 'search-text.json', 'search-more.json'])
     if (fs.existsSync(path.join(folder, 'assets', name))) files[`/assets/${name}`] = fs.readFileSync(path.join(folder, 'assets', name), 'utf8')
@@ -171,24 +208,5 @@ async function questions(folder) {
   await search.load()
   search.query('a')
   await search.full
-  const lines = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'search-queries.txt'), 'utf8').split(/\r?\n/)
-  let group = 0
-  const notes = [[], []], counts = [{ first: 0, three: 0, all: 0 }, { first: 0, three: 0, all: 0 }]
-  for (const line of lines) {
-    if (line === '---') group = 1
-    if (!line.includes('|') || line.startsWith('#')) continue
-    const [query, wanted] = line.split('|').map((part) => part.trim())
-    const pages = search.query(query, { limit: 100 }).filter((hit) => hit.kind === 'page').map((hit) => hit.url.replace(/^\/docs\/?/, ''))
-    for (const page of wanted.split(' ')) assert(files['/assets/search.json'].includes(`"/docs/${page}"`) || files['/assets/search-more.json']?.includes(`"/docs/${page}"`), `there is no page ${page}`)
-    const at = pages.findIndex((page) => wanted.split(' ').includes(page)) + 1
-    counts[group].all++
-    if (at === 1) counts[group].first++
-    if (at && at < 4) counts[group].three++
-    if (at !== 1 && process.argv[4] !== 'count') notes[group].push(`${String(at || '-').padStart(3)}  ${query}  (${pages.slice(0, 3).join(', ')})`)
-  }
-  if (process.argv[4] === 'first') counts.pop()
-  // The least each group found when the ranking was last worked on, less a little for pages that change.
-  const least = [{ first: 22, three: 28 }, { first: 13, three: 15 }]
-  for (const [i, { first, three, all }] of counts.entries()) console.log(notes[i].map((note) => note + '\n').join('') + `group ${i + 1}: ${first} of ${all} first, ${three} among the first three`)
-  counts.forEach(({ first, three }, i) => assert(first >= least[i].first && three >= least[i].three, `group ${i + 1} found less than it did`))
+  ask(search, fs.readFileSync(list, 'utf8'), Object.values(files).join(''))
 }

@@ -214,13 +214,13 @@ pub const SCRIPT: str = r#"(function () {
   // The words of the index that `unit` can stand for, each with how much it counts. Those that do
   // not start with it are noted in `seen`, with the word they stand for.
   function candidates(ix, unit, seen) {
-    var w = unit.word, out = [], exact = false, terms = ix.terms, root = unit.name ? w : stem(w), i;
+    var w = unit.word, out = [], exact = false, whole = false, terms = ix.terms, root = unit.name ? w : stem(w), i;
     for (i = lower(ix, root); i < terms.length && terms[i].startsWith(root); i++) {
       var t = terms[i], open = t.startsWith(w), weight = 0;
-      if (t === w) { exact = true; weight = 1; }
+      if (t === w) { exact = whole = true; weight = 1; }
       // A name in parts is found by its parts.
       else if (!unit.name && /[._]/.test(t)) continue;
-      else if (!unit.name && stem(t) === root) weight = 0.9;
+      else if (!unit.name && stem(t) === root) { whole = true; weight = 0.9; }
       // While a word is being typed it can still become a longer one, unless it is one already.
       else if (open && unit.last && !exact) weight = 0.5 + 0.35 * w.length / t.length;
       else if (open && w.length > 2) weight = 0.15 + 0.35 * w.length / t.length;
@@ -228,6 +228,8 @@ pub const SCRIPT: str = r#"(function () {
       if (!open) seen[t] = w;
       out.push([i, weight]);
     }
+    // A word that is in no page as it stands is short for a longer one: `config file`.
+    if (!whole) out.forEach(function (it) { it[1] = 0.5 + 0.35 * w.length / terms[it[0]].length; });
     if (unit.name) return { list: out, exact: exact };
     if (!out.length && w.length > 3) {
       for (i = 0; i < terms.length; i++) {
