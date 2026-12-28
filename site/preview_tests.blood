@@ -1,0 +1,64 @@
+namespace site
+
+priv fn page_of(md: str) -> bloodydocs.markdown.Rendered {
+    let all = bloodydocs.components.all()
+    let ours = components()
+    for i in 0..ours.len() { all.push(ours[i].clone()) }
+    bloodydocs.markdown.render(md, bloodydocs.markdown.Options { components: all })
+}
+
+test "a demo shows its content, its Markdown and the call from Blood" {
+    let page = page_of(":::demo\n:::tip\nHi.\n:::\n::blood\n```blood\nlet x = 1\n```\n:::\n")
+    assert page.problems.len() == 0
+    assert page.html.contains("bd-callout-tip")
+    assert page.html.contains("data-label=\"Markdown\"") && page.html.contains("data-label=\"Blood\"")
+    assert !page.html.contains("::blood")
+    assert !page_of(":::demo\n**One.**\n:::\n").html.contains("data-label")
+    assert page_of(":::demo{center}\nSmall.\n:::\n").html.contains("demo-center")
+}
+
+test "a demo shows Markdown as a page would have it" {
+    let html = page_of(":::demo\n```blood nocheck\nlet x = 1 // [!code ++]\n```\n:::\n").html
+    assert !html.contains("nocheck")
+    assert html.contains("[!code ++]")
+    assert html.contains("bd-add")
+}
+
+test "a demo in plain Markdown is its source" {
+    let text = demo_text(bloodydocs.Props { source: ":::tip\nHi.\n:::\n::blood\nx", parts: [bloodydocs.Part { body: "```blood\nx\n```" }] })
+    assert text.starts_with("````md\n:::tip\nHi.\n:::\n````\n")
+    assert text.contains("```blood\nx\n```")
+}
+
+test "a restyled preview keeps its rules to itself" {
+    let page = page_of(":::restyle{#kbd}\n```css\n.bd-keys { color: red; }\n```\n::result\n:kbd[Esc]\n:::\n")
+    assert page.problems.len() == 0
+    assert page.html.contains("<style>:where(.restyled-kbd) { .bd-keys { color: red; } }</style>")
+    assert page.html.contains("demo-result restyled-kbd")
+    assert page_of(":::restyle\nNothing.\n:::\n").problems.len() == 1
+}
+
+test "a replacement is declared as the built-in is" {
+    let text = replace_text(bloodydocs.Props { label: "tabs" })
+    assert text.contains("render: docs.my_tabs,\n        part: \"tab\",\n    },")
+    assert replace_text(bloodydocs.Props { label: "mermaid" }).contains("raw: true,\n        fence: true,")
+    assert page_of("::replace[nothing]\n").problems[0].contains("no built-in component named `nothing`")
+}
+
+test "the index links every component's page" {
+    let page = page_of(":::showcase\n::piece[Keys](/docs/keys){middle}\n:kbd[Esc]\n:::\n")
+    assert page.problems.len() == 0
+    assert page.html.contains("piece-middle") && page.html.contains("inert")
+    assert page.html.contains("href=\"/docs/keys\">Keys</a>")
+}
+
+test "the sheets hold every icon and every token" {
+    let icons = icons(bloodydocs.Props {})
+    for name in bloodydocs.ICONS { assert icons.contains("data-icon=\"$name\"") }
+    for pair in ALSO { assert bloodydocs.icon(pair.0).len() > 0 }
+    let tokens = tokens(bloodydocs.Props {})
+    for line in bloodydocs.theme.TOKENS.split("\n") {
+        let trimmed = line.trim()
+        if trimmed.starts_with("--bd-") { assert tokens.contains("<code>${trimmed[0..bloodydocs.html.find_or_end(trimmed, ":", 0)]}</code>") }
+    }
+}
