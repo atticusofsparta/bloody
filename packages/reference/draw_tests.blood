@@ -1,0 +1,43 @@
+/// Tests for drawing: comments, sentences and linked code.
+namespace bloodydocs.reference
+
+priv fn code(text: str, links: Vec<Link>) -> str {
+    let out = std.bytes.Bytes.new()
+    push_code(mut out, text, links)
+    out.to_str() ?? ""
+}
+
+test "a comment keeps its code and loses its headings and brackets" {
+    assert doc_markdown("Uses [[std.Vec]] and `a < b`, a < b.") == "Uses `std.Vec` and `a < b`, a &lt; b."
+    assert doc_markdown("# Notes\ntext") == "**Notes**\ntext"
+    assert doc_markdown("```\nlet x = 1\n```") == "```blood\nlet x = 1\n```"
+    assert doc_markdown("```\nopen") == "```blood\nopen\n```"
+}
+
+test "the first sentence stands alone" {
+    let (first, rest) = split_doc("Reads `a.b`. Then more.\n\nLast.")
+    assert first == "Reads `a.b`."
+    assert rest == "Then more.\n\nLast."
+    let (short, _) = split_doc("Takes a word, e.g. one. Two.")
+    assert short == "Takes a word, e.g. one."
+    let (none, all) = split_doc("- a list")
+    assert none == "" && all == "- a list"
+}
+
+test "names in a signature lead to their pages without crossing the highlighter's spans" {
+    let html = code("fn f(v: Vec<u8>)", [Link { name: "Vec", url: "/r/vec#Vec" }])
+    assert html.contains("<a href=\"/r/vec#Vec\">")
+    assert html.split("<span").len() == html.split("</span>").len()
+    assert bloodydocs.html.strip_tags(html) == "fn f(v: Vec&lt;u8&gt;)"
+}
+
+test "a parameter that shares a type's name is not a link" {
+    let html = code("fn f(Vec: u8)", [Link { name: "Vec", url: "/r/vec#Vec" }])
+    assert !html.contains("<a ")
+}
+
+test "links are read from their short form" {
+    let links = read_links("Vec=std/vec#Vec,Fs=std/fs#sys.Fs", "/r")
+    assert links.len() == 2
+    assert links[1].url == "/r/std/fs#sys.Fs"
+}

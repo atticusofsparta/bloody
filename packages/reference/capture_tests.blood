@@ -1,0 +1,182 @@
+/// Tests for capturing: a small package goes in, and the files of a small plan come out.
+namespace bloodydocs.reference
+
+priv const SOURCE: str = "/// Shapes.
+namespace shop
+
+/// A box with a price.
+@derive(std.Eq, std.Json)
+pub struct Crate<T> {
+    /// What it costs, in cents.
+    pub price: u64 = 0
+    priv items: Vec<T>
+}
+
+impl std.Show for Crate<u8> {
+    fn show(self: Crate<u8>, mut out: str) { out.push(\"crate\") }
+}
+
+/// An empty crate.
+pub fn Crate.new<T>() -> Crate<T> { Crate { items: [] } }
+
+/// Adds `item`.
+pub fn shop.Crate.push<T>(mut c: Crate<T>, move item: T) needs { std.sys.Clock } fails { shop.Full } {
+    c.items.push(item)
+}
+
+/// Nothing more fits.
+pub struct Full { at: u64 }
+
+pub const LIMIT: u64 = 40
+
+pub fn loose() {}
+"
+
+priv const LISTING: str = "{\"sigs\":[
+{\"name\":\"shop.Crate\",\"file\":\"shop.blood\",\"module\":\"shop\",\"kind\":\"struct\",\"visibility\":\"pub\",\"sig\":\"\"},
+{\"name\":\"shop.Crate.new\",\"file\":\"shop.blood\",\"kind\":\"fn\",\"visibility\":\"pub\"},
+{\"name\":\"shop.Crate.push\",\"file\":\"shop.blood\",\"kind\":\"fn\",\"visibility\":\"pub\"},
+{\"name\":\"shop.Crate.to_json\",\"file\":\"shop.blood\",\"kind\":\"fn\",\"visibility\":\"pub\",\"sig\":\"pub fn shop.Crate.to_json(c: shop.Crate) -> str\"},
+{\"name\":\"shop.Full\",\"file\":\"shop.blood\",\"kind\":\"struct\",\"visibility\":\"pub\"},
+{\"name\":\"shop.LIMIT\",\"file\":\"shop.blood\",\"kind\":\"const\",\"visibility\":\"pub\"},
+{\"name\":\"shop.loose\",\"file\":\"shop.blood\",\"kind\":\"fn\",\"visibility\":\"pub\"},
+{\"name\":\"shop.hidden\",\"file\":\"shop.blood\",\"kind\":\"fn\",\"visibility\":\"priv\"},
+{\"name\":\"shop.Crate.Eq\",\"file\":\"shop.blood\",\"kind\":\"impl\",\"visibility\":\"pub\"}
+]}"
+
+priv fn plan_of(topics: Vec<Topic>) -> Plan {
+    Plan {
+        title: "Reference",
+        origins: [Origin { name: "shop", url: "https://example.com/v1/", packages: ["shop"] }],
+        sections: [Section { title: "Shop", folder: "shop", groups: [Group { title: "All", folder: "(all)", topics }] }],
+    }
+}
+
+priv fn captured(plan: Plan) -> (Vec<Sheet>, Vec<str>) {
+    let sheets = plan.sheets()
+    let known = read_listing(LISTING) ?? []
+    let mine: Vec<bool> = Vec.filled(sheets.len(), true)
+    let code = Code { origin: "shop", known, files: ["shop.blood"], scanned: [scan(SOURCE)] }
+    let left = capture(mut sheets, mine, code)
+    (sheets, left)
+}
+
+priv fn shop() -> Reference {
+    let plan = plan_of([
+        Topic { path: "crate", title: "Crate", description: "A box.", doc: "shop.blood", names: ["shop.Crate"] },
+        Topic { path: "rest", title: "The rest", names: ["shop"], skip: ["shop.loose"] },
+    ])
+    let (sheets, _) = captured(plan)
+    Reference.make(plan, sheets, "/docs/reference/")
+}
+
+test "a pattern takes a name and what is under it" {
+    assert fits("std.Vec", "std.Vec")
+    assert fits("std.Vec", "std.Vec.push")
+    assert !fits("std.Vec", "std.VecDeque")
+    assert fits("std.Vec*", "std.VecDeque")
+}
+
+test "names go to the first page that asks for them, and methods follow their type" {
+    let plan = plan_of([
+        Topic { path: "crate", title: "Crate", names: ["shop.Crate"] },
+        Topic { path: "rest", title: "The rest", names: ["shop"], skip: ["shop.loose"] },
+    ])
+    let (sheets, left) = captured(plan)
+    let first: Vec<str> = []
+    for item in sheets[0].items { first.push(item.name.clone()) }
+    assert first == ["shop.Crate", "shop.Crate.new", "shop.Crate.push", "shop.Crate.to_json"]
+    let second: Vec<str> = []
+    for item in sheets[1].items { second.push(item.name.clone()) }
+    assert second == ["shop.Full", "shop.LIMIT"]
+    assert left == ["shop.loose"]
+}
+
+test "a captured type has its fields, its comment, its line and its traits" {
+    let r = shop()
+    let item = r.sheets[0].items[0].clone()
+    assert item.kind == "struct"
+    assert item.line == 6
+    assert item.doc == "A box with a price."
+    assert item.traits == ["Eq", "Json", "Show"]
+    assert item.code == "struct shop.Crate<T> {\n    /// What it costs, in cents.\n    price: u64 = 0\n    priv ..\n}"
+    assert r.sheets[0].doc == "Shapes."
+}
+
+test "a function keeps its head only, and one no file spells keeps what the compiler says" {
+    let r = shop()
+    let push = r.sheets[0].items[2].clone()
+    assert push.code == "fn shop.Crate.push<T>(mut c: Crate<T>, move item: T) needs { std.sys.Clock } fails { shop.Full }"
+    assert push.line == 20
+    let made = r.sheets[0].items[3].clone()
+    assert made.code == "fn shop.Crate.to_json(c: shop.Crate) -> str"
+    assert made.line == 0
+}
+
+test "a page's file has one declaration on each line and reads back the same" {
+    let r = shop()
+    let text = r.sheets[0].to_json()
+    assert text.split("\n").len() == 7
+    let back = try { std.json.decode<Captured>(text)? } catch { std.json.Bad { .. } => Captured { items: [] } }
+    assert back.doc == "Shapes."
+    assert back.items.len() == 4
+    assert std.json.encode(back.items[2]) == std.json.encode(r.sheets[0].items[2])
+}
+
+priv fn file_of(files: Vec<bloodydocs.File>, path: str) -> str {
+    for f in files {
+        if f.path == path { return f.text.clone() }
+    }
+    "no file $path"
+}
+
+test "a reference makes a page for each topic and a meta.json for each folder" {
+    let files = shop().files("reference")
+    let paths: Vec<str> = []
+    for f in files { paths.push(f.path.clone()) }
+    assert paths == ["reference/shop/(all)/meta.json", "reference/shop/meta.json", "reference/meta.json", "reference/index.md", "reference/shop/(all)/crate.md", "reference/shop/(all)/rest.md"]
+    let top = file_of(files, "reference/meta.json")
+    assert top.contains("\"root\": true")
+    assert top.contains("\"pages\": [\"index\", \"---Shop---\", \"...shop\"]")
+    assert file_of(files, "reference/index.md").contains("- [Crate](/docs/reference/shop/crate): A box.")
+}
+
+test "a page groups what is declared on a type and links what it mentions" {
+    let page = file_of(shop().files("reference"), "reference/shop/(all)/crate.md")
+    assert page.starts_with("---\ntitle: \"Crate\"\ndescription: \"A box.\"\n")
+    assert page.contains("## Types\n")
+    assert page.contains("::::api-group[On the type]{")
+    assert page.contains("::::api-group[Methods]{")
+    assert page.contains(":::api{id=Crate.push owner=Crate at=\"shop.blood:20\" src=\"https://example.com/v1/shop.blood#L20\" base=\"/docs/reference\" links=\"Crate=shop/crate#Crate,shop.Full=shop/rest#Full\"}")
+}
+
+/// The HTML of the page `path`, drawn with the reference's own components.
+priv fn drawn(r: Reference, path: str) -> bloodydocs.markdown.Rendered {
+    let (_, body) = bloodydocs.split_frontmatter(file_of(r.files("reference"), path))
+    let options = bloodydocs.markdown.Options { components: r.components() }
+    bloodydocs.markdown.render(body, options)
+}
+
+test "a drawn page has rows with effects, linked signatures and one anchor for each name" {
+    let done = drawn(shop(), "reference/shop/(all)/crate.md")
+    let html = done.html
+    assert html.contains("<h3 id=\"Crate\">")
+    assert html.contains("<h5 id=\"Crate.push\"><span class=\"bd-api-owner\">Crate.</span>push")
+    assert html.contains("<span class=\"bd-api-chip bd-api-needs\"><span>needs</span> Clock</span>")
+    assert html.contains("<span class=\"bd-api-chip bd-api-fails\"><span>fails</span> Full</span>")
+    assert html.contains("href=\"/docs/reference/shop/rest#Full\"")
+    assert html.contains("shop.blood#L20")
+    assert !html.contains(":::")
+    assert html.split("id=\"Crate.push\"").len() == 2
+}
+
+test "a type table shows fields from the source, and says so when there are none" {
+    let r = shop()
+    let options = bloodydocs.markdown.Options { components: r.components() }
+    let table = bloodydocs.markdown.render("::type[shop.Crate]", options)
+    assert table.html.contains("<span class=\"bd-api-name\">price</span>")
+    assert table.html.contains("What it costs, in cents.")
+    assert !table.html.contains("<h5")
+    let wrong = bloodydocs.markdown.render("::type[shop.Missing]", options)
+    assert wrong.html.contains("knows no")
+}
