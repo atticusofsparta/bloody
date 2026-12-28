@@ -129,7 +129,7 @@ pub const SCRIPT: str = r#"(function () {
         ix.page[doc++] = p;
       }
     }
-    if (raw.texts) { damp(ix, collect(ix, raw.texts)); return ix; }
+    if (raw.texts) return collect(ix, raw.texts);
     ix.places = raw.places.split(' ');
     for (var i = 0, term = '', w = raw.words; i < w.length;) {
       var j = i + 1;
@@ -148,8 +148,8 @@ pub const SCRIPT: str = r#"(function () {
     var mean = total / Math.max(1, lengths.length) || 1;
     ix.damp = Float32Array.from(lengths, function (n) { return 1.2 * (0.3 + 0.7 * n / mean); });
   }
-  // Finds the words of an index that came without them, as Blood does for the others. Answers how
-  // many each text has.
+  // Finds the words of an index that came without them, as Blood does for the others: a little at a
+  // time, so that the page answers in between. Answers a promise.
   function collect(ix, texts) {
     var places = new Map(), last = -1;
     function use(word, doc, how) {
@@ -160,19 +160,29 @@ pub const SCRIPT: str = r#"(function () {
       if (end < 0 || place.docs[end] !== doc) { end++; place.docs.push(doc); place.uses.push(0); }
       if (how < 4) place.uses[end] |= how; else place.uses[end] += how;
     }
-    var lengths = texts.map(function (text, doc) {
+    function read(text, doc) {
       var n = 0, p = ix.page[doc], head = ix.heads[doc];
       if (p !== last) { last = p; words(ix.pages[p][1], function (from, to, word) { use(word, doc, 1); }); }
       // What a name is inside of is in its anchor alone: `sys.Fs.read` for `Fs.read`.
       if (head) words(/[._]/.test(head[0]) ? head[0] : head[1], function (from, to, word) { use(word, doc, 2); });
       words(text, function (from, to, word) { if (!COMMON[word]) { use(word, doc, 4); n++; } });
       return n;
+    }
+    return new Promise(function (done) {
+      var lengths = [];
+      (function some() {
+        for (var began = Date.now(); lengths.length < texts.length;) {
+          for (var i = 0; i < 50 && lengths.length < texts.length; i++) lengths.push(read(texts[lengths.length], lengths.length));
+          if (Date.now() - began > 7) { setTimeout(some); return; }
+        }
+        ix.text = texts;
+        ix.terms = Array.from(places.keys()).sort();
+        ix.read = ix.terms.map(function (word) { return places.get(word); });
+        ix.places = ix.read.map(function (place) { return place.docs; });
+        damp(ix, lengths);
+        done(ix);
+      })();
     });
-    ix.text = texts;
-    ix.terms = Array.from(places.keys()).sort();
-    ix.read = ix.terms.map(function (word) { return places.get(word); });
-    ix.places = ix.read.map(function (place) { return place.docs; });
-    return lengths;
   }
 
   function placesOf(ix, t) {
@@ -312,7 +322,9 @@ pub const SCRIPT: str = r#"(function () {
         var head = ix.heads[d[0]], more = 1;
         if (head) {
           head = foldAll(head[1]);
-          if (head === phrase) more = 1.8; else if (head.indexOf(phrase) >= 0) more = 1.3;
+          if (head === phrase || phrase.endsWith('.' + head)) more = 2;
+          else if (head.endsWith('.' + phrase)) more = 1.8;
+          else if (head.indexOf(phrase) >= 0) more = 1.3;
         }
         if (long && more === 1 && ix.text && foldAll(ix.text[d[0]]).indexOf(phrase) >= 0) more = 1.4;
         d[1] *= more;
@@ -425,9 +437,10 @@ pub const SCRIPT: str = r#"(function () {
     // Adds the index at `from`. Its text comes in the background.
     function add(from) {
       return get(from).then(function (raw) {
-        var ix = prepare(raw);
-        indexes.push(ix);
-        return { raw: raw, text: raw.text && get(folder + raw.text).then(function (text) { ix.text = text; }).catch(function () {}) };
+        return Promise.resolve(prepare(raw)).then(function (ix) {
+          indexes.push(ix);
+          return { raw: raw, text: raw.text && get(folder + raw.text).then(function (text) { ix.text = text; }).catch(function () {}) };
+        });
       });
     }
     var api = {
