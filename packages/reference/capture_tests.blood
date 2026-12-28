@@ -240,11 +240,14 @@ test "a page whose file is missing or torn is left out, and the rest stays" {
     }
 }
 
-test "without a plan there is no reference, and a site still starts" {
+test "without a plan there is one page that says so, and a site still starts" {
     provide { std.sys.MemFs } {
         let r = load_quietly("/ref", "/docs/reference")
         assert r.sheets.len() == 0
-        assert r.files("reference").len() == 0
+        let files = r.files("reference")
+        assert files.len() == 2
+        assert file_of(files, "reference/meta.json").contains("\"title\": \"API reference\"")
+        assert file_of(files, "reference/index.md").contains("scripts/reference.sh")
         assert r.problems.len() > 0
     }
 }
