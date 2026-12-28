@@ -88,7 +88,7 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
 ## Components
 
 > [!TIP]
-> Run the site's program with `check` to look for broken links before you publish.
+> Before you publish, `blood run -- check` looks for broken links.
 
 :::steps
 ### Write a page
@@ -119,20 +119,18 @@ nowhere stops `build`.
 
 priv const README: str = r#"# @TITLE@ docs
 
-A [Bloody](https://bloodydocs.com) site. It needs [Blood](https://github.com/anomalyco/blood).
+A site made with [Bloody](https://bloodydocs.com). It needs [Blood](https://github.com/anomalyco/blood).
 
 ```console
-$ blood build docs.main -o docs/docs
-$ cd docs
-$ ./docs dev
+$ blood run -- dev
 ```
 
-`./docs build` writes the site to `docs/out`, `./docs check` looks for broken links, and `./docs preview` serves what
-`build` wrote. The pages are in `docs/content/docs`, the site's settings in `docs/main.blood`, and the framework in
-`packages`.
+`blood run -- check` looks for broken links, `blood run -- build` writes the site to `out`, and
+`blood run -- preview` serves what `build` wrote. The pages are in `content/docs`, and the site's settings
+in `main.blood`.
 "#
 
-priv const IGNORE: str = "/.blood/\n/docs/docs\n/docs/out/\n.bloody/\n"
+priv const IGNORE: str = "/.blood/\n/.bloody/\n/out/\n"
 
 /// Why a site could not be written.
 @derive(Eq, Show)
@@ -292,16 +290,16 @@ priv fn start(folder: str, title: str, from: str) needs { std.sys.Fs } fails { T
             if parts.len() > 1 { toolchain = parts[1].clone() }
         }
     }
-    write(folder, "workspace.blood", "/// $name: its docs, and the framework that builds them.\nWorkspace {\n    members: [\"packages/*\", \"docs\"]\n    toolchain: \"$toolchain\"\n}\n")?
+    write(folder, "workspace.blood", "/// $name: its docs, and the framework that builds them.\nWorkspace {\n    members: [\".\", \"packages/*\"]\n    toolchain: \"$toolchain\"\n}\n")?
     write(folder, ".gitignore", IGNORE)?
     write(folder, "README.md", README.replace("@TITLE@", name))?
-    write(folder, "docs/package.blood", PACKAGE.replace("@TITLE@", name))?
-    write(folder, "docs/main.blood", MAIN.replace("@TITLE@", name))?
-    write(folder, "docs/content/docs/meta.json", META)?
-    write(folder, "docs/content/docs/index.md", INDEX.replace("@TITLE@", name))?
-    write(folder, "docs/content/docs/writing.md", WRITING)?
-    write(folder, "docs/content/docs/guides/meta.json", GUIDE_META)?
-    write(folder, "docs/content/docs/guides/first.md", GUIDE)?
+    write(folder, "package.blood", PACKAGE.replace("@TITLE@", name))?
+    write(folder, "main.blood", MAIN.replace("@TITLE@", name))?
+    write(folder, "content/docs/meta.json", META)?
+    write(folder, "content/docs/index.md", INDEX.replace("@TITLE@", name))?
+    write(folder, "content/docs/writing.md", WRITING)?
+    write(folder, "content/docs/guides/meta.json", GUIDE_META)?
+    write(folder, "content/docs/guides/first.md", GUIDE)?
     for entry in list("$from/packages")? {
         let package = entry.name
         // The program that writes sites is not part of one.
@@ -334,13 +332,11 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
         }
     }
     let folder = args.folder
-    std.sys.Stdio.eprintln("bloody: wrote a site to $folder/. To see it:
+    std.sys.Stdio.eprintln("bloody: wrote a site to $folder. To see it:
 
   cd $folder
-  blood build docs.main -o docs/docs
-  cd docs
-  ./docs dev
+  blood run -- dev
 
-Its pages are in $folder/docs/content/docs.")
+Its pages are in $folder/content/docs.")
     0
 }

@@ -17,9 +17,8 @@ if "$work/bloody" new "$work/my-docs" --from "$root" 2>"$work/again.txt"; then f
 grep -q "not empty" "$work/again.txt" || fail "did not say that the folder is not empty"
 
 cd "$work/my-docs"
-sed -i 's|// origin: "https://example.com"|origin: "https://example.com"|' docs/main.blood
+sed -i 's|// origin: "https://example.com"|origin: "https://example.com"|' main.blood
 "$blood" check
-"$blood" build docs.main -o docs/docs
 
 lastmod=""
 if command -v git >/dev/null; then
@@ -27,15 +26,14 @@ if command -v git >/dev/null; then
     git add -A
     export GIT_AUTHOR_DATE=2024-02-03T12:00:00Z GIT_COMMITTER_DATE=2024-02-03T12:00:00Z
     git -c user.name=test -c user.email=test@example.invalid commit -qm one
-    echo "More." >> docs/content/docs/writing.md
+    echo "More." >> content/docs/writing.md
     export GIT_AUTHOR_DATE=2025-06-07T12:00:00Z GIT_COMMITTER_DATE=2025-06-07T12:00:00Z
     git -c user.name=test -c user.email=test@example.invalid commit -qam two
     lastmod=yes
 fi
 
-cd docs
-./docs check
-./docs build
+"$blood" run -- check
+"$blood" run -- build
 for file in index.html docs/index.html docs/writing/index.html docs/guides/first/index.html docs/writing.md 404.html assets/search.json sitemap.xml llms.txt; do
     [[ -s "out/$file" ]] || fail "no $file"
 done
@@ -46,9 +44,7 @@ if [[ -n "$lastmod" ]]; then
 fi
 # The pages it starts with do not depend on where the site is served.
 sed -i -e 's|origin: "https://example.com"|root: "/my"|' main.blood
-(cd .. && "$blood" build docs.main -o docs/docs)
-./docs check
+"$blood" run -- check
 sed -i -e 's|root: "/my"|base_url: ""|' -e '/text: "Docs"/d' main.blood
-(cd .. && "$blood" build docs.main -o docs/docs)
-./docs check
+"$blood" run -- check
 echo "new-test: a new site compiles and builds"
