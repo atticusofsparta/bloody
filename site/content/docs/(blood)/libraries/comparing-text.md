@@ -4,8 +4,7 @@ description: Show what changed between two texts, apply a patch, and rank a list
 icon: branch
 ---
 
-After this page you can produce and apply patches with `diff`, and build the search box of a picker with
-`fuzzy`.
+`diff` finds the changes, and `fuzzy` does the ranking.
 
 ## Compare two texts
 
@@ -74,7 +73,8 @@ fuzzy
 /// The best matches for `typed`, best first.
 pub fn pick(typed: str, choices: [str]) -> Vec<str> {
     let matcher = fuzzy.Matcher.new(.Smart)
-    [choices[hit.index].clone() for hit in matcher.rank_lines(typed, choices, 10, .Fuzzy)]
+    let hits = matcher.rank_lines(typed, choices, 10, .Fuzzy)
+    [choices[hit.index].clone() for hit in hits]
 }
 
 test "letters may be apart" {

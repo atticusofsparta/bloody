@@ -4,9 +4,6 @@ description: Turn structs and enums into JSON and back, explain bad input, and r
 icon: file-code
 ---
 
-After this page you can read and write JSON with your own types, and handle documents whose shape you do
-not know in advance.
-
 JSON is part of `std`. Derive `std.Json` on a type and it can be encoded and decoded.
 
 ## Encode and decode a type
@@ -21,9 +18,9 @@ pub struct Order {
 }
 
 test "there and back" {
-    let order = Order { id: 7, items: ["tea", "cups"], note: .Some("ring twice") }
+    let order = Order { id: 7, items: ["tea", "cups"], note: .Some("ring") }
     let text = std.json.encode(order)
-    assert text == r#"{"id":7,"items":["tea","cups"],"note":"ring twice","express":false}"#
+    assert text == r#"{"id":7,"items":["tea","cups"],"note":"ring","express":false}"#
     assert std.json.decode<Order>(text)? == order
 }
 
@@ -52,9 +49,11 @@ pub struct User {
 }
 
 test "renamed keys" {
-    let user = std.json.decode<User>(r#"{"displayName": "Ana", "type": "admin", "mail": "ana@example.com"}"#)?
-    assert user == User { display_name: "Ana", kind: "admin", email: "ana@example.com" }
-    assert std.json.encode(user) == r#"{"displayName":"Ana","type":"admin","email":"ana@example.com"}"#
+    let text = r#"{"displayName": "Ana", "type": "admin", "mail": "a@b.example"}"#
+    let user = std.json.decode<User>(text)?
+    assert user == User { display_name: "Ana", kind: "admin", email: "a@b.example" }
+    let again = r#"{"displayName":"Ana","type":"admin","email":"a@b.example"}"#
+    assert std.json.encode(user) == again
 }
 ```
 
@@ -77,7 +76,8 @@ pub enum Event {
 test "tagged" {
     let event = Event.PageOpened { user: 3, path: "/docs" }
     assert std.json.encode(event) == r#"{"type":"page_opened","user":3,"path":"/docs"}"#
-    assert std.json.decode<Event>(r#"{"type":"signed_in","user":3}"#)? == .SignedIn { user: 3 }
+    let text = r#"{"type":"signed_in","user":3}"#
+    assert std.json.decode<Event>(text)? == .SignedIn { user: 3 }
 }
 ```
 
@@ -91,12 +91,15 @@ pub struct Point { x: i64, y: i64 }
 
 /// The point in `text`, or a message that says what is wrong with it.
 pub fn parse_point(text: str) -> Result<Point, str> {
-    try { .Ok(std.json.decode<Point>(text)?) } catch { bad => .Err(bad.format_in(text)) }
+    try { .Ok(std.json.decode<Point>(text)?) } catch {
+        bad => .Err(bad.format_in(text)),
+    }
 }
 
 test "a message for people" {
     let result = parse_point("{\n  \"x\": 1,\n  \"y\": \"two\"\n}")
-    assert result is .Err(message) && message == "field `y`: expected i64, found Token.Str at 3:8 (byte 19)"
+    let .Err(message) = result else { assert false; return }
+    assert message == "field `y`: expected i64, found Token.Str at 3:8 (byte 19)"
 }
 ```
 

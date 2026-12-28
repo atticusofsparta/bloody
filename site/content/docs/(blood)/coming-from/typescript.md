@@ -1,6 +1,6 @@
 ---
 title: Coming from TypeScript
-description: Map the TypeScript you know to Blood, and learn what types mean when they exist at run time.
+description: What to write in place of the TypeScript you know, now that types exist at run time.
 ---
 
 | In TypeScript | In Blood |
@@ -42,8 +42,8 @@ gone. This is how Blood does without a garbage collector. Read
 
 ## Nothing is asynchronous on its own
 
-Functions that wait look like all others. There is no `await`, and no second kind of function. To do
-two things at once, ask for it, with `all` or a `scope`. See [Tasks](../concurrency/index.md).
+Functions that wait look like all others. You never write `await`. To do two things at once, ask for
+it, with `all` or a `scope`. See [Tasks](../concurrency/index.md).
 
 ## Closures stay where they are
 

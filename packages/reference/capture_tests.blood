@@ -192,6 +192,7 @@ test "a type table shows fields from the source, and says so when there are none
 test "a field that shares its name with a function leaves it the anchor" {
     let sheet = Sheet {
         path: "shop/lamp",
+        address: "shop/lamp",
         file: "shop/lamp.md",
         topic: Topic { path: "lamp", title: "Lamp" },
         items: [
@@ -261,4 +262,35 @@ test "a section that is off is not read, and neither is where only it comes from
         assert plan.origins.len() == 1
         assert plan.sheets().len() == 3
     }
+}
+
+test "a section with a place has its pages and its first page there, and names lead to them" {
+    let plan = plan_of([Topic { path: "rest", title: "The rest", names: ["shop.Full"] }])
+    plan.sections.push(Section {
+        title: "Crates",
+        folder: "crates",
+        place: "guide/api",
+        description: "For keeping things in.",
+        groups: [Group { title: "Boxes", topics: [Topic { path: "crate", title: "Crate", names: ["shop.Crate"] }] }],
+    })
+    let (sheets, _) = captured(plan)
+    assert sheets[1].path == "crates/crate"
+    let r = Reference.make(plan, sheets, "/docs/reference")
+    assert (r.places.get_cloned("shop.Crate") ?? "") == "/docs/guide/api/crate#Crate"
+    let files = r.files("reference")
+    let meta = file_of(files, "guide/api/meta.json")
+    assert meta.contains("\"title\": \"Crates\"")
+    assert meta.contains("\"pages\": [\"index\", \"---Boxes---\", \"crate\"]")
+    let first = file_of(files, "guide/api/index.md")
+    assert first.contains("description: \"For keeping things in.\"")
+    assert first.contains("## Boxes\n")
+    assert first.contains("- [Crate](/docs/guide/api/crate)")
+    assert !first.contains("The rest")
+    let main = file_of(files, "reference/index.md")
+    assert main.contains("- [The rest](/docs/reference/shop/rest)")
+    assert !main.contains("Crate")
+    assert !file_of(files, "reference/meta.json").contains("Crates")
+    // A page there names what is in the reference's own folder, and the other way round.
+    let html = drawn(r, "guide/api/crate.md").html
+    assert html.contains("href=\"/docs/reference/shop/rest#Full\"")
 }

@@ -4,8 +4,6 @@ description: Check and test every change on a server, with GitHub Actions or any
 icon: branch
 ---
 
-After this page every change is checked, linted and tested before it is merged.
-
 ## GitHub Actions
 
 First [pin the compiler](./toolchains.md#pin-a-project) in your project. The action reads that line:

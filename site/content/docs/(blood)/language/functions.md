@@ -1,6 +1,6 @@
 ---
 title: Functions
-description: Write functions, say how each one uses its arguments, and turn functions into methods.
+description: Write functions and methods that say how they use their arguments.
 ---
 
 ## Declaring a function
@@ -20,7 +20,7 @@ The last expression in the body is the result; you do not write `return` for it.
 `->` returns `()`, which means nothing.
 
 `///` above a definition documents it. Editors and `blood show` print it. `//` is an ordinary
-comment. There are no `/* */` comments.
+comment. The `/* */` kind does not exist.
 
 The order of definitions does not matter, and functions may call each other in any order. A
 function cannot be declared inside another one.
@@ -143,8 +143,8 @@ test "a basket adds up" {
 A dot call supplies `mut` for the value before the dot, so it is `basket.add(250)`, not
 `(mut basket).add(250)`.
 
-There are no classes. The first parameter has whatever name you give it, except `self`, which is a
-reserved word.
+Blood has methods without classes. The first parameter has whatever name you give it, except `self`,
+which is a reserved word.
 
 ## Conditions on calls
 

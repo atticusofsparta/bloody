@@ -17,8 +17,8 @@ blood test
 ```
 
 You get a folder with `package.blood`, which names the package and its starting point, and
-`main.blood`, with a greeting and a test for it. Everything you write in this folder belongs to the
-package. There is no list of files to keep.
+`main.blood`, with a greeting and a test for it. Every `.blood` file you add to this folder becomes
+part of the package by itself.
 
 ### Write one function and its tests
 

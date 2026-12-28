@@ -325,7 +325,7 @@ that is, on a line of its own, the way Markdown defines a link.
 /// Returns: The HTML, or what `bloodydocs.problem` answers.
 pub render: fn(use: Props) -> str
 
-[Props]: ../reference/api.md
+[Props]: /docs/framework/reference/api/components#Props
 :::
 :::
 

@@ -1,6 +1,6 @@
 ---
 title: SIMD
-description: Work on many values with one instruction, and prove that the result is the same.
+description: Work on many values with one instruction.
 ---
 
 Processors can compare or add 32 bytes at once. The compiler uses this by itself for simple loops.

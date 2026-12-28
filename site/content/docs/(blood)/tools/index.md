@@ -4,9 +4,8 @@ description: Everything the one blood program does, and which part to reach for.
 icon: terminal
 ---
 
-After this page you know which `blood` command does what. One program checks, tests, builds, runs, measures
-and explains your code. Each command works out what changed by itself, so there is nothing to clean or
-rebuild.
+One program checks, tests, builds, runs, measures and explains your code. Each command works out what
+changed by itself, so there is nothing to clean or rebuild.
 
 ## Every day
 

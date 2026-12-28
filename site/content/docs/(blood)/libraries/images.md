@@ -1,10 +1,8 @@
 ---
 title: Images and drawing
-description: Resize and convert images, turn SVG into pixels and draw with shaders, without a graphics card.
+description: Resize, convert and compare images, turn SVG into pixels and draw with shaders, without a graphics card.
 icon: image
 ---
-
-After this page you can make a thumbnail, convert between formats, render an SVG and compare two pictures.
 
 ## Make a thumbnail
 
@@ -28,7 +26,8 @@ pub fn thumbnail(bytes: [u8], side: u32) -> Vec<u8> fails { image.Error } {
 
 test "the shape stays the same" {
     let wide = image.Image { w: 40, h: 20, pixels: [200 for _ in 0..3200] }
-    let small = image.decode(thumbnail(image.png_encode(wide)?, 10)?, image.Caps.default())?
+    let png = thumbnail(image.png_encode(wide)?, 10)?
+    let small = image.decode(png, image.Caps.default())?
     assert small.w == 10 && small.h == 5
 }
 ```
@@ -60,11 +59,17 @@ svg
 /// Renders an SVG as a PNG of `size` by `size` pixels.
 pub fn icon(source: str, size: u64) -> Vec<u8> fails { svg.Error, image.Error } {
     let drawn = svg.render(source, size, size)?
-    image.png_encode(image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: move drawn.pixels })?
+    image.png_encode(image.Image {
+        w: drawn.width.to_u32(),
+        h: drawn.height.to_u32(),
+        pixels: move drawn.pixels,
+    })?
 }
 
 test "a red square" {
-    let png = icon("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'><rect width='4' height='4' fill='#f00'/></svg>", 4)?
+    let red = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'>"
+    red.push("<rect width='4' height='4' fill='#f00'/></svg>")
+    let png = icon(red, 4)?
     let back = image.decode(png, image.Caps.default())?
     assert back.w == 4
     assert back.pixels[0] == 255 && back.pixels[1] == 0 && back.pixels[3] == 255
@@ -79,7 +84,9 @@ radial gradients, dashed lines, masks, filters and style sheets are missing.
 Use `image.diff` to test anything that draws:
 
 ```blood title="same.blood" deps=image
-pub fn looks_same(expected: image.Image, actual: image.Image) -> bool fails { image.Error } {
+pub fn looks_same(expected: image.Image, actual: image.Image) -> bool
+    fails { image.Error }
+{
     let report = image.diff(expected, actual, image.DiffOptions.within(2))?
     report.passed()
 }
@@ -106,7 +113,8 @@ processor. That suits pictures made once and tests. In a window, give the same s
 card.
 
 ```blood title="glow.blood" deps=shader
-const GLOW: str = "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(uv.x, 0.0, 0.0, 1.0); }"
+const GLOW: str =
+    "fn shade(uv: vec2f, px: vec2f) -> vec4f { return vec4f(uv.x, 0.0, 0.0, 1.0); }"
 
 test "it gets brighter to the right" {
     let glow = shader.load_source("glow", GLOW)?

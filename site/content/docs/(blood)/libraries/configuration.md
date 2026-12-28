@@ -4,8 +4,7 @@ description: Load settings from defaults, a file, a .env file and environment va
 icon: sliders
 ---
 
-After this page your program can take its settings from a file and the environment, and name every wrong
-setting at once.
+The `config` package reads all sources at once and names every wrong setting, not only the first.
 
 ```add
 config
@@ -26,7 +25,9 @@ pub struct Settings {
 }
 
 /// Later sources win: the file, then `.env`, then the environment.
-pub fn load_settings() -> Settings needs { std.sys.Fs, std.sys.Env } fails { config.Error } {
+pub fn load_settings() -> Settings
+    needs { std.sys.Fs, std.sys.Env } fails { config.Error }
+{
     config.Loader.new()
         .with_toml_file("app.toml", true)
         .with_dotenv_file(".env", true)
@@ -72,14 +73,17 @@ pub struct Listen { host: str, port: u16 }
 
 /// The settings in `text`, or one line for each thing that is wrong.
 pub fn read_listen(text: str) -> Result<Listen, Vec<str>> {
-    try { .Ok(config.Loader.new().with_toml_str(text, "app.toml").decode<Listen>()?) } catch {
+    let loader = config.Loader.new().with_toml_str(text, "app.toml")
+    try { .Ok(loader.decode<Listen>()?) } catch {
         err => .Err(["${issue.key}: ${issue.message}" for issue in err.issues])
     }
 }
 
 test "every issue is reported" {
     let result = read_listen("port = \"many\"")
-    assert result is .Err(messages) && messages == ["host: required configuration key", "port: expected u16, got <REDACTED>"]
+    let .Err(messages) = result else { assert false; return }
+    assert messages[0] == "host: required configuration key"
+    assert messages[1] == "port: expected u16, got <REDACTED>"
 }
 ```
 

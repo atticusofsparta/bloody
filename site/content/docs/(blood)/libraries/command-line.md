@@ -4,9 +4,6 @@ description: Turn a struct into a parser for options, flags and subcommands, wri
 icon: terminal
 ---
 
-After this page you can write a command-line program that parses its arguments, prints help, and exits
-with the right status.
-
 The parser is part of `std`: `@derive(cli.Command)` reads a struct's fields and builds the options,
 the help text and the error messages from them. There is nothing to add to `package.blood`.
 
@@ -29,9 +26,10 @@ pub struct Args {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
     cli.run<Args>() { args =>
         for name in args.names {
-            let line = if args.loud { "HELLO, ${std.text.ascii_upper_str(name)}\n" } else { "hello, $name\n" }
+            let line = "hello, $name\n"
+            if args.loud { line = std.text.ascii_upper_str(line) }
             for _ in 0..args.count {
-                std.sys.Stdio.write_out(line) catch { std.sys.IoError { .. } => return 1 }
+                std.sys.Stdio.write_out(line) catch { _ => return 1 }
             }
         }
         0
@@ -115,13 +113,14 @@ pub enum Notes {
 pub fn answer(command: Notes) -> str {
     match command {
         .Add { text, tag } => "added \"$text\" with ${tag.len()} tags\n",
-        .List { limit } => if limit is .Some(n) { "the last $n notes\n" } else { "all notes\n" },
+        .List { limit: .Some(n) } => "the last $n notes\n",
+        .List { limit: .None } => "all notes\n",
     }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Stdio } {
     cli.run<Notes>() { command =>
-        std.sys.Stdio.write_out(answer(command)) catch { std.sys.IoError { .. } => return 1 }
+        std.sys.Stdio.write_out(answer(command)) catch { _ => return 1 }
         0
     }
 }

@@ -4,7 +4,7 @@ description: Time a small piece of code reliably and compare it with an earlier 
 icon: graph
 ---
 
-After this page you can time one function and see whether a change helped.
+To find out which part of a program is slow, [profile it](./profiling.md) first.
 
 ## Write one
 

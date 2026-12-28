@@ -142,7 +142,7 @@ view of it cannot be returned, and a view of `users[i]` can.
 
 ## Keeping a view in a struct
 
-Give the field the type `view str` or `view T`. There is no lifetime to declare on the struct.
+Give the field the type `view str` or `view T`. The struct itself needs no lifetime.
 
 ```blood
 struct Request { method: view str, path: view str }

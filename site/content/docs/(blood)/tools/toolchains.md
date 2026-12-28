@@ -4,9 +4,6 @@ description: Update Blood, pin a project to one version, and keep several versio
 icon: layers
 ---
 
-After this page everyone who works on a project uses the same compiler, and you can try a new one without
-risk.
-
 Blood is young, and each version can change the language. Pin the version of anything you want to build
 again next month.
 
@@ -22,7 +19,13 @@ Package {
 In a workspace, the line goes into `workspace.blood` instead.
 
 Whichever `blood` you start in that folder, version 0.0.19 does the work. If it is not installed, Blood
-downloads it, checks its checksum and says so. Set `BLOOD_TOOLCHAIN_AUTO=0` to get an error instead.
+downloads it, checks its checksum and says so. Set `BLOOD_TOOLCHAIN_AUTO=0` to get an error
+instead. In a project pinned to 0.0.18, which is not installed here:
+
+```console
+$ BLOOD_TOOLCHAIN_AUTO=0 blood check
+blood: toolchain 0.0.18 is not installed; run `blood toolchain install 0.0.18` (or set BLOOD_TOOLCHAIN=local)
+```
 
 ## Manage versions
 

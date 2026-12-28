@@ -1,6 +1,6 @@
 ---
 title: Structs and enums
-description: Model data with structs for things that belong together and enums for things that are one of several.
+description: Structs for things that belong together, enums for things that are one of several.
 ---
 
 ## Structs

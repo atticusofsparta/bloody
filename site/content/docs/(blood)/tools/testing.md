@@ -4,10 +4,7 @@ description: Pick tests, repeat a random failure exactly, search for bad inputs 
 icon: flask
 ---
 
-After this page you can run just the tests you need, and turn a failure that comes and goes into one that
-fails every time.
-
-[Writing tests](../testing/index.md) explains the tests themselves. This page is about the command.
+How to write a test is in [Writing tests](../testing/index.md).
 
 ## Pick what runs
 
