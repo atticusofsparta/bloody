@@ -18,7 +18,7 @@ description: Map C and C++ to Blood, and see which checks are always on.
 | `return -1;` and `errno` | `fail NotFound { }` |
 | `switch` with `break` | `match`, which has no fall-through |
 | `union` with a tag | `enum` with fields |
-| `(uint8_t)n` | `n.to_u8()`, which stops the program if it does not fit |
+| `(uint8_t)n` | `n.to_u8()`, which also keeps the low bits |
 | `a + b` that wraps | `a.wrapping_add(b)` |
 | `n << 40` past the width | Stops the program |
 | `static` on a function | `priv` |
@@ -29,8 +29,8 @@ description: Map C and C++ to Blood, and see which checks are always on.
 
 ## What is always checked
 
-An index past the end, arithmetic that overflows, a division by zero, and a number that does not fit
-the type it is turned into all stop the program with a message. This stays on in release builds. The
+An index past the end, arithmetic that overflows, a division by zero and a shift past the width all
+stop the program with a message. This stays on in release builds. The
 compiler removes a check where it can prove that it is not needed.
 
 [Arithmetic](../performance/arithmetic.md) shows how to ask for wrapping.

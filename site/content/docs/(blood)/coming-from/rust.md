@@ -15,7 +15,7 @@ Ownership works the way you expect. Most of the difference is in what you no lon
 | `String`, `&str` | `str`, `view str` |
 | `vec![1, 2]` | `let v: Vec<u64> = [1, 2]` |
 | `&v[1..3]` | `v[1..3]` |
-| `x as u32` | `x.to_u32()`, which stops the program if it does not fit |
+| `x as u32` | `x.to_u32()`, which also keeps the low bits |
 | `Result<T, E>` as a return type | `-> T fails { E }` |
 | `return Err(e)` | `fail e` |
 | `enum Error { Io(..), Parse(..) }` with `From` | `fails { IoError, ParseError }` |
