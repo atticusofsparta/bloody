@@ -1,0 +1,134 @@
+/// The fields of a struct: one row for each, which opens to what its comment says.
+namespace bloodydocs.components
+
+/// One field of a Blood struct, or anything else with a name, a type and an explanation.
+pub struct Field {
+    pub name: str
+    /// Its type, as it is written in code.
+    pub kind: str = ""
+    /// Its default as it is written in code. Empty when it has none.
+    pub default: str = ""
+    /// What it is for, in Markdown.
+    pub doc: str = ""
+    /// The address of the page that explains its type.
+    pub link: str = ""
+    /// Why not to use it any more, in Markdown. Empty when it is current.
+    pub deprecated: str = ""
+}
+
+/// Appends `label` and `code` as one entry of a definition list, linked when there is an address.
+priv fn push_fact(mut out: std.bytes.Bytes, label: str, code: str, link: str) {
+    out.push_str("<div><dt>$label</dt><dd>")
+    if link.len() > 0 {
+        out.push_str("<a href=\"")
+        esc(mut out, link)
+        out.push_str("\">")
+    }
+    out.push_str("<code>")
+    esc(mut out, code)
+    out.push_str("</code>")
+    if link.len() > 0 { out.push_str("</a>") }
+    out.push_str("</dd></div>")
+}
+
+/// Rows for `fields`, each of which opens in place. `title` stands above them; `prefix` starts
+/// their ids, so with `site` the field `title` is at `#site-title`; `open` starts them all open.
+pub fn field_list(title: str, prefix: str, fields: Vec<Field>, open: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(512 + fields.len() * 512)
+    out.push_str("<div class=\"bd-fields\">\n<div class=\"bd-fields-head\"><span>")
+    say(mut out, if title.len() > 0 { title } else { "Field" })
+    out.push_str("</span> <span>Type</span></div>\n")
+    let start = slug(if prefix.len() > 0 { prefix } else { "field" })
+    for f in fields {
+        out.push_str(if f.deprecated.len() > 0 { "<details class=\"bd-field bd-field-old\"" } else { "<details class=\"bd-field\"" })
+        put(mut out, "id", "$start-${slug(f.name)}")
+        out.push_str(if open { " open><summary>" } else { "><summary>" })
+        out.push_str("<code class=\"bd-field-name\">")
+        esc(mut out, f.name)
+        out.push_str("</code> <code class=\"bd-field-type\">")
+        esc(mut out, f.kind)
+        out.push_str("</code>")
+        out.push_str(bloodydocs.icon("chevron-right"))
+        out.push_str("</summary><div class=\"bd-field-body\">\n")
+        if f.deprecated.len() > 0 {
+            out.push_str("<div class=\"bd-field-deprecated\">")
+            out.push_str(bloodydocs.icon("warning"))
+            out.push_str("<div>")
+            out.push_str(bloodydocs.markdown.to_html("Deprecated. ${f.deprecated}"))
+            out.push_str("</div></div>\n")
+        }
+        if f.doc.len() > 0 { out.push_str(bloodydocs.markdown.to_html(f.doc)) }
+        out.push_str("<dl>")
+        if f.kind.len() > 0 { push_fact(mut out, "Type", f.kind, f.link) }
+        if f.default.len() > 0 { push_fact(mut out, "Default", f.default, "") }
+        out.push_str("</dl>\n</div></details>\n")
+    }
+    out.push_str("</div>\n")
+    out.to_str() ?? ""
+}
+
+/// Where the name of a field ends in `line`, or 0 when the line does not declare one.
+priv fn field_name_end(line: str) -> u64 {
+    let n: u64 = 0
+    while n < line.len() {
+        let b = line.byte(n)
+        let word = (b >= 'a' && b <= 'z') || b == '_' || (n > 0 && b >= '0' && b <= '9')
+        if !word { break }
+        n += 1
+    }
+    if n == 0 || n >= line.len() || line.byte(n) != ':' { return 0 }
+    n
+}
+
+/// Reads fields as they are written in a Blood struct. A `///` line above a field explains it, and
+/// one that starts with `Deprecated:` says why not to use it.
+priv fn read_fields(source: str) -> Vec<Field> {
+    let fields: Vec<Field> = []
+    let doc = ""
+    let deprecated = ""
+    let lines = source.split("\n")
+    for raw in lines {
+        let line = raw.trim()
+        if line.starts_with("///") {
+            let text = line[3..].trim()
+            if text.starts_with("Deprecated:") {
+                deprecated = text[11..].trim().clone()
+                continue
+            }
+            // An empty comment line starts a new paragraph, as it does in Markdown.
+            if doc.len() > 0 { doc.push("\n") }
+            doc.push(text)
+            continue
+        }
+        let decl = if line.starts_with("pub ") { line[4..].trim() } else if line.starts_with("priv ") { line[5..].trim() } else { line }
+        let colon = field_name_end(decl)
+        if colon == 0 {
+            if line.len() > 0 {
+                doc = ""
+                deprecated = ""
+            }
+            continue
+        }
+        let rest = decl[colon + 1..].trim()
+        let bare = if rest.ends_with(",") { rest[0..rest.len() - 1].trim() } else { rest }
+        let eq = bloodydocs.html.find_or_end(bare, " = ", 0)
+        let default = if eq < bare.len() { bare[eq + 3..].trim().clone() } else { "" }
+        fields.push(Field { name: decl[0..colon].clone(), kind: bare[0..eq].trim().clone(), default, doc: doc.clone(), deprecated: deprecated.clone() })
+        doc = ""
+        deprecated = ""
+    }
+    fields
+}
+
+/// `:::fields`: the fields of a Blood struct. Paste the struct's body, `///` comments included:
+/// each field becomes a row that opens to its type, its default and what its comment says. The
+/// label is the struct's name; it also starts each row's id, as in `#site-title`, unless `{#id}`
+/// gives another start. `{open}` starts every row open.
+pub fn fields(p: bloodydocs.Props) -> str {
+    let wrong = unknown_setting(p.attrs, "open", ":::fields")
+    if wrong.len() > 0 { return wrong }
+    let found = read_fields(p.source)
+    if found.len() == 0 { return bloodydocs.problem("`:::fields` found no fields. Paste the fields of a Blood struct, one `name: Type` on each line.") }
+    let prefix = if p.has("id") { p.attr("id") } else { p.label.clone() }
+    field_list(p.label, prefix, found, p.has("open"))
+}

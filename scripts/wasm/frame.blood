@@ -1,13 +1,10 @@
 /// What the browser calls to run live views: the WebAssembly exports of Blood's `ui.web` host,
 /// bound to the `Model`, `Msg`, `draw` and `on` of the module being compiled, and to the two
-/// functions `scripts/ui-views.sh` writes beside them, `open_model` and `set_theme`.
+/// functions `scripts/ui-views.sh` writes beside them, `open_model` and `follow`.
 /// It follows `tools/ui-preview/frame.blood` in the Blood repository (MIT), whose host expects
-/// exactly these names. The arguments after `reduced`, and the event `THEME`, are this frame's
-/// own: `frame.html` passes them, and a host that knows nothing of them leaves them at zero.
+/// exactly these names. `theme_surface`, and the last argument of `open_surface`, are this
+/// frame's own, and `frame.html` passes them.
 namespace preview
-
-/// The event that says the page changed its theme. `a` is `1` for light.
-const THEME: u32 = 1000
 
 struct State {
     model: Model
@@ -15,18 +12,30 @@ struct State {
 }
 
 @export("open_surface")
-pub fn open_surface(width: f32, height: f32, reduced: bool, view: u32, light: bool) -> u64 {
-    let s = State {
-        model: open_model(view, light)
+pub fn open_surface(width: f32, height: f32, reduced: bool, view: u32) -> u64 {
+    std.hot.box_new<State>(State {
+        model: open_model(view)
         surface: ui.web.Surface.open<Msg>(width, height, reduced)
-    }
-    s.surface.shell.core.theme = theme_of(light)
-    std.hot.box_new<State>(move s)
+    })
 }
 
 @export("close_surface")
 pub fn close_surface(handle: u64) -> bool {
     std.hot.try_box_drop<State>(handle)
+}
+
+/// Tells a running view which theme the page has. False when the view keeps to its own: it
+/// follows the page when its `Model` has a field `theme: ui.tokens.Theme`, which `follow` sets.
+/// The window has the same theme, because text without a color of its own takes its ink from it.
+@export("theme_surface")
+pub fn theme_surface(handle: u64, light: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let theme: ui.tokens.Theme = if light { .Light } else { .Dark }
+    if !follow(mut s.model, theme) { return false }
+    s.surface.shell.core.theme = theme
+    s.surface.win.invalidate()
+    true
 }
 
 @export("step_surface")
@@ -35,19 +44,9 @@ pub fn step_surface(
 ) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let event = kind
-    if kind == THEME {
-        set_theme(mut s.model, a == 1)
-        s.surface.shell.core.theme = theme_of(a == 1)
-        s.surface.win.invalidate()
-        event = ui.engine.EV_TICK
-    }
-    let h = s.surface.step_with(mut s.model, now_ns, event, mods, a, b, draw, on)
+    let h = s.surface.step_with(mut s.model, now_ns, kind, mods, a, b, draw, on)
     ui.web.write_header(finish_runs(mut s.surface, h), mut header)
 }
-
-/// The window's own theme, which text without a color of its own takes its ink from.
-fn theme_of(light: bool) -> ui.tokens.Theme { if light { .Light } else { .Dark } }
 
 @export("edit_surface")
 pub fn edit_surface(

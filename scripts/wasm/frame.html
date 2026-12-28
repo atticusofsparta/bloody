@@ -26,36 +26,50 @@
 <p id="error" role="alert" hidden></p>
 <script>
 (function () {
-  // Blood's browser host opens a module and steps it. It does not say which of the module's
-  // views to open, and it knows no theme. So the exports it is given are wrapped here:
-  // `open_surface` gets both, and a change of theme goes in as an event before the next step.
-  // `THEME` is the number scripts/wasm/frame.blood gives that event.
-  var THEME = 1000, view = {{view}}, themed = {{themed}};
+  // The page around this frame says which theme it has: in the address at first (`?theme=light`),
+  // then in messages, `{ type: 'bd-theme', theme: 'light' }`. The frame answers once, when the view
+  // runs, with `{ type: 'bd-view', follows: true }`; `follows` is false for a view that draws
+  // itself in one theme only, which then keeps the dark ground such views are written for, unless
+  // the page holds it to a theme with `&held`.
   var root = document.documentElement, surface = document.getElementById('surface');
-  var light = false, changed = false;
+  var query = new URLSearchParams(location.search), held = query.has('held');
+  var light = query.get('theme') === 'light', follows = true, app = null, handle = null;
 
-  function setTheme(name) {
-    light = name === 'light';
-    root.dataset.theme = light ? 'light' : 'dark';
-    changed = true;
+  function ground() { root.dataset.theme = light && (follows || held) ? 'light' : 'dark'; }
+  function tell() {
+    if (!app) return;
+    follows = !!app.theme_surface(handle, light ? 1 : 0);
+    ground();
+    // The host steps a view when something happens to it; the pointer leaving is the mildest.
+    if (follows) surface.dispatchEvent(new PointerEvent('pointerleave'));
   }
-  setTheme(new URLSearchParams(location.search).get('theme'));
+  function answer() {
+    if (parent !== window) parent.postMessage({ type: 'bd-view', follows: follows && !held }, '*');
+  }
+  ground();
+  addEventListener('message', function (e) {
+    if (e.source !== parent || !e.data || e.data.type !== 'bd-theme' || held) return;
+    if (light === (e.data.theme === 'light')) return;
+    light = !light;
+    ground();
+    tell();
+  });
+  // A view that could not start says so itself, so it is ready to be seen too.
+  new MutationObserver(answer).observe(document.getElementById('error'), { attributes: true, attributeFilter: ['hidden'] });
 
+  // Blood's browser host opens the module, does not say which of its views to open, and keeps the
+  // handle to itself. So the export that opens is wrapped here.
   var instantiate = WebAssembly.instantiate;
-  WebAssembly.instantiate = function (bytes, imports) {
-    return instantiate.call(WebAssembly, bytes, imports).then(function (made) {
+  WebAssembly.instantiate = function () {
+    return instantiate.apply(WebAssembly, arguments).then(function (made) {
       var own = made.instance.exports;
       var exports = Object.assign({}, own, {
         open_surface: function (width, height, reduced) {
-          changed = false;
-          return own.open_surface(width, height, reduced, view, light ? 1 : 0);
-        },
-        step_surface: function (handle, now, kind, mods, a, b, header, words) {
-          if (changed) {
-            changed = false;
-            own.step_surface(handle, now, THEME, 0, light ? 1 : 0, 0, header, words);
-          }
-          return own.step_surface(handle, now, kind, mods, a, b, header, words);
+          handle = own.open_surface(width, height, reduced, {{view}});
+          app = own;
+          tell();
+          requestAnimationFrame(function () { requestAnimationFrame(answer); });
+          return handle;
         }
       });
       return { module: made.module, instance: { exports: exports } };
@@ -102,20 +116,11 @@
       if (fresh) {
         fresh = false;
         queueMicrotask(function () { fresh = true; });
-        pass.colorAttachments[0].clearValue = light ? [1, 1, 1, 1] : [0.0056, 0.0056, 0.0065, 1];
+        pass.colorAttachments[0].clearValue = root.dataset.theme === 'light' ? [1, 1, 1, 1] : [0.0056, 0.0056, 0.0065, 1];
       }
       return beginRenderPass.call(this, pass);
     };
   }
-
-  // The page around the frame says when the reader changes its theme. A view that is drawn in
-  // one theme only keeps the one it was opened with.
-  addEventListener('message', function (e) {
-    if (!themed || e.source !== parent || !e.data || e.data.type !== 'bd-theme') return;
-    setTheme(e.data.theme);
-    // The host steps a view when something happens to it; the pointer leaving is the mildest.
-    surface.dispatchEvent(new Event('pointerleave'));
-  });
 
   // The host passes on letters, Space, Enter and Escape. The rest of the keys a control may
   // listen for go in as the private characters that stand for them in a native window.

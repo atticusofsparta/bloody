@@ -11,8 +11,8 @@
 #
 # The results go to <site>/.bloodydocs/ui: <view>/index.html for every view, with its module
 # beside it, and host/ with what they share: the browser host from Blood's `ui.web` package and
-# the modules of the folders. A view whose `Model` has a field `theme: ui.tokens.Theme` is told
-# the page's theme and hears when it changes.
+# the modules of the folders. A view whose `Model` has a field `theme: ui.tokens.Theme` follows
+# the page's theme.
 #
 # Needs Blood, and Clang and wasm-ld 19 or newer. The first run fetches Blood's `ui` packages.
 set -euo pipefail
@@ -111,12 +111,11 @@ compile() {
 # Writes the page of the view at $1: the view number $2 of the module in the folder $3, with the
 # host in $4. Both folders are relative, $3 to the page and $4 to $3.
 page() {
-    local name themed=false
+    local name
     name="$(basename "$1" .blood)"
-    if themed "$1"; then themed=true; fi
     mkdir -p "$out/$name"
     sed -e "s|{{name}}|$name|g" -e "s|{{view}}|$2|g" -e "s|{{module}}|$3|g" -e "s|{{host}}|$4|g" \
-        -e "s|{{themed}}|$themed|g" "$here/wasm/frame.html" > "$out/$name/index.html"
+        "$here/wasm/frame.html" > "$out/$name/index.html"
 }
 
 built=0
@@ -127,11 +126,11 @@ for file in ${singles[@]+"${singles[@]}"}; do
     cp "$file" "$stage/preview/view.blood"
     {
         printf '/// Written by scripts/ui-views.sh for one view.\nnamespace preview\n\n'
-        printf 'fn open_model(_view: u32, light: bool) -> Model {\n    let m = Model {}\n    set_theme(mut m, light)\n    m\n}\n\n'
+        printf 'fn open_model(_view: u32) -> Model { Model {} }\n\n'
         if themed "$file"; then
-            printf 'fn set_theme(mut m: Model, light: bool) {\n    m.theme = if light { .Light } else { .Dark }\n}\n'
+            printf 'fn follow(mut m: Model, theme: ui.tokens.Theme) -> bool {\n    m.theme = theme\n    true\n}\n'
         else
-            printf 'fn set_theme(mut _m: Model, _light: bool) {}\n'
+            printf 'fn follow(mut _m: Model, _theme: ui.tokens.Theme) -> bool { false }\n'
         fi
     } > "$stage/preview/open.blood"
     compile "$file" "$module"
@@ -155,7 +154,7 @@ for dir in ${packs[@]+"${packs[@]}"}; do
         name="${name//-/_}"
         awk -v name="$name" -v variants="$variants" -f "$here/wasm/pack.awk" "${files[$i]}" > "$stage/preview/view_$name.blood"
         fields+="    $name: preview.$name.Model = preview.$name.Model {}"$'\n'
-        if themed "${files[$i]}"; then themes+="    m.$name.theme = if light { .Light } else { .Dark }"$'\n'; fi
+        if themed "${files[$i]}"; then themes+="        $i => { m.$name.theme = theme; true }"$'\n'; fi
         draws+="        $i => preview.$name.draw(s.$name, mut v)"$'\n'
         ons+="        $i => preview.$name.on(mut s.$name, move msg, move cmds)"$'\n'
     done
@@ -166,8 +165,8 @@ for dir in ${packs[@]+"${packs[@]}"}; do
         # `Idle` belongs to no view, so the last arm the packing adds is never one too many.
         printf 'enum Msg {\n    Idle\n%s\n}\n\n' "$(cat "$variants")"
         printf 'struct Model {\n    view: u32 = 0\n%s}\n\n' "$fields"
-        printf 'fn open_model(view: u32, light: bool) -> Model {\n    let m = Model { view }\n    set_theme(mut m, light)\n    m\n}\n\n'
-        printf 'fn set_theme(mut m: Model, light: bool) {\n%s}\n\n' "$themes"
+        printf 'fn open_model(view: u32) -> Model { Model { view } }\n\n'
+        printf 'fn follow(mut m: Model, theme: ui.tokens.Theme) -> bool {\n    match m.view {\n%s        _ => false\n    }\n}\n\n' "$themes"
         printf 'pub fn draw(s: Model, mut v: ui.View<Msg>) {\n    match s.view {\n%s        _ => ()\n    }\n}\n\n' "$draws"
         printf 'pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {\n    match s.view {\n%s        _ => cmds\n    }\n}\n' "$ons"
     } > "$stage/preview/open.blood"

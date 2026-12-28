@@ -69,6 +69,8 @@ priv struct Open {
     nested: u64
     /// Opened by a `> [!NOTE]` line and not by `:::`.
     alert: bool
+    /// Opened by a code fence, which also closes it.
+    fenced: bool = false
 }
 
 /// The state of the two passes around the Markdown parser: the line-by-line pass before it,
@@ -171,6 +173,7 @@ pub fn render(src: str, opts: Options) -> Rendered {
     st.next_inline = bloodydocs.html.find_or_end(parsed, inline_open(), 0)
     let html = expand(parsed, mut st, 0)
     let page = finish(html, st.codes, opts)
+    fill_contents(mut page, mut st)
     page.problems = problems_in(page.html)
     page
 }
@@ -232,7 +235,13 @@ priv fn feed_plain(mut st: Pre, line: str) {
     let raw = top_raw(st)
     if st.fence_len > 0 {
         let run = leading(text, st.fence_char)
-        if run >= st.fence_len && text[run..].trim().len() == 0 { st.fence_len = 0 }
+        if run >= st.fence_len && text[run..].trim().len() == 0 {
+            st.fence_len = 0
+            if raw && st.stack[st.stack.len() - 1].fenced {
+                close_top(mut st)
+                return
+            }
+        }
         if !raw {
             st.out.push_str(line)
             st.out.push_byte('\n')
@@ -247,6 +256,7 @@ priv fn feed_plain(mut st: Pre, line: str) {
             st.fence_char = text.byte(0)
             st.fence_len = run
             if raw { return }
+            if open_fence(mut st, info) { return }
             if info.len() == 0 {
                 st.out.push_str(line)
             } else {
@@ -263,6 +273,20 @@ priv fn feed_plain(mut st: Pre, line: str) {
     if raw { return }
     push_inline(mut st, line)
     st.out.push_byte('\n')
+}
+
+/// Opens the component a code block's language names, when that component takes code blocks.
+priv fn open_fence(mut st: Pre, info: str) -> bool {
+    let n = name_end(info, 0)
+    if n == 0 || (n < info.len() && info.byte(n) != ' ' && info.byte(n) != '{') { return false }
+    let found = find(st.components, info[0..n])
+    if found >= st.components.len() || !st.components[found].fence { return false }
+    let rest = info[n..].trim()
+    let braced = rest.len() > 1 && rest.starts_with("{") && rest.ends_with("}")
+    let inner = if braced { rest[1..rest.len() - 1].clone() } else { rest.clone() }
+    let id = add_use(mut st, Directive { name: info[0..n].clone(), label: "", target: "", attrs: parse_attrs(inner), end: 0 }, found)
+    st.stack.push(Open { id, part: 0, has_part: false, raw: true, nested: 0, alert: false, fenced: true })
+    true
 }
 
 /// How many times `c` repeats at the start of `s`.
@@ -658,6 +682,37 @@ priv fn call(st: Pre, id: u64) -> str {
     html.clone()
 }
 
+/// What stands in the page for a component that waits for the headings, before its number.
+priv const CONTENTS_MARK: str = "<!--bd:t:"
+
+/// Calls the component of use `id`, or marks its place when it waits for the page's headings.
+priv fn call_or_wait(st: Pre, id: u64) -> str {
+    let found = st.uses[id].component
+    if found < st.components.len() && st.components[found].contents { return "$CONTENTS_MARK$id-->" }
+    call(st, id)
+}
+
+/// Calls the components that waited for the page's headings.
+priv fn fill_contents(mut page: Rendered, mut st: Pre) {
+    if !page.html.contains(CONTENTS_MARK) { return }
+    let html = page.html.clone()
+    let out = std.bytes.Bytes.with_capacity(html.len() + 1024)
+    let at: u64 = 0
+    while at < html.len() {
+        let start = bloodydocs.html.find_or_end(html, CONTENTS_MARK, at)
+        out.push_str(html[at..start])
+        if start >= html.len() { break }
+        let end = bloodydocs.html.find_or_end(html, "-->", start)
+        let id = std.num.parse_u64(html[start + CONTENTS_MARK.len()..end]) ?? st.uses.len()
+        if id < st.uses.len() {
+            st.uses[id].props.headings = page.toc.clone()
+            out.push_str(call(st, id))
+        }
+        at = end + 3
+    }
+    page.html = out.to_str() ?? ""
+}
+
 /// The pass over the parser's HTML that calls the components. Copies `html` from where the
 /// pass is reading up to the mark that closes the container being read, `depth` containers
 /// deep, with every component on the way replaced by what it renders.
@@ -700,7 +755,7 @@ priv fn expand(html: str, mut st: Pre, depth: u64) -> str {
             continue
         }
         if kind == 'l' {
-            out.push_str(call(st, id))
+            out.push_str(call_or_wait(st, id))
             continue
         }
         let body = expand(html, mut st, depth + 1)
@@ -715,7 +770,7 @@ priv fn expand(html: str, mut st: Pre, depth: u64) -> str {
             st.uses[owner].props.parts.push(part)
         } else {
             st.uses[id].props.body = body
-            out.push_str(call(st, id))
+            out.push_str(call_or_wait(st, id))
         }
     }
     out.to_str() ?? ""

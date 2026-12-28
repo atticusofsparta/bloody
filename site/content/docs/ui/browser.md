@@ -14,7 +14,7 @@ Put a view in the site's `ui` folder and run `scripts/ui-views.sh`. [Live views]
 
 A file in `ui` becomes a module of its own. The files in a folder inside it, such as `ui/kit`, share one module, which the browser fetches once. Use a folder when you have more than a few: most of a module is `ui` itself.
 
-A view whose model has the field `theme: ui.tokens.Theme` is told the theme of the page, and hears when it changes.
+A view whose model has the field `theme: ui.tokens.Theme` follows the theme of the page.
 
 ## What is different
 
