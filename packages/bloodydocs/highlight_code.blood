@@ -36,6 +36,8 @@ priv const REMOVED: u8 = 4
 priv const FOCUSED: u8 = 8
 priv const ERROR: u8 = 16
 priv const WARNING: u8 = 32
+/// In a console: goes on with the command of the line before it.
+priv const CONTINUED: u8 = 64
 
 /// A `[!code ...]` note and the lines it is about.
 priv struct Note {
@@ -251,15 +253,16 @@ priv fn push_line_open(mut out: std.bytes.Bytes, bits: u8) {
     if bits & FOCUSED != 0 { out.push_str(" bd-focus") }
     if bits & ERROR != 0 { out.push_str(" bd-err") }
     if bits & WARNING != 0 { out.push_str(" bd-warn") }
+    if bits & CONTINUED != 0 { out.push_str(" bd-more") }
     out.push_str("\">")
 }
 
 /// Appends lines `from..to` of `sheet`, read by `reader`. The first `skip` bytes of each are left
 /// out.
-priv fn push_sheet(mut out: std.bytes.Bytes, sheet: Sheet, from: u64, to: u64, mut reader: Reader, skip: u64) {
+priv fn push_sheet(mut out: std.bytes.Bytes, sheet: Sheet, from: u64, to: u64, mut reader: Reader, skip: u64, extra: u8) {
     for n in from..to {
         if n > from { out.push_byte('\n') }
-        push_line_open(mut out, if sheet.bits.len() > 0 { sheet.bits[n] } else { 0 })
+        push_line_open(mut out, extra | if sheet.bits.len() > 0 { sheet.bits[n] } else { 0 })
         let line = sheet.lines[n]
         if skip > 0 {
             let shown = line[if skip < line.len() { skip } else { line.len() }..].clone()
@@ -307,8 +310,9 @@ priv fn push_open(mut out: std.bytes.Bytes, c: Code, sheet: Sheet, class: str) {
     if c.title.len() > 0 {
         out.push_str("<figcaption class=\"bd-code-title\">")
         out.push_str(bloodydocs.icon(if c.icon.len() > 0 { c.icon } else { icon_of(c.lang) }))
+        out.push_str("<span>")
         bloodydocs.html.push_escaped(mut out, c.title)
-        out.push_str("</figcaption>")
+        out.push_str("</span></figcaption>")
     }
 }
 
@@ -323,7 +327,7 @@ pub fn push_code(mut out: std.bytes.Bytes, c: Code) {
     push_open(mut out, c, sheet, "bd-code")
     out.push_str("<pre tabindex=\"0\"><code>")
     let reader = start_reading(c.lang)
-    push_sheet(mut out, sheet, 0, sheet.lines.len(), mut reader, 0)
+    push_sheet(mut out, sheet, 0, sheet.lines.len(), mut reader, 0, 0)
     out.push_str("</code></pre></figure>")
 }
 
@@ -354,10 +358,10 @@ priv fn push_console(mut out: std.bytes.Bytes, c: Code, sheet: Sheet) {
                 if !first { out.push_byte('\n') }
                 first = false
                 let reader = start_reading("sh")
-                push_sheet(mut out, sheet, n, n + 1, mut reader, 2)
+                push_sheet(mut out, sheet, n, n + 1, mut reader, 2, 0)
                 if end > n + 1 {
                     out.push_byte('\n')
-                    push_sheet(mut out, sheet, n + 1, end, mut reader, 0)
+                    push_sheet(mut out, sheet, n + 1, end, mut reader, 0, CONTINUED)
                 }
                 n = end
             }
@@ -371,7 +375,7 @@ priv fn push_console(mut out: std.bytes.Bytes, c: Code, sheet: Sheet) {
         if to > from {
             out.push_str("<pre class=\"bd-out\" tabindex=\"0\"><samp>")
             let reader = start_reading("")
-            push_sheet(mut out, sheet, from, to, mut reader, 0)
+            push_sheet(mut out, sheet, from, to, mut reader, 0, 0)
             out.push_str("</samp></pre>")
         }
         out.push_str("</div>")
@@ -402,7 +406,7 @@ pub fn push_tabs(mut out: std.bytes.Bytes, versions: Vec<Code>, id: str) {
     for i in 0..versions.len() {
         out.push_str("<div class=\"bd-code-panel\" role=\"tabpanel\" id=\"$name-$i\" aria-labelledby=\"$name-tab-$i\" data-label=\"")
         bloodydocs.html.push_escaped(mut out, versions[i].tab)
-        out.push_str("\"><div class=\"bd-code-name\">")
+        out.push_str(if i == 0 { "\" data-on><div class=\"bd-code-name\">" } else { "\"><div class=\"bd-code-name\">" })
         bloodydocs.html.push_escaped(mut out, versions[i].tab)
         out.push_str("</div>")
         push_code(mut out, versions[i])
