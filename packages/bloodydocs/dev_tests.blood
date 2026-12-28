@@ -144,3 +144,17 @@ test "a response carries its length and no body for HEAD" {
     assert sent.contains("Content-Length: 3\r\n") && sent.ends_with("\r\n\r\n")
     assert !sent.contains("\r\nX-Evil")
 }
+
+test "what is likely a mistake in a page is a note with its file and line" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\n```pyhton\nx\n```\n")?
+        let notes = build(site)?.notes
+        assert notes.len() == 1 && notes[0].path == "/dev/docs/one.md:5" && notes[0].message.contains("did you mean `python`?")
+        let server = Server.new(site)
+        let _ = server.refresh()
+        while server.check_next() {}
+        assert server.wrong().len() == 0 && server.notes() == notes
+    }
+    assert unnumbered("/a/b.md:12") == "/a/b.md" && unnumbered("/a/b2") == "/a/b2" && unnumbered("12") == "12"
+}

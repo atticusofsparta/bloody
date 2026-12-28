@@ -290,6 +290,29 @@ priv fn call(mut st: Pre, opts: Options, id: u64) -> str {
     on_line(call_component(st, opts, id), st.uses[id].line)
 }
 
+/// Whether `at` is inside a tag of `html`: in the address of a link or what stands for an image.
+priv fn in_tag(html: str, at: u64) -> bool {
+    let i = at
+    while i > 0 {
+        i -= 1
+        if html.byte(i) == '>' { return false }
+        if html.byte(i) == '<' { return true }
+    }
+    false
+}
+
+/// Use `id` as text, for a place that can hold no element: as the page writes it, or the label
+/// alone of a component.
+priv fn written(st: Pre, id: u64) -> str {
+    if id >= st.uses.len() { return "" }
+    match st.uses[id].kind {
+        .Reference => "[^${st.notes[st.uses[id].owner].name}]"
+        .Formula => "$$${st.uses[id].props.source}$$"
+        .Equation => "$$$$${st.uses[id].props.source}$$$$"
+        _ => st.uses[id].props.label.clone()
+    }
+}
+
 /// `title` with the inline components in it called.
 priv fn fill_title(title: str, mut st: Pre, opts: Options) -> str {
     if !title.contains(inline_open()) { return title.clone() }
@@ -312,7 +335,7 @@ priv fn call_component(st: Pre, opts: Options, id: u64) -> str {
     if found >= opts.components.len() {
         let name = st.uses[id].props.name
         let body = st.uses[id].props.body
-        let report = bloodydocs.problem("There is no component named `$name`${meant(name, block_names(opts))}")
+        let report = bloodydocs.problem(no_component(name, block_names(opts)))
         return "$report$body"
     }
     if opts.components[found].view {
@@ -391,7 +414,7 @@ priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
             }
             if p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) == 0x81 { p += 3 }
             st.at = p
-            out.push_str(call(mut st, opts, id))
+            if in_tag(html, m) { bloodydocs.html.push_escaped(mut out, written(st, id)) } else { out.push_str(call(mut st, opts, id)) }
             continue
         }
         let end = bloodydocs.html.find_or_end(html, "-->", m)

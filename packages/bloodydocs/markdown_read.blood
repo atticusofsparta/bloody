@@ -961,7 +961,14 @@ priv fn no_leaf(opts: Options, name: str) -> str {
         if c.part == name { return "`::$name` belongs in a `:::${c.name}` block." }
         if c.name == name { return "`$name` stands in a line of text, and is written with one colon: `:$name[...]`." }
     }
-    "There is no component named `$name`${meant(name, block_names(opts))}"
+    no_component(name, block_names(opts))
+}
+
+/// The report that no component is called `name`, when `names` are those there are.
+priv fn no_component(name: str, names: [str]) -> str {
+    let best = near(name, names)
+    if best.len() > 0 { return "This site has no component `$name`; did you mean `$best`?" }
+    "This site has no component `$name`, so make it, or say it in Markdown."
 }
 
 /// The report that `name` cannot be called in a line of text.
@@ -972,7 +979,7 @@ priv fn no_inline(opts: Options, name: str) -> str {
         if c.name == name { return "`$name` is a block, and starts a line of its own: `:::$name`." }
         if c.inline { names.push(c.name.clone()) }
     }
-    "There is no component named `$name` for a line of text${meant(name, names)} Write `\\:$name[` for the text itself."
+    "${no_component(name, names)} Write `\\:$name[` if it is meant as text."
 }
 
 /// Where the code span that opens with `run` backticks at `from` ends, or just past the
