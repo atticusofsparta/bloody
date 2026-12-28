@@ -37,7 +37,7 @@ Bloody is a community project. For the language itself, see [blood-lang.org](htt
 
 ## Start a site
 
-You need Blood 0.0.19 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL and keep your
+You need Blood 0.0.26 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL and keep your
 project in a folder under your Linux home.
 
 ```console
@@ -87,9 +87,10 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 
 ### On Windows
 
-Blood 0.0.19 has no Windows build, and its package cache cannot work on a Windows drive. `scripts/wsl.sh`
-copies the project into WSL, runs a command on the copy, and brings back `package.lock` and captured API
-files. It needs `rsync` and Blood inside WSL. From PowerShell, in this folder:
+Use WSL: Blood's build for Windows is experimental, and Bloody has not been tried with it. WSL reads a
+Windows drive slowly, so `scripts/wsl.sh` copies the project into WSL, runs a command on the copy, and brings
+back `package.lock` and captured API files. It needs `rsync` and Blood inside WSL. From PowerShell, in this
+folder:
 
 ```powershell
 wsl -d Ubuntu -- bash scripts/wsl.sh blood test
@@ -116,7 +117,7 @@ Only the last two need Node.js. No test runs by itself on a server yet.
 
 ## What to know first
 
-- Blood is pre-alpha, and this is written for 0.0.19 alone. A newer Blood may need changes here.
+- Blood is pre-alpha, and this is written for 0.0.26 alone. A newer Blood may need changes here.
 - The dev server is for writing. Put the built files on a real host.
 - [Coming from Fumadocs](<site/content/docs/(guide)/coming-from-fumadocs.md>) lists what there is not.
 
