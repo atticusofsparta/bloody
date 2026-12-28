@@ -1,0 +1,236 @@
+/// The default theme's layouts: a docs page with its sidebar, article and contents rail, and
+/// the page shown when an address matches nothing.
+namespace hemadocs.ui
+
+/// The site's mark: a red cell, seen from above.
+priv const MARK: str = r#"<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="10" fill="var(--hd-accent)"/><ellipse cx="11" cy="11" rx="5" ry="4.2" fill="black" opacity="0.22"/></svg>"#
+
+priv fn esc(mut out: std.bytes.Bytes, s: str) {
+    hemadocs.html.push_escaped(mut out, s)
+}
+
+/// Whether the page at `url` is one of `nodes` or lies inside one of them.
+priv fn holds(nodes: Vec<hemadocs.Node>, url: str) -> bool {
+    for node in nodes {
+        match node {
+            hemadocs.Node.Page { name: _, url: page_url, icon: _, external } => {
+                if !external && page_url == url { return true }
+            }
+            hemadocs.Node.Folder { name: _, url: index_url, icon: _, open: _, children } => {
+                if index_url == url || holds(children, url) { return true }
+            }
+            hemadocs.Node.Separator(_) => ()
+        }
+    }
+    false
+}
+
+priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<hemadocs.Node>, current: str) {
+    out.push_str("<ul>")
+    for node in nodes {
+        match node {
+            hemadocs.Node.Page { name, url, icon: _, external } => {
+                out.push_str("<li><a href=\"")
+                esc(mut out, url)
+                out.push_byte('"')
+                if external {
+                    out.push_str(" target=\"_blank\" rel=\"noreferrer noopener\"")
+                } else if url == current {
+                    out.push_str(" aria-current=\"page\"")
+                }
+                out.push_byte('>')
+                esc(mut out, name)
+                out.push_str("</a></li>")
+            }
+            hemadocs.Node.Folder { name, url, icon: _, open, children } => {
+                let inside = url == current || holds(children, current)
+                out.push_str(if open || inside { "<li><details open><summary>" } else { "<li><details><summary>" })
+                if url.len() > 0 {
+                    out.push_str("<a href=\"")
+                    esc(mut out, url)
+                    out.push_byte('"')
+                    if url == current { out.push_str(" aria-current=\"page\"") }
+                    out.push_byte('>')
+                    esc(mut out, name)
+                    out.push_str("</a>")
+                } else {
+                    esc(mut out, name)
+                }
+                out.push_str("</summary>")
+                push_tree(mut out, children, current)
+                out.push_str("</details></li>")
+            }
+            hemadocs.Node.Separator(name) => {
+                out.push_str("<li class=\"hd-sep\">")
+                esc(mut out, name)
+                out.push_str("</li>")
+            }
+        }
+    }
+    out.push_str("</ul>")
+}
+
+/// Everything up to and including the opening of `<main>`.
+priv fn push_top(mut out: std.bytes.Bytes, site: hemadocs.Site, src: hemadocs.Source, title: str, description: str, current: str, dev: bool) {
+    out.push_str("<!doctype html>\n<html lang=\"")
+    esc(mut out, site.lang)
+    out.push_str("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+    esc(mut out, title)
+    if title != site.title {
+        out.push_str(" - ")
+        esc(mut out, site.title)
+    }
+    out.push_str("</title>\n")
+    if description.len() > 0 {
+        out.push_str("<meta name=\"description\" content=\"")
+        esc(mut out, description)
+        out.push_str("\">\n")
+    }
+    out.push_str("<meta name=\"generator\" content=\"Hemadocs\">\n<link rel=\"stylesheet\" href=\"")
+    esc(mut out, site.asset_url("hemadocs.css"))
+    out.push_str("\">\n<script>")
+    out.push_str(THEME_SCRIPT)
+    out.push_str("</script>\n</head>\n<body>\n<a class=\"hd-skip\" href=\"#content\">Skip to content</a>\n<div class=\"hd-shell\">\n")
+
+    let home = site.docs_url()
+    out.push_str("<header class=\"hd-topbar\"><button type=\"button\" class=\"hd-menu\" aria-expanded=\"false\" aria-controls=\"hd-sidebar\">Menu</button><a class=\"hd-brand\" href=\"")
+    esc(mut out, home)
+    out.push_str("\">")
+    out.push_str(MARK)
+    esc(mut out, site.title)
+    out.push_str("</a><button type=\"button\" class=\"hd-search-open\">Search</button></header>\n")
+
+    out.push_str("<aside class=\"hd-sidebar\" id=\"hd-sidebar\">\n<a class=\"hd-brand\" href=\"")
+    esc(mut out, home)
+    out.push_str("\">")
+    out.push_str(MARK)
+    esc(mut out, site.title)
+    out.push_str("</a>\n<button type=\"button\" class=\"hd-search-open\"><span>Search</span><kbd>Ctrl K</kbd></button>\n<nav class=\"hd-tree\" aria-label=\"Pages\">")
+    push_tree(mut out, src.tree, current)
+    out.push_str("</nav>\n<div class=\"hd-sidebar-foot\"><nav aria-label=\"Links\">")
+    for link in site.links {
+        out.push_str("<a href=\"")
+        esc(mut out, link.url)
+        out.push_str("\">")
+        esc(mut out, link.text)
+        out.push_str("</a>")
+    }
+    out.push_str("</nav><button type=\"button\" class=\"hd-theme\" aria-label=\"Switch between light and dark\"></button></div>\n</aside>\n")
+    let _ = dev
+}
+
+/// Everything after `</main>`: the search dialog and the scripts.
+priv fn push_bottom(mut out: std.bytes.Bytes, site: hemadocs.Site, dev: bool) {
+    out.push_str("</div>\n<dialog class=\"hd-search\" aria-label=\"Search\" data-index=\"")
+    esc(mut out, site.asset_url("search.json"))
+    out.push_str("\"><input type=\"search\" placeholder=\"Search the docs\" aria-label=\"Search the docs\" autocomplete=\"off\" spellcheck=\"false\"><ul></ul><div class=\"hd-search-empty\">Type to search the docs.</div></dialog>\n<script src=\"")
+    esc(mut out, site.asset_url("hemadocs.js"))
+    out.push_str("\" defer></script>\n")
+    if dev {
+        out.push_str("<script>")
+        out.push_str(RELOAD_SCRIPT)
+        out.push_str("</script>\n")
+    }
+    out.push_str("</body>\n</html>\n")
+}
+
+/// The whole HTML document for the page at `index` in `src.pages`, whose rendered Markdown is
+/// `body`. `dev` adds the script that reloads the page when the content changes.
+pub fn page(site: hemadocs.Site, src: hemadocs.Source, index: u64, body: hemadocs.markdown.Rendered, dev: bool) -> str {
+    let page = src.pages[index]
+    let out = std.bytes.Bytes.with_capacity(body.html.len() + 16384)
+    push_top(mut out, site, src, page.title, page.description, page.url, dev)
+    let full = page.full || body.toc.len() == 0
+    out.push_str(if full { "<main class=\"hd-main hd-full\" id=\"content\">\n<article class=\"hd-article\">\n" } else { "<main class=\"hd-main\" id=\"content\">\n<article class=\"hd-article\">\n" })
+
+    let trail = src.trail(page.url)
+    if trail.len() > 0 {
+        out.push_str("<nav class=\"hd-crumbs\" aria-label=\"Breadcrumb\">")
+        for name in trail {
+            out.push_str("<span>")
+            esc(mut out, name)
+            out.push_str("</span>")
+        }
+        out.push_str("</nav>\n")
+    }
+    out.push_str("<h1>")
+    esc(mut out, page.title)
+    out.push_str("</h1>\n")
+    if page.description.len() > 0 {
+        out.push_str("<p class=\"hd-lede\">")
+        esc(mut out, page.description)
+        out.push_str("</p>\n")
+    }
+    out.push_str("<div class=\"hd-prose\">\n")
+    out.push_str(body.html)
+    out.push_str("</div>\n")
+
+    if index > 0 || index + 1 < src.pages.len() {
+        out.push_str("<nav class=\"hd-pager\" aria-label=\"Previous and next page\">")
+        if index > 0 {
+            let prev = src.pages[index - 1]
+            out.push_str("<a class=\"hd-prev\" href=\"")
+            esc(mut out, prev.url)
+            out.push_str("\"><span>Previous</span>")
+            esc(mut out, prev.title)
+            out.push_str("</a>")
+        }
+        if index + 1 < src.pages.len() {
+            let next = src.pages[index + 1]
+            out.push_str("<a class=\"hd-next\" href=\"")
+            esc(mut out, next.url)
+            out.push_str("\"><span>Next</span>")
+            esc(mut out, next.title)
+            out.push_str("</a>")
+        }
+        out.push_str("</nav>\n")
+    }
+    if site.edit_url.len() > 0 || site.footer.len() > 0 {
+        out.push_str("<div class=\"hd-meta\"><span>")
+        esc(mut out, site.footer)
+        out.push_str("</span>")
+        if site.edit_url.len() > 0 {
+            out.push_str("<a href=\"")
+            esc(mut out, site.edit_url)
+            out.push_byte('/')
+            esc(mut out, page.file)
+            out.push_str("\">Edit this page</a>")
+        }
+        out.push_str("</div>\n")
+    }
+    out.push_str("</article>\n")
+
+    if !full {
+        out.push_str("<aside class=\"hd-toc\" aria-label=\"On this page\"><p class=\"hd-toc-title\">On this page</p><ol>")
+        for h in body.toc {
+            out.push_str("<li class=\"hd-d")
+            out.push_u64(h.depth)
+            out.push_str("\"><a href=\"#")
+            esc(mut out, h.id)
+            out.push_str("\">")
+            esc(mut out, h.text)
+            out.push_str("</a></li>")
+        }
+        out.push_str("</ol></aside>\n")
+    }
+    out.push_str("</main>\n")
+    push_bottom(mut out, site, dev)
+    out.to_str() ?? ""
+}
+
+/// The whole HTML document shown when an address matches no page.
+pub fn not_found(site: hemadocs.Site, src: hemadocs.Source, dev: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(16384)
+    push_top(mut out, site, src, "Page not found", "", "", dev)
+    out.push_str("<main class=\"hd-main hd-full\" id=\"content\">\n<article class=\"hd-article\">\n<h1>Page not found</h1>\n<p class=\"hd-lede\">Nothing lives at this address. It may have moved or been renamed.</p>\n<div class=\"hd-prose\"><p>Pick a page from the sidebar, press <kbd>Ctrl K</kbd> to search, or go to the <a href=\"")
+    esc(mut out, site.docs_url())
+    out.push_str("\">first page</a>.</p></div>\n</article>\n</main>\n")
+    push_bottom(mut out, site, dev)
+    out.to_str() ?? ""
+}
+
+/// A document that sends the reader on to `url`, for the address above the docs.
+pub fn redirect(url: str) -> str {
+    let to = hemadocs.html.escape(url)
+    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=$to\"><link rel=\"canonical\" href=\"$to\"><title>Redirecting</title></head><body><a href=\"$to\">Continue to the docs</a></body></html>\n"
+}
