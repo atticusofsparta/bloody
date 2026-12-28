@@ -339,8 +339,16 @@ priv fn window_name(src: bloody.Source, index: u64) -> str {
     out.to_str() ?? ""
 }
 
+/// What search engines show under a page's title: its `summary`, or else its description.
+priv fn summary_of(page: bloody.Page) -> str {
+    for one in page.extra {
+        if one.name == "summary" && one.value.len() > 0 { return one.value.clone() }
+    }
+    page.description.clone()
+}
+
 priv fn titles_of(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> Titles {
-    if at.page is .Some(i) { return Titles { title: src.pages[i].title.clone(), window: window_name(src, i), description: src.pages[i].description.clone() } }
+    if at.page is .Some(i) { return Titles { title: src.pages[i].title.clone(), window: window_name(src, i), description: summary_of(src.pages[i]) } }
     if site.find_route(at.url) is .Some(i) { return Titles { title: site.routes[i].title.clone(), description: site.routes[i].description.clone() } }
     Titles { title: if at.docs { site.labels.missing_title.clone() } else { site.title.clone() } }
 }
