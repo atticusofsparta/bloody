@@ -278,7 +278,7 @@ export framework root
 # Makes this folder a workspace with the packages of this repository in it, which its package may use.
 add_framework() {
     local d file lines=""
-    for d in bloodydocs components openapi reference theme; do
+    for d in bloodydocs openapi reference ui; do
         (cd "$root/packages" && find "$d" -name '*.blood' -not -name '*_tests.blood') | while read -r file; do
             mkdir -p "framework/$(dirname "$file")"; cp "$root/packages/$file" "framework/$file"
         done

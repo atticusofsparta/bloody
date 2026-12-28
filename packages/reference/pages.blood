@@ -25,7 +25,7 @@ priv fn add_name(r: Reference, name: str, scope: str, own: str, mut found: Vec<L
     let b = name.byte(0)
     if !(b >= 'A' && b <= 'Z') && !name.contains(".") { return }
     if find_link(found, name) < found.len() { return }
-    let full = r.resolve(name, scope)
+    let full = resolve_name(r, name, scope)
     if full.len() == 0 || full == own { return }
     if r.places.get_cloned(full) is .Some(url) { found.push(Link { name: name.clone(), url }) }
 }
@@ -182,8 +182,8 @@ priv fn push_item(mut out: std.bytes.Bytes, r: Reference, sheet: Sheet, item: It
 
 /// Whether the function `item` is called on a value of the type `owner`.
 priv fn is_method(item: Item, owner: str) -> bool {
-    let sign = Sign.read(item.code)
-    last_of(sign.receiver()) == last_of(owner)
+    let sign = read_sign(item.code)
+    last_of(receiver_of(sign)) == last_of(owner)
 }
 
 /// A labelled run of rows.
@@ -310,7 +310,7 @@ priv fn push_part(mut out: std.bytes.Bytes, r: Reference, part: str) {
 }
 
 /// The Markdown of one page.
-pub fn Reference.page(r: Reference, sheet: Sheet) -> str {
+priv fn page_text(r: Reference, sheet: Sheet) -> str {
     let out = std.bytes.Bytes.with_capacity(65536)
     out.push_str("---\n")
     push_front(mut out, "title", sheet.topic.title)
@@ -514,7 +514,7 @@ pub fn Reference.files(r: Reference, folder: str) -> Vec<bloodydocs.File> {
     files.push(bloodydocs.File { path: join_file(folder, "index.md"), text: r.front("") })
     for sheet in r.sheets {
         let path = if sheet.apart { join_file(up, sheet.file) } else { join_file(folder, sheet.file) }
-        files.push(bloodydocs.File { path, text: r.page(sheet) })
+        files.push(bloodydocs.File { path, text: page_text(r, sheet) })
     }
     files
 }
@@ -538,8 +538,8 @@ pub fn Reference.components(r: Reference) -> Vec<bloodydocs.Component> {
     }
     [
         bloodydocs.Component { name: "api", render: bloodydocs.reference.api, raw: true },
-        bloodydocs.Component { name: "api-group", render: bloodydocs.reference.api_group },
-        bloodydocs.Component { name: "api-index", render: bloodydocs.reference.api_index },
-        bloodydocs.Component { name: "type", render: bloodydocs.reference.type_table, data },
+        bloodydocs.Component { name: "api-group", render: api_group },
+        bloodydocs.Component { name: "api-index", render: api_index },
+        bloodydocs.Component { name: "type", render: type_table, data },
     ]
 }

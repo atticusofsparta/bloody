@@ -21,7 +21,7 @@ pub fn main() -> u8 needs { bloodydocs.System } {
 
 What comes with it:
 
-- Markdown with highlighted code, tabs, callouts, cards, steps, file trees, diagrams and more, and
+- Markdown with highlighted code, footnotes, math, tabs, callouts, cards, steps, file trees, diagrams and more, and
   components of your own as Blood functions
 - A UI with light and dark, four layouts, and pages that work on a phone and without JavaScript
 - The core without any of that, for [a UI of your own](site/content/docs/headless/own-ui.md)
@@ -74,8 +74,7 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 | Path | What it is |
 |---|---|
 | `packages/bloodydocs` | The headless core: content, Markdown, search, the dev server, the build |
-| `packages/ui` | The components that pages call |
-| `packages/ui` | The standard theme |
+| `packages/ui` | The docs UI: `layouts`, `components`, `styles` and `scripts`, and the options of the theme |
 | `packages/reference` | API pages from Blood code |
 | `packages/openapi` | API pages from an OpenAPI file |
 | `packages/cli` | `bloodydocs new`, and the files it writes |

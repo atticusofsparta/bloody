@@ -39,7 +39,7 @@ priv fn loud_note(p: bloodydocs.Props) -> str {
 
 /// `own`, then the built-in components: what a site hands to the renderer.
 priv fn and_built_in(move own: Vec<bloodydocs.Component>) -> Vec<bloodydocs.Component> {
-    let built_in = all()
+    let built_in = components()
     for i in 0..built_in.len() { own.push(built_in[i].clone()) }
     move own
 }
@@ -167,7 +167,7 @@ test "components nest" {
 }
 
 priv fn page_of(src: str) -> bloodydocs.markdown.Rendered {
-    bloodydocs.markdown.render(src, bloodydocs.markdown.Options { base_url: "/docs", file: "guide/install.md", components: all() })
+    bloodydocs.markdown.render(src, bloodydocs.markdown.Options { base_url: "/docs", file: "guide/install.md", components: components() })
 }
 
 priv fn html_of(src: str) -> str {
@@ -482,7 +482,7 @@ test "a mermaid block that cannot be drawn is a problem" {
 
 priv fn with_views(src: str) -> bloodydocs.markdown.Rendered {
     bloodydocs.markdown.render(src, bloodydocs.markdown.Options {
-        components: all(),
+        components: components(),
         views: [
             bloodydocs.LiveView { name: "counter", source: "namespace preview\n\npub fn draw() {}\n" },
             bloodydocs.LiveView { name: "draft", source: "namespace preview\n", built: false },
@@ -516,7 +516,7 @@ test "a live view that is missing, not compiled or called wrongly is a problem" 
     assert with_views("::ui\n").problems[0] == "`::ui` needs the name of a live view, such as `::ui[switches]`."
     assert with_views("::ui[counter]{height=tall}\n").problems[0] == "`height` is a number of pixels from 40 to 2000, such as `{height=200}`."
     assert with_views("::ui[counter]{theme=blue}\n").problems[0] == "`theme` is `dark` or `light`. Leave it out for a view that follows the page."
-    assert bloodydocs.markdown.render("::ui[counter]\n", bloodydocs.markdown.Options { components: all() }).problems.len() == 1
+    assert bloodydocs.markdown.render("::ui[counter]\n", bloodydocs.markdown.Options { components: components() }).problems.len() == 1
 }
 
 test "a callout without a label is titled with its own name" {
@@ -538,7 +538,7 @@ test "titles are Markdown where they are shown, and words in attributes" {
 }
 
 test "components speak the language of the site" {
-    let opts = bloodydocs.markdown.Options { components: all(), labels: bloodydocs.Labels.of("de") }
+    let opts = bloodydocs.markdown.Options { components: components(), labels: bloodydocs.Labels.of("de") }
     let html = bloodydocs.markdown.render("> [!WARNING]\n> a\n\n:::tip\nb\n:::\n\n:::details\nc\n:::\n\n:::banner{#x}\nd\n:::\n\n```mermaid\nsequenceDiagram\n  A->>B: e\n```\n", opts).html
     for words in [">Warnung<", ">Tipp<", ">Details<", "aria-label=\"Ankündigung\"", "aria-label=\"Ausblenden\"", "aria-label=\"Diagramm. A nach B: e.\""] {
         assert html.contains(words)
@@ -547,9 +547,9 @@ test "components speak the language of the site" {
 
 test "the scripts know the usual words" {
     let known = bloodydocs.Labels {}.for_scripts(true)
-    let from = bloodydocs.html.find_or_end(SCRIPT, "var WORDS = {", 0) + "var WORDS = {".len()
-    let end = bloodydocs.html.find_or_end(SCRIPT, "};", from)
-    let entries = SCRIPT[from..end].replace("\",\"", "\"\n\"").split("\n")
+    let from = bloodydocs.html.find_or_end(COMPONENT_SCRIPT, "var WORDS = {", 0) + "var WORDS = {".len()
+    let end = bloodydocs.html.find_or_end(COMPONENT_SCRIPT, "};", from)
+    let entries = COMPONENT_SCRIPT[from..end].replace("\",\"", "\"\n\"").split("\n")
     assert entries.len() == 23
     for entry in entries { assert known.contains(entry) }
     assert known.contains("\"copy_code\":\"Copy code\"") && CODE_SCRIPT.contains("'Copy code'")

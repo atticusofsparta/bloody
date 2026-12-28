@@ -103,8 +103,8 @@ again after a change to a `.blood` file.
 
 ## In a project you have
 
-A site needs three of the framework's packages: `bloodydocs`, `bloodydocs.ui` and
-`bloodydocs.ui`. Blood has no package registry, so they come from a copy or from Git.
+A site needs two of the framework's packages: `bloodydocs`, and `bloodydocs.ui` unless you draw the pages
+yourself. Blood has no package registry, so they come from a copy or from Git.
 
 ### A copy
 
@@ -141,13 +141,11 @@ blood pkg add github:OWNER/REPO@TAG --path packages/bloodydocs \
   --name bloodydocs --caps Clock,Env,Fs,Net,Process,Stdio
 blood pkg add github:OWNER/REPO@TAG --path packages/ui \
   --name bloodydocs.ui --caps Clock,Env,Fs,Net,Process,Stdio
-blood pkg add github:OWNER/REPO@TAG --path packages/ui \
-  --name bloodydocs.ui --caps Clock,Env,Fs,Net,Process,Stdio
 ```
 
 `--caps` approves what they may touch: files, the network for
 the dev server, the clock, the terminal, the environment, and Git for the days pages changed. The
-components and the theme touch nothing themselves, but Blood asks for the same list on every package that uses
+UI touches none of these itself, but Blood asks for the same list on every package that uses
 one with access.
 
 The `docs` folder is then a project of its own, with its own `package.lock`, and your code does not depend on

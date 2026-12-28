@@ -2,10 +2,11 @@
 title: Code blocks
 description: Titles, line numbers, marked lines, changes, tabs and terminal sessions.
 icon: code
+keywords: [diff]
 ---
 
 Put code between lines of three backticks, and name its language after the first. What follows the language
-says how the block is shown.
+says how the block is shown. In a list, indent the block as far as the text of its item.
 
 :::demo
 ```blood title="main.blood"
@@ -73,6 +74,8 @@ fn half(rows: u64) -> u64 {
 
 To show such a comment as text, put a backslash before the exclamation mark: `[\\!code ++]`.
 
+A setting that a block does not have, such as `titel="..."`, stops the build with its file and line.
+
 ## Tabs
 
 Blocks with `tab` that follow each other become one block.
@@ -121,17 +124,30 @@ github:ada/plot@v1.2.0
 
 It cannot know which access a package asks for, the `--caps` of the command, so say that in the text.
 
-## Languages
+## Languages with syntax highlighting [#languages]
 
-| Name | Language |
+| Names | For |
 |---|---|
-| `blood` | Blood |
-| `rust` `ts` `js` `python` `c` `sql` `json` `diff` | Rust, TypeScript, JavaScript, Python, C, SQL, JSON and patches |
-| `sh` `bash` `zsh` `fish` `powershell` | Shells |
-| `html` `xml` `css` `toml` `ini` `yaml` `md` | Markup, styles and settings |
+| `blood` `rust` `go` `zig` `c` `cpp` `objectivec` | Systems |
+| `ts` `tsx` `js` `jsx` `python` `ruby` `php` `lua` `elixir` | The web and scripts |
+| `java` `kotlin` `csharp` `swift` `dart` | Apps |
+| `sh` `bash` `zsh` `fish` `console` `powershell` | Shells |
+| `html` `xml` `css` `md` | Markup and styles |
+| `json` `yaml` `toml` `ini` `nix` `dockerfile` `makefile` | Settings and builds |
+| `sql` `graphql` `protobuf` `wgsl` | Queries, messages and shaders |
+| `diff` | Patches |
+| `text` | Plain text, without colors |
 
-Code in another language is shown without colors. Highlighting happens when the page is built, and the reader's browser
-does no work for it.
+The usual short names work too, such as `rs`, `py`, `rb`, `kt` and `yml`. Code in a language that is not known is shown without colors, and
+`check` notes it, since it is often a typo:
+
+```console
+$ ./docs check
+bloodydocs: note: content/docs/install.md:39: Code in `swfit` is shown without colors: the language is not known; did you mean `swift`? Write `text` for code in none.
+bloodydocs: 4 pages, and nothing wrong with them, in 1 ms
+```
+
+Highlighting happens when the page is built, and the reader's browser does no work for it.
 
 A [component](../customize/components.md#code-blocks) can take over a language. That is how
 [`mermaid`](../../ui/components/mermaid.md) blocks become drawings.

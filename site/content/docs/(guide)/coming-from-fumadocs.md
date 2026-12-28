@@ -43,6 +43,8 @@ Markdown and writes HTML files, and pages cannot run code.
 | `<Show>`, `{props.name}` | [`:::show`, `:var`](./writing/includes.md#variables) |
 | `package-install` code blocks | [`add` code blocks](./writing/code.md#adding-a-blood-package), for Blood packages |
 | `[!code highlight]`, `title=`, `tab=`, `lineNumbers` | [The same](./writing/code.md) |
+| `remark-math` and KaTeX | [`Site.math`](./writing/markdown.md#math), without a stylesheet or a script |
+| Footnotes, bare addresses as links | The same |
 | `defineI18n`, translations | [`Site.locales`](./writing/languages.md) |
 | Language packs, such as `@fumadocs/language` | [`Locale.of("de")`](./writing/languages.md), for 8 languages besides English |
 | Color themes, such as `ocean.css` | [`palette` and `neutral`](../ui/theme/options.md) in the theme's options |
@@ -55,7 +57,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | The Glass and Flux layouts | The nearest are `layout: .Floating` and `layout: .Dock` |
 | `tabs` of a layout | [`Site.tabs`](./writing/navigation.md#sections-that-are-not-folders), or root folders |
 | Slots of a layout | [`header`, `sidebar_top`, `article_end` and five more](../ui/theme/options.md), functions in the theme's options |
-| Components of a layout, such as the sidebar | [Functions](/docs/api/ui), such as `bloodydocs.ui.page_tree` |
+| Components of a layout, such as the sidebar | [Functions](/docs/api/ui-layouts), such as `bloodydocs.ui.page_tree` |
 | `HomeLayout` | [A route](./customize/pages.md) |
 | MDX components | [Components written in Blood](./customize/components.md) |
 | `--color-fd-*` properties | [`--bd-*` properties](../ui/theme/index.md#your-own-css) |
@@ -113,9 +115,8 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Collections with schemas of their own | No. There is one content folder, and [a blog](./writing/feeds.md) is a folder in it. Unknown keys in frontmatter are kept in `page.extra` as text |
 | Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |
 | Type hovers in code (Twoslash) | No |
-| Math | No |
 | All kinds of Mermaid diagram | [Five](../ui/components/mermaid.md): flowcharts, sequences, states, classes and entities |
-| Footnotes, addresses that become links by themselves | No. Write `<https://example.com>` |
+| Every language and color theme of Shiki | [Some 35 languages](./writing/code.md#languages), in the colors of the site |
 | Resized and converted pictures | No. Pictures are copied as they are |
 | Pictures for link previews drawn from the title | No. A page or the site names a picture you made |
 | The Spacious layout | No |

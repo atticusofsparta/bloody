@@ -83,7 +83,7 @@ priv fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.Vie
 ```
 
 It takes the stylesheet, the script and the components from the standard theme, since the pieces need them. `THEME_SCRIPT` has to be in the
-`<head>`: it sets light or dark before anything is drawn, and shows the pieces that need JavaScript, such as the search button. [The API](/docs/api/ui)
+`<head>`: it sets light or dark before anything is drawn, and shows the pieces that need JavaScript, such as the search button. [The API](/docs/api/ui-layouts)
 lists every piece. To change one piece and keep the rest of our layout, name it in [the theme's options](../ui/theme/options.md).
 
 ### Only the components
@@ -96,6 +96,7 @@ ui.components = bloodydocs.ui.components()
 ui.style.push(bloodydocs.ui.TOKENS)
 ui.style.push(bloodydocs.ui.CODE_STYLE)
 ui.style.push(bloodydocs.ui.COMPONENT_STYLE)
+ui.style.push(bloodydocs.ui.PROSE_STYLE)
 ui.script.push(bloodydocs.ui.CODE_SCRIPT)
 ui.script.push(bloodydocs.ui.COMPONENT_SCRIPT)
 ```

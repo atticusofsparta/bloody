@@ -3,7 +3,7 @@ namespace bloodydocs.openapi
 priv fn same(json: str, yaml_text: str) -> bool {
     let a = read_tree(json) catch { bloodydocs.Error { .. } => return false }
     let b = read_tree(yaml_text) catch { bloodydocs.Error { .. } => return false }
-    a.json(1) == b.json(1)
+    json_at(a, 1) == json_at(b, 1)
 }
 
 test "JSON and YAML make the same tree" {
@@ -14,16 +14,16 @@ test "JSON and YAML make the same tree" {
 
 test "aliases and merged maps are filled in, and the map's own keys win" {
     let t = read_tree("base: &b\n  a: 1\n  c: 3\nuse:\n  <<: *b\n  a: 2\nlist: [*b]\n")?
-    assert t.json(t.get(1, "use")) == "{\n  \"a\": 2,\n  \"c\": 3\n}"
-    assert t.text(t.items(t.get(1, "list"))[0], "c") == "3"
+    assert json_at(t, child(t, 1, "use")) == "{\n  \"a\": 2,\n  \"c\": 3\n}"
+    assert text_at(t, items_in(t, child(t, 1, "list"))[0], "c") == "3"
 }
 
 test "a ref is followed through others, and one to nothing is a problem" {
     let t = read_tree(r##"{"a": {"$ref": "#/b"}, "b": {"$ref": "#/c~1d/1"}, "c/d": [1, {"name": "found"}], "loop": {"$ref": "#/loop"}, "gone": {"$ref": "#/x"}, "far": {"$ref": "x.yaml#/y"}, "example": {"$ref": "#/data"}, "properties": {"example": {"$ref": "#/b"}}}"##)?
     let problems: Vec<str> = []
-    t.link(mut problems)
-    assert t.text(t.follow(t.get(1, "a")), "name") == "found"
-    assert t.follow(t.get(1, "loop")) == 0
+    link_refs(mut t, mut problems)
+    assert text_at(t, follow(t, child(t, 1, "a")), "name") == "found"
+    assert follow(t, child(t, 1, "loop")) == 0
     assert problems.len() == 2
     assert problems[0].starts_with("`#/x` is not in the file") || problems[1].starts_with("`#/x` is not in the file")
     assert ref_name("#/components/schemas/Pet~1Dog%20x") == "Pet/Dog x"
@@ -31,13 +31,13 @@ test "a ref is followed through others, and one to nothing is a problem" {
 
 test "what is not there answers with nothing" {
     let t = read_tree("{}")?
-    assert t.get(0, "x") == 0
-    assert t.text(t.get(1, "x"), "y") == ""
-    assert t.items(0).len() == 0
+    assert child(t, 0, "x") == 0
+    assert text_at(t, child(t, 1, "x"), "y") == ""
+    assert items_in(t, 0).len() == 0
 }
 
 test "a file that cannot be read says where" {
     let said = ""
-    let _ = read_tree("{\n  \"a\": 1,\n  oops\n}") catch { bloodydocs.Error { message, .. } => { said = message.clone(); Tree.new() } }
+    let _ = read_tree("{\n  \"a\": 1,\n  oops\n}") catch { bloodydocs.Error { message, .. } => { said = message.clone(); new_tree() } }
     assert said == "is not JSON: something is wrong in line 3"
 }

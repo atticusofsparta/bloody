@@ -63,14 +63,14 @@ priv fn operations_of(t: Tree) -> Vec<Operation> {
     let found: Vec<Operation> = []
     let taken: Map<str, u64> = Map.new()
     for part in ["paths", "webhooks"] {
-        for entry in t.items(t.get(1, part)) {
+        for entry in items_in(t, child(t, 1, part)) {
             let path = t.nodes[entry].key.clone()
-            let around = t.follow(entry)
-            for node in t.items(around) {
+            let around = follow(t, entry)
+            for node in items_in(t, around) {
                 let method = t.nodes[node].key.clone()
                 if !is_method(method) { continue }
-                let summary = t.text(node, "summary")
-                let given = t.text(node, "operationId")
+                let summary = text_at(t, node, "summary")
+                let given = text_at(t, node, "operationId")
                 let id = slug(if given.len() > 0 { given } else if part == "webhooks" { path } else { "$method $path" })
                 if id.len() == 0 || id == "index" { id = "operation" }
                 let times = (taken.get_cloned(id) ?? 0) + 1
@@ -81,7 +81,7 @@ priv fn operations_of(t: Tree) -> Vec<Operation> {
                 }
                 if times > 1 { id = "$id-$times" }
                 let tags: Vec<str> = []
-                for tag in t.list(node, "tags") { tags.push(t.nodes[tag].text.clone()) }
+                for tag in list_at(t, node, "tags") { tags.push(t.nodes[tag].text.clone()) }
                 found.push(Operation { method, path: path.clone(), node, around, hook: part == "webhooks", id, title, tags })
             }
         }
@@ -107,26 +107,26 @@ priv struct Parameter {
 priv fn parameters_of(t: Tree, op: Operation) -> Vec<Parameter> {
     let found: Vec<Parameter> = []
     for from in [op.around, op.node] {
-        for item in t.list(from, "parameters") {
-            let node = t.follow(item)
-            let name = t.text(node, "name")
-            let place = t.text(node, "in")
+        for item in list_at(t, from, "parameters") {
+            let node = follow(t, item)
+            let name = text_at(t, node, "name")
+            let place = text_at(t, node, "in")
             if name.len() == 0 { continue }
             // These three are said by the body, the responses and the security of the operation.
             if place == "header" {
                 let small = std.text.lower(name)
                 if small == "accept" || small == "content-type" || small == "authorization" { continue }
             }
-            let schema = t.get(node, "schema")
+            let schema = child(t, node, "schema")
             let media = ""
             let shown = node
-            let content = t.items(t.get(node, "content"))
+            let content = items_in(t, child(t, node, "content"))
             if schema == 0 && content.len() > 0 {
-                schema = t.get(content[0], "schema")
+                schema = child(t, content[0], "schema")
                 media = t.nodes[content[0]].key.clone()
                 shown = content[0]
             }
-            let required = t.flag(node, "required") || place == "path"
+            let required = flag_at(t, node, "required") || place == "path"
             let at = found.len()
             for i in 0..found.len() {
                 if found[i].name == name && found[i].place == place { at = i }
@@ -150,16 +150,16 @@ priv struct Need {
 /// Who may call `op`: several ways, each of which can ask for several things at once. No ways means
 /// that anyone may, and an empty one that it is also open to anyone.
 priv fn security_of(t: Tree, op: Operation) -> Vec<Vec<Need>> {
-    let from: u64 = if t.get(op.node, "security") > 0 { op.node } else { 1 }
+    let from: u64 = if child(t, op.node, "security") > 0 { op.node } else { 1 }
     let ways: Vec<Vec<Need>> = []
-    let schemes = t.get(t.get(1, "components"), "securitySchemes")
-    for way in t.list(from, "security") {
+    let schemes = child(t, child(t, 1, "components"), "securitySchemes")
+    for way in list_at(t, from, "security") {
         let needs: Vec<Need> = []
-        for entry in t.items(way) {
+        for entry in items_in(t, way) {
             let name = t.nodes[entry].key.clone()
             let scopes: Vec<str> = []
-            for scope in t.items(entry) { scopes.push(t.nodes[scope].text.clone()) }
-            let node = t.follow(t.get(schemes, name))
+            for scope in items_in(t, entry) { scopes.push(t.nodes[scope].text.clone()) }
+            let node = follow(t, child(t, schemes, name))
             needs.push(Need { name, node, scopes })
         }
         ways.push(needs)
@@ -177,20 +177,20 @@ priv struct Server {
 
 /// The address of a server with its variables filled in by their defaults, without a final slash.
 priv fn server_of(t: Tree, node: u64) -> Server {
-    let url = t.text(node, "url")
-    for entry in t.items(t.get(node, "variables")) {
+    let url = text_at(t, node, "url")
+    for entry in items_in(t, child(t, node, "variables")) {
         let name = t.nodes[entry].key
-        url = url.replace("{$name}", t.text(entry, "default"))
+        url = url.replace("{$name}", text_at(t, entry, "default"))
     }
     while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
-    Server { url, doc: t.text(node, "description") }
+    Server { url, doc: text_at(t, node, "description") }
 }
 
 /// The servers `op` is on: its own, or those of its path, or those of the file.
 priv fn servers_of(t: Tree, op: Operation) -> Vec<Server> {
     for from in [op.node, op.around, 1] {
         let found: Vec<Server> = []
-        for item in t.list(from, "servers") { found.push(server_of(t, item)) }
+        for item in list_at(t, from, "servers") { found.push(server_of(t, item)) }
         if found.len() > 0 { return found }
     }
     [Server { url: "" }]
@@ -205,8 +205,8 @@ priv struct Media {
 
 priv fn media_of(t: Tree, holder: u64) -> Vec<Media> {
     let found: Vec<Media> = []
-    for entry in t.items(t.get(holder, "content")) {
-        found.push(Media { name: t.nodes[entry].key.clone(), node: entry, schema: t.get(entry, "schema") })
+    for entry in items_in(t, child(t, holder, "content")) {
+        found.push(Media { name: t.nodes[entry].key.clone(), node: entry, schema: child(t, entry, "schema") })
     }
     found
 }
@@ -231,7 +231,7 @@ priv struct Sample {
 }
 
 priv fn copied(t: Tree, at: u64) -> Tree {
-    let out = Tree.new()
+    let out = new_tree()
     let _ = copy_value(mut out, 0, 0, "", t, at)
     out
 }
@@ -240,14 +240,14 @@ priv fn copied(t: Tree, at: u64) -> Tree {
 /// None when there is no schema either.
 priv fn examples_of(t: Tree, node: u64, schema: u64, way: Way) -> Vec<Sample> {
     let found: Vec<Sample> = []
-    for entry in t.items(t.get(node, "examples")) {
-        let from = t.follow(entry)
-        let value = t.get(from, "value")
+    for entry in items_in(t, child(t, node, "examples")) {
+        let from = follow(t, entry)
+        let value = child(t, from, "value")
         if value == 0 { continue }
-        found.push(Sample { name: t.nodes[entry].key.clone(), summary: t.text(from, "summary"), value: copied(t, value) })
+        found.push(Sample { name: t.nodes[entry].key.clone(), summary: text_at(t, from, "summary"), value: copied(t, value) })
     }
     if found.len() > 0 { return found }
-    let one = t.get(node, "example")
+    let one = child(t, node, "example")
     if one > 0 { return [Sample { value: copied(t, one) }] }
     if schema == 0 { return [] }
     [Sample { value: example_of(t, schema, way) }]

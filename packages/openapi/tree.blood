@@ -5,7 +5,7 @@ namespace bloodydocs.openapi
 
 /// What a node of a `Tree` is.
 @derive(Copy, Eq, Show)
-pub enum Kind {
+priv enum Kind {
     Nothing
     Flag
     Number
@@ -15,22 +15,22 @@ pub enum Kind {
 }
 
 /// One value of the file.
-pub struct Node {
-    pub kind: Kind
+priv struct Node {
+    kind: Kind
     /// Its name in the object it is in.
-    pub key: str
+    key: str
     /// The text of a leaf: `true`, `1.5`, or a string without its quotes.
-    pub text: str = ""
+    text: str = ""
     /// The first node inside it, and the one after it beside it. `0` for none.
-    pub first: u64 = 0
-    pub next: u64 = 0
+    first: u64 = 0
+    next: u64 = 0
 }
 
 /// A whole file. Its first value is node `1`.
-pub struct Tree {
-    pub nodes: Vec<Node>
+priv struct Tree {
+    nodes: Vec<Node>
     /// Where each `$ref` of the file leads.
-    pub refs: Map<str, u64>
+    refs: Map<str, u64>
 }
 
 /// Containers inside one another beyond this are left out. It ends the walk through a YAML alias
@@ -38,12 +38,12 @@ pub struct Tree {
 priv const MAX_NESTING: u64 = 120
 
 /// A tree with nothing in it yet.
-pub fn Tree.new() -> Tree {
+priv fn new_tree() -> Tree {
     Tree { nodes: [Node { kind: .Nothing, key: "" }], refs: Map.new() }
 }
 
 /// Adds a node after `last`, or as the first of `parent` when `last` is `0`.
-pub fn Tree.add(mut t: Tree, parent: u64, last: u64, kind: Kind, key: str, text: str) -> u64 {
+priv fn add_node(mut t: Tree, parent: u64, last: u64, kind: Kind, key: str, text: str) -> u64 {
     let at = t.nodes.len()
     t.nodes.push(Node { kind, key: key.clone(), text: text.clone() })
     if last > 0 {
@@ -55,7 +55,7 @@ pub fn Tree.add(mut t: Tree, parent: u64, last: u64, kind: Kind, key: str, text:
 }
 
 /// The value of `key` in the object `at`, or `0`. A tree with nothing in it has no object to ask.
-pub fn Tree.get(t: Tree, at: u64, key: str) -> u64 {
+priv fn child(t: Tree, at: u64, key: str) -> u64 {
     if at >= t.nodes.len() || t.nodes[at].kind != .Object { return 0 }
     let n = t.nodes[at].first
     while n > 0 {
@@ -66,18 +66,18 @@ pub fn Tree.get(t: Tree, at: u64, key: str) -> u64 {
 }
 
 /// The text of the leaf `key` in the object `at`, or empty.
-pub fn Tree.text(t: Tree, at: u64, key: str) -> str {
-    t.nodes[t.get(at, key)].text.clone()
+priv fn text_at(t: Tree, at: u64, key: str) -> str {
+    t.nodes[child(t, at, key)].text.clone()
 }
 
 /// Whether the value of `key` in the object `at` is `true`.
-pub fn Tree.flag(t: Tree, at: u64, key: str) -> bool {
-    let n = t.get(at, key)
+priv fn flag_at(t: Tree, at: u64, key: str) -> bool {
+    let n = child(t, at, key)
     t.nodes[n].kind == .Flag && t.nodes[n].text == "true"
 }
 
 /// What the list or the object `at` holds, in the order of the file.
-pub fn Tree.items(t: Tree, at: u64) -> Vec<u64> {
+priv fn items_in(t: Tree, at: u64) -> Vec<u64> {
     let found: Vec<u64> = []
     let n = t.nodes[at].first
     while n > 0 {
@@ -88,10 +88,10 @@ pub fn Tree.items(t: Tree, at: u64) -> Vec<u64> {
 }
 
 /// What the list `key` of the object `at` holds.
-pub fn Tree.list(t: Tree, at: u64, key: str) -> Vec<u64> {
-    let n = t.get(at, key)
+priv fn list_at(t: Tree, at: u64, key: str) -> Vec<u64> {
+    let n = child(t, at, key)
     if t.nodes[n].kind != .List { return [] }
-    t.items(n)
+    items_in(t, n)
 }
 
 priv fn hex_digit(b: u8) -> u64 {
@@ -123,7 +123,7 @@ priv fn percent_decoded(text: str) -> str {
 }
 
 /// The node a `$ref` such as `#/components/schemas/Pet` names.
-pub fn Tree.find(t: Tree, ref: str) -> u64 {
+priv fn find_ref(t: Tree, ref: str) -> u64 {
     if !ref.starts_with("#") { return 0 }
     let at: u64 = 1
     if ref.len() < 2 { return at }
@@ -134,12 +134,12 @@ pub fn Tree.find(t: Tree, ref: str) -> u64 {
         let next: u64 = 0
         if t.nodes[at].kind == .List {
             let n: u64 = 0
-            for item in t.items(at) {
+            for item in items_in(t, at) {
                 if "$n" == name { next = item }
                 n += 1
             }
         } else {
-            next = t.get(at, name)
+            next = child(t, at, name)
         }
         if next == 0 { return 0 }
         at = next
@@ -148,20 +148,20 @@ pub fn Tree.find(t: Tree, ref: str) -> u64 {
 }
 
 /// The text of the `$ref` that stands at `at`, or empty.
-pub fn Tree.ref_at(t: Tree, at: u64) -> str {
-    let n = t.get(at, "$$ref")
+priv fn ref_at(t: Tree, at: u64) -> str {
+    let n = child(t, at, "$$ref")
     if t.nodes[n].kind != .Text { return "" }
     t.nodes[n].text.clone()
 }
 
 /// Where the `$ref` at `at` leads, through others when it leads to one. A node without one is its
 /// own answer, and `0` is that of a `$ref` to nothing.
-pub fn Tree.follow(t: Tree, at: u64) -> u64 {
+priv fn follow(t: Tree, at: u64) -> u64 {
     let now = at
     for _ in 0..32 {
-        let ref = t.ref_at(now)
+        let ref = ref_at(t, now)
         if ref.len() == 0 { return now }
-        now = t.refs.get_cloned(ref) ?? t.find(ref)
+        now = t.refs.get_cloned(ref) ?? find_ref(t, ref)
     }
     0
 }
@@ -175,7 +175,7 @@ priv fn ref_name(ref: str) -> str {
 
 /// Finds every `$ref` once. One that leads nowhere is added to `problems`. What stands in examples is
 /// somebody's data, where the same word means nothing.
-pub fn Tree.link(mut t: Tree, mut problems: Vec<str>) {
+priv fn link_refs(mut t: Tree, mut problems: Vec<str>) {
     let found: Vec<str> = []
     let left: Vec<u64> = [1]
     let schemas: Vec<bool> = [false]
@@ -183,7 +183,7 @@ pub fn Tree.link(mut t: Tree, mut problems: Vec<str>) {
         let at = left.pop() ?? 0
         // Below `properties` a name is a property's, also when it is `example`.
         let named = schemas.pop() ?? false
-        for n in t.items(at) {
+        for n in items_in(t, at) {
             let key = t.nodes[n].key.clone()
             if key == "$$ref" && t.nodes[n].kind == .Text && !named {
                 found.push(t.nodes[n].text.clone())
@@ -197,7 +197,7 @@ pub fn Tree.link(mut t: Tree, mut problems: Vec<str>) {
     }
     for ref in found {
         if t.refs.contains(ref) { continue }
-        let to = t.find(ref)
+        let to = find_ref(t, ref)
         t.refs.insert(ref.clone(), to)
         if to > 0 { continue }
         if ref.starts_with("#") {
@@ -210,12 +210,12 @@ pub fn Tree.link(mut t: Tree, mut problems: Vec<str>) {
 
 priv fn add_json(mut t: Tree, parent: u64, last: u64, key: str, value: std.json.Value, depth: u64) -> u64 {
     match value {
-        .Null => t.add(parent, last, .Nothing, key, "")
-        .Bool { value: on } => t.add(parent, last, .Flag, key, if on { "true" } else { "false" })
-        .Number { value: number } => t.add(parent, last, .Number, key, number.text)
-        .Str { value: text } => t.add(parent, last, .Text, key, text)
+        .Null => add_node(mut t, parent, last, .Nothing, key, "")
+        .Bool { value: on } => add_node(mut t, parent, last, .Flag, key, if on { "true" } else { "false" })
+        .Number { value: number } => add_node(mut t, parent, last, .Number, key, number.text)
+        .Str { value: text } => add_node(mut t, parent, last, .Text, key, text)
         .List { items } => {
-            let at = t.add(parent, last, .List, key, "")
+            let at = add_node(mut t, parent, last, .List, key, "")
             let before: u64 = 0
             if depth < MAX_NESTING {
                 for i in 0..items.len() { before = add_json(mut t, at, before, "", items[i], depth + 1) }
@@ -223,7 +223,7 @@ priv fn add_json(mut t: Tree, parent: u64, last: u64, key: str, value: std.json.
             at
         }
         .Object { keys, values } => {
-            let at = t.add(parent, last, .Object, key, "")
+            let at = add_node(mut t, parent, last, .Object, key, "")
             let before: u64 = 0
             if depth < MAX_NESTING {
                 for i in 0..keys.len() { before = add_json(mut t, at, before, keys[i], values[i], depth + 1) }
@@ -242,13 +242,13 @@ priv fn is_number(text: str) -> bool {
 
 priv fn add_scalar(mut t: Tree, parent: u64, last: u64, key: str, doc: yaml.Doc, id: yaml.NodeId) -> u64 {
     let text = doc.as_str(id) ?? ""
-    if doc.scalar_style(id) != .Plain { return t.add(parent, last, .Text, key, text) }
-    if doc.is_null(id) { return t.add(parent, last, .Nothing, key, "") }
-    if doc.as_bool(id) is .Some(on) { return t.add(parent, last, .Flag, key, if on { "true" } else { "false" }) }
-    if is_number(text) { return t.add(parent, last, .Number, key, text) }
+    if doc.scalar_style(id) != .Plain { return add_node(mut t, parent, last, .Text, key, text) }
+    if doc.is_null(id) { return add_node(mut t, parent, last, .Nothing, key, "") }
+    if doc.as_bool(id) is .Some(on) { return add_node(mut t, parent, last, .Flag, key, if on { "true" } else { "false" }) }
+    if is_number(text) { return add_node(mut t, parent, last, .Number, key, text) }
     // `0x1F` and `+1` are numbers in YAML and not in JSON.
-    if doc.as_i64(id) is .Some(n) { return t.add(parent, last, .Number, key, "$n") }
-    t.add(parent, last, .Text, key, text)
+    if doc.as_i64(id) is .Some(n) { return add_node(mut t, parent, last, .Number, key, "$n") }
+    add_node(mut t, parent, last, .Text, key, text)
 }
 
 /// Adds the pairs of the map `id` to the object `at`, and those of the maps it merges with `<<`,
@@ -274,7 +274,7 @@ priv fn add_pairs(mut t: Tree, at: u64, before: u64, doc: yaml.Doc, id: yaml.Nod
             }
             continue
         }
-        if before > 0 && t.get(at, key) > 0 { continue }
+        if before > 0 && child(t, at, key) > 0 { continue }
         last = add_yaml(mut t, at, last, key, doc, given, depth + 1)
     }
     if depth < MAX_NESTING {
@@ -292,10 +292,10 @@ priv fn add_merged(mut t: Tree, at: u64, before: u64, doc: yaml.Doc, id: yaml.No
 }
 
 priv fn add_yaml(mut t: Tree, parent: u64, last: u64, key: str, doc: yaml.Doc, given: yaml.NodeId, depth: u64) -> u64 {
-    let .Some(id) = doc.resolve(given) else { return t.add(parent, last, .Nothing, key, "") }
+    let .Some(id) = doc.resolve(given) else { return add_node(mut t, parent, last, .Nothing, key, "") }
     let kind = doc.kind(id)
     if kind == .Scalar { return add_scalar(mut t, parent, last, key, doc, id) }
-    let at = t.add(parent, last, if kind == .Map { .Object } else { .List }, key, "")
+    let at = add_node(mut t, parent, last, if kind == .Map { .Object } else { .List }, key, "")
     if depth >= MAX_NESTING { return at }
     if kind == .Map {
         let _ = add_pairs(mut t, at, 0, doc, id, depth)
@@ -312,7 +312,7 @@ priv fn add_yaml(mut t: Tree, parent: u64, last: u64, key: str, doc: yaml.Doc, g
 
 /// Reads `text` as JSON when it starts like it, and as YAML otherwise.
 priv fn read_tree(text: str) -> Tree fails { bloodydocs.Error } {
-    let t = Tree.new()
+    let t = new_tree()
     let bare = text.trim_start()
     if bare.starts_with("{") {
         let value = try { std.json.decode<std.json.Value>(text)? } catch {
@@ -343,7 +343,7 @@ priv fn push_json(mut out: std.bytes.Bytes, t: Tree, at: u64, depth: u64) {
         .Text => bloodydocs.html.push_json(mut out, t.nodes[at].text)
         .List | .Object => {
             let object = t.nodes[at].kind == .Object
-            let items = t.items(at)
+            let items = items_in(t, at)
             if items.len() == 0 {
                 out.push_str(if object { "{}" } else { "[]" })
                 return
@@ -379,7 +379,7 @@ priv fn push_json(mut out: std.bytes.Bytes, t: Tree, at: u64, depth: u64) {
 }
 
 /// The value at `at` as JSON, indented by two spaces.
-pub fn Tree.json(t: Tree, at: u64) -> str {
+priv fn json_at(t: Tree, at: u64) -> str {
     let out = std.bytes.Bytes.new()
     push_json(mut out, t, at, 0)
     out.to_str() ?? ""

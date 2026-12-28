@@ -66,7 +66,7 @@ bloodydocs: content/docs/install.md:3: `descripton` is not a setting; did you me
 
 Any other key is kept, for [a layout of your own](../customize/pages.md) to read from `Page.extra`.
 
-## Hide a page
+## Hide a page or keep a draft [#hide-a-page]
 
 | To hide it from | Do this |
 |---|---|
@@ -87,6 +87,8 @@ What changed in each version.
 ```
 
 A page with neither is named after its file: `release-notes.md` is "Release Notes".
+
+To rename a page, change its `title`. That leaves its address as it is, which comes from the name of the file.
 
 The title is the page's only `h1`. Start the text's own headings at `##`.
 
@@ -132,7 +134,7 @@ days out. On GitHub Actions, ask `actions/checkout` for `fetch-depth: 0`.
 
 ## An "Edit this page" link
 
-State where the content folder is on the web, and every page links to its own source:
+State where the content folder is on the web, and every page links to its own source, for readers to edit it on GitHub:
 
 ```blood deps=bloodydocs
 let site = bloodydocs.Site {
