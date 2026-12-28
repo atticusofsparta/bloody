@@ -1,5 +1,6 @@
 /// Syntax highlighting: each line of code is lexed and written as classed spans. Blood's `syntax`
-/// package reads the languages it knows; `highlight_lang.blood` reads a few more.
+/// package reads the languages it knows; `highlight_lang.blood` and `highlight_table.blood` read
+/// more.
 namespace bloodydocs.highlight
 
 /// The class a token of this tone is written with, or empty for text shown plain. Names of
@@ -41,13 +42,16 @@ priv fn push_range(mut out: std.bytes.Bytes, s: [u8], from: u64, to: u64) {
 priv struct Reader {
     lexer: syntax.Lexer
     own: Own
+    /// The place of the language in `GRAMMARS`, when it is one of those.
+    grammar: u64
     state: u64
     spans: Vec<syntax.Span>
 }
 
 priv fn start_reading(lang: str) -> Reader {
-    let own = own_language(lang)
-    Reader { lexer: syntax.start(if own is .None { lang } else { "" }), own, state: own_start(own), spans: [] }
+    let name = bloodydocs.html.lower(lang)
+    let own = own_language(name)
+    Reader { lexer: syntax.start(if own is .None { name } else { "" }), own, grammar: if own is .Table { grammar_of(name) } else { 0 }, state: own_start(own), spans: [] }
 }
 
 /// Reads `line` into `r.spans`.
@@ -57,7 +61,7 @@ priv fn read_line(mut r: Reader, line: str) {
         return
     }
     r.spans.clear()
-    r.state = lex_own(r.own, line, r.state, mut r.spans)
+    r.state = lex_own(r.own, r.grammar, line, r.state, mut r.spans)
 }
 
 /// A stretch of a line to set off from the rest.

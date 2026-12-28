@@ -1,0 +1,465 @@
+/// One lexer for many languages: a row says how a language writes comments and strings and what its
+/// words mean, and the rest is the same for all. It reads what a page of docs shows, not what a
+/// compiler accepts.
+namespace bloodydocs.highlight
+
+/// What sets a language apart. Lists of words are written with spaces between them.
+priv struct Grammar {
+    /// The names a fence can call it by, the usual one first.
+    names: str
+    /// What starts a comment that goes on to the end of its line.
+    comments: str = "//"
+    /// What opens a longer comment and what closes it.
+    block: str = "/* */"
+    /// The quotes of strings that end on their line, where a backslash hides the next character.
+    quotes: str = "\"'"
+    /// What opens and closes the strings that go on over lines, in pairs.
+    long: str = ""
+    /// What starts a string that goes on to the end of its line.
+    tail: str = ""
+    /// The words after which the name of a function comes.
+    defines: str = ""
+    keywords: str
+    types: str = ""
+    constants: str = "true false null"
+    /// Names that start with a capital are types: never, unless they are called, or always.
+    capitals: Capitals = .Types
+    /// The signs that make one name with the word after them, such as the `@` of `@Override`.
+    marks: str = "@"
+    /// A `#` that starts a line starts a word for the compiler.
+    hash: bool = false
+    /// Writes `:name` for a constant.
+    symbols: bool = false
+    /// Writes `name:` before a value.
+    keys: bool = false
+    /// Names can end in `?` and `!`.
+    asks: bool = false
+    /// Names can have dashes in them.
+    dashes: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum Capitals {
+    Names
+    Uncalled
+    Types
+}
+
+priv const GRAMMARS: [Grammar; 15] = [
+    Grammar {
+        names: "go golang",
+        long: "` `",
+        defines: "func",
+        keywords: "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var",
+        types: "any bool byte comparable complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr",
+        constants: "true false nil iota",
+        capitals: .Uncalled,
+        marks: "",
+    },
+    Grammar {
+        names: "ruby rb",
+        comments: "#",
+        block: "=begin =end",
+        quotes: "\"'`",
+        defines: "def",
+        keywords: "alias and begin break case class def do else elsif end ensure extend for if in include module next not or private protected public raise redo require require_relative rescue retry return super then undef unless until when while yield attr_accessor attr_reader attr_writer",
+        constants: "true false nil self",
+        symbols: true,
+        keys: true,
+        asks: true,
+    },
+    Grammar {
+        names: "php",
+        comments: "// #",
+        quotes: "\"'`",
+        defines: "function fn",
+        keywords: "abstract and as break case catch class clone const continue declare default do echo else elseif enum extends final finally fn for foreach function global goto if implements include include_once instanceof insteadof interface isset match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield",
+        types: "array bool callable float int iterable mixed never object string void",
+        constants: "true false null self parent TRUE FALSE NULL",
+        capitals: .Uncalled,
+        marks: "",
+    },
+    Grammar {
+        names: "lua luau",
+        comments: "--",
+        block: "--[[ ]]",
+        long: "[[ ]]",
+        defines: "function",
+        keywords: "and break do else elseif end for function goto if in local not or repeat return then until while",
+        constants: "true false nil self",
+        capitals: .Names,
+        marks: "",
+    },
+    Grammar {
+        names: "csharp cs c#",
+        long: "\"\"\" \"\"\" @\" \"",
+        keywords: "abstract as async await base break case catch checked class const continue default delegate do else enum event explicit extern finally fixed for foreach get goto if implicit in init interface internal is lock namespace new operator out override params partial private protected public readonly record ref required return sealed set sizeof static struct switch throw try typeof unchecked unsafe using value var virtual volatile when where while with yield",
+        types: "bool byte char decimal double dynamic float int long nint nuint object sbyte short string uint ulong ushort void",
+        constants: "true false null this",
+        capitals: .Uncalled,
+        hash: true,
+    },
+    Grammar {
+        names: "java",
+        long: "\"\"\" \"\"\"",
+        keywords: "abstract assert break case catch class continue default do else enum extends final finally for if implements import instanceof interface native new non-sealed package permits private protected public record return sealed static strictfp super switch synchronized throw throws transient try var volatile while yield",
+        types: "boolean byte char double float int long short void",
+        constants: "true false null this",
+    },
+    Grammar {
+        names: "kotlin kt kts",
+        long: "\"\"\" \"\"\"",
+        defines: "fun",
+        keywords: "abstract actual annotation as break by catch class companion const constructor continue crossinline data do else enum expect external final finally for fun get if import in infix init inline inner interface internal is lateinit noinline object open operator out override package private protected public reified return sealed set super suspend tailrec throw try typealias val var vararg when where while",
+        constants: "true false null this it",
+    },
+    Grammar {
+        names: "swift",
+        quotes: "\"",
+        long: "\"\"\" \"\"\"",
+        defines: "func",
+        keywords: "actor any as associatedtype async await break case catch class continue convenience default defer deinit didSet do dynamic else enum extension fallthrough fileprivate final for func get guard if import in indirect infix init inout internal is isolated lazy let mutating nonisolated nonmutating open operator optional override package postfix precedencegroup prefix private protocol public repeat required rethrows return set some static struct subscript super switch throw throws try typealias unowned var weak where while willSet",
+        constants: "true false nil self Self",
+        hash: true,
+    },
+    Grammar {
+        names: "zig",
+        block: "",
+        tail: "\\\\",
+        defines: "fn",
+        keywords: "addrspace align allowzero and anyframe asm async await break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable usingnamespace var volatile while",
+        types: "anyerror anyopaque anytype bool c_char c_int c_long c_uint comptime_float comptime_int f16 f32 f64 f80 f128 i8 i16 i32 i64 i128 isize noreturn type u8 u16 u32 u64 u128 usize void",
+        constants: "true false null undefined",
+        capitals: .Uncalled,
+    },
+    Grammar {
+        names: "graphql gql",
+        comments: "#",
+        block: "",
+        quotes: "\"",
+        long: "\"\"\" \"\"\"",
+        keywords: "directive enum extend fragment implements input interface mutation on query repeatable scalar schema subscription type union",
+        types: "Boolean Float ID Int String",
+        keys: true,
+    },
+    Grammar {
+        names: "nix",
+        comments: "#",
+        quotes: "\"",
+        long: "'' ''",
+        keywords: "assert else if in inherit let or rec then with",
+        types: "builtins import",
+        capitals: .Names,
+        marks: "",
+        dashes: true,
+    },
+    Grammar {
+        names: "elixir ex exs iex",
+        comments: "#",
+        block: "",
+        long: "\"\"\" \"\"\" ''' '''",
+        defines: "def defp defmacro defmacrop defguard defdelegate",
+        keywords: "after alias and case catch cond def defdelegate defexception defguard defimpl defmacro defmacrop defmodule defoverridable defp defprotocol defstruct do else end fn for if import in not or quote raise receive require rescue super throw try unless unquote use when with",
+        constants: "true false nil __MODULE__",
+        symbols: true,
+        keys: true,
+        asks: true,
+    },
+    Grammar {
+        names: "wgsl",
+        quotes: "",
+        defines: "fn",
+        keywords: "alias break case const const_assert continue continuing default diagnostic discard else enable fn for if let loop override requires return struct switch var while",
+        types: "array atomic bool f16 f32 i32 mat2x2 mat2x2f mat3x3 mat3x3f mat4x4 mat4x4f ptr sampler sampler_comparison texture_2d texture_storage_2d u32 vec2 vec2f vec2i vec2u vec3 vec3f vec3i vec3u vec4 vec4f vec4i vec4u",
+        constants: "true false",
+    },
+    Grammar {
+        names: "proto protobuf",
+        defines: "rpc",
+        keywords: "enum extend extensions import map max message oneof option optional package public repeated required reserved returns rpc service stream syntax to weak",
+        types: "bool bytes double fixed32 fixed64 float int32 int64 sfixed32 sfixed64 sint32 sint64 string uint32 uint64",
+        constants: "true false",
+        marks: "",
+    },
+    Grammar {
+        names: "dart",
+        long: "\"\"\" \"\"\" ''' '''",
+        keywords: "abstract as assert async await base break case catch class const continue covariant default deferred do else enum export extends extension external factory final finally for get if implements import in interface is late library mixin new on operator part required rethrow return sealed set show static super switch sync throw try typedef var when while with yield",
+        types: "bool double dynamic int num void",
+        constants: "true false null this",
+    },
+]
+
+/// The place in `GRAMMARS` of the language called `lang`, or their number when it is not there.
+priv fn grammar_of(lang: str) -> u64 {
+    for i in 0..GRAMMARS.len() {
+        if listed(GRAMMARS[i].names, lang) { return i }
+    }
+    GRAMMARS.len()
+}
+
+/// Whether `word` is one of the `words`, which have a space between them.
+priv fn listed(words: str, word: str) -> bool {
+    if word.len() == 0 { return false }
+    let at = bloodydocs.html.find_or_end(words, word, 0)
+    while at < words.len() {
+        let end = at + word.len()
+        if (at == 0 || words.byte(at - 1) == ' ') && (end == words.len() || words.byte(end) == ' ') { return true }
+        at = bloodydocs.html.find_or_end(words, word, at + 1)
+    }
+    false
+}
+
+/// The word after the first `n` of `words`.
+priv fn nth_word(words: str, n: u64) -> view str {
+    let from: u64 = 0
+    for _ in 0..n { from = bloodydocs.html.find_or_end(words, " ", from) + 1 }
+    if from >= words.len() { return "" }
+    words[from..bloodydocs.html.find_or_end(words, " ", from)]
+}
+
+/// The number of the word of `words`, counted in steps of `step`, that `line` has at `at`, from 1,
+/// or 0 when it has none.
+priv fn word_here(words: str, line: str, at: u64, step: u64) -> u64 {
+    let n: u64 = 0
+    while true {
+        let word = nth_word(words, n * step)
+        if word.len() == 0 { return 0 }
+        if bloodydocs.html.starts_at(line, at, word) { return n + 1 }
+        n += 1
+    }
+    0
+}
+
+/// The state inside a comment. Inside a string that goes on over lines it is that string's number
+/// in `long`, from 1.
+priv const IN_BLOCK: u64 = 99
+
+/// Where a number that starts at `from` ends. A dot is part of it before a digit.
+priv fn numeral_end(s: [u8], from: u64) -> u64 {
+    let i = from + 1
+    while i < s.len() {
+        let signed = (s[i] == '-' || s[i] == '+') && (s[i - 1] == 'e' || s[i - 1] == 'E') && s[from] != '0'
+        let dot = s[i] == '.' && i + 1 < s.len() && is_digit(s[i + 1])
+        if !(is_letter(s[i]) || is_digit(s[i]) || signed || dot) { return i }
+        i += 1
+    }
+    i
+}
+
+/// Where what is open in `state` ends, looked for from `from`: the end of its closing mark, or 0.
+priv fn close_of(g: Grammar, line: str, from: u64, state: u64) -> u64 {
+    let mark = if state == IN_BLOCK { nth_word(g.block, 1) } else { nth_word(g.long, state * 2 - 1) }
+    let at = bloodydocs.html.find_or_end(line, mark, from)
+    if at < line.len() { at + mark.len() } else { 0 }
+}
+
+priv fn lex_table(g: Grammar, line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let s: [u8] = line
+    let i: u64 = 0
+    if state > 0 {
+        let end = close_of(g, line, 0, state)
+        let tone: syntax.Tone = if state == IN_BLOCK { .Comment } else { .StringLit }
+        put(mut out, 0, if end > 0 { end } else { s.len() }, tone)
+        if end == 0 { return state }
+        i = end
+    }
+    // Whether the word before is one that a function's name follows, or `new`.
+    let defines = false
+    let makes = false
+    while i < s.len() {
+        let b = s[i]
+        if b == ' ' || b == '\t' {
+            i += 1
+            continue
+        }
+        let word = if is_letter(b) || b >= 0x80 { name_stop(g, s, i) } else { i }
+        if word > i {
+            let tone = tone_of(g, line, i, word, defines, makes)
+            defines = listed(g.defines, line[i..word])
+            makes = line[i..word] == "new"
+            put(mut out, i, word, tone)
+            i = word
+            continue
+        }
+        if g.block.len() > 0 && bloodydocs.html.starts_at(line, i, nth_word(g.block, 0)) {
+            let end = close_of(g, line, i + 2, IN_BLOCK)
+            put(mut out, i, if end > 0 { end } else { s.len() }, .Comment)
+            if end == 0 { return IN_BLOCK }
+            i = end
+            continue
+        }
+        // `#[` starts an attribute in PHP.
+        if word_here(g.comments, line, i, 1) > 0 && !bloodydocs.html.starts_at(line, i, "#[") {
+            put(mut out, i, s.len(), .Comment)
+            return 0
+        }
+        if g.tail.len() > 0 && bloodydocs.html.starts_at(line, i, g.tail) {
+            put(mut out, i, s.len(), .StringLit)
+            return 0
+        }
+        let long = word_here(g.long, line, i, 2)
+        if long > 0 {
+            let end = close_of(g, line, i + nth_word(g.long, long * 2 - 2).len(), long)
+            put(mut out, i, if end > 0 { end } else { s.len() }, .StringLit)
+            if end == 0 { return long }
+            i = end
+            continue
+        }
+        if g.quotes.len() > 0 && listed_byte(g.quotes, b) {
+            let end = shell_string_end(s, i + 1, b)
+            if b != '"' { end = escaped_end(s, i + 1, b) }
+            if end == 0 { end = s.len() }
+            // A string before a colon is a name.
+            let key = g.keys && end < s.len() && s[end] == ':'
+            put(mut out, i, end, if key { .Property } else { .StringLit })
+            i = end
+            continue
+        }
+        if is_digit(b) {
+            let end = numeral_end(s, i)
+            put(mut out, i, end, .Number)
+            i = end
+            continue
+        }
+        let next = if i + 1 < s.len() { s[i + 1] } else { 0 }
+        let sign = listed_byte(g.marks, b) || b == '$' || (g.hash && b == '#' && line[0..i].trim().len() == 0) || (g.symbols && b == ':' && next != ':' && (i == 0 || (s[i - 1] != ':' && !is_letter(s[i - 1]))))
+        if sign && is_letter(next) {
+            let end = name_stop(g, s, i + 1)
+            let called = end < s.len() && s[end] == '('
+            put(mut out, i, end, if b == '$' { .Plain } else if b == '#' { .Keyword } else if b == ':' { .Constant } else if called && !(g.capitals is .Types) { .Function } else { .Property })
+            i = end
+            continue
+        }
+        let punctuation = b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}' || b == ',' || b == ';' || b == '.'
+        put(mut out, i, i + 1, if punctuation { .Punctuation } else { .Operator })
+        i += 1
+    }
+    0
+}
+
+priv fn listed_byte(bytes: str, b: u8) -> bool {
+    for i in 0..bytes.len() {
+        if bytes.byte(i) == b { return true }
+    }
+    false
+}
+
+/// Where the string goes on from `from` closes, past its quote, or 0. A backslash hides the next
+/// character.
+priv fn escaped_end(s: [u8], from: u64, quote: u8) -> u64 {
+    let i = from
+    while i < s.len() {
+        if s[i] == quote { return i + 1 }
+        i += if s[i] == '\\' { 2 } else { 1 }
+    }
+    0
+}
+
+/// Where the name that starts at `from` ends.
+priv fn name_stop(g: Grammar, s: [u8], from: u64) -> u64 {
+    let i = from + 1
+    while i < s.len() && (is_letter(s[i]) || is_digit(s[i]) || s[i] >= 0x80 || (g.dashes && s[i] == '-' && i + 1 < s.len() && is_letter(s[i + 1]))) { i += 1 }
+    if g.asks && i < s.len() && (s[i] == '?' || s[i] == '!') && !(i + 1 < s.len() && s[i + 1] == '=') { i += 1 }
+    i
+}
+
+/// What the name at `from..to` is, `after` a word that a function's name follows or `makes` one that
+/// a type's does.
+priv fn tone_of(g: Grammar, line: str, from: u64, to: u64, defined: bool, makes: bool) -> syntax.Tone {
+    let s: [u8] = line
+    let word = line[from..to]
+    let dotted = from > 0 && s[from - 1] == '.'
+    if !dotted {
+        if g.keys && to < s.len() && s[to] == ':' && !(to + 1 < s.len() && s[to + 1] == ':') { return .Property }
+        if listed(g.keywords, word) { return .Keyword }
+        if listed(g.types, word) { return .Type }
+        if listed(g.constants, word) { return .Constant }
+    }
+    let capital = s[from] >= 'A' && s[from] <= 'Z' && !(g.capitals is .Names)
+    if capital && (makes || g.capitals is .Types) { return .Type }
+    if defined || (to < s.len() && s[to] == '(') { return .Function }
+    if capital && !dotted { return .Type }
+    if dotted { .Property } else { .Plain }
+}
+
+/// A Dockerfile: a command in capitals starts a line, and what some of them take is a shell's.
+priv fn lex_docker(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    if state > 0 { return lex_shell(line, 0, state, mut out) }
+    let s: [u8] = line
+    let at = skip_spaces(s, 0)
+    if at < s.len() && s[at] == '#' {
+        put(mut out, at, s.len(), .Comment)
+        return 0
+    }
+    let end = word_end(s, at)
+    put(mut out, at, end, .Keyword)
+    let rest = skip_spaces(s, end)
+    if rest < s.len() && s[rest] == '[' {
+        lex_values(line, rest, mut out)
+        return 0
+    }
+    match line[at..end] {
+        "RUN" | "CMD" | "ENTRYPOINT" | "SHELL" | "HEALTHCHECK" => return lex_shell(line, end, 0, mut out)
+        "ENV" | "ARG" | "LABEL" => return lex_shell(line, end, if line.contains("=") { 0 } else { SH_CONTINUED }, mut out)
+        "FROM" => {
+            let i = rest
+            while i < s.len() {
+                let stop = bloodydocs.html.find_or_end(line, " ", i)
+                let word = line[i..stop]
+                if word == "AS" || word == "as" { put(mut out, i, stop, .Keyword) } else if word.starts_with("--") { put(mut out, i, stop, .Property) }
+                i = skip_spaces(s, stop)
+            }
+            return 0
+        }
+        _ => return lex_shell(line, end, SH_CONTINUED, mut out)
+    }
+}
+
+/// A Makefile: rules, variables, and the shell lines of rules, which are indented.
+priv fn lex_make(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    if state > 0 { return lex_shell(line, 0, state, mut out) }
+    let s: [u8] = line
+    let at = skip_spaces(s, 0)
+    if at >= s.len() { return 0 }
+    if s[at] == '#' {
+        put(mut out, at, s.len(), .Comment)
+        return 0
+    }
+    if at > 0 {
+        let from = at
+        while from < s.len() && (s[from] == '@' || s[from] == '-' || s[from] == '+') { from += 1 }
+        put(mut out, at, from, .Operator)
+        return lex_shell(line, from, 0, mut out)
+    }
+    let end = word_end(s, 0)
+    if listed("include define endef ifeq ifneq ifdef ifndef else endif export unexport override vpath", line[0..end]) {
+        put(mut out, 0, end, .Keyword)
+        return lex_shell(line, end, SH_CONTINUED, mut out)
+    }
+    let equals = bloodydocs.html.find_or_end(line, "=", 0)
+    let colon = bloodydocs.html.find_or_end(line, ":", 0)
+    if equals < s.len() && colon + 2 >= equals {
+        let name = equals
+        while name > 0 && (s[name - 1] == ':' || s[name - 1] == '?' || s[name - 1] == '+') { name -= 1 }
+        put(mut out, 0, line[0..name].trim_end().len(), .Property)
+        put(mut out, name, equals + 1, .Operator)
+        return lex_shell(line, equals + 1, SH_CONTINUED, mut out)
+    }
+    if colon < s.len() {
+        put(mut out, 0, colon, .Function)
+        put(mut out, colon, colon + 1, .Punctuation)
+        return lex_shell(line, colon + 1, SH_CONTINUED, mut out)
+    }
+    lex_shell(line, 0, SH_CONTINUED, mut out)
+}
+
+/// The languages an author is told of when a name is not known, by the name they usually have.
+pub const LANGUAGES: str = "blood rust typescript javascript tsx jsx python bash shell console powershell json c cpp objectivec sql diff html xml css toml ini yaml markdown go ruby php lua csharp java kotlin swift zig graphql nix elixir wgsl proto dart dockerfile makefile text"
+
+/// Whether code in `lang` is highlighted, or is meant not to be.
+pub fn knows(lang: str) -> bool {
+    let name = bloodydocs.html.lower(lang)
+    if listed("text txt plain plaintext output log tree ascii", name) || !(own_language(name) is .None) { return true }
+    !(syntax.lang_from_name(name) is .Plain)
+}

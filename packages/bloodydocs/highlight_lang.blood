@@ -1,6 +1,6 @@
 /// Lexers for the languages of docs pages that Blood's `syntax` package does not read: HTML, CSS,
-/// TOML, YAML and Markdown, and one for shells that leaves addresses, paths and versions whole.
-/// Each reads one line and answers what is still open at its end.
+/// TOML, YAML and Markdown, and one for shells that leaves addresses, paths and versions whole. The
+/// languages that need no lexer of their own are in `highlight_table.blood`. Each reads one line and answers what is still open at its end.
 namespace bloodydocs.highlight
 
 /// A language read here and not by `syntax`.
@@ -13,17 +13,23 @@ priv enum Own {
     Yaml
     Markdown
     Shell
+    Docker
+    Make
+    /// One of `GRAMMARS`.
+    Table
 }
 
 priv fn own_language(lang: str) -> Own {
     match lang {
-        "html" | "xml" | "svg" | "vue" | "svelte" => .Html
+        "html" | "xml" | "svg" | "vue" | "svelte" | "astro" => .Html
         "css" | "scss" | "less" => .Css
-        "toml" | "ini" | "conf" => .Toml
+        "toml" | "ini" | "conf" | "cfg" | "env" | "dotenv" | "properties" | "editorconfig" => .Toml
         "yaml" | "yml" => .Yaml
         "md" | "markdown" | "mdx" => .Markdown
-        "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "powershell" | "ps1" => .Shell
-        _ => .None
+        "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "terminal" | "shellscript" | "powershell" | "ps1" | "bat" | "cmd" => .Shell
+        "dockerfile" | "docker" | "containerfile" => .Docker
+        "makefile" | "make" | "mk" => .Make
+        _ => if grammar_of(lang) < GRAMMARS.len() { .Table } else { .None }
     }
 }
 
@@ -37,14 +43,18 @@ priv fn own_start(own: Own) -> u64 {
     if own is .Markdown { MD_TOP } else { 0 }
 }
 
-priv fn lex_own(own: Own, line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+/// Reads `line` in the language `own`, or that at `grammar` in `GRAMMARS` when it is one of those.
+priv fn lex_own(own: Own, grammar: u64, line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
     match own {
         .Html => lex_html(line, state, mut out)
         .Css => lex_css(line, state, mut out)
         .Toml => lex_toml(line, mut out)
         .Yaml => lex_yaml(line, state, mut out)
         .Markdown => lex_markdown(line, state, mut out)
-        .Shell => lex_shell(line, state, mut out)
+        .Shell => lex_shell(line, 0, state, mut out)
+        .Docker => lex_docker(line, state, mut out)
+        .Make => lex_make(line, state, mut out)
+        .Table => lex_table(GRAMMARS[grammar], line, state, mut out)
         .None => state
     }
 }
@@ -462,6 +472,8 @@ priv const SH_SINGLE: u64 = 1
 priv const SH_DOUBLE: u64 = 2
 /// A shell line that goes on with the command of the line before it.
 priv const SH_CONTINUED: u64 = 3
+/// A shell line that goes on from the line before it with another command, as after `&& \`.
+priv const SH_NEXT: u64 = 4
 
 priv fn is_shell_keyword(word: str) -> bool {
     match word {
@@ -484,18 +496,19 @@ priv fn shell_string_end(s: [u8], from: u64, quote: u8) -> u64 {
     0
 }
 
-priv fn lex_shell(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+/// Reads `line` from `from`.
+priv fn lex_shell(line: str, from: u64, state: u64, mut out: Vec<syntax.Span>) -> u64 {
     let s: [u8] = line
-    let i: u64 = 0
+    let i = from
     // Whether the next word is the name of a command.
     let names = state != SH_CONTINUED
     if state == SH_SINGLE || state == SH_DOUBLE {
-        let end = shell_string_end(s, 0, if state == SH_SINGLE { '\'' } else { '"' })
+        let end = shell_string_end(s, from, if state == SH_SINGLE { '\'' } else { '"' })
         if end == 0 {
-            put(mut out, 0, s.len(), .StringLit)
+            put(mut out, from, s.len(), .StringLit)
             return state
         }
-        put(mut out, 0, end, .StringLit)
+        put(mut out, from, end, .StringLit)
         i = end
         names = false
     }
@@ -515,6 +528,12 @@ priv fn lex_shell(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
             i += 1
             continue
         }
+        if b == '$' && i + 1 < s.len() && s[i + 1] == '(' {
+            put(mut out, i, i + 2, .Operator)
+            names = true
+            i += 2
+            continue
+        }
         // A word: letters and signs, quoted parts and variables, up to a space or an operator.
         let start = i
         let plain = i
@@ -526,7 +545,7 @@ priv fn lex_shell(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
                 if i + 1 >= s.len() {
                     put(mut out, plain, i, tone)
                     put(mut out, i, s.len(), .Operator)
-                    return SH_CONTINUED
+                    return if names && i == start { SH_NEXT } else { SH_CONTINUED }
                 }
                 i += 2
                 continue
