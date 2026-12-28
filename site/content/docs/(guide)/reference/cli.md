@@ -40,7 +40,7 @@ fixed. Broken links are printed in the terminal a moment after a change.
 
 ### Change the port
 
-The server uses port 3000. For another one: `./docs dev --port 4000`.
+The server uses port 3000, or the next one that is free. To choose one yourself: `./docs dev --port 4000`.
 
 ### After a change to the program
 
