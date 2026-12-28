@@ -38,6 +38,12 @@ pub const HOME_SCRIPT: str = r#"(function () {
       var frame = document.createElement('iframe');
       frame.title = view.dataset.title;
       frame.src = view.dataset.src;
+      // The view says when it has drawn itself. Until then the tile keeps its plain ground.
+      function ready() { frame.className = 'bd-h-ready'; }
+      window.addEventListener('message', function (e) {
+        if (e.source === frame.contentWindow && e.data && e.data.type === 'bd-view') ready();
+      });
+      frame.addEventListener('load', function () { setTimeout(ready, 4000); });
       view.appendChild(frame);
     }, { rootMargin: '300px' });
     near.observe(view);

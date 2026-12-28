@@ -6,40 +6,6 @@ namespace site
 /// How Blood is installed, from its README.
 priv const INSTALL: str = "curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh"
 
-/// The page shown in the first window.
-priv const START_PAGE: str = r#"Blood is one command. It builds, checks, tests and lints code, and manages packages.
-
-```console
-$ blood new hello && cd hello
-$ blood test
-ok listed=0 picked=1 executed=1 passed=1 failed=0 skipped=0 refused=0
-$ blood run
-hello from hello
-```
-
-## What you have
-
-A program, and a test beside it.
-
-```blood title="main.blood"
-namespace hello
-
-pub fn greet() -> str {
-    "hello from hello\n"
-}
-
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out(greet())?
-}
-
-test "greets" {
-    assert greet() == "hello from hello\n"
-}
-```
-
-`needs` names the services a function uses, and `fails` the errors it can end with.
-"#
-
 /// The code of the pagination test, in four parts: before, removed, added, after.
 priv const PAGES_BEFORE: str = r#"/// How many pages of 25 rows show `rows`.
 pub fn page_count(rows: u64) -> u64 {"#
@@ -55,17 +21,12 @@ test "all rows fit on the pages" (
     assert page_count(rows) * 25 >= rows
 }"#
 
-priv const SERVICE_CODE: str = r#"fn page_size() -> u64 needs { std.sys.Fs } {
-    let text = std.sys.Fs.read_text("page_size.txt") ?? ""
-    std.num.parse_u64(text.trim()) ?? 25
-}
-
-test "read the page size from a file" {
-    provide { std.sys.MemFs } {
-        std.sys.write_text("page_size.txt", "50\n")?
-        assert page_size() == 50
-    }
-}"#
+/// A function that forgets a failure, in three parts, and what `blood check` says of it.
+priv const PORT_BEFORE: str = r#"/// The port to listen on.
+fn read_port(text: str) -> u64 {"#
+priv const PORT_LINE: str = "    std.num.parse_u64(text)?"
+priv const PORT_AFTER: str = "}"
+priv const PORT_REFUSED: str = "rejected unhandled_failure: `std.Overflow` is not handled here \u{2014} add `std.Overflow` to this function's `fails { ... }` clause"
 
 /// A project's docs program, whole.
 priv const SAMPLE_PROGRAM: str = r#"namespace docs
@@ -162,70 +123,191 @@ priv fn push_step(mut out: std.bytes.Bytes, step: Step) {
     out.push_str("<span class=\"bd-h-turn\">$turn</span></summary><div class=\"bd-h-row-body\">$body</div></details>\n")
 }
 
-/// The first `limit` entries of the docs' own sidebar, folders opened out.
-priv fn push_nav(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, limit: u64, mut count: u64) {
+/// Whether the page at `url` is one of `nodes` or lies inside one of them.
+priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
     for node in nodes {
-        if count >= limit { return }
         match node {
-            bloodydocs.Node.Page { name, url, icon: _, external } => {
+            bloodydocs.Node.Page { url: page_url, .. } => { if page_url == url { return true } }
+            bloodydocs.Node.Folder { url: index_url, children, .. } => { if index_url == url || holds(children, url) { return true } }
+            bloodydocs.Node.Separator { .. } => ()
+        }
+    }
+    false
+}
+
+priv fn push_tree_link(mut out: std.bytes.Bytes, icon: str, name: str, url: str, current: str) {
+    let here = if url == current { " aria-current=\"page\"" } else { "" }
+    let mark = bloodydocs.icon(icon)
+    out.push_str("<a class=\"bd-row\"$here href=\"")
+    esc(mut out, url)
+    out.push_str("\">$mark<span>")
+    esc(mut out, name)
+    out.push_str("</span></a>")
+}
+
+/// The docs' own page tree, in the theme's markup. The folder that holds the page is open.
+priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current: str) {
+    out.push_str("<ul>")
+    for node in nodes {
+        match node {
+            bloodydocs.Node.Page { name, url, icon, external, .. } => {
                 if external { continue }
-                let here = if count == 1 { " class=\"bd-h-here\"" } else { "" }
-                count += 1
-                out.push_str("<a$here href=\"")
-                esc(mut out, url)
-                out.push_str("\">")
-                esc(mut out, name)
-                out.push_str("</a>")
+                out.push_str("<li>")
+                push_tree_link(mut out, icon, name, url, current)
+                out.push_str("</li>")
             }
-            bloodydocs.Node.Folder { name, url: _, icon: _, open: _, children } => {
-                out.push_str("<p>")
-                esc(mut out, name)
-                out.push_str("</p>")
-                push_nav(mut out, children, limit, mut count)
+            bloodydocs.Node.Folder { name, url, icon, children, .. } => {
+                let kind = if icon.len() > 0 { "bd-folder bd-with-icon" } else { "bd-folder" }
+                let state = if url == current || holds(children, current) { " open" } else { "" }
+                let turn = bloodydocs.icon("chevron-right")
+                out.push_str("<li class=\"$kind\">")
+                if url.len() > 0 { push_tree_link(mut out, icon, name, url, current) }
+                if children.len() > 0 {
+                    let label = bloodydocs.html.escape(name)
+                    if url.len() > 0 {
+                        out.push_str("<details$state><summary class=\"bd-toggle\" aria-label=\"$label\">")
+                    } else {
+                        let mark = bloodydocs.icon(icon)
+                        out.push_str("<details$state><summary class=\"bd-row\">$mark<span>$label</span>")
+                    }
+                    out.push_str("$turn</summary>")
+                    push_tree(mut out, children, current)
+                    out.push_str("</details>")
+                }
+                out.push_str("</li>")
             }
-            bloodydocs.Node.Separator(name) => {
-                out.push_str("<p>")
+            bloodydocs.Node.Separator { name, .. } => {
+                out.push_str("<li class=\"bd-sep\">")
                 esc(mut out, name)
-                out.push_str("</p>")
+                out.push_str("</li>")
             }
         }
     }
+    out.push_str("</ul>")
 }
 
-priv fn render(site: bloodydocs.Site, src: bloodydocs.Source, text: str) -> str {
-    let body = bloodydocs.markdown.render(text, bloodydocs.markdown.Options {
-        base_url: src.base_url.clone(),
-        components: site.all_components(),
-        views: src.views.clone(),
-    })
-    body.html.clone()
-}
-
-/// The window over the horizon: the docs, showing their first steps.
-priv fn push_docs_window(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source) {
-    let docs = site.docs_url()
-    out.push_str("<div class=\"bd-h-win bd-h-docs\">\n<div class=\"bd-h-bar\"><span class=\"bd-h-dots\"><i></i><i></i><i></i></span><nav class=\"bd-h-pills\" aria-label=\"Parts of the docs\">")
-    let parts: [(str, str, str); 4] = [
-        ("book", "Blood", ""), ("window", "Native UI", "/ui"), ("layers", "API reference", "/reference/std"), ("droplet", "Bloodydocs", "/framework"),
-    ]
-    for i in 0..parts.len() {
-        let (mark, name, path) = parts[i]
-        let class = if i == 0 { "bd-h-pill bd-h-on" } else { "bd-h-pill" }
-        out.push_str("<a class=\"$class\" href=\"")
-        esc(mut out, page_or_docs(site, src, path))
-        out.push_str("\">")
-        out.push_str(bloodydocs.icon(mark))
-        esc(mut out, name)
+/// The row that switches between the parts of the docs. Nothing when there is only one.
+priv fn push_switch(mut out: std.bytes.Bytes, tabs: Vec<bloodydocs.Tab>) {
+    if tabs.len() < 2 { return }
+    for tab in tabs {
+        if !tab.active { continue }
+        out.push_str("<details class=\"bd-menu bd-switch\"><summary class=\"bd-well\">")
+        out.push_str(bloodydocs.icon(tab.icon))
+        out.push_str("<span>")
+        esc(mut out, tab.title)
+        out.push_str("</span>")
+        out.push_str(bloodydocs.icon("chevrons-up-down"))
+        out.push_str("</summary><div class=\"bd-sheet\">")
+    }
+    for tab in tabs {
+        out.push_str("<a class=\"bd-option\" href=\"")
+        esc(mut out, tab.url)
+        out.push_str(if tab.active { "\" aria-current=\"true\">" } else { "\">" })
+        out.push_str(bloodydocs.icon(tab.icon))
+        esc(mut out, tab.title)
         out.push_str("</a>")
     }
-    out.push_str("</nav><button type=\"button\" class=\"bd-h-well bd-search-open\"><span>")
+    out.push_str("</div></details>")
+}
+
+/// How high one entry of the contents is, in pixels.
+priv const ENTRY: u64 = 27
+
+/// The line beside the contents, as the path of an SVG: straight along the headings of one level,
+/// and a stair of two cells to the next.
+priv fn rail(toc: Vec<bloodydocs.markdown.Heading>) -> str {
+    let path = "M0.5 0"
+    let x: u64 = 0
+    for i in 0..toc.len() {
+        let depth = std.num.clamp(toc[i].depth, 2, 4)
+        let to = (depth - 2) * 10
+        if to == x { continue }
+        let steps = (if to > x { to - x } else { x - to }) / 5
+        let from = i * ENTRY - steps * 5 / 2
+        let sign = if to > x { "" } else { "-" }
+        path.push("V$from.5")
+        for n in 0..steps { path.push(if n > 0 { "v5h${sign}5" } else { "h${sign}5" }) }
+        x = to
+    }
+    let end = toc.len() * ENTRY
+    path.push("V$end")
+    path
+}
+
+priv fn push_contents(mut out: std.bytes.Bytes, toc: Vec<bloodydocs.markdown.Heading>, url: str) {
+    if toc.len() == 0 { return }
+    let path = rail(toc)
+    let height = toc.len() * ENTRY
+    let rest = height - ENTRY
+    out.push_str("<nav class=\"bd-h-toc\" aria-label=\"Contents of the page\"><p>On this page</p><ol>")
+    for i in 0..toc.len() {
+        let depth = std.num.clamp(toc[i].depth, 2, 4)
+        let id = toc[i].id
+        out.push_str(if i == 0 { "<li class=\"bd-h-lit bd-h-d$depth\">" } else { "<li class=\"bd-h-d$depth\">" })
+        push_link(mut out, "", "$url#$id", toc[i].text)
+        out.push_str("</li>")
+    }
+    out.push_str("</ol><svg width=\"24\" height=\"$height\" fill=\"none\" aria-hidden=\"true\"><path d=\"$path\"/><path class=\"bd-h-lit\" style=\"clip-path: inset(0 0 ${rest}px)\" d=\"$path\"/></svg></nav>")
+}
+
+priv fn render(site: bloodydocs.Site, src: bloodydocs.Source, text: str, file: str) -> bloodydocs.markdown.Rendered {
+    bloodydocs.markdown.render(text, bloodydocs.markdown.Options {
+        base_url: src.base_url.clone(),
+        file: file.clone(),
+        components: site.all_components(),
+        views: src.views.clone(),
+        vars: site.vars.clone(),
+    })
+}
+
+/// As much of a page as a window has room for: what comes before its second heading.
+priv fn opening(text: str) -> str {
+    let first = bloodydocs.html.find_or_end(text, "\n## ", 0)
+    let second = if first < text.len() { bloodydocs.html.find_or_end(text, "\n## ", first + 4) } else { first }
+    text[..second]
+}
+
+/// The window over the horizon: the first page of the docs, drawn as the docs' theme draws it.
+priv fn push_docs_window(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source) {
+    let url = site.docs_url()
+    let at = src.find(url) ?? { return }
+    let page = src.pages[at]
+    let tabs = src.tabs(url)
+    let dots = "<span class=\"bd-h-dots\"><i></i><i></i><i></i></span>"
+    out.push_str("<div class=\"bd-h-win bd-h-docs\">\n<div class=\"bd-h-side\">\n<div class=\"bd-h-side-head\">$dots<span class=\"bd-brand\">")
+    out.push_str(site.logo)
+    out.push_str("<span>")
+    esc(mut out, site.title)
+    out.push_str("</span></span></div>\n")
+    push_switch(mut out, tabs)
+    out.push_str("<button type=\"button\" class=\"bd-well bd-search-open bd-js\" aria-haspopup=\"dialog\">")
     out.push_str(bloodydocs.icon("search"))
-    out.push_str("Search</span><kbd>Ctrl K</kbd></button></div>\n<div class=\"bd-h-panes\">\n<nav class=\"bd-h-nav\" aria-label=\"First pages\">")
-    let count: u64 = 0
-    push_nav(mut out, src.sidebar(docs), 14, mut count)
-    out.push_str("</nav>\n<div class=\"bd-h-page\"><div class=\"bd-h-crumb\"><span>Blood</span><span>Get started</span></div>\n<div class=\"bd-h-article\"><h2 class=\"bd-h-h1\">Get started</h2><p class=\"bd-h-sub\">Install the compiler, make a project and run its test.</p><div class=\"bd-prose\">")
-    out.push_str(render(site, src, START_PAGE))
-    out.push_str("</div></div></div>\n</div>\n</div>\n")
+    out.push_str("<span>Search</span><span class=\"bd-keys-hint\" aria-hidden=\"true\"><kbd class=\"bd-pc\">Ctrl K</kbd><kbd class=\"bd-mac\">\u{2318} K</kbd></span></button>\n<nav class=\"bd-tree\" aria-label=\"Pages of the docs\">")
+    push_tree(mut out, src.sidebar(url), url)
+    out.push_str("</nav>\n</div>\n<div class=\"bd-h-page\"><div class=\"bd-h-strip\"><span class=\"bd-pill\">")
+    let trail = src.trail(url)
+    let part = (page.icon.clone(), if trail.len() > 0 { trail[0].clone() } else { site.title.clone() })
+    for tab in tabs { if tab.active { part = (tab.icon.clone(), tab.title.clone()) } }
+    let (icon, name) = part
+    out.push_str(bloodydocs.icon(icon))
+    out.push_str("<span>")
+    esc(mut out, name)
+    out.push_str("</span></span>")
+    out.push_str(bloodydocs.icon("chevron-right"))
+    out.push_str("<span>")
+    esc(mut out, page.title)
+    out.push_str("</span>")
+    push_link(mut out, "bd-h-open", url, "Open this page")
+    let whole = render(site, src, page.body, page.file)
+    out.push_str("</div>\n<div class=\"bd-h-body\"><div class=\"bd-h-article\"><h2 class=\"bd-h-h1\">")
+    esc(mut out, page.title)
+    out.push_str("</h2><p class=\"bd-h-sub\">")
+    esc(mut out, page.description)
+    out.push_str("</p><div class=\"bd-prose\">")
+    out.push_str(render(site, src, opening(page.body), page.file).html)
+    out.push_str("</div></div>\n")
+    push_contents(mut out, whole.toc, url)
+    out.push_str("</div></div>\n</div>\n")
 }
 
 /// The first screen: the horizon, what this is, and the docs rising over it.
@@ -288,12 +370,19 @@ priv fn push_line_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site) {
     out.push_str("<h2>A function says what it needs.</h2>\n</section>\n")
 }
 
-priv fn push_service_tile(mut out: std.bytes.Bytes) {
-    out.push_str("<section class=\"bd-h-tile bd-h-night bd-h-service\" aria-labelledby=\"bd-h-service\">\n<div class=\"bd-h-code\"><div class=\"bd-h-tabs\"><span class=\"bd-h-pill bd-h-on\">")
+/// The compiler refusing a call whose failure nothing handles.
+priv fn push_check_tile(mut out: std.bytes.Bytes) {
+    out.push_str("<section class=\"bd-h-tile bd-h-night bd-h-check\" aria-labelledby=\"bd-h-check\">\n<div class=\"bd-h-code\"><div class=\"bd-h-tabs\"><span class=\"bd-h-pill bd-h-on\">")
     out.push_str(bloodydocs.icon("file-code"))
     out.push_str("main.blood</span></div><pre><code>")
-    out.push_str(bloodydocs.highlight.lines(SERVICE_CODE, "blood"))
-    out.push_str("</code></pre></div>\n<div class=\"bd-h-cap\"><h2 id=\"bd-h-service\">Swap the file system in a test</h2><p>The function names the service it uses, so the test can provide one that lives in memory.</p></div>\n</section>\n")
+    out.push_str(bloodydocs.highlight.lines(PORT_BEFORE, "blood"))
+    out.push_str("<span class=\"bd-h-del\">")
+    out.push_str(bloodydocs.highlight.lines(PORT_LINE, "blood"))
+    out.push_str("</span>")
+    out.push_str(bloodydocs.highlight.lines(PORT_AFTER, "blood"))
+    out.push_str("</code></pre></div>\n")
+    push_step(mut out, Step { title: "blood check", failed: true, note: "1 refused", open: true, output: "<pre>$PORT_REFUSED</pre>" })
+    out.push_str("<div class=\"bd-h-cap\"><h2 id=\"bd-h-check\">A forgotten error does not compile</h2><p>Reading a number can fail. This function neither handles that nor lists it under <code>fails</code>, so the compiler refuses it.</p></div>\n</section>\n")
 }
 
 /// A live view, loaded by the page's script when it comes near the screen.
@@ -304,10 +393,10 @@ priv fn push_live_tile(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blo
     let built = false
     for view in src.views { if view.name == "checklist" && view.built { built = true } }
     if built {
-        let frame = bloodydocs.html.escape(site.asset_url("ui/checklist/?theme=dark"))
-        out.push_str("<figure class=\"bd-ui bd-h-view\" data-src=\"$frame\" data-title=\"A release checklist with three switches and a button\"><noscript>This live example needs JavaScript.</noscript></figure>")
+        let frame = bloodydocs.html.escape(site.asset_url("ui/checklist/?theme=dark&held"))
+        out.push_str("<figure class=\"bd-h-view\" data-src=\"$frame\" data-title=\"A release checklist with three switches and a button\"><noscript>This live example needs JavaScript.</noscript></figure>")
     } else {
-        out.push_str("<figure class=\"bd-ui bd-h-view\"></figure>")
+        out.push_str("<div class=\"bd-h-view\"><p>Run <code>scripts/ui-views.sh</code> to compile this view.</p></div>")
     }
     out.push_str("</div>\n<div class=\"bd-h-cap\"><h2 id=\"bd-h-live\">Native UI, running here</h2><p>This checklist is Blood code, compiled to WebAssembly. The same <code>ui</code> library opens native windows.</p></div>\n</section>\n")
 }
@@ -369,7 +458,7 @@ priv fn push_framework(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blo
     page.push(SAMPLE_PAGE)
     push_file(mut out, "index.md", "md", page)
     out.push_str("</div>\n<div class=\"bd-h-get\">\n<div class=\"bd-h-tile bd-h-code bd-h-run\"><pre><code><span class=\"bd-line\"><i>$</i> blood build docs.main -o docs/site</span>\n<span class=\"bd-line\"><i>$</i> cd docs &amp;&amp; ./site build</span>\n<span class=\"bd-line bd-h-out\">bloodydocs: wrote 2 pages and 6 search records to out/ in 138 ms</span></code></pre></div>\n<div class=\"bd-h-tile bd-h-result\"><div class=\"bd-h-article\"><h3 class=\"bd-h-h1\">Get started</h3><p class=\"bd-h-sub\">Sort a folder in one command.</p><div class=\"bd-prose\">")
-    out.push_str(render(site, src, SAMPLE_PAGE))
+    out.push_str(render(site, src, SAMPLE_PAGE, "").html)
     out.push_str("</div></div></div>\n</div>\n</div>\n</section>\n")
 }
 
@@ -377,14 +466,13 @@ priv fn push_framework(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blo
 pub fn home(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
     let out = std.bytes.Bytes.with_capacity(65536)
     out.push_str("<style>")
-    out.push_str(night())
     out.push_str(HOME_STYLE)
     out.push_str("</style>\n<div class=\"bd-h\">\n")
     push_hero(mut out, site, src)
     out.push_str("<div class=\"bd-h-wall\">\n")
     push_test_tile(mut out, site)
     push_line_tile(mut out, site)
-    push_service_tile(mut out)
+    push_check_tile(mut out)
     push_live_tile(mut out, site, src)
     push_library_tile(mut out, site, src)
     push_status_tile(mut out)
@@ -395,17 +483,4 @@ pub fn home(site: bloodydocs.Site, src: bloodydocs.Source) -> str {
     out.push_str(HOME_SCRIPT)
     out.push_str("</script>\n")
     out.to_str() ?? ""
-}
-
-/// The theme's dark colors, for the tiles that stay dark on a light page. They are taken from the
-/// theme's own tokens, so they follow it.
-pub fn night() -> str {
-    let tokens = bloodydocs.theme.TOKENS
-    let open = ":root[data-theme=\"dark\"] {"
-    let from = bloodydocs.html.find_or_end(tokens, open, 0)
-    if from >= tokens.len() { return "" }
-    let start = from + open.len()
-    let end = bloodydocs.html.find_or_end(tokens, "}", start)
-    let body = tokens[start..end]
-    ".bd-h-night {$body}\n"
 }
