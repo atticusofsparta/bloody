@@ -129,6 +129,17 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloody.Site, page: bloody.P
         out.push_str("</span></a>")
     }
     out.push_str("</div></details></div>")
+    push_repository(mut out, site)
+}
+
+/// The button beside the page's actions that leads to `Site.github`.
+priv fn push_repository(mut out: std.bytes.Bytes, site: bloody.Site) {
+    if site.github.len() == 0 { return }
+    out.push_str("<a class=\"bd-repo\" target=\"_blank\" rel=\"noreferrer noopener\" aria-label=\"GitHub\" title=\"GitHub\" href=\"")
+    esc(mut out, site.github)
+    out.push_str("\">")
+    out.push_str(glyph("github"))
+    out.push_str("</a>")
 }
 
 /// The button in the bar that hides the sidebar on wide screens.
@@ -366,6 +377,7 @@ pub fn docs_page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> st
 pub fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let at = view.spot(src)
     let f = frame_for(site, src, at)
+    f.repo_shown = wants(site, "actions")
     let out = std.bytes.Bytes.with_capacity(view.body.html.len() + 16384)
     push_panel(mut out, site, src, view.index, view.body.html, f)
     docs_document(site, src, f, titles_of(site, src, at), own_layout(site), out.to_str() ?? "")
