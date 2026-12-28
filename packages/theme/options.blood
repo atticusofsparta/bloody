@@ -37,6 +37,16 @@ pub enum Contents {
     Block
 }
 
+/// How wide the text of the docs is: see `bloodydocs.theme.Options.width`.
+@derive(Copy, Eq)
+pub enum Width {
+    /// 44rem, about 90 letters in a line. The usual width.
+    Text
+    /// 60rem, for pages that are mostly tables, code and pictures. A page can take the whole panel
+    /// with `full: true` in its frontmatter.
+    Wide
+}
+
 /// How the banner over the site looks.
 @derive(Copy, Eq)
 pub enum Banner {
@@ -87,12 +97,19 @@ pub struct Options {
     /// The marker beside "On this page" that follows the reader: a line that steps in with each
     /// level (`.Rail`, the default), a straight one (`.Line`), or a tinted block (`.Block`).
     pub contents: Contents = .Rail
+    /// The width of an article: `.Text` (the default) or `.Wide`.
+    pub width: Width = .Text
     /// The look of `Site.banner`.
     pub banner: Banner = .Plain
-    /// The color of marks and links under the pointer, as CSS. `light-dark(#0a6, #3d9)` gives
-    /// each theme its own. Empty for red.
+    /// The color of the marks, the main button and keywords in code: `.Blood` (the default), `.Ink`,
+    /// `.Blue`, `.Teal`, `.Green`, `.Amber`, `.Violet` or `.Pink`.
+    pub palette: Palette = .Blood
+    /// The tint of everything else: `.Gray` (the default, no tint), `.Cool` or `.Warm`.
+    pub neutral: Neutral = .Gray
+    /// A color of your own for the marks, as CSS, in the place of the palette's.
+    /// `light-dark(#0a6, #3d9)` gives each theme its own. Empty for the palette's.
     pub accent: str = ""
-    /// The color under white text, on the main button. Empty for `accent`, or for a deeper red.
+    /// The color under the text of the main button. Empty for `accent`, or for the palette's.
     pub accent_fill: str = ""
     /// The typeface of text. Its file is fetched ahead of the stylesheet's other requests.
     pub sans: Face = Face {}
@@ -102,6 +119,8 @@ pub struct Options {
     pub open_level: u64 = 0
     /// Whether the sidebar can be hidden on wide screens.
     pub collapsible: bool = true
+    /// Whether it starts hidden there, until the reader shows it. Their choice is remembered.
+    pub folded: bool = false
     /// Whether there is a search dialog.
     pub search: bool = true
     /// Whether a page has the button that copies it and the menu beside that.
@@ -131,7 +150,7 @@ pub struct Options {
 
 /// Black and white: marks take the color of the text.
 pub fn Options.ink() -> Options {
-    Options { accent: "var(--bd-ink)", accent_fill: "light-dark(#141414, #ededed)", contents: .Line }
+    Options { palette: .Ink, contents: .Line }
 }
 
 /// Square corners, for a page that looks as if it was set in cells.
@@ -156,6 +175,7 @@ priv fn settings_of(o: Options) -> Vec<bloodydocs.Attr> {
         bloodydocs.Attr { name: "contents", value: match o.contents { .Rail => "rail", .Line => "line", .Block => "block" } },
         bloodydocs.Attr { name: "open", value: "$level" },
         bloodydocs.Attr { name: "collapsible", value: yes(o.collapsible) },
+        bloodydocs.Attr { name: "folded", value: yes(o.collapsible && o.folded) },
         bloodydocs.Attr { name: "search", value: yes(o.search) },
         bloodydocs.Attr { name: "actions", value: yes(o.actions) },
         bloodydocs.Attr { name: "assistants", value: yes(o.assistants) },
@@ -202,11 +222,13 @@ priv fn face_style(face: Face, token: str, rest: str) -> str {
 /// The custom properties `o` changes.
 priv fn style_of(o: Options) -> str {
     let css = ":root {"
+    css.push(neutral_style(o.neutral))
+    css.push(palette_style(o.palette))
+    if o.palette != .Blood || o.accent.len() > 0 { css.push(" --bd-accent-soft: color-mix(in srgb, var(--bd-accent) 14%, var(--bd-panel));") }
     if o.accent.len() > 0 {
         let accent = o.accent
         let fill = if o.accent_fill.len() > 0 { o.accent_fill.clone() } else { o.accent.clone() }
-        css.push(" --bd-accent: $accent; --bd-accent-fill: $fill; --bd-accent-soft: color-mix(in srgb, $accent 14%, var(--bd-panel));")
-        if accent == "var(--bd-ink)" { css.push(" --bd-accent-ink: var(--bd-panel);") }
+        css.push(" --bd-accent: $accent; --bd-accent-fill: $fill;")
     } else if o.accent_fill.len() > 0 {
         let fill = o.accent_fill
         css.push(" --bd-accent-fill: $fill;")
@@ -216,6 +238,7 @@ priv fn style_of(o: Options) -> str {
     } else if o.radius is .Square {
         css.push(" --bd-radius-window: 0; --bd-radius-panel: 0; --bd-radius-card: 0; --bd-radius-control: 0; --bd-radius-chip: 0;")
     }
+    if o.width is .Wide { css.push(" --bd-article: 60rem;") }
     if css.len() == 7 { return "" }
     css.push(" }\n")
     css

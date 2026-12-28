@@ -1,0 +1,102 @@
+/// The contrast of every palette on every neutral, from the stylesheet they make.
+namespace bloodydocs.theme
+
+@derive(Copy)
+priv struct Color { r: f64, g: f64, b: f64 }
+
+priv fn digit(c: u8) -> f64 {
+    if c >= 'a' && c <= 'f' { return (c - 'a' + 10).to_f64() }
+    if c >= '0' && c <= '9' { return (c - '0').to_f64() }
+    0.0
+}
+
+priv fn two_digits(text: str, at: u64) -> f64 {
+    digit(text.byte(at)) * 16.0 + digit(text.byte(at + 1))
+}
+
+priv fn hex(text: str) -> Color {
+    Color { r: two_digits(text, 1), g: two_digits(text, 3), b: two_digits(text, 5) }
+}
+
+/// The color the property `name` ends up with: the last one that `css` states, in one theme.
+priv fn color_in(css: str, name: str, dark: bool) -> Color {
+    let parts = css.split("$name: ")
+    assert parts.len() > 1
+    let rest = parts[parts.len() - 1]
+    let value = rest[0..bloodydocs.html.find_or_end(rest, ";", 0)].clone()
+    worked_out(css, value, dark)
+}
+
+priv fn worked_out(css: str, value: str, dark: bool) -> Color {
+    if value.starts_with("#") { return hex(value) }
+    if value.starts_with("var(") {
+        let other = value[4..value.len() - 1].clone()
+        return color_in(css, other, dark)
+    }
+    if value.starts_with("light-dark(") {
+        let pair = value[11..value.len() - 1].clone()
+        let both = pair.split(", ")
+        return if dark { hex(both[1]) } else { hex(both[0]) }
+    }
+    // The soft accent: 14 parts of it in 100 of the panel.
+    assert value == "color-mix(in srgb, var(--bd-accent) 14%, var(--bd-panel))"
+    let a = color_in(css, "--bd-accent", dark)
+    let b = color_in(css, "--bd-panel", dark)
+    Color { r: a.r * 0.14 + b.r * 0.86, g: a.g * 0.14 + b.g * 0.86, b: a.b * 0.14 + b.b * 0.86 }
+}
+
+priv fn linear(v: f64) -> f64 {
+    let s = v / 255.0
+    if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).pow(2.4) }
+}
+
+priv fn light_of(c: Color) -> f64 {
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
+}
+
+priv fn contrast(a: Color, b: Color) -> f64 {
+    let x = light_of(a)
+    let y = light_of(b)
+    if x > y { (x + 0.05) / (y + 0.05) } else { (y + 0.05) / (x + 0.05) }
+}
+
+/// What is written on what, by the names of their properties: texts, a colon, and surfaces.
+priv const TEXT_ON: [str; 7] = [
+    "ink muted faint:ground panel raised inset row row-hover",
+    "ink muted:active",
+    "accent:ground panel raised inset accent-soft",
+    "accent-ink:accent-fill",
+    "ink:accent-soft",
+    "tk-k tk-s tk-n tk-t tk-f tk-c:inset raised panel",
+    "note tip important warning danger:panel raised",
+]
+
+test "contrast is measured the way WCAG does" {
+    assert contrast(hex("#000000"), hex("#ffffff")) > 20.99
+    let gray = contrast(hex("#767676"), hex("#ffffff"))
+    assert gray > 4.53 && gray < 4.55
+}
+
+test "every palette can be read on every neutral, in both themes" {
+    let palettes: [Palette] = [.Blood, .Ink, .Blue, .Teal, .Green, .Amber, .Violet, .Pink]
+    let neutrals: [Neutral] = [.Gray, .Cool, .Warm]
+    let low = ""
+    for p in 0..palettes.len() {
+        for n in 0..neutrals.len() {
+            let css = TOKENS.clone()
+            css.push(style_of(Options { palette: palettes[p], neutral: neutrals[n] }))
+            for dark in [false, true] {
+                for group in TEXT_ON {
+                    let sides = group.split(":")
+                    for text in sides[0].split(" ") {
+                        for on in sides[1].split(" ") {
+                            let ratio = contrast(color_in(css, "--bd-$text", dark), color_in(css, "--bd-$on", dark))
+                            if ratio < 4.5 { low.push("palette $p neutral $n dark $dark: $text on $on $ratio\n") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert low == ""
+}

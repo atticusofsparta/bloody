@@ -125,3 +125,22 @@ test "the page's menu opens it in an assistant, by its whole address" {
         assert !shown(site, "/docs").contains("claude.ai")
     }
 }
+
+test "the question about a page says where its answer goes" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = whole_site()
+        let src = site.load()?
+        let form = feedback(site, src, first_spot())
+        assert in_order(form, [
+            "<form class=\"bd-feedback bd-js\" data-mode=\"post\" data-url=\"/say\" data-page=\"/docs\" data-title=\"Welcome\" data-lang=\"en\" data-thanks=\"Thank you.",
+            "<fieldset><legend>Was this page helpful?</legend>", "value=\"yes\" aria-pressed=\"false\">Yes</button>", "value=\"no\" aria-pressed=\"false\">No</button>",
+            // Out of sight until an answer is pressed.
+            "<div class=\"bd-feedback-more\" hidden><label><span>What was good", "<textarea name=\"message\"", "<span>Send</span></button></div><p role=\"status\"",
+        ])
+        site.feedback = bloodydocs.Feedback.Issue { label: "docs" }
+        let open = feedback(site, src, first_spot())
+        assert open.contains("data-mode=\"open\" data-url=\"https://github.com/me/it/issues/new?labels=docs&amp;title=Welcome&amp;body=\"")
+        assert open.contains("<span>Continue on GitHub</span>")
+    }
+}
