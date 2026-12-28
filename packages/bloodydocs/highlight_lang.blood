@@ -1,5 +1,6 @@
 /// Lexers for the languages of docs pages that Blood's `syntax` package does not read: HTML, CSS,
-/// TOML, YAML and Markdown. Each reads one line and answers what is still open at its end.
+/// TOML, YAML and Markdown, and one for shells that leaves addresses, paths and versions whole.
+/// Each reads one line and answers what is still open at its end.
 namespace bloodydocs.highlight
 
 /// A language read here and not by `syntax`.
@@ -11,6 +12,7 @@ priv enum Own {
     Toml
     Yaml
     Markdown
+    Shell
 }
 
 priv fn own_language(lang: str) -> Own {
@@ -20,6 +22,7 @@ priv fn own_language(lang: str) -> Own {
         "toml" | "ini" | "conf" => .Toml
         "yaml" | "yml" => .Yaml
         "md" | "markdown" | "mdx" => .Markdown
+        "sh" | "bash" | "zsh" | "fish" | "shell" | "console" | "powershell" | "ps1" => .Shell
         _ => .None
     }
 }
@@ -41,6 +44,7 @@ priv fn lex_own(own: Own, line: str, state: u64, mut out: Vec<syntax.Span>) -> u
         .Toml => lex_toml(line, mut out)
         .Yaml => lex_yaml(line, state, mut out)
         .Markdown => lex_markdown(line, state, mut out)
+        .Shell => lex_shell(line, state, mut out)
         .None => state
     }
 }
@@ -450,5 +454,126 @@ priv fn lex_markdown(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
         at += 1
     }
     lex_prose(line, at, mut out)
+    0
+}
+
+/// A shell line inside a quote opened before it.
+priv const SH_SINGLE: u64 = 1
+priv const SH_DOUBLE: u64 = 2
+/// A shell line that goes on with the command of the line before it.
+priv const SH_CONTINUED: u64 = 3
+
+priv fn is_shell_keyword(word: str) -> bool {
+    match word {
+        "if" | "then" | "elif" | "else" | "fi" | "for" | "in" | "do" | "done" | "while" | "until" | "case" | "esac" | "function" | "export" | "local" | "return" => true
+        _ => false
+    }
+}
+
+/// Where the shell string goes on from `from` closes, past its quote, or 0 when it does not.
+priv fn shell_string_end(s: [u8], from: u64, quote: u8) -> u64 {
+    let i = from
+    while i < s.len() {
+        if s[i] == '\\' && quote == '"' {
+            i += 2
+            continue
+        }
+        i += 1
+        if s[i - 1] == quote { return i }
+    }
+    0
+}
+
+priv fn lex_shell(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let s: [u8] = line
+    let i: u64 = 0
+    // Whether the next word is the name of a command.
+    let names = state != SH_CONTINUED
+    if state == SH_SINGLE || state == SH_DOUBLE {
+        let end = shell_string_end(s, 0, if state == SH_SINGLE { '\'' } else { '"' })
+        if end == 0 {
+            put(mut out, 0, s.len(), .StringLit)
+            return state
+        }
+        put(mut out, 0, end, .StringLit)
+        i = end
+        names = false
+    }
+    while i < s.len() {
+        let b = s[i]
+        if b == ' ' || b == '\t' {
+            i += 1
+            continue
+        }
+        if b == '#' {
+            put(mut out, i, s.len(), .Comment)
+            return 0
+        }
+        if b == '|' || b == '&' || b == ';' || b == '(' || b == ')' || b == '<' || b == '>' {
+            put(mut out, i, i + 1, .Operator)
+            names = b != '<' && b != '>' && b != ')'
+            i += 1
+            continue
+        }
+        // A word: letters and signs, quoted parts and variables, up to a space or an operator.
+        let start = i
+        let plain = i
+        let flag = b == '-' && i + 1 < s.len() && s[i + 1] != ' '
+        let assigned = false
+        let tone: syntax.Tone = if flag { .Property } else if names { .Function } else { .Plain }
+        while i < s.len() && s[i] != ' ' && s[i] != '\t' && s[i] != '|' && s[i] != '&' && s[i] != ';' && s[i] != '(' && s[i] != ')' && s[i] != '<' && s[i] != '>' {
+            if s[i] == '\\' {
+                if i + 1 >= s.len() {
+                    put(mut out, plain, i, tone)
+                    put(mut out, i, s.len(), .Operator)
+                    return SH_CONTINUED
+                }
+                i += 2
+                continue
+            }
+            if s[i] == '"' || s[i] == '\'' {
+                put(mut out, plain, i, tone)
+                let end = shell_string_end(s, i + 1, s[i])
+                if end == 0 {
+                    put(mut out, i, s.len(), .StringLit)
+                    return if s[i] == '"' { SH_DOUBLE } else { SH_SINGLE }
+                }
+                put(mut out, i, end, .StringLit)
+                i = end
+                plain = i
+                continue
+            }
+            if s[i] == '$' && i + 1 < s.len() && (is_letter(s[i + 1]) || s[i + 1] == '{') {
+                put(mut out, plain, i, tone)
+                let end = i + 1
+                if s[end] == '{' {
+                    end = bloodydocs.html.find_or_end(line, "}", i)
+                    if end < s.len() { end += 1 }
+                } else {
+                    while end < s.len() && (is_letter(s[end]) || is_digit(s[end])) { end += 1 }
+                }
+                put(mut out, i, end, .Property)
+                i = end
+                plain = i
+                continue
+            }
+            if s[i] == '=' && names && !assigned && i > start {
+                // `NAME=value` before a command, or alone.
+                put(mut out, plain, i, .Property)
+                put(mut out, i, i + 1, .Operator)
+                assigned = true
+                tone = .Plain
+                plain = i + 1
+            }
+            i += 1
+        }
+        if i > s.len() { i = s.len() }
+        if is_shell_keyword(line[start..i]) && names {
+            put(mut out, start, i, .Keyword)
+            continue
+        }
+        put(mut out, plain, i, tone)
+        if !assigned { names = false }
+    }
     0
 }

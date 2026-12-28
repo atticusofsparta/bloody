@@ -136,3 +136,14 @@ test "HTML, CSS, TOML, YAML and Markdown are highlighted" {
     assert text.contains("<span class=\"bd-line\"># no</span>")
     assert text.contains("<span class=\"tk-k\">:::note</span>")
 }
+
+test "a shell line shows its command, flags and strings, and leaves addresses whole" {
+    let line = lines("curl -fsSL https://x.dev/v1.2.0/a.sh | sh # go", "sh")
+    assert line == "<span class=\"bd-line\"><span class=\"tk-f\">curl</span> <span class=\"tk-p\">-fsSL</span> https://x.dev/v1.2.0/a.sh <span class=\"tk-x\">|</span> <span class=\"tk-f\">sh</span> <span class=\"tk-c\"># go</span></span>"
+    let set = lines("PORT=80 ./run --name=\"a b\" $$HOME/x", "sh")
+    assert set.contains("<span class=\"tk-p\">PORT</span><span class=\"tk-x\">=</span>80 <span class=\"tk-f\">./run</span> <span class=\"tk-p\">--name=</span><span class=\"tk-s\">\"a b\"</span> <span class=\"tk-p\">$$HOME</span>/x")
+    let long = lines("a \\\n  b 'x\ny' c\nif d; then", "sh")
+    assert long.contains("<span class=\"bd-line\">  b <span class=\"tk-s\">'x</span></span>")
+    assert long.contains("<span class=\"bd-line\"><span class=\"tk-s\">y'</span> c</span>")
+    assert long.contains("<span class=\"tk-k\">if</span> <span class=\"tk-f\">d</span>")
+}
