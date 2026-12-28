@@ -51,6 +51,11 @@ for name in $names; do
     specs+=("$name=$work/$name.json=$where")
 done
 
-# A page that left the plan takes its file with it.
-if [[ -d "$out" ]]; then find "$out" -name '*.json' ! -path "$out/plan.json" -delete; fi
-"$work/tool" capture ${flags[@]+"${flags[@]}"} "$plan" "$out" "${specs[@]}"
+# Written aside first, so a capture that fails leaves the files as they were. A page that left the
+# plan takes its file with it.
+rm -rf "$work/pages"
+"$work/tool" capture ${flags[@]+"${flags[@]}"} "$plan" "$work/pages" "${specs[@]}"
+mkdir -p "$out"
+find "$out" -name '*.json' ! -path "$out/plan.json" -delete
+cp -R "$work/pages/." "$out/"
+find "$out" -type d -empty -delete
