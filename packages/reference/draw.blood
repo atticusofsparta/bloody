@@ -355,7 +355,7 @@ priv fn push_facts(mut out: std.bytes.Bytes, sign: Sign, links: Vec<Link>) {
         if clause.word != "from" { facts += 1 }
     }
     if facts == 0 { return }
-    out.push_str("<dl class=\"bd-api-facts\">")
+    out.push_str("<dl class=\"bd-api-facts\" data-search=\"off\">")
     for name in sign.list("needs") { push_fact(mut out, "Needs", name, links) }
     for name in sign.list("fails") { push_fact(mut out, "Fails with", name, links) }
     let must = sign.clause("requires")
@@ -370,15 +370,15 @@ priv fn push_source(mut out: std.bytes.Bytes, src: str, at: str) {
     if at.len() == 0 { return }
     let place = bloodydocs.html.escape(at)
     if src.len() == 0 {
-        out.push_str("<span class=\"bd-api-src\">$place</span>")
+        out.push_str("<span class=\"bd-api-src\" data-search=\"off\">$place</span>")
         return
     }
     let url = bloodydocs.html.escape(src)
-    out.push_str("<a class=\"bd-api-src\" href=\"$url\">$place</a>")
+    out.push_str("<a class=\"bd-api-src\" data-search=\"off\" href=\"$url\">$place</a>")
 }
 
 priv fn push_strip(mut out: std.bytes.Bytes, code: str, links: Vec<Link>) {
-    out.push_str("<pre class=\"bd-api-code\"><code>")
+    out.push_str("<pre class=\"bd-api-code\" data-search=\"off\"><code>")
     push_code(mut out, code, links)
     out.push_str("</code></pre>")
 }
@@ -410,7 +410,7 @@ priv fn push_row(mut out: std.bytes.Bytes, sign: Sign, id: str, owner: str, name
     out.push_str(if open { "<details class=\"bd-api-row\" open>" } else { "<details class=\"bd-api-row\">" })
     out.push_str("<summary>")
     push_heading(mut out, "h5", id, owner, name)
-    out.push_str("<span class=\"bd-api-sig\">(")
+    out.push_str("<span class=\"bd-api-sig\" data-search=\"off\">(")
     for i in 0..sign.params.len() {
         if i > 0 { out.push_str(", ") }
         bloodydocs.html.push_escaped(mut out, sign.params[i])
@@ -420,7 +420,7 @@ priv fn push_row(mut out: std.bytes.Bytes, sign: Sign, id: str, owner: str, name
         out.push_byte(' ')
         bloodydocs.html.push_escaped(mut out, sign.answer)
     }
-    out.push_str("</span><span class=\"bd-api-chips\">")
+    out.push_str("</span><span class=\"bd-api-chips\" data-search=\"off\">")
     if mark.len() > 0 { out.push_str("<span class=\"bd-api-chip\">$mark</span>") }
     push_chip(mut out, "needs", sign.list("needs"))
     push_chip(mut out, "fails", sign.list("fails"))
@@ -437,10 +437,10 @@ priv fn push_row(mut out: std.bytes.Bytes, sign: Sign, id: str, owner: str, name
     push_facts(mut out, sign, links)
     out.push_str(prose(rest, links))
     if id.len() > 0 || at.len() > 0 {
-        out.push_str("<div class=\"bd-api-foot\">")
+        out.push_str("<div class=\"bd-api-foot\" data-search=\"off\">")
         if id.len() > 0 {
             let anchor = bloodydocs.html.escape(id)
-            out.push_str("<a class=\"bd-api-src\" href=\"#$anchor\">#$anchor</a>")
+            out.push_str("<a class=\"bd-api-src\" data-search=\"off\" href=\"#$anchor\">#$anchor</a>")
         }
         push_source(mut out, src, at)
         out.push_str("</div>")
@@ -460,7 +460,7 @@ priv fn push_entry(mut out: std.bytes.Bytes, head: str, value: str, doc: str, li
     out.push_str(head)
     out.push_str("</div>")
     if value.len() > 0 {
-        out.push_str("<div class=\"bd-api-value\">")
+        out.push_str("<div class=\"bd-api-value\" data-search=\"off\">")
         out.push_str(value)
         out.push_str("</div>")
     }
@@ -572,8 +572,8 @@ pub fn api(p: bloodydocs.Props) -> str {
     let kind = kind_label(decl.kind, given.code)
     out.push_str("<div class=\"bd-api-head\">")
     push_heading(mut out, "h3", id, p.attr("owner"), name)
-    out.push_str("<span class=\"bd-api-kind\">$kind</span>")
-    if p.has("prelude") { out.push_str("<span class=\"bd-api-kind\">prelude</span>") }
+    out.push_str("<span class=\"bd-api-kind\" data-search=\"off\">$kind</span>")
+    if p.has("prelude") { out.push_str("<span class=\"bd-api-kind\" data-search=\"off\">prelude</span>") }
     push_source(mut out, p.attr("src"), p.attr("at"))
     out.push_str("</div>\n")
     let sign = Sign.read(decl.head)
@@ -587,7 +587,7 @@ pub fn api(p: bloodydocs.Props) -> str {
     if decl.kind == "layer" { push_facts(mut out, sign, given.links) }
     let traits = p.attr("traits")
     if traits.len() > 0 {
-        out.push_str("<p class=\"bd-api-traits\"><span>Implements</span> ")
+        out.push_str("<p class=\"bd-api-traits\" data-search=\"off\"><span>Implements</span> ")
         let names = traits.split(" ")
         for i in 0..names.len() {
             let name = names[i]
@@ -605,7 +605,7 @@ pub fn api(p: bloodydocs.Props) -> str {
     }
     if decl.members.len() > 0 {
         let title = members_title(decl.kind)
-        out.push_str("<p class=\"bd-api-label\">$title</p>\n")
+        out.push_str("<p class=\"bd-api-label\" data-search=\"off\">$title</p>\n")
         let all: Vec<str> = []
         push_members(mut out, decl, id, name_list(p.attr("taken")), given.links, all, all)
     }
@@ -621,11 +621,11 @@ pub fn api_group(p: bloodydocs.Props) -> str {
     if label.len() > 0 {
         let shown = if p.has("code") { "<code>$label</code>" } else { label }
         let id = bloodydocs.html.escape(p.attr("id"))
-        out.push_str(if id.len() > 0 { "<h4 id=\"$id\">$shown</h4>\n" } else { "<p class=\"bd-api-label\">$shown</p>\n" })
+        out.push_str(if id.len() > 0 { "<h4 id=\"$id\">$shown</h4>\n" } else { "<p class=\"bd-api-label\" data-search=\"off\">$shown</p>\n" })
     }
     if count.len() > 0 {
         let many = bloodydocs.html.escape(count)
-        out.push_str("<label class=\"bd-api-filter\">")
+        out.push_str("<label class=\"bd-api-filter\" data-search=\"off\">")
         out.push_str(bloodydocs.icon("search"))
         out.push_str("<input type=\"search\" placeholder=\"Filter $many names\" aria-label=\"Filter $many names\" autocomplete=\"off\" spellcheck=\"false\"></label>\n")
     }
