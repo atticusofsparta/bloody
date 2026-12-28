@@ -1,0 +1,109 @@
+/// The `bloodydocs` program: `bloodydocs new my-docs` writes a docs site to start from.
+namespace bloodydocs.cli
+
+priv const USAGE: str = "usage: bloodydocs new <folder> [options]
+
+Writes a docs site into <folder>, which has to be new or empty: a Blood workspace with the
+framework's packages, a program that is the site, and its first pages.
+
+options:
+  --title TEXT    the site's title (default: the folder's name)
+  --from FOLDER   the Bloodydocs checkout to copy the packages from
+                  (default: the one this program is run in)"
+
+/// What the command line asked for.
+priv struct Args {
+    folder: str = ""
+    title: str = ""
+    from: str = ""
+    help: bool = false
+    bad: str = ""
+}
+
+priv fn parse_args(args: Vec<str>) -> Args {
+    let parsed = Args {}
+    let words: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "-h" || arg == "--help" || (arg == "help" && words.len() == 0) {
+            parsed.help = true
+            return parsed
+        }
+        if !arg.starts_with("-") {
+            words.push(arg)
+            continue
+        }
+        let eq = arg.find("=") ?? arg.len()
+        let name = arg[0..eq].clone()
+        if name != "--title" && name != "--from" {
+            parsed.bad = "unknown option `$name`"
+            return parsed
+        }
+        let value = if eq < arg.len() { arg[eq + 1..].clone() } else if i < args.len() { args[i].clone() } else { "" }
+        if eq == arg.len() { i += 1 }
+        if value.len() == 0 {
+            parsed.bad = "$name needs a value"
+            return parsed
+        }
+        if name == "--title" { parsed.title = value } else { parsed.from = value }
+    }
+    if words.len() == 0 {
+        parsed.bad = "say what to do: `bloodydocs new <folder>`"
+    } else if words[0] != "new" {
+        let word = words[0]
+        parsed.bad = "unknown command `$word`; the only one is `new`"
+    } else if words.len() == 1 {
+        parsed.bad = "`new` needs the folder to write the site to"
+    } else if words.len() > 2 {
+        let word = words[2]
+        parsed.bad = "unexpected `$word`"
+    } else {
+        parsed.folder = words[1].clone()
+    }
+    parsed
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = parse_args(std.os.args())
+    if args.help {
+        std.sys.Stdio.write_out("$USAGE\n") ?? ()
+        return 0
+    }
+    if args.bad.len() > 0 {
+        let bad = args.bad
+        std.sys.Stdio.eprintln("bloodydocs: $bad\n\n$USAGE")
+        return 2
+    }
+    let from = if args.from.len() > 0 { args.from.clone() } else { find_checkout() }
+    try {
+        start(args.folder, args.title, from)?
+    } catch {
+        Trouble { path, why } => {
+            std.sys.Stdio.eprintln("bloodydocs: $path: $why")
+            return 1
+        }
+    }
+    let folder = args.folder
+    std.sys.Stdio.eprintln("bloodydocs: wrote a site to $folder/. To see it:
+
+  cd $folder
+  blood build docs.main -o docs/docs
+  cd docs
+  ./docs dev
+
+Its pages are in $folder/docs/content/docs.")
+    0
+}
+
+test "the arguments of new are read" {
+    let args = parse_args(["new", "my-docs", "--title", "My project"])
+    assert args.bad == "" && args.folder == "my-docs" && args.title == "My project"
+    assert parse_args(["new", "x", "--from=../bloodydocs"]).from == "../bloodydocs"
+    assert parse_args(["new"]).bad.contains("needs the folder")
+    assert parse_args(["make", "x"]).bad.contains("unknown command `make`")
+    assert parse_args(["new", "x", "--nope"]).bad.contains("--nope")
+    assert parse_args(["new", "x", "--title"]).bad.contains("needs a value")
+    assert parse_args(["--help"]).help
+}

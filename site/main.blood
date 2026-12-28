@@ -15,8 +15,8 @@ pub fn site() -> bloodydocs.Site {
         }),
         description: "The documentation of Blood, and the docs framework written in Blood that builds it.",
         origin: "https://bloodydocs.com",
-        // The card other sites show for a link is drawn: `public/card.png`, 1200 by 630. When `Site`
-        // has a field for it (`image`, on branch `source`), set it here: `image: "/card.png"`.
+        // The card other sites show for a link, 1200 by 630.
+        image: "/card.png",
         logo: MARK.clone(),
         github: "https://github.com/anomalyco/blood",
         links: [
@@ -36,6 +36,12 @@ pub fn site() -> bloodydocs.Site {
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
-    bloodydocs.run(site.site())
+pub fn main() -> u8 needs { bloodydocs.System } {
+    let whole = site.site()
+    let reference = bloodydocs.reference.load("reference", "/docs/reference")
+    whole.files = reference.files("reference")
+    whole.components.append_cloned(reference.components())
+    whole.theme.script.push(bloodydocs.reference.SCRIPT)
+    whole.style.push(bloodydocs.reference.STYLE)
+    bloodydocs.run(whole)
 }

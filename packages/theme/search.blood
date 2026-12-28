@@ -2,44 +2,6 @@
 /// the headings and lines that do.
 namespace bloodydocs.theme
 
-/// The script that defines `window.bloodydocsSearch`, which the dialog asks for matches.
-priv fn search_engine() -> str {
-    SEARCH_STAND_IN.clone()
-}
-
-/// Stands in for the framework's own search script, with the same interface: matches words in
-/// the names, headings and text of `search.json`.
-priv const SEARCH_STAND_IN: str = r#"window.bloodydocsSearch = window.bloodydocsSearch || function (indexUrl) {
-  var records = null, loading = null;
-  function escapeHtml(s) { return s.replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
-  function mark(text, terms) {
-    var re = new RegExp('(' + terms.map(function (t) { return t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }).join('|') + ')', 'ig');
-    return text.split(re).map(function (part, i) { return i % 2 ? '<mark>' + escapeHtml(part) + '</mark>' : escapeHtml(part); }).join('');
-  }
-  return {
-    load: function () {
-      if (!loading) loading = fetch(indexUrl).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }).then(function (data) { records = data; }, function (e) { loading = null; throw e; });
-      return loading;
-    },
-    query: function (text, options) {
-      var terms = text.toLowerCase().split(/\s+/).filter(Boolean), hits = [];
-      if (!records || !terms.length) return [];
-      records.forEach(function (r) {
-        var name = (r.h || r.p).toLowerCase(), body = r.t.toLowerCase(), score = 0;
-        var every = terms.every(function (t) { var a = name.indexOf(t), b = body.indexOf(t); if (a >= 0) score += a === 0 ? 12 : 7; if (b >= 0) score += 2; return a >= 0 || b >= 0; });
-        if (!every) return;
-        var crumbs = r.u.split('#')[0].split('/').slice(2, -1).map(function (s) { return s.charAt(0).toUpperCase() + s.slice(1); });
-        var hit = { url: r.u, page: r.p, crumbs: crumbs, heading: r.h, tag: '', score: score + (r.h ? 0 : 2) };
-        if (terms.some(function (t) { return name.indexOf(t) >= 0; })) hits.push(Object.assign({}, hit, { kind: r.h ? 'heading' : 'page', html: mark(r.h || r.p, terms) }));
-        var at = body.indexOf(terms[0]);
-        if (at >= 0) { var from = Math.max(0, at - 40); hits.push(Object.assign({}, hit, { kind: 'text', html: (from ? '...' : '') + mark(r.t.slice(from, from + 160), terms) })); }
-      });
-      return hits.sort(function (a, b) { return b.score - a.score; }).slice(0, (options && options.limit) || 20);
-    }
-  };
-};
-"#
-
 /// The dialog, closed.
 priv fn push_search(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
     let words = f.words
@@ -54,15 +16,17 @@ priv fn push_search(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
     out.push_str("\"><kbd>Esc</kbd>")
     out.push_str(glyph("x"))
     out.push_str("</button></div>\n")
-    if f.tabs.len() > 1 {
+    let sections = main_tabs(f)
+    if sections.len() > 1 {
         out.push_str("<div class=\"bd-search-tags\" role=\"radiogroup\" aria-label=\"")
         esc(mut out, words.section)
         out.push_str("\"><label><input type=\"radio\" name=\"bd-search-tag\" value=\"\" checked><span>")
         esc(mut out, words.search_all)
         out.push_str("</span></label>")
-        for tab in f.tabs {
+        for tab in sections {
             let title = bloodydocs.html.escape(tab.title)
-            out.push_str("<label><input type=\"radio\" name=\"bd-search-tag\" value=\"$title\">")
+            let tag = bloodydocs.html.escape(tab.tag)
+            out.push_str("<label><input type=\"radio\" name=\"bd-search-tag\" value=\"$tag\">")
             out.push_str(glyph(tab.icon))
             out.push_str("<span>$title</span></label>")
         }
@@ -102,9 +66,9 @@ priv fn push_search(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
     out.push_str("</span><button type=\"button\">")
     esc(mut out, words.search_clear)
     out.push_str("</button></div></template>\n<template data-part=\"sections\">")
-    if f.tabs.len() > 1 {
+    if sections.len() > 1 {
         out.push_str("<div class=\"bd-search-group\" role=\"group\">")
-        for tab in f.tabs {
+        for tab in sections {
             out.push_str("<a class=\"bd-hit\" role=\"option\" href=\"")
             esc(mut out, tab.url)
             out.push_str("\">")

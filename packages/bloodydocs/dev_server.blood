@@ -1,0 +1,264 @@
+/// The connections of `dev` and `preview`: one loop that reads from and writes to every browser
+/// as each is ready, so a slow one holds up no other.
+namespace bloodydocs
+
+/// How `serve` listens.
+pub struct Listen {
+    pub port: u16 = 3000
+    /// The address to listen on. `0.0.0.0` answers other machines on the network too.
+    pub host: str = "127.0.0.1"
+    /// How many ports to try after `port` when it is taken.
+    pub tries: u64 = 0
+}
+
+/// One browser's connection.
+priv struct Client {
+    fd: i32
+    request: std.bytes.Bytes
+    reply: std.bytes.Bytes
+    /// How much of `reply` has been sent.
+    sent: u64
+    answered: bool
+    done: bool
+    /// When it last sent or took something.
+    active: u64
+}
+
+/// A connection that does nothing for this long is closed.
+priv const IDLE_NS: u64 = 10_000_000_000
+
+/// How long after the last request the dev server starts to check links.
+priv const QUIET_NS: u64 = 300_000_000
+
+/// How often the files are looked at while pages are open.
+priv const LOOK_NS: u64 = 250_000_000
+
+priv fn status_text(status: u64) -> str {
+    if status == 200 { return "OK" }
+    if status == 302 { return "Found" }
+    if status == 400 { return "Bad Request" }
+    if status == 404 { return "Not Found" }
+    if status == 405 { return "Method Not Allowed" }
+    "Internal Server Error"
+}
+
+/// The bytes of an HTTP/1.1 response for `reply`.
+priv fn response_bytes(reply: Reply, head_only: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(reply.body.len() + 256)
+    out.push_str("HTTP/1.1 ")
+    out.push_u64(reply.status)
+    out.push_byte(' ')
+    out.push_str(status_text(reply.status))
+    if reply.location.len() > 0 {
+        out.push_str("\r\nLocation: ")
+        // A line end in an address would start a header of its own.
+        for part in reply.location.split("\n") { out.push_str(part.replace("\r", "")) }
+    }
+    out.push_str("\r\nContent-Type: ")
+    out.push_str(reply.kind)
+    out.push_str("\r\nContent-Length: ")
+    out.push_u64(reply.body.len())
+    out.push_str("\r\nCache-Control: ")
+    out.push_str(reply.cache)
+    out.push_str("\r\nConnection: close\r\n\r\n")
+    if !head_only { out.push_bytes(reply.body) }
+    out
+}
+
+/// The method and target of the request in `rx`: `None` until all of it has arrived.
+priv fn read_request(rx: std.bytes.Bytes) -> Option<(str, str)> {
+    let head = std.text.from_utf8_lossy(rx.view_of())
+    if !head.contains("\r\n\r\n") {
+        if rx.len() < 65536 { return .None }
+        return .Some(("", ""))
+    }
+    let line = head[0..bloodydocs.html.find_or_end(head, "\r\n", 0)].clone()
+    let parts = line.split(" ")
+    if parts.len() < 3 || !parts[1].starts_with("/") { return .Some(("", "")) }
+    .Some((parts[0].clone(), parts[1].clone()))
+}
+
+/// Accepts a waiting connection: its descriptor, or -1 when there is none.
+priv fn accept_one(listener: std.os.Fd) -> i32 needs { std.sys.Net } {
+    try {
+        let fd = std.sys.Net.accept_nonblocking(listener)?
+        std.os.into_raw(move fd)
+    } catch {
+        std.sys.IoError { .. } => -1,
+    }
+}
+
+/// Reads what `c` has sent. Answers whether there was anything.
+priv fn receive(mut c: Client) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(c.fd)
+    let got = try {
+        if std.sys.Net.recv_upto(fd, mut c.request, 16384)? == 0 { c.done = true }
+        true
+    } catch {
+        std.sys.IoError { kind, path: _ } => {
+            if !(kind is .WouldBlock) { c.done = true }
+            false
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    got
+}
+
+/// Sends `c` what it has room for. Answers whether it took anything.
+priv fn send_some(mut c: Client) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(c.fd)
+    let took = try {
+        std.sys.Net.send_from(fd, c.reply, c.sent)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => {
+            // A browser that drops the connection half way is not the server's problem.
+            if !(kind is .WouldBlock) { c.done = true }
+            0
+        }
+    }
+    let _ = std.os.into_raw(move fd)
+    c.sent += took
+    if c.sent >= c.reply.len() { c.done = true }
+    took > 0
+}
+
+/// Opens the port `at` asks for, or one of those after it. Answers the listener and its port.
+priv fn open_port(at: Listen) -> (std.os.Fd, u16) needs { std.sys.Net } fails { Error } {
+    let host = at.host
+    let ip = std.sys.Ipv4Addr.parse(host) ?? fail Error { path: "--host $host", message: "should be an IPv4 address, such as 0.0.0.0" }
+    for i in 0..at.tries + 1 {
+        let port = at.port.to_u64() + i
+        if port > 65535 { break }
+        let addr = std.sys.SocketAddr.V4 { ip, port: port.to_u16() }
+        let raw = try {
+            let fd = std.sys.Net.listen(addr, std.sys.ListenOptions {})?
+            std.sys.Net.set_nonblocking(fd, true) ?? ()
+            std.os.into_raw(move fd)
+        } catch {
+            std.sys.IoError { .. } => -1,
+        }
+        if raw >= 0 { return (std.os.from_raw(raw), port.to_u16()) }
+    }
+    let port = at.port
+    fail Error { path: "$host:$port", message: "could not listen on this port; something else may be using it: choose another with --port" }
+}
+
+/// Prints what is wrong with the content, when that is not what was `said` last. Answers it.
+priv fn say_wrong(server: Server, said: str) -> str needs { std.sys.Stdio } {
+    let now = ""
+    for e in server.wrong() {
+        let path = e.path
+        let message = e.message
+        now.push("bloodydocs: $path: $message\n")
+    }
+    if now == said { return now }
+    if now.len() == 0 {
+        std.sys.Stdio.eprintln("bloodydocs: everything is right again")
+    } else {
+        std.sys.Stdio.eprintln(now.trim_end())
+    }
+    now
+}
+
+/// Serves the site until the program is stopped.
+pub fn serve(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    let (listener, port) = open_port(at)?
+    let docs = site.docs_url()
+    let start = if site.find_route(site.route_url("/")) is .Some(_) { site.route_url("/") } else { docs }
+    std.sys.Stdio.eprintln("bloodydocs: serving http://localhost:$port$start")
+    if at.host != "127.0.0.1" { std.sys.Stdio.eprintln("bloodydocs: other machines can reach it on port $port of this one") }
+    std.sys.Stdio.eprintln("bloodydocs: pages reload when content changes; press Ctrl+C to stop")
+    let server = Server.new(site)
+    let _ = server.refresh()
+    let said = say_wrong(server, "")
+    answer_all(listener, mut server, "", said)
+    std.sys.Net.close(move listener) ?? ()
+}
+
+/// Serves the built site in `site.out` until the program is stopped.
+pub fn preview(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    let out = site.out
+    if !file_exists(join_path(out, "404.html")) { fail Error { path: out.clone(), message: "holds no built site: run `build` first" } }
+    let (listener, port) = open_port(at)?
+    let root = site.root
+    std.sys.Stdio.eprintln("bloodydocs: serving $out/ on http://localhost:$port$root/")
+    if at.host != "127.0.0.1" { std.sys.Stdio.eprintln("bloodydocs: other machines can reach it on port $port of this one") }
+    std.sys.Stdio.eprintln("bloodydocs: press Ctrl+C to stop")
+    let server = Server.new(site)
+    answer_all(listener, mut server, out, "")
+    std.sys.Net.close(move listener) ?? ()
+}
+
+/// Answers every connection to `listener`: from the folder `built` when it is not empty, from
+/// `server` otherwise. `told` is what has been printed about the content.
+priv fn answer_all(listener: std.os.Fd, mut server: Server, built: str, told: str) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } {
+    let clients: Vec<Client> = []
+    let said = told.clone()
+    let looked = std.sys.Clock.now()
+    let last_request = looked
+    while true {
+        let now = std.sys.Clock.now()
+        let busy = false
+        while clients.len() < 256 {
+            let fd = accept_one(listener)
+            if fd < 0 { break }
+            clients.push(Client { fd, request: std.bytes.Bytes.with_capacity(2048), reply: std.bytes.Bytes.new(), sent: 0, answered: false, done: false, active: now })
+            busy = true
+        }
+        for c in mut clients {
+            if !c.answered {
+                if receive(mut c) {
+                    busy = true
+                    c.active = now
+                }
+                if read_request(c.request) is .Some((method, target)) {
+                    c.answered = true
+                    let reply = if method == "GET" || method == "HEAD" {
+                        if built.len() > 0 {
+                            respond_built(built, server.site.root, target)
+                        } else {
+                            // The state is asked for all the time; a page has to be what is on disk.
+                            let polled = target == "/__bloodydocs/rev"
+                            // `looked` can be after `now`: the request before this one may have moved it.
+                            if now > looked + (if polled { LOOK_NS } else { LOOK_NS / 5 }) {
+                                if server.refresh() && server.errors.len() > 0 { said = say_wrong(server, said) }
+                                looked = std.sys.Clock.now()
+                            }
+                            if !polled { last_request = looked }
+                            server.respond(target)
+                        }
+                    } else if method.len() == 0 {
+                        text_reply(400, "text/plain", "This is not a request for a page.\n")
+                    } else {
+                        text_reply(405, "text/plain", "Only GET is served here.\n")
+                    }
+                    c.reply = response_bytes(reply, method == "HEAD")
+                    c.done = false
+                    busy = true
+                }
+            }
+            if c.answered && !c.done && send_some(mut c) {
+                busy = true
+                c.active = now
+            }
+            if now > c.active + IDLE_NS { c.done = true }
+        }
+        let i: u64 = 0
+        while i < clients.len() {
+            if clients[i].done {
+                std.sys.Net.close(std.os.from_raw(clients[i].fd)) ?? ()
+                let _ = clients.try_remove(i)
+            } else {
+                i += 1
+            }
+        }
+        if busy { continue }
+        if built.len() == 0 && clients.len() == 0 && now > last_request + QUIET_NS {
+            if server.check_next() {
+                if server.checked { said = say_wrong(server, said) }
+                continue
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(if clients.len() > 0 { 1 } else { 8 }))
+    }
+}

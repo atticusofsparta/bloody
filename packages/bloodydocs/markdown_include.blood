@@ -9,13 +9,19 @@ namespace bloodydocs.markdown
 /// runs. One that cannot be read, or that includes itself, leaves a `bloodydocs.problem` in its
 /// place.
 pub fn expand_includes(text: str, path: str) -> str needs { std.sys.Fs } {
+    let read: Vec<str> = []
+    expand_noting(text, path, mut read)
+}
+
+/// `expand_includes` that also adds the files it read, or could not read, to `read`.
+pub fn expand_noting(text: str, path: str, mut read: Vec<str>) -> str needs { std.sys.Fs } {
     if !text.contains("::include") { return text.clone() }
     let open: Vec<str> = [std.path.normalize(path)]
-    expand_file(text, path, mut open)
+    expand_file(text, path, mut open, mut read)
 }
 
 /// `open` holds the files being read, the page first.
-priv fn expand_file(text: str, path: str, mut open: Vec<str>) -> str needs { std.sys.Fs } {
+priv fn expand_file(text: str, path: str, mut open: Vec<str>, mut read: Vec<str>) -> str needs { std.sys.Fs } {
     let out = std.bytes.Bytes.with_capacity(text.len() + 1024)
     let fence: u64 = 0
     let fence_char: u8 = 0
@@ -35,7 +41,7 @@ priv fn expand_file(text: str, path: str, mut open: Vec<str>) -> str needs { std
                 let d = parse_directive(start[2..].trim())
                 if d.name == "include" {
                     let indent = line[0..line.len() - start.len()]
-                    push_indented(mut out, read_include(d, path, mut open), indent)
+                    push_indented(mut out, read_include(d, path, mut open, mut read), indent)
                     continue
                 }
             }
@@ -67,7 +73,7 @@ priv fn folder_of(path: str) -> str {
 }
 
 /// What the directive `d`, written in the file at `path`, stands for.
-priv fn read_include(d: Directive, path: str, mut open: Vec<str>) -> str needs { std.sys.Fs } {
+priv fn read_include(d: Directive, path: str, mut open: Vec<str>, mut read: Vec<str>) -> str needs { std.sys.Fs } {
     let target = if d.target.len() > 0 { d.target.trim() } else { d.label.trim() }
     let hash = bloodydocs.html.find_or_end(target, "#", 0)
     let name = if hash < target.len() { target[hash + 1..].clone() } else { "" }
@@ -76,6 +82,7 @@ priv fn read_include(d: Directive, path: str, mut open: Vec<str>) -> str needs {
     let written = target[0..hash].clone()
     let from_program = attr_value(d.attrs, "cwd") is .Some(_)
     let file = std.path.normalize(if from_program { written } else { std.path.join(folder_of(path), written) })
+    if !read.contains(file) { read.push(file.clone()) }
     let text = try {
         bloodydocs.read_text(file)?
     } catch {
@@ -85,7 +92,11 @@ priv fn read_include(d: Directive, path: str, mut open: Vec<str>) -> str needs {
         for i in 0..open.len() {
             if open[i] == file { return bloodydocs.problem("`$file` includes itself.") }
         }
-        let (_, body) = bloodydocs.split_frontmatter(text)
+        let body = try {
+            bloodydocs.split_frontmatter(text)?.body
+        } catch {
+            bloodydocs.BadFrontmatter { line, message } => return bloodydocs.problem("`::include($target)`: `$file:$line` $message."),
+        }
         let piece = ""
         if name.len() == 0 {
             piece = without_regions(body)
@@ -97,7 +108,7 @@ priv fn read_include(d: Directive, path: str, mut open: Vec<str>) -> str needs {
             return bloodydocs.problem("`$file` has no heading and no `#region` named `$name`.")
         }
         open.push(file.clone())
-        let whole = expand_file(piece, file, mut open)
+        let whole = expand_file(piece, file, mut open, mut read)
         open.truncate(open.len() - 1)
         return move_links(whole, folder_of(file), folder_of(std.path.normalize(path)))
     }

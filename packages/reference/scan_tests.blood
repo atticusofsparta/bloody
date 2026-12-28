@@ -1,0 +1,148 @@
+/// Tests of the reader of Blood source.
+namespace bloodydocs.reference
+
+priv const SAMPLE: str = r#"/// A shop: what it sells
+/// and to whom.
+///
+/// More about it.
+namespace shop.cart;
+
+// A plain comment is not documentation.
+/// A line item.
+@derive(Copy, std.Eq,)
+pub struct Line {
+    /// What is sold.
+    pub sku: str
+    pub tags: Map<str, Vec<u64>> = Map.new<str, Vec<u64>>(), // trailing
+    qty: u64 = 1, pub note: str = "a, b } \" {",
+    priv secret: u64
+}
+
+pub enum shop.Status<T> {
+    Open,
+    /// Paid at a time.
+    Paid { at: u64, by: Option<T> }
+    Pair(u64, u64)
+}
+
+pub const MAX: u64 = 1 << 20;
+pub const LONG: str =
+    "x"
+pub type Percent = u64 where self <= 100
+    && self != 13;
+
+/// Adds two numbers. The `}` in this comment closes nothing.
+@inline
+@overflow(wrap)
+pub fn add<T: ?Discard>(
+    a: u64, // the first
+    move b: T,
+) -> Option<view T> from { b }
+    needs { std.sys.Fs, std.sys.Clock } fails { std.Malformed }
+    requires a < 0x10 && b != '}' {
+    let s = "brace } ${f("}")} $${"
+    let r = r"\" // raw
+    '{'
+}
+fn bare(f: |T| -> R fails E) = @intrinsic("bare");
+priv fn hidden() {}
+pub shareable service Store default Store.Live {
+    fn read(path: str) -> str fails { std.sys.IoError };
+    /// Reads twice.
+    fn twice(path: str) -> str { "$path }" }
+    fn cb(f: fn(u64) -> u64) -> fn(u64) -> u64
+    fn last()
+}
+pub layer Store.Live(move at: str): Store needs { std.sys.Fs } {
+    fn read(path: str) -> str { "" }
+}
+pub bundle Quiet = { Store.Live, std.sys.Clock.Fixed }
+impl<T: std.Eq> std.Eq for Line { fn eq(a: Self, b: Self) -> bool { true } }
+test "a } brace" { assert true }
+pub fn r#type(r#in: u64) {}
+pub linear struct Handle { priv raw: u64 }
+"#
+
+priv fn find_decl(s: Scanned, name: str) -> Decl {
+    for d in s.decls {
+        if d.name == name { return d.clone() }
+    }
+    Decl { kind: "", name: "", namespace_name: "", line: 0, head: "" }
+}
+
+test "a file's comment, namespaces and lines are read" {
+    let s = scan(SAMPLE)
+    assert s.doc == "A shop: what it sells\nand to whom.\n\nMore about it."
+    let line = find_decl(s, "Line")
+    assert line.namespace_name == "shop.cart"
+    assert line.line == 10
+    assert line.doc == "A line item."
+    assert line.attrs == ["@derive(Copy, std.Eq)"]
+    assert find_decl(s, "Quiet").line == 56
+}
+
+test "a struct's fields keep their types, defaults and comments" {
+    let line = find_decl(scan(SAMPLE), "Line")
+    assert line.head == "pub struct Line"
+    assert line.sealed
+    assert line.members.len() == 4
+    assert line.members[0].name == "sku" && line.members[0].text == "str" && line.members[0].default == ""
+    assert line.members[0].doc == "What is sold."
+    assert line.members[1].text == "Map<str, Vec<u64>>"
+    assert line.members[1].default == "Map.new<str, Vec<u64>>()"
+    assert line.members[2].name == "qty" && line.members[2].default == "1"
+    assert line.members[3].name == "note" && line.members[3].default == "\"a, b } \\\" {\""
+}
+
+test "an enum's variants keep what they carry" {
+    let status = find_decl(scan(SAMPLE), "shop.Status")
+    assert status.head == "pub enum shop.Status<T>"
+    assert status.members.len() == 3
+    assert status.members[0].name == "Open" && status.members[0].text == ""
+    assert status.members[1].text == "{ at: u64, by: Option<T> }" && status.members[1].doc == "Paid at a time."
+    assert status.members[2].text == "(u64, u64)"
+}
+
+test "constants, refined types and bundles end where their line does" {
+    let s = scan(SAMPLE)
+    assert find_decl(s, "MAX").head == "pub const MAX: u64" && find_decl(s, "MAX").value == "1 << 20"
+    assert find_decl(s, "LONG").value == "\"x\""
+    assert find_decl(s, "Percent").head == "pub type Percent = u64 where self <= 100 && self != 13"
+    assert find_decl(s, "Quiet").value == "{ Store.Live, std.sys.Clock.Fixed }"
+}
+
+test "a function's head holds its effects and contracts, and not its body" {
+    let s = scan(SAMPLE)
+    let add = find_decl(s, "add")
+    assert add.head == "pub fn add<T: ?Discard>(a: u64, move b: T) -> Option<view T> from { b } needs { std.sys.Fs, std.sys.Clock } fails { std.Malformed } requires a < 0x10 && b != '}'"
+    assert add.doc.starts_with("Adds two numbers.")
+    assert find_decl(s, "bare").head == "fn bare(f: |T| -> R fails E)"
+    assert find_decl(s, "hidden").private
+    assert find_decl(s, "type").head == "pub fn type(in: u64)"
+    assert find_decl(s, "Handle").sealed && find_decl(s, "Handle").members.len() == 0
+}
+
+test "a service's functions are read with or without a body or a semicolon" {
+    let s = scan(SAMPLE)
+    let store = find_decl(s, "Store")
+    assert store.head == "pub shareable service Store default Store.Live"
+    assert store.members.len() == 4
+    assert store.members[0].text == "fn read(path: str) -> str fails { std.sys.IoError }" && store.members[0].default == ""
+    assert store.members[1].default == ".." && store.members[1].doc == "Reads twice."
+    assert store.members[2].text == "fn cb(f: fn(u64) -> u64) -> fn(u64) -> u64"
+    assert store.members[3].text == "fn last()"
+    assert find_decl(s, "Store.Live").head == "pub layer Store.Live(move at: str): Store needs { std.sys.Fs }"
+    let impls: u64 = 0
+    for d in s.decls {
+        if d.kind == "impl" { impls += 1 }
+    }
+    assert impls == 1
+}
+
+test "a file that ends inside something is read as far as it goes" {
+    assert scan("pub struct A { x: u64").decls.len() == 1
+    assert scan("pub fn f(").decls.len() == 1
+    assert scan("/// only a comment").decls.len() == 0
+    assert scan("").decls.len() == 0
+    assert scan("}}} ) pub fn ok() {}").decls.len() == 1
+}

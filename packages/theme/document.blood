@@ -17,6 +17,28 @@ priv fn frame_for(site: bloodydocs.Site, src: bloodydocs.Source, url: str, dev: 
     Frame { url: url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tabs(url), dev }
 }
 
+/// The root folders by the choice they belong to, outermost first: the parts of the site, then
+/// the versions of one of them, say.
+priv fn tab_groups(f: Frame) -> Vec<Vec<bloodydocs.Tab>> {
+    let groups: Vec<Vec<bloodydocs.Tab>> = []
+    for tab in f.tabs {
+        let at = groups.len()
+        for i in 0..groups.len() {
+            if groups[i][0].level == tab.level && groups[i][0].kind == tab.kind { at = i }
+        }
+        if at == groups.len() { groups.push([]) }
+        groups[at].push(tab.clone())
+    }
+    groups
+}
+
+/// The outermost root folders.
+priv fn main_tabs(f: Frame) -> Vec<bloodydocs.Tab> {
+    let groups = tab_groups(f)
+    if groups.len() == 0 { return [] }
+    groups[0].clone()
+}
+
 priv fn esc(mut out: std.bytes.Bytes, s: str) {
     bloodydocs.html.push_escaped(mut out, s)
 }
@@ -229,22 +251,22 @@ priv fn push_two_lines(mut out: std.bytes.Bytes, title: str, description: str) {
     out.push_str("</span>")
 }
 
-/// The menu of the site's languages, for a site with more than one.
+/// The menu of the site's languages, for a site with more than one: this page in each of them.
 priv fn push_languages(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
-    if site.locales.len() < 2 { return }
+    let places = if src.find(f.url) is .Some(i) { src.alternates(i) } else { site.languages(f.url) }
+    if places.len() < 2 { return }
     let label = bloodydocs.html.escape(f.words.language)
     out.push_str("<details class=\"bd-menu bd-languages\"><summary class=\"bd-tap\" aria-label=\"$label\" title=\"$label\">")
     out.push_str(glyph("globe"))
     out.push_str("</summary><div class=\"bd-sheet\">")
-    for i in 0..site.locales.len() {
-        let code = bloodydocs.html.escape(site.locales[i].code)
-        let here = site.locales[i].code == f.lang
+    for place in places {
+        let code = bloodydocs.html.escape(place.lang)
         out.push_str("<a class=\"bd-option\" lang=\"$code\" hreflang=\"$code\" href=\"")
-        esc(mut out, locale_url(site, src, f.url, i))
-        out.push_str(if here { "\" aria-current=\"true\"><span>" } else { "\"><span>" })
-        esc(mut out, site.locales[i].name)
+        esc(mut out, place.url)
+        out.push_str(if place.current { "\" aria-current=\"true\"><span>" } else { "\"><span>" })
+        esc(mut out, place.name)
         out.push_str("</span>")
-        if here { out.push_str(glyph("check")) }
+        if place.current { out.push_str(glyph("check")) }
         out.push_str("</a>")
     }
     out.push_str("</div></details>")
