@@ -92,4 +92,5 @@ off.
 - Bloody is at version 0.1.0, and names may still change.
 - Blood has no package registry, so a site carries a copy of the framework or
   [points to its Git repository](./quick-start.md#in-a-project-you-have).
-- The repository does not state a license yet. Ask its owner before you ship the code as part of yours.
+- It is under the [MIT License](https://github.com/madster456/bloody/blob/main/LICENSE). You may use it, change it and ship it, also in
+  something you sell, as long as a copy keeps the license.

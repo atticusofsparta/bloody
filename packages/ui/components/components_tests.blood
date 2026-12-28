@@ -303,10 +303,21 @@ test "a function's type is read into what it takes and answers" {
     assert read_fn("Vec<str>").takes.len() == 0
 }
 
+test "a row of a component has a class, which keeps the styles of HTML rows off it" {
+    // `PROSE_STYLE` draws every `<details>` in a page that has no class: those an author wrote.
+    for src in [
+        ":::files\ndocs/\n  index.md\nsrc/ {closed}\n  main.blood\n:::\n", ":::details[More]\nText.\n:::\n",
+        ":::accordion\n::item[One]\nText.\n:::\n", ":::fields[Site]\n/// Its name.\npub title: str\n:::\n", "::toc\n\n## One\n",
+    ] {
+        let html = html_of(src)
+        assert html.contains("<details class=") && !html.contains("<details>") && !html.contains("<details open")
+    }
+}
+
 test "files draws a tree from an indented list" {
     let html = html_of(":::files\nsrc/\n  main.blood  The `entry` {highlight}\n  ui/ {closed}\n    style.css\nempty/\nREADME.md\n:::\n")
-    assert html.contains("<li><details open><summary class=\"bd-file\">")
-    assert html.contains("<li><details><summary class=\"bd-file\">")
+    assert html.contains("<li><details class=\"bd-folder\" open><summary class=\"bd-file\">")
+    assert html.contains("<li><details class=\"bd-folder\"><summary class=\"bd-file\">")
     assert html.contains("<span class=\"bd-file-name\">src</span></summary><ul>")
     assert html.contains("<li><div class=\"bd-file bd-file-on\"><svg")
     assert html.contains("<span class=\"bd-file-name\">main.blood</span> <span class=\"bd-file-note\">The <code>entry</code></span></div></li>")
@@ -319,7 +330,7 @@ test "files draws a tree from an indented list" {
 test "files reads what the tree command prints" {
     let html = html_of(":::files\nproject\n├── src\n│\u{a0}\u{a0} ├── main.blood\n│   └── ui\n│       └── view.blood\n└── package.lock\n:::\n")
     assert html == html_of(":::files\nproject/\n  src/\n    main.blood\n    ui/\n      view.blood\n  package.lock\n:::\n")
-    assert count(html, "<details open>") == 3
+    assert count(html, "<details class=\"bd-folder\" open>") == 3
 }
 
 priv const LISTED: str = "ui/\n  gone/\n    a.txt\n  kit/\n    b{1}  x.blood\n  main.blood\n  notes.md\n"
@@ -334,9 +345,9 @@ test "files draws a folder of the project" {
     let html = with_folder("::files{from=\"site/ui\"}\n")
     assert html.contains("<span class=\"bd-file-name\">ui</span>")
     assert html.contains("<span class=\"bd-file-name\">b{1}  x.blood</span></div>")
-    assert count(html, "<details open>") == 3
+    assert count(html, "<details class=\"bd-folder\" open>") == 3
     let shut = with_folder("::files{from=\"site/ui\" closed}\n")
-    assert count(shut, "<details open>") == 1 && count(shut, "<details>") == 2
+    assert count(shut, "<details class=\"bd-folder\" open>") == 1 && count(shut, "<details class=\"bd-folder\">") == 2
     let some = with_folder("::files{from=\"site/ui\" only=\".blood notes.md\"}\n")
     assert !some.contains("gone") && !some.contains("a.txt") && some.contains("notes.md") && some.contains("kit")
     // The component still draws what a page lists itself.
@@ -374,8 +385,8 @@ test "gallery lays its pictures out, and reports one without any" {
 
 test "files opens and closes folders as told, and reports what it cannot read" {
     let html = html_of(":::files{closed}\na/\n  b/ {open}\n    c\nd\n    e\n  f\n:::\n")
-    assert count(html, "<details>") == 2
-    assert count(html, "<details open>") == 1
+    assert count(html, "<details class=\"bd-folder\">") == 2
+    assert count(html, "<details class=\"bd-folder\" open>") == 1
     assert count(html, "<ul>") == count(html, "</ul>")
     assert problem_of(":::files\n:::\n").contains("is empty")
     assert problem_of(":::files\na.txt {bold}\n:::\n") == "A line of `:::files` has no setting `bold`. It takes `open`, `closed`, `highlight` and `icon`."
