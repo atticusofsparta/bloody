@@ -1,0 +1,44 @@
+/// Three checkboxes and one above them that sums them up.
+namespace preview
+
+@derive(Copy)
+enum Msg { Toggle(u64), All }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    picked: [bool; 3] = [true, false, false]
+}
+
+const PARTS: [str; 3] = ["Compiler", "Standard library", "Documentation"]
+
+/// Draws the checkboxes from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let count = picked(s)
+    let all: ui.kit.CheckState = if count == 3 { .Checked } else if count == 0 { .Unchecked } else { .Indeterminate }
+    v.col("root", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        ui.kit.checkbox(mut v, "all", "Install everything", all, Msg.All, s.theme)
+        v.col("parts", ui.Box { gap: 4.0, pad: ui.Insets { left: 24.0 } }) { mut v =>
+            for i in 0..3u64 {
+                ui.kit.checkbox(mut v, PARTS[i], PARTS[i], if s.picked[i] { .Checked } else { .Unchecked }, Msg.Toggle(i), s.theme)
+            }
+        }
+    }
+}
+
+fn picked(s: Model) -> u64 {
+    let n: u64 = 0
+    for p in s.picked { if p { n += 1 } }
+    n
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Toggle(i) => s.picked[i] = !s.picked[i]
+        Msg.All => {
+            let to = picked(s) < 3
+            s.picked = [to, to, to]
+        }
+    }
+    cmds
+}

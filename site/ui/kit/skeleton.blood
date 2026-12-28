@@ -1,0 +1,43 @@
+/// Grey shapes that hold the place of a card until it has loaded.
+namespace preview
+
+@derive(Copy)
+enum Msg { Load, Loaded }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    loading: bool = true
+}
+
+/// Draws the card, or its skeleton.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        ui.kit.card_toned(mut v, "card", .Outlined, s.theme) { mut v =>
+            v.row("person", ui.Box { h: .Fixed(56.0), gap: 14.0, align: .Center }) { mut v =>
+                if s.loading {
+                    ui.kit.skeleton(mut v, "face", .Fixed(40.0), .Fixed(40.0), 20.0, s.theme)
+                    v.col("lines", ui.Box { w: .Fixed(220.0) }) { mut v =>
+                        ui.kit.skeleton_lines(mut v, "text", 2, 12.0, 8.0, s.theme)
+                    }
+                } else {
+                    let white = ui.Color.from_rgb(0xffffff, 1.0)
+                    ui.kit.avatar_initials(mut v, "face", "AL", 40.0, ui.Theme.dark().accent, white, .Circle)
+                    v.col("lines", ui.Box { gap: 4.0 }) { mut v =>
+                        v.label("Ada Lovelace")
+                        v.label("Wrote the first program, in 1843.")
+                    }
+                }
+            }
+        }
+        ui.kit.button(mut v, "load", if s.loading { "Finish loading" } else { "Load again" }, ui.kit.ButtonStyle {}, s.theme, if s.loading { Msg.Loaded } else { Msg.Load })
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Load => s.loading = true
+        Msg.Loaded => s.loading = false
+    }
+    cmds
+}

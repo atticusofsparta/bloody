@@ -1,0 +1,57 @@
+/// A list that grows, shrinks and is put in another order.
+namespace preview
+
+@derive(Copy)
+enum Msg { Add, Remove(u64), Up(u64) }
+
+struct Task { id: u64, name: str }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    tasks: Vec<Task> = [Task { id: 1, name: "Read the guide" }, Task { id: 2, name: "Open a window" }, Task { id: 3, name: "Draw a list" }]
+    next: u64 = 4
+}
+
+/// Draws the tasks. Each row is named by the task's own number, so it keeps its place in the
+/// mind of the window when the order changes.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    let t = if s.theme is .Light { ui.Theme.light() } else { ui.Theme.dark() }
+    let row = v.style(ui.Style { bg: .Some(t.surface), radius: 7.0, animate: true, fade_enter: true, fade_exit: true })
+    v.col("root", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        v.row("head", ui.Box.row(10.0)) { mut v =>
+            v.label("${s.tasks.len()} task${if s.tasks.len() == 1 { "" } else { "s" }}")
+            v.space()
+            ui.kit.button(mut v, "add", "Add a task", ui.kit.ButtonStyle { size: .Sm }, s.theme, Msg.Add)
+        }
+        v.scroll("tasks", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+            for task in s.tasks {
+                v.row_ix(task.id, ui.Box { h: .Fixed(36.0), gap: 6.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: row }) { mut v =>
+                    v.label(task.name)
+                    v.space()
+                    ui.kit.icon_button(mut v, "up", "Move ${task.name} up", "chevron.up", .Sm, .Ghost, s.theme, Msg.Up(task.id))
+                    ui.kit.icon_button(mut v, "remove", "Remove ${task.name}", "xmark", .Sm, .Ghost, s.theme, Msg.Remove(task.id))
+                }
+            }
+        }
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Add => {
+            s.tasks.push(Task { id: s.next, name: "Task ${s.next}" })
+            s.next += 1
+        }
+        Msg.Remove(id) => s.tasks.retain(|task| task.id != id)
+        Msg.Up(id) => {
+            for i in 1..s.tasks.len() {
+                if s.tasks[i].id == id {
+                    s.tasks.swap(i, i - 1)
+                    break
+                }
+            }
+        }
+    }
+    cmds
+}

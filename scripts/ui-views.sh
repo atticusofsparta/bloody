@@ -3,10 +3,16 @@
 #
 #   scripts/ui-views.sh [site folder]        the folder defaults to site
 #
-# Every Blood file in <site>/ui is one view: a `Model`, a `Msg`, and the functions `draw` and
-# `on`, in `namespace preview`. Each is compiled to WebAssembly on its own, together with
-# scripts/wasm/frame.blood, and written to <site>/.bloodydocs/ui/<name>/. The browser host that
-# runs them comes from Blood's `ui.web` package and goes to <site>/.bloodydocs/ui/host/.
+# A view is one Blood file: a `Model`, a `Msg`, and the functions `draw` and `on`, in
+# `namespace preview`. A file in <site>/ui is compiled to a WebAssembly module of its own. The
+# files of a folder in <site>/ui, such as <site>/ui/kit, are compiled together into one module
+# that all of them share, so a browser fetches it once (scripts/wasm/pack.awk says how).
+# Either way pages call a view by the name of its file.
+#
+# The results go to <site>/.bloodydocs/ui: <view>/index.html for every view, with its module
+# beside it, and host/ with what they share: the browser host from Blood's `ui.web` package and
+# the modules of the folders. A view whose `Model` has a field `theme: ui.tokens.Theme` follows
+# the page's theme.
 #
 # Needs Blood, and Clang and wasm-ld 19 or newer. The first run fetches Blood's `ui` packages.
 set -euo pipefail
@@ -22,14 +28,34 @@ stage="$root/.bloodydocs/ui-stage"
 blood="${BLOOD:-blood}"
 
 shopt -s nullglob
-files=()
-for file in "$views"/*.blood; do
-    case "$(basename "$file")" in package.blood | *_tests.blood) continue ;; esac
-    files+=("$file")
+# Puts the views of the folder $1 into `found`. (macOS still ships a Bash without `mapfile`.)
+views_in() {
+    local file
+    found=()
+    for file in "$1"/*.blood; do
+        case "$(basename "$file")" in package.blood | *_tests.blood) continue ;; esac
+        found+=("$file")
+    done
+}
+views_in "$views"
+singles=(${found[@]+"${found[@]}"})
+packs=()
+names=()
+for file in ${singles[@]+"${singles[@]}"}; do names+=("$(basename "$file" .blood)"); done
+for dir in "$views"/*/; do
+    views_in "${dir%/}"
+    [[ ${#found[@]} -gt 0 ]] || continue
+    packs+=("${dir%/}")
+    for file in "${found[@]}"; do names+=("$(basename "$file" .blood)"); done
 done
-if [[ ${#files[@]} -eq 0 ]]; then
+if [[ ${#names[@]} -eq 0 ]]; then
     echo "ui-views: no views in $views"
     exit 0
+fi
+twice="$(printf '%s\n' "${names[@]}" host | sort | uniq -d | head -1)"
+if [[ -n "$twice" ]]; then
+    echo "ui-views: two views are named $twice; pages could not tell them apart" >&2
+    exit 1
 fi
 if [[ ! -f "$views/package.blood" ]]; then
     echo "ui-views: $views/package.blood is missing; copy it from site/ui/package.blood" >&2
@@ -47,42 +73,114 @@ mkdir -p "$stage/preview" "$out/host"
 toolchain="$(grep -oE 'toolchain: "[^"]+"' "$root/workspace.blood" || true)"
 printf 'Workspace {\n    members: ["preview"]\n    %s\n}\n' "$toolchain" > "$stage/workspace.blood"
 cmp -s "$views/package.blood" "$stage/preview/package.blood" || cp "$views/package.blood" "$stage/preview/package.blood"
-cmp -s "$here/wasm/frame.blood" "$stage/preview/frame.blood" || cp "$here/wasm/frame.blood" "$stage/preview/frame.blood"
 if [[ ! -f "$stage/package.lock" || "$stage/preview/package.blood" -nt "$stage/package.lock" ]]; then
     (cd "$stage" && "$blood" pkg lock)
 fi
 
-built=0
-for file in "${files[@]}"; do
-    name="$(basename "$file" .blood)"
-    wasm="$out/$name/surface.wasm"
-    if [[ -f "$wasm" && "$wasm" -nt "$file" && "$wasm" -nt "$stage/preview/frame.blood" && "$wasm" -nt "$stage/preview/package.blood" ]]; then
-        [[ "$out/$name/index.html" -nt "$here/wasm/frame.html" ]] || sed "s/{{name}}/$name/g" "$here/wasm/frame.html" > "$out/$name/index.html"
-        continue
-    fi
-    cp "$file" "$stage/preview/view.blood"
-    # A view whose model has a field `light: bool` is told which theme the page has.
-    if grep -qE '^[[:space:]]+(pub )?light: bool' "$file"; then
-        follow='mut m: Model, light: bool) -> bool {\n    m.light = light\n    true\n}'
-    else
-        follow='mut _m: Model, _light: bool) -> bool { false }'
-    fi
-    printf '/// Written by scripts/ui-views.sh.\nnamespace preview\n\n/// Gives the view the theme of the page, if it follows it.\nfn follow('"$follow"'\n' > "$stage/preview/theme.blood"
-    if ! (cd "$stage" && "$blood" build preview --cdylib --target wasm32-unknown-unknown -o surface.wasm); then
-        echo "ui-views: $file did not compile" >&2
+themed() { grep -qE '^ *(pub )?theme: ui\.tokens\.Theme\b' "$1"; }
+
+# Whether the module $1 is older than any of the files after it, or than what builds it.
+stale() {
+    local module="$1" file
+    shift
+    [[ -f "$module" ]] || return 0
+    for file in "$@" "$views/package.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood,runs.blood,frame.html,pack.awk}; do
+        [[ "$module" -nt "$file" ]] || return 0
+    done
+    return 1
+}
+
+# Empties the staging package but for its manifest, and puts the exports in.
+clear_stage() {
+    find "$stage/preview" -name '*.blood' ! -name package.blood -delete
+    cp "$here/wasm/frame.blood" "$here/wasm/runs.blood" "$stage/preview/"
+}
+
+# Compiles what is staged for $1 to the module $2.
+compile() {
+    if ! (cd "$stage" && "$blood" build preview --cdylib --target wasm32-unknown-unknown --opt=z -o surface.wasm); then
+        echo "ui-views: $1 did not compile" >&2
         exit 1
     fi
-    mkdir -p "$out/$name"
-    cp "$stage/surface.wasm" "$wasm"
-    sed "s/{{name}}/$name/g" "$here/wasm/frame.html" > "$out/$name/index.html"
-    echo "ui-views: built $name ($(wc -c < "$wasm") bytes)"
+    mkdir -p "$(dirname "$2")"
+    cp "$stage/surface.wasm" "$2"
+    echo "ui-views: built ${1#"$views/"} ($(wc -c < "$2") bytes)"
     built=$((built + 1))
+}
+
+# Writes the page of the view at $1: the view number $2 of the module in the folder $3, with the
+# host in $4. Both folders are relative, $3 to the page and $4 to $3.
+page() {
+    local name
+    name="$(basename "$1" .blood)"
+    mkdir -p "$out/$name"
+    sed -e "s|{{name}}|$name|g" -e "s|{{view}}|$2|g" -e "s|{{module}}|$3|g" -e "s|{{host}}|$4|g" \
+        "$here/wasm/frame.html" > "$out/$name/index.html"
+}
+
+built=0
+for file in ${singles[@]+"${singles[@]}"}; do
+    module="$out/$(basename "$file" .blood)/surface.wasm"
+    stale "$module" "$file" || continue
+    clear_stage
+    cp "$file" "$stage/preview/view.blood"
+    {
+        printf '/// Written by scripts/ui-views.sh for one view.\nnamespace preview\n\n'
+        printf 'fn open_model(_view: u32) -> Model { Model {} }\n\n'
+        if themed "$file"; then
+            printf 'fn follow(mut m: Model, theme: ui.tokens.Theme) -> bool {\n    m.theme = theme\n    true\n}\n'
+        else
+            printf 'fn follow(mut _m: Model, _theme: ui.tokens.Theme) -> bool { false }\n'
+        fi
+    } > "$stage/preview/open.blood"
+    compile "$file" "$module"
+    page "$file" 0 ./ ../host/
 done
 
-# A view whose file is gone leaves the built site too.
+for dir in ${packs[@]+"${packs[@]}"}; do
+    pack="$(basename "$dir")"
+    module="$out/host/$pack/surface.wasm"
+    views_in "$dir"
+    files=("${found[@]}")
+    # A file that is gone changes the folder, not the files left.
+    stale "$module" "${files[@]}" "$dir" || continue
+    clear_stage
+    variants="$stage/variants"
+    : > "$variants"
+    fields="" themes="" draws="" ons=""
+    for i in "${!files[@]}"; do
+        # File names may hold a `-`, which Blood's names may not.
+        name="$(basename "${files[$i]}" .blood)"
+        name="${name//-/_}"
+        awk -v name="$name" -v variants="$variants" -f "$here/wasm/pack.awk" "${files[$i]}" > "$stage/preview/view_$name.blood"
+        fields+="    $name: preview.$name.Model = preview.$name.Model {}"$'\n'
+        if themed "${files[$i]}"; then themes+="        $i => { m.$name.theme = theme; true }"$'\n'; fi
+        draws+="        $i => preview.$name.draw(s.$name, mut v)"$'\n'
+        ons+="        $i => preview.$name.on(mut s.$name, move msg, move cmds)"$'\n'
+    done
+    {
+        printf '/// Written by scripts/ui-views.sh: the views of `%s`, which share this module.\nnamespace preview\n\n' "$pack"
+        # A message that owns memory, such as an edit of a text field, cannot be copied.
+        grep -q 'own memory' "$variants" || printf '@derive(Copy)\n'
+        # `Idle` belongs to no view, so the last arm the packing adds is never one too many.
+        printf 'enum Msg {\n    Idle\n%s\n}\n\n' "$(cat "$variants")"
+        printf 'struct Model {\n    view: u32 = 0\n%s}\n\n' "$fields"
+        printf 'fn open_model(view: u32) -> Model { Model { view } }\n\n'
+        printf 'fn follow(mut m: Model, theme: ui.tokens.Theme) -> bool {\n    match m.view {\n%s        _ => false\n    }\n}\n\n' "$themes"
+        printf 'pub fn draw(s: Model, mut v: ui.View<Msg>) {\n    match s.view {\n%s        _ => ()\n    }\n}\n\n' "$draws"
+        printf 'pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {\n    match s.view {\n%s        _ => cmds\n    }\n}\n' "$ons"
+    } > "$stage/preview/open.blood"
+    compile "$dir" "$module"
+    for i in "${!files[@]}"; do page "${files[$i]}" "$i" "../host/$pack/" ../; done
+done
+
+# A view or a folder that is gone leaves the built site too.
 for dir in "$out"/*/; do
     name="$(basename "$dir")"
-    [[ "$name" == "host" || -f "$views/$name.blood" ]] || rm -rf "$dir"
+    printf '%s\n' "${names[@]}" host | grep -qxF -- "$name" || rm -rf "$dir"
+done
+for dir in "$out"/host/*/; do
+    [[ -d "$views/$(basename "$dir")" ]] || rm -rf "$dir"
 done
 
 # The browser host, from the copy of `ui.web` that Blood fetched for the build.
@@ -98,4 +196,4 @@ for js in abi.js trap.js host.js window.js render.js editor.js; do
 done
 install -m 0644 "$shader" "$out/host/ui.wgsl"
 
-echo "ui-views: ${#files[@]} views in $out ($built rebuilt)"
+echo "ui-views: ${#names[@]} views in $out ($built modules rebuilt)"

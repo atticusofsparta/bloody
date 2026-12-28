@@ -1,0 +1,45 @@
+/// Every tone of badge, a badge that changes with the model, and key caps.
+namespace preview
+
+@derive(Copy)
+enum Msg { Next }
+
+struct Model {
+    theme: ui.tokens.Theme = .Dark
+    stage: u64 = 0
+}
+
+const STAGES: [str; 4] = ["Queued", "Building", "Passed", "Failed"]
+const TONES: [ui.kit.BadgeTone; 4] = [.Neutral, .Accent, .Ok, .Danger]
+
+/// Draws the badges from `s`.
+pub fn draw(s: Model, mut v: ui.View<Msg>) {
+    v.col("root", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.all(20.0) }) { mut v =>
+        v.row("tones", ui.Box.row(8.0)) { mut v =>
+            ui.kit.badge(mut v, "neutral", "Neutral", .Neutral, s.theme)
+            ui.kit.badge(mut v, "accent", "Accent", .Accent, s.theme)
+            ui.kit.badge(mut v, "ok", "Passed", .Ok, s.theme)
+        }
+        v.row("more", ui.Box.row(8.0)) { mut v =>
+            ui.kit.badge(mut v, "warn", "Slow", .Warn, s.theme)
+            ui.kit.badge(mut v, "danger", "Failed", .Danger, s.theme)
+            ui.kit.badge(mut v, "link", "Linked", .Link, s.theme)
+        }
+        v.row("job", ui.Box.row(10.0)) { mut v =>
+            ui.kit.button(mut v, "next", "Next stage", ui.kit.ButtonStyle { size: .Sm }, s.theme, Msg.Next)
+            ui.kit.badge(mut v, "stage", STAGES[s.stage], TONES[s.stage], s.theme)
+        }
+        v.row("keys", ui.Box.row(6.0)) { mut v =>
+            ui.kit.kbd(mut v, "ctrl", "Ctrl", s.theme)
+            ui.kit.kbd(mut v, "k", "K", s.theme)
+        }
+    }
+}
+
+/// Applies `msg` to `s`.
+pub fn on(mut s: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Next => s.stage = (s.stage + 1) % 4
+    }
+    cmds
+}
