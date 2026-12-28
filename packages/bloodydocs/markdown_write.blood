@@ -8,6 +8,9 @@ priv struct Words {
     out: std.bytes.Bytes
     /// Whether what comes next is apart from what is there.
     gap: bool
+    /// The name of the element being left out, and how many of that name are open inside it.
+    off: str = ""
+    inside: u64 = 0
 }
 
 /// The elements that do not part the words around them.
@@ -27,7 +30,8 @@ priv fn tag_name(html: str, at: u64) -> view str {
     html[from..to]
 }
 
-/// Adds the text a reader sees in `html`. Drawings and scripts have none.
+/// Adds the text a reader sees in `html`. Drawings and scripts have none, and a component can keep
+/// what it writes out of search with `data-search="off"` on an element.
 priv fn push_words(mut w: Words, html: str) {
     let s: [u8] = html
     let i: u64 = 0
@@ -40,10 +44,26 @@ priv fn push_words(mut w: Words, html: str) {
             }
             let name = tag_name(html, i)
             if !is_inline_tag(name) { w.gap = true }
+            if w.off.len() > 0 {
+                if name == w.off { if s[i + 1] == '/' { w.inside -= 1 } else { w.inside += 1 } }
+                if w.inside == 0 { w.off = "" }
+                i = bloodydocs.html.find_or_end(html, ">", i) + 1
+                continue
+            }
             if name == "svg" || name == "script" || name == "style" || name == "noscript" {
                 if s[i + 1] != '/' { i = bloodydocs.html.find_or_end(html, "</$name", i) }
             }
-            i = bloodydocs.html.find_or_end(html, ">", i) + 1
+            let gt = bloodydocs.html.find_or_end(html, ">", i)
+            if i + 1 < s.len() && s[i + 1] != '/' && attr_at(html, i, gt, "data-search") is .Some(set) && html[set.start..set.end] == "off" {
+                w.off = name.to_owned()
+                w.inside = 1
+                w.gap = true
+            }
+            i = gt + 1
+            continue
+        }
+        if w.off.len() > 0 {
+            i = bloodydocs.html.find_or_end(html, "<", i)
             continue
         }
         if c == ' ' || c == '\n' || c == '\t' || c == '\r' {

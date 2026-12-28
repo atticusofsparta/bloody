@@ -22,10 +22,11 @@ function constant(file, name) {
 }
 
 /// Loads the script as a page would, with `files` in place of the network.
-async function open(files, url) {
+async function open(files, url, asked = []) {
   const window = {}
   const fetch = async (from) => {
     const name = from.split('?')[0]
+    asked.push(name.split('/').pop())
     return name in files ? { ok: true, status: 200, json: async () => JSON.parse(files[name]) } : { ok: false, status: 404 }
   }
   new Function('window', 'fetch', constant('search_script.blood', 'SCRIPT'))(window, fetch)
@@ -69,6 +70,7 @@ async function sample() {
   test('a limit', search.query('push', { limit: 2 }).length, 2)
   test('nothing for nothing', [search.query(''), search.query(' .. '), search.query('zzzzqqq')], [[], [], []])
   test('the parts of the site', search.tags, [{ tag: 'std', title: 'Standard library' }])
+  test('a name that is its own anchor', search.query('push_all').some((h) => h.url === '/docs/std/vec#push_all'), true)
   test('a hit', search.query('fails row')[1], { url: '/docs/errors#the-fails-row', page: 'Error handling', crumbs: ['Language', 'Basics'], heading: 'The fails row', html: 'The <mark>fails</mark> <mark>row</mark>', kind: 'heading', tag: '' })
   for (const odd of ['<script>', '"', '\\', '((', '[a-z]+', 'a'.repeat(500), '\u{1F600}', '日', 'std.', '.std', '::', '_', 'a_b__c'])
     test(`no trouble with ${odd.slice(0, 10)}`, Array.isArray(search.query(odd)), true)
@@ -80,8 +82,11 @@ async function sample() {
     '/assets/search-more.json': constant('search_tests.blood', 'MORE'),
     '/assets/search-more-text.json': constant('search_tests.blood', 'MORE_TEXT'),
   }
-  const wide = await open(both, '/assets/search.json?v=1')
+  const asked = []
+  const wide = await open(both, '/assets/search.json?v=1', asked)
   await wide.load()
+  await new Promise((done) => setTimeout(done))
+  test('the second index is not fetched before a search', asked, ['search.json', 'search-text.json'])
   const early = wide.query('sort')
   await wide.full
   const order = (q) => wide.query(q).filter((h) => h.kind === 'page').map((h) => h.url.replace('/docs/', '')).join(' ')
@@ -96,6 +101,7 @@ async function sample() {
   delete both['/assets/search-more.json']
   const half = await open(both, '/assets/search.json')
   await half.load()
+  half.query('compiler')
   await half.full
   test('without the second index the first still works', half.query('compiler').length > 0, true)
 

@@ -59,7 +59,8 @@ pub fn Site.robots(site: Site) -> str {
 }
 
 /// `llms.txt`: the pages of `src` as a list a language model can read, under a heading for each
-/// part of the site, each linked as Markdown. With `full`, the text of every page follows instead.
+/// part of the site, each linked as Markdown; pages that are looked up rather than read come last.
+/// With `full`, the text of every page follows instead, but for those.
 pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
     let out = std.bytes.Bytes.with_capacity(16384)
     out.push_str("# ")
@@ -70,10 +71,19 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
         out.push_str(bloodydocs.html.squash(site.description))
         out.push_str("\n\n")
     }
+    let aside = false
+    for page in src.pages {
+        if page.index && bloodydocs.search.is_aside(page) { aside = true }
+    }
     if full {
+        if aside {
+            out.push_str("The reference pages are not in this file. ")
+            out.push_str(site.full_url(site.route_url("/llms.txt")))
+            out.push_str(" lists each of them as Markdown.\n\n")
+        }
         let opts = render_options(site, src)
         for page in src.pages {
-            if !page.index { continue }
+            if !page.index || bloodydocs.search.is_aside(page) { continue }
             out.push_str(twin_of(site, page, mut opts))
             out.push_str("\n\n")
         }
@@ -83,28 +93,33 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
     let headings: Vec<str> = []
     let lists: Vec<std.bytes.Bytes> = []
     let at: Map<str, u64> = Map.new()
-    for page in src.pages {
-        if !page.index { continue }
-        // The top of the content folder has no name of its own.
-        let heading = if page.trail.len() > 0 { std.text.join(page.trail, " / ") } else { "Pages" }
-        let k = headings.len()
-        if at.lookup(heading) is .Some(found) {
-            k = found
-        } else {
-            at.insert(heading.clone(), k)
-            headings.push(heading)
-            lists.push(std.bytes.Bytes.new())
+    let guides: u64 = 0
+    for late in [false, true] {
+        guides = headings.len()
+        for page in src.pages {
+            if !page.index || bloodydocs.search.is_aside(page) != late { continue }
+            // The top of the content folder has no name of its own.
+            let heading = if page.trail.len() > 0 { std.text.join(page.trail, " / ") } else if late { "Reference" } else { "Pages" }
+            if late && at.lookup(heading) is .Some(found) && found < guides { heading.push(" / Reference") }
+            let k = headings.len()
+            if at.lookup(heading) is .Some(found) {
+                k = found
+            } else {
+                at.insert(heading.clone(), k)
+                headings.push(heading)
+                lists.push(std.bytes.Bytes.new())
+            }
+            lists[k].push_str("- [")
+            lists[k].push_str(page.title)
+            lists[k].push_str("](")
+            lists[k].push_str(site.full_url(site.markdown_url(page.url)))
+            lists[k].push_byte(')')
+            if page.description.len() > 0 {
+                lists[k].push_str(": ")
+                lists[k].push_str(bloodydocs.html.squash(page.description))
+            }
+            lists[k].push_byte('\n')
         }
-        lists[k].push_str("- [")
-        lists[k].push_str(page.title)
-        lists[k].push_str("](")
-        lists[k].push_str(site.full_url(site.markdown_url(page.url)))
-        lists[k].push_byte(')')
-        if page.description.len() > 0 {
-            lists[k].push_str(": ")
-            lists[k].push_str(bloodydocs.html.squash(page.description))
-        }
-        lists[k].push_byte('\n')
     }
     for k in 0..headings.len() {
         if k > 0 { out.push_byte('\n') }
