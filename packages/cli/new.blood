@@ -1,14 +1,17 @@
-/// The site that `bloody new` writes.
+/// The `bloody` program: `bloody new my-docs` writes a docs site to start from.
 namespace bloody.cli
 
-/// Why a site could not be written.
-@derive(Eq, Show)
-pub struct Trouble {
-    pub path: str
-    pub why: str
-}
+priv const USAGE: str = "usage: bloody new <folder> [options]
 
-priv const TOOLCHAIN: str = "0.0.19"
+Writes a docs site into <folder>, which has to be new or empty: a Blood workspace with the
+framework's packages, a program that is the site, and its first pages.
+
+options:
+  --title TEXT    the site's title (default: the folder's name)
+  --from FOLDER   the Bloody checkout to copy the packages from
+                  (default: the one this program is run in)"
+
+priv const TOOLCHAIN: str = "0.0.26"
 
 priv const PACKAGE: str = r#"/// The docs of @TITLE@.
 Package {
@@ -131,6 +134,67 @@ $ ./docs dev
 
 priv const IGNORE: str = "/.blood/\n/docs/docs\n/docs/out/\n.bloody/\n"
 
+/// Why a site could not be written.
+@derive(Eq, Show)
+priv struct Trouble {
+    path: str
+    why: str
+}
+
+/// What the command line asked for.
+priv struct Args {
+    folder: str = ""
+    title: str = ""
+    from: str = ""
+    help: bool = false
+    bad: str = ""
+}
+
+priv fn parse_args(args: Vec<str>) -> Args {
+    let parsed = Args {}
+    let words: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "-h" || arg == "--help" || (arg == "help" && words.len() == 0) {
+            parsed.help = true
+            return parsed
+        }
+        if !arg.starts_with("-") {
+            words.push(arg)
+            continue
+        }
+        let eq = arg.find("=") ?? arg.len()
+        let name = arg[0..eq].clone()
+        if name != "--title" && name != "--from" {
+            parsed.bad = "unknown option `$name`"
+            return parsed
+        }
+        let value = if eq < arg.len() { arg[eq + 1..].clone() } else if i < args.len() { args[i].clone() } else { "" }
+        if eq == arg.len() { i += 1 }
+        if value.len() == 0 {
+            parsed.bad = "$name needs a value"
+            return parsed
+        }
+        if name == "--title" { parsed.title = value } else { parsed.from = value }
+    }
+    if words.len() == 0 {
+        parsed.bad = "say what to do: `bloody new <folder>`"
+    } else if words[0] != "new" {
+        let word = words[0]
+        parsed.bad = "unknown command `$word`; the only one is `new`"
+    } else if words.len() == 1 {
+        parsed.bad = "`new` needs the folder to write the site to"
+    } else if words.len() > 2 {
+        let word = words[2]
+        parsed.bad = "unexpected `$word`"
+    } else {
+        parsed.folder = words[1].clone()
+    }
+    parsed
+}
+
 priv fn trouble(path: str, kind: std.sys.IoKind) -> Trouble {
     let why = match kind {
         .NotFound => "not found"
@@ -209,7 +273,7 @@ priv fn copy_package(from: str, to: str) needs { std.sys.Fs } fails { Trouble } 
 }
 
 /// Writes a site titled `title` to `folder`, with the packages of the Bloody checkout `from`.
-pub fn start(folder: str, title: str, from: str) needs { std.sys.Fs } fails { Trouble } {
+priv fn start(folder: str, title: str, from: str) needs { std.sys.Fs } fails { Trouble } {
     if from.len() == 0 || !exists("$from/packages/bloody/package.blood") {
         let path = if from.len() > 0 { from.clone() } else { "." }
         fail Trouble { path, why: "holds no Bloody packages: name a checkout with --from" }
@@ -245,4 +309,38 @@ pub fn start(folder: str, title: str, from: str) needs { std.sys.Fs } fails { Tr
         copy_package("$from/packages/$package", "$folder/packages/$package")?
     }
     if exists("$from/package.lock") { write(folder, "package.lock", read("$from/package.lock")?)? }
+}
+
+/// Reads the command line and writes the new site. Answers the exit status: 0 when the site is there
+/// or help was asked for, 1 when it could not be written, 2 when the command is wrong.
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args = parse_args(std.os.args())
+    if args.help {
+        std.sys.Stdio.write_out("$USAGE\n") ?? ()
+        return 0
+    }
+    if args.bad.len() > 0 {
+        let bad = args.bad
+        std.sys.Stdio.eprintln("bloody: $bad\n\n$USAGE")
+        return 2
+    }
+    let from = if args.from.len() > 0 { args.from.clone() } else { find_checkout() }
+    try {
+        start(args.folder, args.title, from)?
+    } catch {
+        Trouble { path, why } => {
+            std.sys.Stdio.eprintln("bloody: $path: $why")
+            return 1
+        }
+    }
+    let folder = args.folder
+    std.sys.Stdio.eprintln("bloody: wrote a site to $folder/. To see it:
+
+  cd $folder
+  blood build docs.main -o docs/docs
+  cd docs
+  ./docs dev
+
+Its pages are in $folder/docs/content/docs.")
+    0
 }
