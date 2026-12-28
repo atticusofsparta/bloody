@@ -45,7 +45,18 @@ priv enum Capitals {
     Types
 }
 
-priv const GRAMMARS: [Grammar; 15] = [
+priv const GRAMMARS: [Grammar; 16] = [
+    // `syntax` reads C and takes C++ for it, without the words that only C++ has.
+    Grammar {
+        names: "cpp c++ cc cxx hpp hxx",
+        long: "R\"( )\"",
+        keywords: "alignas alignof asm auto break case catch class co_await co_return co_yield concept const const_cast consteval constexpr constinit continue decltype default delete do dynamic_cast else enum explicit export extern final for friend goto if import inline module mutable namespace new noexcept operator override private protected public register reinterpret_cast requires return sizeof static static_assert static_cast struct switch template thread_local throw try typedef typeid typename union using virtual volatile while",
+        types: "bool char char8_t char16_t char32_t double float int int8_t int16_t int32_t int64_t long ptrdiff_t short signed size_t string string_view uint8_t uint16_t uint32_t uint64_t uintptr_t unsigned void wchar_t",
+        constants: "true false nullptr this NULL",
+        capitals: .Uncalled,
+        marks: "",
+        hash: true,
+    },
     Grammar {
         names: "go golang",
         long: "` `",
@@ -192,7 +203,7 @@ priv const GRAMMARS: [Grammar; 15] = [
 
 /// All the names in `GRAMMARS`. Most pages have code in none of those languages, and this is what
 /// says so.
-priv const TABLE_NAMES: str = "go golang ruby rb php lua luau csharp cs c# java kotlin kt kts swift zig graphql gql nix elixir ex exs iex wgsl proto protobuf dart"
+priv const TABLE_NAMES: str = "cpp c++ cc cxx hpp hxx go golang ruby rb php lua luau csharp cs c# java kotlin kt kts swift zig graphql gql nix elixir ex exs iex wgsl proto protobuf dart"
 
 /// The place in `GRAMMARS` of the language called `lang`, or their number when it is not there.
 priv fn grammar_of(lang: str) -> u64 {
@@ -277,7 +288,9 @@ priv fn lex_table(g: Grammar, line: str, state: u64, mut out: Vec<syntax.Span>) 
             i += 1
             continue
         }
-        let word = if is_letter(b) || b >= 0x80 { name_stop(g, s, i) } else { i }
+        // A long string can open with a letter: `R"(` in C++.
+        let named = (is_letter(b) && word_here(g.long, line, i, 2) == 0) || b >= 0x80
+        let word = if named { name_stop(g, s, i) } else { i }
         if word > i {
             let tone = tone_of(g, line, i, word, defines, makes)
             defines = listed(g.defines, line[i..word])

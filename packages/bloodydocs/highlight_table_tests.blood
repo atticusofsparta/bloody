@@ -53,9 +53,13 @@ test "comments and long strings go on over lines" {
     assert toned("=begin\nx\n=end\nputs 1", "ruby") == "c:=begin c:x c:=end n:1"
 }
 
+test "C++ is not read as C" {
+    assert toned("#include <vector>\ntemplate <typename T>\nclass Box : public Base { std::vector<T> v; }; // y", "c++") == "k:#include k:template k:typename t:T k:class t:Box k:public t:Base t:T c:// y"
+    assert toned("auto s = R\"(a\nfor)\";", "cpp") == "k:auto s:R\"(a s:for)\""
+}
+
 test "the languages that syntax reads are read by it" {
     assert toned("int main(void) { return 0; }", "c").contains("k:return")
-    assert toned("std::vector<int> v;", "cpp").contains("t:int") || toned("std::vector<int> v;", "cpp").contains("k:int")
     assert toned("SELECT id FROM users -- y", "sql").contains("c:-- y")
     assert toned("+ a\n- b", "diff").contains("add:")
 }
