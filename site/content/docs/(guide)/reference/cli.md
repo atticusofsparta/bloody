@@ -38,6 +38,12 @@ views changes. It keeps the reader's place in the page.
 When the content cannot be read, for a typo in a `meta.json` say, the page shows what is wrong and where until it is
 fixed. Broken links are printed in the terminal a moment after a change.
 
+### Change the port
+
+The server uses port 3000. For another one: `./docs dev --port 4000`.
+
+### After a change to the program
+
 After a change to a `.blood` file, stop it and build the program again. In one step, from the `docs` folder:
 
 ```sh
