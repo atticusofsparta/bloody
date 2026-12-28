@@ -6,9 +6,9 @@ icon: grid
 
 A window is boxes in boxes. A row puts its children side by side, a column one below the other, and a stack on top of each other.
 
-::ui[layout]{height=292 title="A row and the controls that change it"}
+::ui[layout]{height=330 title="A row and the controls that change it"}
 
-Three blocks stand in a row, the first of them red. The card below sets where they stand, how they line up, whether the first takes the room that is left, and the gap between them.
+Three blocks stand in a row, the first of them red. The card below sets where they stand, how they line up, whether the first takes the room that is left, and how far apart they are.
 
 ## Containers
 

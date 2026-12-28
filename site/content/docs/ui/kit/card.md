@@ -6,7 +6,7 @@ icon: box
 
 A card sets a few things apart from what is around them.
 
-::ui[card]{height=200 title="Cards in four tones"}
+::ui[card]{height=276 title="Cards in four tones"}
 
 Four small cards show the tones. Below them is a card with a title and a line under it, and a button that adds a year.
 

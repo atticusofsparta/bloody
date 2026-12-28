@@ -19,7 +19,7 @@ Worth a look:
 
 ## A table with a filter
 
-::ui[packages]{height=386 title="A table of packages"}
+::ui[packages]{height=428 title="A table of packages"}
 
 Eight packages with made-up sizes. Type to filter them by name, or pick a kind. Press **Name** or **Size** to sort by it, and again to turn the order round. Press a row to mark it.
 
