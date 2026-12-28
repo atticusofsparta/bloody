@@ -1,6 +1,6 @@
 ---
 title: Contents
-description: The headings of the page beside its text, with a mark that follows the reader.
+description: The table of contents beside the text, with a mark that follows the reader.
 ---
 
 :::frame[Contents]{site=window page="/docs/guide/install" part=".bd-toc" height=700}

@@ -1,6 +1,6 @@
 ---
 title: Inline contents
-description: The headings of a page as a list in the page, for one that is read by jumping around.
+description: A table of contents inside the page, for one that is read by jumping around.
 ---
 
 :::demo
