@@ -71,9 +71,10 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
         out.push_str("\n\n")
     }
     if full {
-        for i in 0..src.pages.len() {
-            if !src.pages[i].index { continue }
-            out.push_str(site.page_markdown(src, i))
+        let opts = render_options(site, src)
+        for page in src.pages {
+            if !page.index { continue }
+            out.push_str(twin_of(site, page, mut opts))
             out.push_str("\n\n")
         }
         return out.to_str() ?? ""
@@ -115,9 +116,15 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
     out.to_str() ?? ""
 }
 
-/// The page at `index` as Markdown: its title, its address, its description and its text.
+/// The page at `index` as Markdown: its title, its address, its description and its text, with
+/// components written out as plain Markdown.
 pub fn Site.page_markdown(site: Site, src: Source, index: u64) -> str {
-    let page = src.pages[index]
+    let opts = render_options(site, src)
+    twin_of(site, src.pages[index], mut opts)
+}
+
+/// `page` as Markdown. `opts` are the same for every page of its source.
+priv fn twin_of(site: Site, page: Page, mut opts: bloodydocs.markdown.Options) -> str {
     let out = std.bytes.Bytes.with_capacity(page.body.len() + 256)
     out.push_str("# ")
     out.push_str(page.title)
@@ -132,13 +139,45 @@ pub fn Site.page_markdown(site: Site, src: Source, index: u64) -> str {
         out.push_str(bloodydocs.html.squash(page.description))
         out.push_str("\n\n")
     }
-    out.push_str(body_markdown(site, src, index).trim())
+    opts.file = page.file.clone()
+    out.push_str(bloodydocs.markdown.to_markdown(page.body, opts).trim())
     out.push_byte('\n')
     out.to_str() ?? ""
 }
 
-/// The text of the page at `index` with its components written out as plain Markdown.
-priv fn body_markdown(site: Site, src: Source, index: u64) -> str {
-    let _ = site
-    src.pages[index].body.clone()
+/// `assets/graph.json`: every page of `src`, and which link to each other. `bodies` are its
+/// rendered pages. Two pages that link to each other are one link.
+priv fn graph_json(src: Source, bodies: Vec<bloodydocs.markdown.Rendered>) -> str {
+    let out = std.bytes.Bytes.with_capacity(src.pages.len() * 80)
+    out.push_str("{\"nodes\":[")
+    for i in 0..src.pages.len() {
+        let page = src.pages[i]
+        if i > 0 { out.push_str(",\n") }
+        out.push_str("{\"url\":")
+        bloodydocs.html.push_json(mut out, page.url)
+        out.push_str(",\"title\":")
+        bloodydocs.html.push_json(mut out, page.title)
+        out.push_str(",\"group\":")
+        bloodydocs.html.push_json(mut out, if page.trail.len() > 0 { page.trail[0].clone() } else { "" })
+        out.push_byte('}')
+    }
+    out.push_str("],\n\"links\":[")
+    let seen: Map<u64, bool> = Map.new()
+    for i in 0..bodies.len() {
+        for href in bodies[i].links {
+            if !href.starts_with("/") { continue }
+            let .Some(to) = src.find(split_target(href).path) else { continue }
+            let pair = std.num.min(i, to) * src.pages.len() + std.num.max(i, to)
+            if to == i || seen.contains(pair) { continue }
+            if seen.len() > 0 { out.push_byte(',') }
+            seen.insert(pair, true)
+            out.push_byte('[')
+            out.push_u64(i)
+            out.push_byte(',')
+            out.push_u64(to)
+            out.push_byte(']')
+        }
+    }
+    out.push_str("]}\n")
+    out.to_str() ?? "{}"
 }

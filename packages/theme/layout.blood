@@ -1,23 +1,26 @@
-/// The default theme's layouts: a docs page with its sidebar, article and contents rail, and
-/// the page shown when an address matches nothing.
+/// The theme's documents: a docs page with its sidebar, article and contents, the page around a
+/// route, and the one shown when an address matches nothing.
 namespace bloodydocs.theme
 
-/// The site's mark: a red cell, seen from above.
-priv const MARK: str = r#"<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle cx="11" cy="11" r="10" fill="var(--bd-accent)"/><ellipse cx="11" cy="11" rx="5" ry="4.2" fill="black" opacity="0.22"/></svg>"#
-
-priv fn esc(mut out: std.bytes.Bytes, s: str) {
-    bloodydocs.html.push_escaped(mut out, s)
+/// One step on the way to a page.
+priv struct Crumb {
+    name: str
+    url: str
+    icon: str
 }
 
-/// Whether the page at `url` is one of `nodes` or lies inside one of them.
-priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
+/// Appends the folders of `nodes` that hold the page at `url`, outermost first.
+priv fn find_crumbs(nodes: Vec<bloodydocs.Node>, url: str, mut trail: Vec<Crumb>) -> bool {
     for node in nodes {
         match node {
-            bloodydocs.Node.Page { name: _, url: page_url, icon: _, external } => {
+            bloodydocs.Node.Page { url: page_url, external, .. } => {
                 if !external && page_url == url { return true }
             }
-            bloodydocs.Node.Folder { name: _, url: index_url, children, .. } => {
-                if index_url == url || holds(children, url) { return true }
+            bloodydocs.Node.Folder { name, url: index_url, icon, children, .. } => {
+                if index_url == url { return true }
+                trail.push(Crumb { name: name.clone(), url: index_url.clone(), icon: icon.clone() })
+                if find_crumbs(children, url, mut trail) { return true }
+                trail.truncate(trail.len() - 1)
             }
             bloodydocs.Node.Separator { .. } => ()
         }
@@ -25,237 +28,274 @@ priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
     false
 }
 
-priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current: str) {
-    out.push_str("<ul>")
-    for node in nodes {
-        match node {
-            bloodydocs.Node.Page { name, url, icon: _, external } => {
-                out.push_str("<li><a href=\"")
-                esc(mut out, url)
-                out.push_byte('"')
-                if external {
-                    out.push_str(" target=\"_blank\" rel=\"noreferrer noopener\"")
-                } else if url == current {
-                    out.push_str(" aria-current=\"page\"")
-                }
-                out.push_byte('>')
-                esc(mut out, name)
-                out.push_str("</a></li>")
-            }
-            bloodydocs.Node.Folder { name, url, open, children, .. } => {
-                let inside = url == current || holds(children, current)
-                out.push_str(if open || inside { "<li><details open><summary>" } else { "<li><details><summary>" })
-                if url.len() > 0 {
-                    out.push_str("<a href=\"")
-                    esc(mut out, url)
-                    out.push_byte('"')
-                    if url == current { out.push_str(" aria-current=\"page\"") }
-                    out.push_byte('>')
-                    esc(mut out, name)
-                    out.push_str("</a>")
-                } else {
-                    esc(mut out, name)
-                }
-                out.push_str("</summary>")
-                push_tree(mut out, children, current)
-                out.push_str("</details></li>")
-            }
-            bloodydocs.Node.Separator { name, .. } => {
-                out.push_str("<li class=\"bd-sep\">")
-                esc(mut out, name)
-                out.push_str("</li>")
-            }
+/// The way to the page at `f.url`: the root folder it is in, then the folders inside that.
+priv fn crumbs(src: bloodydocs.Source, f: Frame) -> Vec<Crumb> {
+    let trail: Vec<Crumb> = []
+    for tab in f.tabs {
+        if tab.active { trail.push(Crumb { name: tab.title.clone(), url: tab.url.clone(), icon: tab.icon.clone() }) }
+    }
+    let inner: Vec<Crumb> = []
+    if find_crumbs(src.sidebar(f.url), f.url, mut inner) {
+        for c in inner { trail.push(c.clone()) }
+    }
+    trail
+}
+
+/// The way to the page, ending in the page itself, whose name shows once its heading has
+/// scrolled away.
+priv fn push_crumbs(mut out: std.bytes.Bytes, trail: Vec<Crumb>, title: str, f: Frame, class: str) {
+    if trail.len() == 0 && title.len() == 0 { return }
+    out.push_str("<nav class=\"$class\" aria-label=\"")
+    esc(mut out, f.words.breadcrumb)
+    out.push_str("\"><ol>")
+    for i in 0..trail.len() {
+        let c = trail[i]
+        out.push_str("<li>")
+        if i > 0 { out.push_str(glyph("chevron-right")) }
+        let mark = if i == 0 { " class=\"bd-pill\"" } else { "" }
+        if c.url.len() > 0 && c.url != f.url {
+            out.push_str("<a$mark href=\"")
+            esc(mut out, c.url)
+            out.push_str("\">")
+            push_name(mut out, if i == 0 { c.icon } else { "" }, c.name)
+            out.push_str("</a>")
+        } else {
+            out.push_str("<span$mark>")
+            push_name(mut out, if i == 0 { c.icon } else { "" }, c.name)
+            out.push_str("</span>")
         }
+        out.push_str("</li>")
     }
-    out.push_str("</ul>")
+    if title.len() > 0 {
+        out.push_str("<li class=\"bd-crumb-here\" aria-current=\"page\">")
+        if trail.len() > 0 { out.push_str(glyph("chevron-right")) }
+        out.push_str("<span>")
+        esc(mut out, title)
+        out.push_str("</span></li>")
+    }
+    out.push_str("</ol></nav>")
 }
 
-/// Everything up to and including the opening of `<main>`.
-priv fn push_top(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, title: str, description: str, current: str, dev: bool) {
-    out.push_str("<!doctype html>\n<html lang=\"")
-    esc(mut out, site.lang)
-    out.push_str("\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
-    esc(mut out, title)
-    if title != site.title {
-        out.push_str(" - ")
-        esc(mut out, site.title)
-    }
-    out.push_str("</title>\n")
-    if description.len() > 0 {
-        out.push_str("<meta name=\"description\" content=\"")
-        esc(mut out, description)
-        out.push_str("\">\n")
-    }
-    out.push_str("<meta name=\"generator\" content=\"Bloodydocs\">\n<link rel=\"stylesheet\" href=\"")
-    esc(mut out, site.asset_url("bloodydocs.css"))
-    out.push_str("\">\n<script>")
-    out.push_str(THEME_SCRIPT)
-    out.push_str("</script>\n</head>\n<body>\n<a class=\"bd-skip\" href=\"#content\">Skip to content</a>\n<div class=\"bd-shell\">\n")
-
-    let home = site.docs_url()
-    out.push_str("<header class=\"bd-topbar\"><button type=\"button\" class=\"bd-menu\" aria-expanded=\"false\" aria-controls=\"bd-sidebar\">Menu</button><a class=\"bd-brand\" href=\"")
-    esc(mut out, home)
-    out.push_str("\">")
-    out.push_str(MARK)
-    esc(mut out, site.title)
-    out.push_str("</a><button type=\"button\" class=\"bd-search-open\">Search</button></header>\n")
-
-    out.push_str("<aside class=\"bd-sidebar\" id=\"bd-sidebar\">\n<a class=\"bd-brand\" href=\"")
-    esc(mut out, home)
-    out.push_str("\">")
-    out.push_str(MARK)
-    esc(mut out, site.title)
-    out.push_str("</a>\n<button type=\"button\" class=\"bd-search-open\"><span>Search</span><kbd>Ctrl K</kbd></button>\n<nav class=\"bd-tree\" aria-label=\"Pages\">")
-    push_tree(mut out, src.tree, current)
-    out.push_str("</nav>\n<div class=\"bd-sidebar-foot\"><nav aria-label=\"Links\">")
-    for link in site.links {
-        out.push_str("<a href=\"")
-        esc(mut out, link.url)
+priv fn push_contents_list(mut out: std.bytes.Bytes, toc: Vec<bloodydocs.markdown.Heading>) {
+    out.push_str("<ol>")
+    for h in toc {
+        let depth = if h.depth < 2 { 2 } else if h.depth > 4 { 4 } else { h.depth }
+        out.push_str("<li class=\"bd-d$depth\"><a href=\"#")
+        esc(mut out, h.id)
         out.push_str("\">")
-        esc(mut out, link.text)
-        out.push_str("</a>")
+        esc(mut out, h.text)
+        out.push_str("</a></li>")
     }
-    out.push_str("</nav><button type=\"button\" class=\"bd-theme\" aria-label=\"Switch between light and dark\"></button></div>\n</aside>\n")
-    let _ = dev
+    out.push_str("</ol>")
 }
 
-/// Everything after `</main>`: the search dialog and the scripts.
-priv fn push_bottom(mut out: std.bytes.Bytes, site: bloodydocs.Site, dev: bool) {
-    out.push_str("</div>\n<dialog class=\"bd-search\" aria-label=\"Search\" data-index=\"")
-    esc(mut out, site.asset_url("search.json"))
-    out.push_str("\"><input type=\"search\" placeholder=\"Search the docs\" aria-label=\"Search the docs\" autocomplete=\"off\" spellcheck=\"false\"><ul></ul><div class=\"bd-search-empty\">Type to search the docs.</div></dialog>\n<script src=\"")
-    esc(mut out, site.asset_url("bloodydocs.js"))
-    out.push_str("\" defer></script>\n")
-    if dev {
-        out.push_str("<script>")
-        out.push_str(bloodydocs.RELOAD_SCRIPT)
-        out.push_str("</script>\n")
+/// The contents as a menu in the bar, for pages with no room beside the article. Its button
+/// names the heading being read.
+priv fn push_contents_menu(mut out: std.bytes.Bytes, toc: Vec<bloodydocs.markdown.Heading>, f: Frame) {
+    if toc.len() == 0 { return }
+    out.push_str("<details class=\"bd-menu bd-toc-menu\"><summary class=\"bd-pill\"><svg class=\"bd-ring\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke-width=\"2\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"6\"/><circle cx=\"8\" cy=\"8\" r=\"6\" pathLength=\"1\"/></svg><span class=\"bd-toc-now\">")
+    esc(mut out, f.words.on_this_page)
+    out.push_str("</span>")
+    out.push_str(glyph("chevron-down"))
+    out.push_str("</summary><div class=\"bd-sheet\">")
+    push_contents_list(mut out, toc)
+    out.push_str("</div></details>")
+}
+
+/// The button that copies the page, and the menu beside it.
+priv fn push_actions(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloodydocs.Page, f: Frame) {
+    if !wants(site, "actions") { return }
+    let words = f.words
+    let source = bloodydocs.html.escape(site.markdown_url(page.url))
+    out.push_str("<div class=\"bd-split\"><button type=\"button\" class=\"bd-copy-page bd-js\" data-source=\"$source\" data-done=\"")
+    esc(mut out, words.copied)
+    out.push_str("\" data-failed=\"")
+    esc(mut out, words.copy_failed)
+    out.push_str("\">")
+    out.push_str(glyph("copy"))
+    out.push_str(glyph("check"))
+    out.push_str("<span aria-live=\"polite\">")
+    esc(mut out, words.copy_page)
+    let more = bloodydocs.html.escape(words.page_actions)
+    out.push_str("</span></button><details class=\"bd-menu\"><summary aria-label=\"$more\" title=\"$more\">")
+    out.push_str(glyph("chevron-down"))
+    out.push_str("</summary><div class=\"bd-sheet\"><a class=\"bd-option\" href=\"$source\" target=\"_blank\">")
+    out.push_str(glyph("markdown"))
+    out.push_str("<span>")
+    esc(mut out, words.view_markdown)
+    out.push_str("</span></a>")
+    if site.edit_url.len() > 0 && !page.generated {
+        out.push_str("<a class=\"bd-option\" target=\"_blank\" rel=\"noreferrer noopener\" href=\"")
+        push_edit_url(mut out, site, page)
+        out.push_str("\">")
+        out.push_str(glyph(if site.edit_url.contains("github.com") { "github" } else { "pencil" }))
+        out.push_str("<span>")
+        esc(mut out, words.edit)
+        out.push_str("</span></a>")
     }
-    out.push_str("</body>\n</html>\n")
+    out.push_str("</div></details></div>")
+}
+
+priv fn push_edit_url(mut out: std.bytes.Bytes, site: bloodydocs.Site, page: bloodydocs.Page) {
+    esc(mut out, site.edit_url)
+    out.push_byte('/')
+    esc(mut out, page.file)
+}
+
+/// The button in the bar that hides the sidebar on wide screens.
+priv fn push_sidebar_button(mut out: std.bytes.Bytes, site: bloodydocs.Site, f: Frame) {
+    if !wants(site, "collapsible") { return }
+    push_tap(mut out, Tap {
+        class: "bd-side-toggle bd-js",
+        icon: "sidebar",
+        label: f.words.sidebar.clone(),
+        attrs: "aria-expanded=\"true\" aria-controls=\"bd-sidebar\" aria-keyshortcuts=\"Control+B Meta+B\"",
+    })
+}
+
+/// What lies around the panel: the header or the top bar, and the sidebar.
+priv fn push_shell(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
+    if setting(site, "layout") == "notebook" { push_header(mut out, site, src, f, true) }
+    push_topbar(mut out, site, f)
+    out.push_str("<div class=\"bd-shell\">\n")
+    push_sidebar(mut out, site, src, f, true)
+}
+
+/// A row that leads to the page before or after.
+priv fn push_neighbor(mut out: std.bytes.Bytes, page: bloodydocs.Page, label: str, next: bool) {
+    out.push_str(if next { "<a class=\"bd-next\" rel=\"next\" href=\"" } else { "<a class=\"bd-prev\" rel=\"prev\" href=\"" })
+    esc(mut out, page.url)
+    out.push_str("\">")
+    if !next { out.push_str(glyph("chevron-left")) }
+    out.push_str("<span class=\"bd-lines\"><small>")
+    esc(mut out, label)
+    out.push_str("</small><span>")
+    esc(mut out, page.title)
+    out.push_str("</span></span>")
+    if next { out.push_str(glyph("chevron-right")) }
+    out.push_str("</a>")
+}
+
+/// What follows an article: when it changed, where to edit it, and its neighbors.
+priv fn push_article_end(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, index: u64, f: Frame) {
+    let page = src.pages[index]
+    let words = f.words
+    let editable = site.edit_url.len() > 0 && !page.generated
+    out.push_str("<footer class=\"bd-end\">\n")
+    if page.updated.len() > 0 || editable {
+        out.push_str("<div class=\"bd-meta\">")
+        if page.updated.len() > 0 {
+            let day = bloodydocs.html.escape(page.updated)
+            let text = bloodydocs.html.escape(if f.lang == "en" || f.lang.starts_with("en-") { long_date(page.updated) } else { page.updated.clone() })
+            out.push_str("<span class=\"bd-updated\">")
+            esc(mut out, words.updated)
+            out.push_str(" <time datetime=\"$day\">$text</time></span>")
+        }
+        if editable {
+            out.push_str("<a class=\"bd-edit\" target=\"_blank\" rel=\"noreferrer noopener\" href=\"")
+            push_edit_url(mut out, site, page)
+            out.push_str("\">")
+            out.push_str(glyph("pencil"))
+            out.push_str("<span>")
+            esc(mut out, words.edit)
+            out.push_str("</span></a>")
+        }
+        out.push_str("</div>\n")
+    }
+    let (before, after) = src.neighbors(index)
+    if before is .Some(_) || after is .Some(_) {
+        out.push_str("<nav class=\"bd-pager\" aria-label=\"")
+        esc(mut out, words.previous)
+        out.push_str(" / ")
+        esc(mut out, words.next)
+        out.push_str("\">")
+        if before is .Some(i) { push_neighbor(mut out, src.pages[i], words.previous, false) }
+        if after is .Some(i) { push_neighbor(mut out, src.pages[i], words.next, true) }
+        out.push_str("</nav>\n")
+    }
+    if site.footer.len() > 0 {
+        out.push_str("<p class=\"bd-foot\">")
+        esc(mut out, site.footer)
+        out.push_str("</p>\n")
+    }
+    out.push_str("</footer>\n")
 }
 
 /// The whole HTML document for the page `view` shows.
 pub fn page(site: bloodydocs.Site, src: bloodydocs.Source, view: bloodydocs.View) -> str {
-    let index = view.index
-    let body = view.body
-    let dev = view.dev
-    let page = src.pages[index]
-    let out = std.bytes.Bytes.with_capacity(body.html.len() + 16384)
-    push_top(mut out, site, src, page.title, page.description, page.url, dev)
-    let full = page.full || body.toc.len() == 0
-    out.push_str(if full { "<main class=\"bd-main bd-full\" id=\"content\">\n<article class=\"bd-article\">\n" } else { "<main class=\"bd-main\" id=\"content\">\n<article class=\"bd-article\">\n" })
+    let page = src.pages[view.index]
+    let toc = if page.toc { view.body.toc.clone() } else { [] }
+    let f = frame_for(site, src, page.url, view.dev)
+    let trail = crumbs(src, f)
+    let out = std.bytes.Bytes.with_capacity(view.body.html.len() + 32768)
+    push_open(mut out, site, f, "docs", page.title, page.description)
+    push_shell(mut out, site, src, f)
 
-    let trail = src.trail(page.url)
-    if trail.len() > 0 {
-        out.push_str("<nav class=\"bd-crumbs\" aria-label=\"Breadcrumb\">")
-        for name in trail {
-            out.push_str("<span>")
-            esc(mut out, name)
-            out.push_str("</span>")
-        }
-        out.push_str("</nav>\n")
+    let class = "bd-panel"
+    if page.full { class.push(" bd-full") }
+    if toc.len() == 0 { class.push(" bd-no-toc") }
+    out.push_str("<main class=\"$class\" id=\"content\">\n<div class=\"bd-strip\">")
+    push_sidebar_button(mut out, site, f)
+    push_crumbs(mut out, trail, page.title, f, "bd-crumbs")
+    push_contents_menu(mut out, toc, f)
+    push_actions(mut out, site, page, f)
+    out.push_str("</div>\n<div class=\"bd-page\">\n<article class=\"bd-article\"")
+    if page.fallback {
+        // Shown in the default language, for want of a translation.
+        out.push_str(" dir=\"")
+        out.push_str(if right_to_left(site.default_lang()) { "rtl\" lang=\"" } else { "ltr\" lang=\"" })
+        esc(mut out, site.default_lang())
+        out.push_byte('"')
     }
+    out.push_str(">\n<header class=\"bd-title\">")
+    if trail.len() > 1 { push_crumbs(mut out, trail, "", f, "bd-crumbs-top") }
     out.push_str("<h1>")
     esc(mut out, page.title)
-    out.push_str("</h1>\n")
+    out.push_str("</h1>")
     if page.description.len() > 0 {
         out.push_str("<p class=\"bd-lede\">")
         esc(mut out, page.description)
-        out.push_str("</p>\n")
+        out.push_str("</p>")
     }
-    out.push_str("<div class=\"bd-prose\">\n")
-    out.push_str(body.html)
+    out.push_str("</header>\n<div class=\"bd-prose\">\n")
+    out.push_str(view.body.html)
     out.push_str("</div>\n")
-
-    if index > 0 || index + 1 < src.pages.len() {
-        out.push_str("<nav class=\"bd-pager\" aria-label=\"Previous and next page\">")
-        if index > 0 {
-            let prev = src.pages[index - 1]
-            out.push_str("<a class=\"bd-prev\" href=\"")
-            esc(mut out, prev.url)
-            out.push_str("\"><span>Previous</span>")
-            esc(mut out, prev.title)
-            out.push_str("</a>")
-        }
-        if index + 1 < src.pages.len() {
-            let next = src.pages[index + 1]
-            out.push_str("<a class=\"bd-next\" href=\"")
-            esc(mut out, next.url)
-            out.push_str("\"><span>Next</span>")
-            esc(mut out, next.title)
-            out.push_str("</a>")
-        }
+    push_article_end(mut out, site, src, view.index, f)
+    out.push_str("</article>\n")
+    if toc.len() > 0 && !page.full {
+        out.push_str("<nav class=\"bd-toc\" aria-labelledby=\"bd-toc-title\"><p id=\"bd-toc-title\">")
+        esc(mut out, f.words.on_this_page)
+        out.push_str("</p>")
+        push_contents_list(mut out, toc)
         out.push_str("</nav>\n")
     }
-    if site.edit_url.len() > 0 || site.footer.len() > 0 {
-        out.push_str("<div class=\"bd-meta\"><span>")
-        esc(mut out, site.footer)
-        out.push_str("</span>")
-        if site.edit_url.len() > 0 {
-            out.push_str("<a href=\"")
-            esc(mut out, site.edit_url)
-            out.push_byte('/')
-            esc(mut out, page.file)
-            out.push_str("\">Edit this page</a>")
-        }
-        out.push_str("</div>\n")
-    }
-    out.push_str("</article>\n")
-
-    if !full {
-        out.push_str("<aside class=\"bd-toc\" aria-label=\"On this page\"><p class=\"bd-toc-title\">On this page</p><ol>")
-        for h in body.toc {
-            out.push_str("<li class=\"bd-d")
-            out.push_u64(h.depth)
-            out.push_str("\"><a href=\"#")
-            esc(mut out, h.id)
-            out.push_str("\">")
-            esc(mut out, h.text)
-            out.push_str("</a></li>")
-        }
-        out.push_str("</ol></aside>\n")
-    }
-    out.push_str("</main>\n")
-    push_bottom(mut out, site, dev)
+    out.push_str("</div>\n</main>\n</div>\n")
+    push_close(mut out, site, f)
     out.to_str() ?? ""
 }
 
 /// The whole HTML document shown when an address matches no page.
 pub fn not_found(site: bloodydocs.Site, src: bloodydocs.Source, dev: bool) -> str {
-    let out = std.bytes.Bytes.with_capacity(16384)
-    push_top(mut out, site, src, "Page not found", "", "", dev)
-    out.push_str("<main class=\"bd-main bd-full\" id=\"content\">\n<article class=\"bd-article\">\n<h1>Page not found</h1>\n<p class=\"bd-lede\">Nothing lives at this address. It may have moved or been renamed.</p>\n<div class=\"bd-prose\"><p>Pick a page from the sidebar, press <kbd>Ctrl K</kbd> to search, or go to the <a href=\"")
+    let f = frame_for(site, src, "", dev)
+    let words = f.words
+    let out = std.bytes.Bytes.with_capacity(32768)
+    push_open(mut out, site, f, "docs", words.missing_title, "")
+    push_shell(mut out, site, src, f)
+    out.push_str("<main class=\"bd-panel bd-no-toc\" id=\"content\">\n<div class=\"bd-strip\">")
+    push_sidebar_button(mut out, site, f)
+    out.push_str("</div>\n<div class=\"bd-missing\">\n")
+    out.push_str(missing_art())
+    out.push_str("<h1>")
+    esc(mut out, words.missing_title)
+    out.push_str("</h1>\n<p class=\"bd-lede\">")
+    esc(mut out, words.missing_text)
+    out.push_str("</p>\n<div class=\"bd-missing-actions\">")
+    push_search_field(mut out, site, f)
+    out.push_str("<a class=\"bd-button\" href=\"")
     esc(mut out, site.docs_url())
-    out.push_str("\">first page</a>.</p></div>\n</article>\n</main>\n")
-    push_bottom(mut out, site, dev)
+    out.push_str("\">")
+    push_name(mut out, "", words.missing_home)
+    out.push_str("</a></div>\n</div>\n</main>\n</div>\n")
+    push_close(mut out, site, f)
     out.to_str() ?? ""
-}
-
-/// The document around a route: the site's header, and `body` as wide as the window.
-pub fn route(site: bloodydocs.Site, src: bloodydocs.Source, route: bloodydocs.Route, body: str, dev: bool) -> str {
-    let out = std.bytes.Bytes.with_capacity(body.len() + 8192)
-    push_top(mut out, site, src, route.title, route.description, route.url, dev)
-    out.push_str("<main class=\"bd-main bd-full\" id=\"content\">\n")
-    out.push_str(body)
-    out.push_str("</main>\n")
-    push_bottom(mut out, site, dev)
-    out.to_str() ?? ""
-}
-
-priv fn join(parts: Vec<str>) -> str {
-    let all = ""
-    for part in parts { all.push(part) }
-    all
-}
-
-/// The usual theme, with every component of `bloodydocs.components`.
-pub fn standard() -> bloodydocs.Theme {
-    bloodydocs.Theme {
-        page: bloodydocs.theme.page,
-        route: bloodydocs.theme.route,
-        not_found: bloodydocs.theme.not_found,
-        style: join([TOKENS.clone(), STYLE.clone(), bloodydocs.components.CODE_STYLE.clone(), bloodydocs.components.STYLE.clone()]),
-        script: join([SCRIPT.clone(), bloodydocs.components.CODE_SCRIPT.clone(), bloodydocs.components.SCRIPT.clone()]),
-        components: bloodydocs.components.all(),
-    }
 }

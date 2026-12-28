@@ -16,6 +16,16 @@ pub struct Found {
     pub generated: bool = false
 }
 
+/// What the content folder and the site's own files hold.
+pub struct Content {
+    /// Pages and `meta.json` files, in the order of their paths.
+    pub files: Vec<Found> = []
+    /// Every other file, relative to the content folder.
+    pub media: Vec<str> = []
+    /// The files the pages include.
+    pub included: Vec<str> = []
+}
+
 /// The pages and folders directly inside one folder.
 priv struct Listing {
     path: str
@@ -133,25 +143,33 @@ priv fn is_content(name: str) -> bool {
     name.ends_with(".md") || name == "meta.json" || (name.starts_with("meta.") && name.ends_with(".json"))
 }
 
-/// Reads every page and `meta.json` under `root`, appending them to `out`.
-priv fn read_folder(root: str, rel: str, mut out: Vec<Found>) needs { std.sys.Fs } fails { Error } {
+/// Reads every page and `meta.json` under `root`, appending them to `out`. In a folder whose name
+/// starts with `_`, or in one inside it, `aside` is set and there are no pages.
+priv fn read_folder(root: str, rel: str, aside: bool, mut out: Content) needs { std.sys.Fs } fails { Error } {
     for entry in list_dir(join_path(root, rel))? {
+        if entry.name.starts_with(".") { continue }
         let file = join_path(rel, entry.name)
         if entry.kind is .Dir {
-            if !entry.name.starts_with(".") && !entry.name.starts_with("_") { read_folder(root, file, mut out)? }
+            read_folder(root, file, aside || entry.name.starts_with("_"), mut out)?
         } else if is_content(entry.name) {
-            let text = read_text(join_path(root, file))?
-            out.push(Found { file, path: "", lang: "", text })
+            if aside { continue }
+            let path = join_path(root, file)
+            let text = read_text(path)?
+            // Only a page has lines that include.
+            if entry.name.ends_with(".md") { text = bloodydocs.markdown.expand_noting(text, path, mut out.included) }
+            out.files.push(Found { file, path: "", lang: "", text })
+        } else if !entry.name.ends_with(".md") {
+            out.media.push(file)
         }
     }
 }
 
-/// Every content file of the site, those on disk and those of `site.files`, in the order of their
-/// paths.
-pub fn Site.read_content(site: Site) -> Vec<Found> needs { std.sys.Fs } fails { Error } {
-    let files: Vec<Found> = []
+/// The site's content: the content folder and `site.files`, with what pages include put in.
+pub fn Site.read_content(site: Site) -> Content needs { std.sys.Fs } fails { Error } {
+    let content = Content {}
     // A site may be made of its own files alone.
-    if site.files.len() == 0 || file_exists(site.content) { read_folder(site.content, "", mut files)? }
+    if site.files.len() == 0 || file_exists(site.content) { read_folder(site.content, "", false, mut content)? }
+    let files = content.files.clone()
     let seen: Map<str, bool> = Map.new()
     for f in files { seen.insert(f.file.clone(), true) }
     for f in site.files {
@@ -164,7 +182,8 @@ pub fn Site.read_content(site: Site) -> Vec<Found> needs { std.sys.Fs } fails { 
             fail Error { path: join_path(site.content, f.path), message: "is written twice: in the content folder and by the program, or twice by the program" }
         }
         seen.insert(f.path.clone(), true)
-        files.push(Found { file: f.path.clone(), path: "", lang: "", text: f.text.clone(), generated: true })
+        let text = if f.path.ends_with(".md") { bloodydocs.markdown.expand_noting(f.text, join_path(site.content, f.path), mut content.included) } else { f.text.clone() }
+        files.push(Found { file: f.path.clone(), path: "", lang: "", text, generated: true })
     }
     for f in mut files {
         let (path, lang) = split_language(site, f.file)
@@ -172,7 +191,8 @@ pub fn Site.read_content(site: Site) -> Vec<Found> needs { std.sys.Fs } fails { 
         f.lang = lang
     }
     files.sort_by { a, b => std.text.cmp(a.file, b.file) }
-    files
+    content.files = files
+    content
 }
 
 /// Takes the language off `file`: a first folder named after one, or `.de` before the extension.
@@ -194,26 +214,29 @@ priv fn split_language(site: Site, file: str) -> (str, str) {
 
 /// Loads the pages and the tree of the site's current language.
 pub fn Site.load(site: Site) -> Source needs { std.sys.Fs } fails { Error } {
-    let files = site.read_content()?
-    let src = load_language(site, files)?
+    let content = site.read_content()?
+    let src = load_language(site, content)?
     src.views = site.views()?
+    src.sizes = read_sizes(site, src)
     src
 }
 
 /// Loads every language of the site, in the order of `Site.locales`.
 pub fn Site.load_all(site: Site) -> Vec<Source> needs { std.sys.Fs } fails { Error } {
-    let files = site.read_content()?
+    let content = site.read_content()?
     let views = site.views()?
     let out: Vec<Source> = []
     if site.locales.len() == 0 {
-        let src = load_language(site, files)?
+        let src = load_language(site, content)?
         src.views = views
+        src.sizes = read_sizes(site, src)
         out.push(src)
         return out
     }
     for locale in site.locales {
-        let src = load_language(site.in_language(locale.code), files)?
+        let src = load_language(site.in_language(locale.code), content)?
         src.views = views.clone()
+        src.sizes = read_sizes(site, src)
         out.push(src)
     }
     out
@@ -222,8 +245,8 @@ pub fn Site.load_all(site: Site) -> Vec<Source> needs { std.sys.Fs } fails { Err
 /// Loads every page under the content directory `dir`, to be served under `base_url`.
 pub fn Source.load(dir: str, base_url: str) -> Source needs { std.sys.Fs } fails { Error } {
     let site = Site { theme: Theme.plain(), content: dir.clone(), base_url: base_url.clone() }
-    let files = site.read_content()?
-    load_language(site, files)?
+    let content = site.read_content()?
+    load_language(site, content)?
 }
 
 /// The languages each path is written in.
@@ -243,13 +266,13 @@ priv fn languages_of(files: Vec<Found>, content: str) -> Map<str, Vec<str>> fail
     out
 }
 
-/// Builds the pages and the tree of the language `site.lang` from `files`. A page the language
-/// lacks is taken from the default one.
-pub fn load_language(site: Site, files: Vec<Found>) -> Source fails { Error } {
+/// Builds the pages and the tree of the language `site.lang` from `held`. A page the language lacks
+/// is taken from the default one.
+pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
     let default = site.default_lang()
     let lang = if site.locales.len() == 0 { default.clone() } else { site.lang.clone() }
     let content = site.content
-    let languages = languages_of(files, content)?
+    let languages = languages_of(held.files, content)?
     let docs = site.docs_url()
     let ld = Loader {
         content: content.clone(),
@@ -268,7 +291,7 @@ pub fn load_language(site: Site, files: Vec<Found>) -> Source fails { Error } {
     }
     ld.listing_at.insert("", 0)
 
-    for f in files {
+    for f in held.files {
         let own = f.lang == lang
         if !own {
             let theirs = languages.get_view(f.path)
@@ -310,6 +333,8 @@ pub fn load_language(site: Site, files: Vec<Found>) -> Source fails { Error } {
         if added is .Some(at) { ld.pages[at].listed = false }
     }
 
+    let media: Map<str, str> = Map.new()
+    for file in held.media { media.insert(decode_address(address_of(ld.base_url, file)), file.clone()) }
     let all: Vec<Alternate> = []
     for locale in site.locales {
         all.push(Alternate { lang: locale.code.clone(), name: locale.name.clone(), url: docs_url_in(site, locale.code) })
@@ -319,6 +344,8 @@ pub fn load_language(site: Site, files: Vec<Found>) -> Source fails { Error } {
         pages: ld.pages,
         tree: loaded.nodes,
         roots: ld.roots,
+        media,
+        included: held.included.clone(),
         lang,
         languages: all,
         by_url: ld.by_url,
@@ -337,11 +364,9 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
     let fm = doc.frontmatter
     let title = fm.title.clone()
     let body = doc.body.clone()
-    let line = doc.line
     if title.len() == 0 {
         let (heading, rest) = split_heading(doc.body)
         if heading.len() > 0 {
-            line += lines_in(doc.body) - lines_in(rest)
             title = heading
             body = rest
         } else {
@@ -367,14 +392,11 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
             tags: fm.tags.clone(),
             index: fm.index,
             extra: fm.extra.clone(),
-            line,
             path: path.clone(),
             generated: f.generated,
         },
     }
 }
-
-priv fn lines_in(text: str) -> u64 { line_at(text, text.len()) }
 
 /// Takes a leading `# Title` line off `body`, answering the title and the rest.
 priv fn split_heading(body: str) -> (str, str) {

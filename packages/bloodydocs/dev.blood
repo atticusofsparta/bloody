@@ -83,6 +83,23 @@ priv fn stamp_site(site: Site) -> Stamp needs { std.sys.Fs } {
     stamp
 }
 
+/// `stamp` with `files` mixed in.
+@overflow(wrap)
+priv fn stamp_files(stamp: Stamp, files: Vec<str>) -> Stamp needs { std.sys.Fs } {
+    let out = stamp
+    for file in files {
+        // One that is not there may come.
+        let own = try {
+            let stat = std.sys.Fs.stat(file)?
+            ((hash_text(file) ^ stat.len) * 1099511628211 ^ stat.modified.ns.to_u64()) * 1099511628211
+        } catch {
+            std.sys.IoError { .. } => 1,
+        }
+        out.all = (out.all ^ own) * 1099511628211
+    }
+    out
+}
+
 /// A number that changes whenever a file of the site's content, public folder or live views
 /// does.
 pub fn Site.revision(site: Site) -> u64 needs { std.sys.Fs } {
@@ -101,7 +118,6 @@ priv struct Ready {
     /// The site in that language.
     site: Site
     opts: bloodydocs.markdown.Options
-    moved: Map<str, str>
 }
 
 /// A site being served, with what was read and rendered so far.
@@ -125,8 +141,10 @@ pub struct Server {
     /// The page that `check_next` looks at next.
     priv next: u64
     priv kept: Map<str, Kept>
-    /// Search indexes and their texts, by address.
-    priv search: Map<str, str>
+    /// The files of search and the graph, by address.
+    priv made: Map<str, str>
+    /// Files that pages include, some of them outside the content folder.
+    priv included: Vec<str>
 }
 
 /// A server for `site` that has read nothing yet.
@@ -145,7 +163,8 @@ pub fn Server.new(site: Site) -> Server {
         checked: false,
         next: 0,
         kept: Map.new(),
-        search: Map.new(),
+        made: Map.new(),
+        included: [],
     }
 }
 
@@ -153,10 +172,11 @@ pub fn Server.new(site: Site) -> Server {
 @overflow(wrap)
 pub fn Server.refresh(mut s: Server) -> bool needs { std.sys.Fs } {
     let stamp = stamp_site(s.site)
-    if s.read && stamp.all == s.stamp.all { return false }
+    let whole = stamp_files(stamp, s.included)
+    if s.read && whole.all == s.stamp.all { return false }
     s.read = true
-    s.stamp = stamp
-    s.search.clear()
+    s.stamp = whole
+    s.made.clear()
     s.checked = false
     s.next = 0
     s.errors.clear()
@@ -171,6 +191,9 @@ pub fn Server.refresh(mut s: Server) -> bool needs { std.sys.Fs } {
     }
     s.known = s.site.in_language(s.site.default_lang()).knowing(sources)
     s.known.files.clear()
+    // The pages may include other files than they did.
+    s.included = sources[0].included.clone()
+    s.stamp = stamp_files(stamp, s.included)
     s.shared = stamp.shared
     for src in sources {
         for page in src.pages { s.shared = (s.shared ^ hash_text(page.url) ^ (hash_text(page.file) * 31)) * 1099511628211 }
@@ -179,7 +202,7 @@ pub fn Server.refresh(mut s: Server) -> bool needs { std.sys.Fs } {
     for src in sources {
         let here = s.known.in_language(src.lang)
         let opts = render_options(here, src)
-        s.ready.push(Ready { site: here, opts, moved: moved_pages(src) })
+        s.ready.push(Ready { site: here, opts })
     }
     s.sources = sources
     true
@@ -191,15 +214,12 @@ priv fn page_body(mut s: Server, which: u64, index: u64) -> bloodydocs.markdown.
     let lang = page.lang
     let file = page.file
     let key = "$lang:$file"
-    // The page may hold part of another file, whose changes are not seen here.
-    let whole = !page.body.contains("::include")
     let text = hash_text(page.body)
-    if whole && s.kept.get_view(key) is .Some(kept) {
+    if s.kept.get_view(key) is .Some(kept) {
         if kept.text == text && kept.shared == s.shared { return kept.body.clone() }
     }
     s.ready[which].opts.file = page.file.clone()
     let body = bloodydocs.markdown.render(page.body, s.ready[which].opts)
-    if s.ready[which].moved.len() > 0 { body.html = move_links(body.html, s.ready[which].moved) }
     s.kept.insert(key, Kept { text, shared: s.shared, body: body.clone() })
     body
 }
@@ -303,7 +323,7 @@ pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } 
     for i in 0..s.sources.len() {
         if s.sources[i].lang == lang { which = i }
     }
-    if respond_search(mut s, path) is .Some(json) { return text_reply(200, "application/json", json) }
+    if respond_made(mut s, path) is .Some(json) { return text_reply(200, "application/json", json) }
 
     let here = s.ready[which].site.clone()
     let home = here.route_url("/")
@@ -329,6 +349,11 @@ pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } 
         return reply
     }
 
+    // A file beside the pages.
+    if s.sources[which].media.lookup(decode_address(path)) is .Some(file) {
+        if file_bytes(join_path(here.content, file)) is .Some(bytes) { return Reply { status: 200, kind: content_type(file), body: bytes } }
+    }
+
     // A file from the public folder. A path that climbs out of it is not served.
     let local = decode_address(here.local_path(path))
     if local.starts_with("/") && !local.contains("..") {
@@ -349,21 +374,20 @@ priv fn file_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     try { Option.Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => Option.None }
 }
 
-/// The search index or its text at `path`, made when it is first asked for.
-priv fn respond_search(mut s: Server, path: str) -> Option<str> {
-    let folder = s.known.asset_url("search")
-    if !path.starts_with(folder) { return .None }
-    if s.search.lookup(path) is .Some(json) { return .Some(json) }
-    for which in 0..s.sources.len() {
-        let here = s.ready[which].site
-        let index_url = here.asset_url("search.json")
-        let text_url = here.asset_url("search-text.json")
-        if path != index_url && path != text_url { continue }
-        let bodies = all_bodies(mut s, which)
-        let ix = index_of(s.sources[which], bodies)
-        s.search.insert(index_url, ix.finish(leaf_of(text_url)))
-        s.search.insert(text_url, ix.text())
-        return s.search.lookup(path)
+/// The file of search or the graph at `path`, made when one of them is first asked for.
+priv fn respond_made(mut s: Server, path: str) -> Option<str> {
+    let assets = s.known.asset_url("")
+    if !path.starts_with(assets) { return .None }
+    if s.made.lookup(path) is .Some(json) { return .Some(json) }
+    if path == s.known.asset_url("graph.json") {
+        let json = graph_json(s.sources[0], all_bodies(mut s, 0))
+        s.made.insert(path.clone(), json.clone())
+        return .Some(json)
     }
-    .None
+    if !path.starts_with("${assets}search") { return .None }
+    for which in 0..s.sources.len() {
+        let bodies = all_bodies(mut s, which)
+        for file in search_files(s.ready[which].site, s.sources[which], bodies, false) { s.made.insert("$assets${file.path}", file.text.clone()) }
+    }
+    s.made.lookup(path)
 }
