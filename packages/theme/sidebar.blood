@@ -2,23 +2,6 @@
 /// the row of switches at its foot. On a phone the same element is a drawer.
 namespace bloodydocs.theme
 
-/// Whether the page at `url` is one of `nodes` or lies inside one of them.
-priv fn holds(nodes: Vec<bloodydocs.Node>, url: str) -> bool {
-    if url.len() == 0 { return false }
-    for node in nodes {
-        match node {
-            bloodydocs.Node.Page { url: page_url, external, .. } => {
-                if !external && page_url == url { return true }
-            }
-            bloodydocs.Node.Folder { url: index_url, children, .. } => {
-                if index_url == url || holds(children, url) { return true }
-            }
-            bloodydocs.Node.Separator { .. } => ()
-        }
-    }
-    false
-}
-
 /// An icon and a name beside it, for the parts whose name is an element of its own.
 priv fn push_name(mut out: std.bytes.Bytes, icon: str, name: str) {
     out.push_str(glyph(icon))
@@ -80,7 +63,7 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
                 } else if url.len() > 0 && children.len() == 0 {
                     continue
                 } else {
-                    let inside = (url.len() > 0 && url == current) || holds(children, current)
+                    let inside = node.holds(current)
                     out.push_str(if open || inside || depth < open_level { "<details open><summary" } else { "<details><summary" })
                     if url.len() > 0 {
                         // The folder has a page of its own: the row leads there, and the arrow
@@ -116,9 +99,8 @@ priv fn push_tree(mut out: std.bytes.Bytes, nodes: Vec<bloodydocs.Node>, current
 /// one for each other choice, such as the version. Nothing where there is only one, or where the
 /// reader is in none of them: the tree then lists the parts itself.
 priv fn push_switchers(mut out: std.bytes.Bytes, f: Frame) {
-    let groups = tab_groups(f)
-    for i in 0..groups.len() {
-        push_switcher(mut out, groups[i], if i == 0 { "bd-switch bd-switch-main" } else { "bd-switch" }, f.words.section)
+    for i in 0..f.tabs.len() {
+        push_switcher(mut out, f.tabs[i], if i == 0 { "bd-switch bd-switch-main" } else { "bd-switch" }, f.words.section)
     }
 }
 
@@ -176,9 +158,37 @@ priv fn link_node(link: bloodydocs.Link) -> bloodydocs.Node {
     bloodydocs.Node.Page { name: link.text.clone(), url: link.url.clone(), icon: link.icon.clone(), external: false }
 }
 
-/// The whole sidebar for the page `f.url`. With `tree` off it holds only the site's links, for
-/// pages outside the docs, where it is a drawer on small screens and nothing on wide ones.
-priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame, tree: bool) {
+/// The tree of the pages around the page `f.url`: those of the root folder it is in.
+priv fn push_page_tree(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
+    // The part names the folders in the reader's own record of which are open.
+    let part = ""
+    for group in f.tabs {
+        for tab in group {
+            if tab.active { part = tab.title.clone() }
+        }
+    }
+    out.push_str("<nav class=\"bd-tree\" data-part=\"")
+    esc(mut out, part)
+    out.push_str("\" aria-label=\"")
+    esc(mut out, f.words.pages)
+    out.push_str("\">")
+    let level = std.num.parse_u64(setting(site, "open")) ?? 0
+    push_tree(mut out, src.sidebar(f.url), f.url, 0, level)
+    out.push_str("</nav>\n")
+}
+
+/// The row at the foot of the sidebar: links that are icons, the languages and the theme.
+priv fn push_sidebar_end(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
+    out.push_str("<div class=\"bd-side-foot\">")
+    push_icon_links(mut out, site, f)
+    push_languages(mut out, site, src, f)
+    push_theme_switch(mut out, f)
+    out.push_str("</div>\n")
+}
+
+/// The whole sidebar. Outside the docs it holds only the site's links and the root folders: there
+/// it is a drawer on small screens and nothing on wide ones.
+priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: bloodydocs.Source, f: Frame) {
     let words = f.words
     out.push_str("<div class=\"bd-edge\" aria-hidden=\"true\"></div>\n<aside class=\"bd-sidebar\" id=\"bd-sidebar\" aria-label=\"")
     esc(mut out, words.menu)
@@ -189,26 +199,11 @@ priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blood
     out.push_str("\">")
     out.push_str(glyph("x"))
     out.push_str("</a></div>\n")
-    if tree {
-        push_switchers(mut out, f)
-        push_search_field(mut out, site, f)
-    }
+    if f.docs { push_own(mut out, site, src, f, .SidebarTop) }
     out.push_str("<div class=\"bd-side-scroll\">\n")
-    push_side_links(mut out, f, if tree { [] } else { main_tabs(f) })
-    if tree {
-        // The part names the folders in the reader's own record of which are open.
-        let part = ""
-        for tab in f.tabs {
-            if tab.active { part = tab.title.clone() }
-        }
-        out.push_str("<nav class=\"bd-tree\" data-part=\"")
-        esc(mut out, part)
-        out.push_str("\" aria-label=\"")
-        esc(mut out, words.pages)
-        out.push_str("\">")
-        let level = std.num.parse_u64(setting(site, "open")) ?? 0
-        push_tree(mut out, src.sidebar(f.url), f.url, 0, level)
-        out.push_str("</nav>\n")
+    push_side_links(mut out, f, if f.docs { [] } else { main_tabs(f) })
+    if f.docs {
+        push_page_tree(mut out, site, src, f)
     } else if main_tabs(f).len() > 0 {
         out.push_str("<nav class=\"bd-tree\" aria-label=\"")
         esc(mut out, words.pages)
@@ -221,11 +216,9 @@ priv fn push_sidebar(mut out: std.bytes.Bytes, site: bloodydocs.Site, src: blood
         }
         out.push_str("</ul></nav>\n")
     }
-    out.push_str("</div>\n<div class=\"bd-side-foot\">")
-    push_icon_links(mut out, site, f)
-    push_languages(mut out, site, src, f)
-    push_theme_switch(mut out, f, "side")
-    out.push_str("</div>\n</aside>\n<script>")
+    out.push_str("</div>\n")
+    push_own(mut out, site, src, f, .SidebarEnd)
+    out.push_str("</aside>\n<script>")
     out.push_str(SIDEBAR_SCRIPT)
     out.push_str("</script>\n")
 }

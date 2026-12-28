@@ -96,12 +96,19 @@ priv fn push_part(mut out: std.bytes.Bytes, name: str, kind: str, doc: str, link
     out.push_str("</div>")
 }
 
+/// Appends the start of an entry of a definition list, up to what it says about `name`.
+priv fn push_fact(mut out: std.bytes.Bytes, name: str) {
+    out.push_str("<div><dt>")
+    esc(mut out, name)
+    out.push_str("</dt><dd>")
+}
+
 /// Appends what the type of `f` is, what it holds when nothing is given, and what goes in and out
 /// of it when it is a function.
-priv fn push_facts(mut out: std.bytes.Bytes, f: Field) {
+priv fn push_facts(mut out: std.bytes.Bytes, f: Field, words: bloodydocs.Labels) {
     out.push_str("<dl>")
     if f.kind.len() > 0 {
-        out.push_str("<div><dt>Type</dt><dd>")
+        push_fact(mut out, words.field_type)
         if f.link.len() > 0 {
             let whole_kind: Vec<TypeLink> = []
             out.push_str("<a href=\"")
@@ -115,19 +122,21 @@ priv fn push_facts(mut out: std.bytes.Bytes, f: Field) {
         out.push_str("</dd></div>")
     }
     if f.default.len() > 0 {
-        out.push_str("<div><dt>Default</dt><dd>")
+        push_fact(mut out, words.field_default)
         push_code(mut out, f.default)
         out.push_str("</dd></div>")
     } else if f.kind.len() > 0 {
-        out.push_str("<div><dt>Default</dt><dd>None, so it has to be set</dd></div>")
+        push_fact(mut out, words.field_default)
+        esc(mut out, words.field_required)
+        out.push_str("</dd></div>")
     }
     if f.params.len() > 0 {
-        out.push_str(if f.params.len() == 1 { "<div><dt>Parameter</dt><dd>" } else { "<div><dt>Parameters</dt><dd>" })
+        push_fact(mut out, if f.params.len() == 1 { words.field_parameter } else { words.field_parameters })
         for one in f.params { push_part(mut out, one.name, one.kind, one.doc, f.links) }
         out.push_str("</dd></div>")
     }
     if f.returns.len() > 0 {
-        out.push_str("<div><dt>Returns</dt><dd>")
+        push_fact(mut out, words.field_returns)
         push_part(mut out, "", read_fn(f.kind).returns, f.returns, f.links)
         out.push_str("</dd></div>")
     }
@@ -136,11 +145,14 @@ priv fn push_facts(mut out: std.bytes.Bytes, f: Field) {
 
 /// Rows for `fields`, each of which opens in place. `title` stands above them; `prefix` starts
 /// their ids, so with `site` the field `title` is at `#site-title`; `open` starts them all open.
-pub fn field_list(title: str, prefix: str, fields: Vec<Field>, open: bool) -> str {
+/// `words` are the page's: `Props.labels`.
+pub fn field_list(title: str, prefix: str, fields: Vec<Field>, open: bool, words: bloodydocs.Labels = bloodydocs.Labels {}) -> str {
     let out = std.bytes.Bytes.with_capacity(512 + fields.len() * 512)
     out.push_str("<div class=\"bd-fields\">\n<div class=\"bd-fields-head\"><span>")
-    say(mut out, if title.len() > 0 { title } else { "Field" })
-    out.push_str("</span> <span>Type</span></div>\n")
+    say(mut out, if title.len() > 0 { title } else { words.field })
+    out.push_str("</span> <span>")
+    esc(mut out, words.field_type)
+    out.push_str("</span></div>\n")
     let start = slug(if prefix.len() > 0 { prefix } else { "field" })
     for f in fields {
         out.push_str(if f.deprecated.len() > 0 { "<details class=\"bd-field bd-field-old\"" } else { "<details class=\"bd-field\"" })
@@ -157,11 +169,11 @@ pub fn field_list(title: str, prefix: str, fields: Vec<Field>, open: bool) -> st
             out.push_str("<div class=\"bd-field-deprecated\">")
             out.push_str(bloodydocs.icon("warning"))
             out.push_str("<div>")
-            out.push_str(bloodydocs.markdown.to_html(linked("Deprecated. ${f.deprecated}", f.links)))
+            out.push_str(bloodydocs.markdown.to_html(linked("${words.field_deprecated}. ${f.deprecated}", f.links)))
             out.push_str("</div></div>\n")
         }
         if f.doc.len() > 0 { out.push_str(bloodydocs.markdown.to_html(linked(f.doc, f.links))) }
-        push_facts(mut out, f)
+        push_facts(mut out, f, words)
         out.push_str("</div></details>\n")
     }
     out.push_str("</div>\n")
@@ -362,5 +374,5 @@ pub fn fields(p: bloodydocs.Props) -> str {
         if misplaced.len() > 0 { return misplaced }
     }
     let prefix = if p.has("id") { p.attr("id") } else { p.label.clone() }
-    field_list(p.label, prefix, found, p.has("open"))
+    field_list(p.label, prefix, found, p.has("open"), p.labels)
 }

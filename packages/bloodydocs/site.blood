@@ -39,6 +39,21 @@ pub struct File {
     pub text: str
 }
 
+/// Where the answers to "Was this page helpful?" go. `Site.feedback_form` makes of it what the
+/// question's form needs on one page, and says how the form behaves.
+pub enum Feedback {
+    /// The question is not asked.
+    Off
+    /// Opens a new issue in `Site.github`, filled in, for the reader to send. `label` names the
+    /// labels it is given, divided by commas.
+    Issue { label: str = "" }
+    /// Opens a new discussion in `Site.github`, filled in, under `category`: the name in the
+    /// category's address on GitHub, such as `ideas`.
+    Discussion { category: str }
+    /// Sends the answer to an address of your own as JSON.
+    Post { url: str }
+}
+
 /// A docs site: where its content is and how its pages are presented. Every field has a
 /// default but `theme`, so `Site { title: "My project", theme: bloodydocs.theme.standard() }` is
 /// a whole site.
@@ -74,6 +89,15 @@ pub struct Site {
     pub origin: str = ""
     /// The picture social cards show, such as `/card.png` from the public folder.
     pub image: str = ""
+    /// The site's icon in tabs and bookmarks, from the public folder: `["/favicon.svg"]`. With
+    /// several, browsers take the one that suits them: an `.svg`, an `.ico` or `.png` for those that
+    /// cannot draw one, and a `.png` with `apple` in its name for the home screen of a phone.
+    pub favicon: Vec<str> = []
+    /// HTML added to the head of every document, after the framework's own tags: a script that
+    /// counts visits, say, or a `<meta>` that proves whose site it is.
+    pub head: str = ""
+    /// Feeds of the site's newest pages, for feed readers.
+    pub feeds: Vec<Feed> = []
     /// HTML shown across the top of every page until the reader closes it.
     pub banner: str = ""
     /// Files made by the program, on top of those in the content folder.
@@ -85,6 +109,8 @@ pub struct Site {
     pub labels: Labels = Labels {}
     /// Where pages are edited. The page's file is appended; empty leaves the link out.
     pub edit_url: str = ""
+    /// Asks "Was this page helpful?" at the end of each page. Off unless it says where answers go.
+    pub feedback: Feedback = Feedback.Off
     /// Text at the foot of every page.
     pub footer: str = ""
     /// CSS added after the theme's own, such as `:root { --bd-accent: #0a7; }`.
@@ -101,7 +127,7 @@ pub struct Site {
     /// The day each content file last changed, by its path in the content folder. `run` reads it
     /// from Git.
     pub history: Map<str, str> = Map.new()
-    /// What loading found out about each page, by its address without `root` and language.
+    /// What loading found out about each page, by its address.
     /// `Site.knowing` fills it in, for `Site.head_tags`.
     pub facts: Map<str, Facts> = Map.new()
     /// A hash of the contents of each built asset, which its address ends with. `build` fills it in.
@@ -114,6 +140,10 @@ pub struct Facts {
     pub languages: Vec<str> = []
     /// Whether search engines may list it.
     pub index: bool = true
+    /// `Page.image`, `Page.date` and `Page.updated`.
+    pub image: str = ""
+    pub date: str = ""
+    pub updated: str = ""
 }
 
 /// The language the site is in when none is named: the first of `locales`, or `lang`.
@@ -283,7 +313,9 @@ pub fn Site.knowing(site: Site, sources: Vec<Source>) -> Site {
     let facts: Map<str, Facts> = Map.new()
     for src in sources {
         for page in src.pages {
-            facts.insert(neutral_path(site, page.url), Facts { languages: page.languages.clone(), index: page.index })
+            facts.insert(page.url.clone(), Facts {
+                languages: page.languages.clone(), index: page.index, image: page.image.clone(), date: page.date.clone(), updated: page.updated.clone(),
+            })
         }
     }
     Site { facts, ..site.clone() }
