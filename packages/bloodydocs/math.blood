@@ -1,0 +1,849 @@
+/// Formulas: the common part of LaTeX's mathematics in, MathML out. Browsers draw MathML by
+/// themselves, so a page with formulas needs no script, no font and no pictures.
+namespace bloodydocs.math
+
+/// A formula that has been read.
+pub struct Drawn {
+    /// A `<math>` element. What could not be read stands in it as it was written.
+    pub html: str
+    /// What is wrong with the formula, such as a command that is not known.
+    pub problems: Vec<str>
+}
+
+/// What a sign is to the signs beside it: it sets the space between them.
+@derive(Copy, Eq)
+priv enum Sort {
+    /// Nothing is there.
+    None
+    Plain
+    /// A name such as `sin`, which stands apart from what it is applied to.
+    Function
+    Sum
+    Binary
+    Relation
+    Open
+    Close
+    Comma
+}
+
+/// Where what is written with `_` and `^` stands.
+@derive(Copy, Eq)
+priv enum Limits {
+    Beside
+    /// Under and over in an equation that stands alone, beside in a line of text.
+    Movable
+    Under
+}
+
+priv struct Atom {
+    html: str
+    sort: Sort
+    limits: Limits = .Beside
+}
+
+/// What ends the row being read.
+@derive(Copy, Eq)
+priv enum Until {
+    End
+    Brace
+    Bracket
+    Right
+    Cell
+    /// A line of a `\substack`.
+    Line
+}
+
+priv struct Reader {
+    src: str
+    at: u64
+    problems: Vec<str>
+    /// Whether a problem was found that may be the cause of others.
+    broken: bool
+    /// The alphabet that `\mathbb` and its like ask for, or empty.
+    face: str
+    /// How deep in groups the reader is.
+    depth: u64
+}
+
+/// Draws the formula `tex`, on a line of its own when it stands `alone`.
+pub fn draw(tex: str, alone: bool) -> Drawn {
+    let r = Reader { src: tex.trim().clone(), at: 0, problems: [], broken: false, face: "", depth: 0 }
+    let row = read_row(mut r, .End, .None)
+    let block = if alone { " display=\"block\"" } else { "" }
+    Drawn { html: "<math$block data-search=\"off\">${row.html}</math>", problems: r.problems }
+}
+
+/// Every table lists names and what each stands for, by turns.
+priv const LETTERS: str = "alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ varkappa ϰ lambda λ mu μ nu ν xi ξ omicron ο pi π varpi ϖ rho ρ varrho ϱ sigma σ varsigma ς tau τ upsilon υ phi ϕ varphi φ chi χ psi ψ omega ω imath ı jmath ȷ"
+
+priv const SIGNS: str = "Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω infty ∞ partial ∂ nabla ∇ hbar ℏ hslash ℏ ell ℓ Re ℜ Im ℑ aleph ℵ beth ℶ wp ℘ emptyset ∅ varnothing ∅ forall ∀ exists ∃ nexists ∄ neg ¬ lnot ¬ top ⊤ bot ⊥ angle ∠ measuredangle ∡ triangle △ square □ Box □ blacksquare ■ prime ′ degree ° ldots … dots … dotsc … dotso … cdots ⋯ dotsb ⋯ vdots ⋮ ddots ⋱ complement ∁ mho ℧ flat ♭ natural ♮ sharp ♯ clubsuit ♣ diamondsuit ♢ heartsuit ♡ spadesuit ♠ checkmark ✓ bigstar ★ # # % % _ _ $$ $$"
+
+priv const BINARIES: str = "pm ± mp ∓ times × div ÷ cdot ⋅ ast ∗ star ⋆ circ ∘ bullet ∙ cap ∩ cup ∪ uplus ⊎ sqcap ⊓ sqcup ⊔ vee ∨ lor ∨ wedge ∧ land ∧ setminus ∖ smallsetminus ∖ wr ≀ oplus ⊕ ominus ⊖ otimes ⊗ oslash ⊘ odot ⊙ dagger † ddagger ‡ amalg ⨿ triangleleft ◁ triangleright ▷ diamond ⋄ ltimes ⋉ rtimes ⋊"
+
+priv const RELATIONS: str = "eq = ne ≠ neq ≠ le ≤ leq ≤ leqslant ⩽ ge ≥ geq ≥ geqslant ⩾ lt < gt > ll ≪ gg ≫ lesssim ≲ gtrsim ≳ equiv ≡ sim ∼ simeq ≃ approx ≈ cong ≅ propto ∝ prec ≺ succ ≻ preceq ⪯ succeq ⪰ subset ⊂ supset ⊃ subseteq ⊆ supseteq ⊇ subsetneq ⊊ supsetneq ⊋ sqsubseteq ⊑ sqsupseteq ⊒ in ∈ ni ∋ notin ∉ vdash ⊢ dashv ⊣ models ⊨ vDash ⊨ mid ∣ nmid ∤ parallel ∥ nparallel ∦ perp ⟂ asymp ≍ doteq ≐ triangleq ≜ coloneqq ≔ colon : smile ⌣ frown ⌢ bowtie ⋈ therefore ∴ because ∵ to → rightarrow → leftarrow ← gets ← leftrightarrow ↔ Rightarrow ⇒ Leftarrow ⇐ Leftrightarrow ⇔ implies ⟹ impliedby ⟸ iff ⟺ mapsto ↦ longmapsto ⟼ longrightarrow ⟶ longleftarrow ⟵ longleftrightarrow ⟷ Longrightarrow ⟹ Longleftarrow ⟸ Longleftrightarrow ⟺ hookrightarrow ↪ hookleftarrow ↩ uparrow ↑ downarrow ↓ updownarrow ↕ Uparrow ⇑ Downarrow ⇓ Updownarrow ⇕ nearrow ↗ searrow ↘ swarrow ↙ nwarrow ↖ rightharpoonup ⇀ rightharpoondown ⇁ leftharpoonup ↼ leftharpoondown ↽ rightleftharpoons ⇌ leadsto ⇝ rightsquigarrow ⇝ twoheadrightarrow ↠"
+
+priv const SUMS: str = "sum ∑ prod ∏ coprod ∐ bigcup ⋃ bigcap ⋂ bigvee ⋁ bigwedge ⋀ bigoplus ⨁ bigotimes ⨂ bigodot ⨀ biguplus ⨄ bigsqcup ⨆"
+
+priv const INTEGRALS: str = "int ∫ iint ∬ iiint ∭ oint ∮ oiint ∯ smallint ∫"
+
+priv const FUNCTIONS: str = "sin sin cos cos tan tan cot cot sec sec csc csc sinh sinh cosh cosh tanh tanh coth coth arcsin arcsin arccos arccos arctan arctan log log ln ln lg lg exp exp ker ker dim dim deg deg hom hom arg arg"
+
+/// Functions whose `_` stands under them.
+priv const BOUNDS: str = "lim lim max max min min sup sup inf inf det det gcd gcd Pr Pr limsup lim\u{A0}sup liminf lim\u{A0}inf argmax arg\u{A0}max argmin arg\u{A0}min"
+
+priv const ACCENTS: str = "hat ^ widehat ^ tilde ~ widetilde ~ bar ¯ vec → dot ˙ ddot ¨ dddot ⃛ check ˇ breve ˘ acute ´ grave ` mathring ˚ overline ¯ overrightarrow → overleftarrow ← overbrace ⏞"
+
+priv const OPENS: str = "langle ⟨ lfloor ⌊ lceil ⌈ lvert | lVert ‖ lbrace { lbrack [ { {"
+
+priv const CLOSES: str = "rangle ⟩ rfloor ⌋ rceil ⌉ rvert | rVert ‖ rbrace } rbrack ] } }"
+
+/// Delimiters that open and close alike.
+priv const BARS: str = "vert | Vert ‖ | ‖ backslash \\"
+
+/// Spaces, in thousandths of an em.
+priv const SPACES: str = ", 167 thinspace 167 : 222 > 222 medspace 222 ; 278 thickspace 278 enspace 500 quad 1000 qquad 2000 ! -167 negthinspace -167"
+
+priv const FACES: str = "mathbb mathcal mathscr mathfrak mathbf mathsf mathtt mathrm mathnormal mathit"
+
+/// The commands that are more than a sign.
+priv const FORMS: str = "frac dfrac tfrac cfrac binom dbinom tbinom sqrt text textrm textnormal textbf textit texttt mbox operatorname left right middle big Big bigg Bigg bigl bigr Bigl Bigr biggl biggr Biggl Biggr bigm Bigm overset underset stackrel underbrace underline xrightarrow xleftarrow boldsymbol bm not phantom hphantom vphantom boxed substack pmod bmod mod hspace tag label notag nonumber limits nolimits displaystyle textstyle begin end mathop mathrel mathbin mathord mathopen mathclose mathpunct mathinner"
+
+priv const ENVIRONMENTS: str = "matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix smallmatrix cases rcases aligned align alignedat split gathered gather equation array"
+
+/// What `name` stands for in `table`, or empty.
+priv fn look(table: str, name: str) -> str {
+    let from: u64 = 0
+    while from < table.len() {
+        let end = bloodydocs.html.find_or_end(table, " ", from)
+        let stop = bloodydocs.html.find_or_end(table, " ", end + 1)
+        if table[from..end] == name { return table[end + 1..stop].clone() }
+        from = stop + 1
+    }
+    ""
+}
+
+priv fn lists(words: str, name: str) -> bool {
+    for word in words.split(" ") {
+        if word == name { return true }
+    }
+    false
+}
+
+/// Notes a problem. When the formula is broken, those after the first come of it.
+priv fn report(mut r: Reader, text: str) {
+    if !r.broken { r.problems.push("In the formula `${squashed(r.src)}`: $text") }
+    r.broken = true
+}
+
+/// The formula as a report names it: on one line, and not all of a long one.
+priv fn squashed(tex: str) -> str {
+    let line = bloodydocs.html.squash(tex).replace("`", "'")
+    if line.len() <= 60 { return line }
+    let end: u64 = 57
+    while line.byte(end) >= 0x80 && line.byte(end) < 0xC0 { end -= 1 }
+    "${line[0..end]}..."
+}
+
+priv fn is_letter(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+/// The byte at the reader, or 0 at the end.
+priv fn peek(r: Reader) -> u8 {
+    if r.at < r.src.len() { r.src.byte(r.at) } else { 0 }
+}
+
+/// Goes past spaces and comments.
+priv fn skip(mut r: Reader) {
+    while r.at < r.src.len() {
+        let b = r.src.byte(r.at)
+        if b == '%' {
+            r.at = bloodydocs.html.find_or_end(r.src, "\n", r.at)
+        } else if b == ' ' || b == '\n' || b == '\t' || b == '\r' {
+            r.at += 1
+        } else {
+            return
+        }
+    }
+}
+
+/// The name of the command whose backslash is at the reader, which stays there.
+priv fn command_here(r: Reader) -> str {
+    if peek(r) != '\\' || r.at + 1 >= r.src.len() { return "" }
+    let end = r.at + 1
+    while end < r.src.len() && is_letter(r.src.byte(end)) { end += 1 }
+    if end == r.at + 1 { end += char_len(r.src.byte(end)) }
+    r.src[r.at + 1..std.num.min(end, r.src.len())].clone()
+}
+
+/// How many bytes the character that starts with `b` has.
+priv fn char_len(b: u8) -> u64 {
+    if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else if b >= 0xC0 { 2 } else { 1 }
+}
+
+/// A run of signs: their MathML and how many elements that is.
+priv struct Row {
+    html: str
+    count: u64
+}
+
+/// The row as one element.
+priv fn joined(row: Row) -> str {
+    if row.count == 1 { row.html.clone() } else { "<mrow>${row.html}</mrow>" }
+}
+
+/// Whether the row that `until` ends has ended. What ends another kind of row is reported and left
+/// out.
+priv fn ends(mut r: Reader, until: Until) -> bool {
+    while true {
+        skip(mut r)
+        if r.at >= r.src.len() { return true }
+        let b = peek(r)
+        if b == '}' {
+            if until is .Brace || until is .Line { return true }
+            report(mut r, "a `}` closes nothing.")
+            r.at += 1
+        } else if b == ']' {
+            return until is .Bracket
+        } else if b == '&' {
+            if until is .Cell { return true }
+            report(mut r, "`&` parts the columns of an environment, such as `\\begin{aligned}`.")
+            r.at += 1
+        } else if b == '\\' {
+            match command_here(r) {
+                "\\" => {
+                    if until is .Cell || until is .Line { return true }
+                    report(mut r, "`\\\\` ends a line of an environment, such as `\\begin{aligned}`.")
+                    r.at += 2
+                }
+                "end" => {
+                    if until is .Cell { return true }
+                    report(mut r, "an `\\end` ends nothing.")
+                    r.at += 4
+                    let _ = raw_argument(mut r)
+                }
+                "right" => {
+                    if until is .Right { return true }
+                    report(mut r, "a `\\right` has no `\\left`.")
+                    r.at += 6
+                    let _ = delimiter(mut r, "\\right")
+                }
+                _ => return false
+            }
+        } else {
+            return false
+        }
+    }
+    true
+}
+
+/// Reads up to what ends the row, which stays. `before` is what the row goes on from.
+priv fn read_row(mut r: Reader, until: Until, before: Sort) -> Row {
+    let row = Row { html: "", count: 0 }
+    let last = before
+    while !ends(mut r, until) {
+        let name = command_here(r)
+        if name == "displaystyle" || name == "textstyle" {
+            r.at += name.len() + 1
+            let rest = read_row(mut r, until, last)
+            row.html.push("<mstyle displaystyle=\"${name == "displaystyle"}\" scriptlevel=\"0\">${rest.html}</mstyle>")
+            row.count += 1
+            break
+        }
+        let atom = read_scripted(mut r, last)
+        if atom.html.len() == 0 { continue }
+        let apart = if atom.sort is .Function { last is .Plain || last is .Close || last is .Function } else { last is .Function && atom.sort is .Plain }
+        if apart {
+            row.html.push("<mspace width=\"0.167em\"/>")
+            row.count += 1
+        }
+        row.html.push(atom.html)
+        row.count += 1
+        last = atom.sort
+    }
+    row
+}
+
+/// Reads a sign and what is written with `_`, `^` and `'` after it.
+priv fn read_scripted(mut r: Reader, last: Sort) -> Atom {
+    let b = peek(r)
+    let atom = if b == '^' || b == '_' || b == '\'' { Atom { html: "<mrow></mrow>", sort: .Plain } } else { read_atom(mut r, last) }
+    let below = ""
+    let above = ""
+    let primes: u64 = 0
+    while true {
+        skip(mut r)
+        let next = peek(r)
+        if next == '\'' {
+            primes += 1
+            r.at += 1
+        } else if next == '^' || next == '_' {
+            r.at += 1
+            if (next == '^' && above.len() > 0) || (next == '_' && below.len() > 0) {
+                report(mut r, "two `${if next == '^' { "^" } else { "_" }}` follow one sign. Put the first in braces with it.")
+            }
+            let script = argument(mut r, if next == '^' { "^" } else { "_" })
+            if next == '^' { above = script } else { below = script }
+        } else {
+            match command_here(r) {
+                "limits" => {
+                    atom.limits = .Under
+                    r.at += 7
+                }
+                "nolimits" => {
+                    atom.limits = .Beside
+                    r.at += 9
+                }
+                _ => break
+            }
+        }
+    }
+    if primes > 0 {
+        let marks = "<mo lspace=\"0\" rspace=\"0\">${if primes == 1 { "′" } else if primes == 2 { "″" } else { "‴" }}</mo>"
+        above = if above.len() > 0 { "<mrow>$marks$above</mrow>" } else { marks }
+    }
+    if below.len() == 0 && above.len() == 0 { return atom }
+    let stacked = !(atom.limits is .Beside)
+    let form = if below.len() > 0 && above.len() > 0 {
+        if stacked { "munderover" } else { "msubsup" }
+    } else if below.len() > 0 {
+        if stacked { "munder" } else { "msub" }
+    } else {
+        if stacked { "mover" } else { "msup" }
+    }
+    let base = atom.html
+    // A sign that is to keep its limits under it says so itself.
+    if atom.limits is .Under { base = base.replace(" movablelimits=\"true\"", " movablelimits=\"false\"") }
+    Atom { html: "<$form>$base$below$above</$form>", sort: atom.sort }
+}
+
+/// Reads one sign or one group.
+priv fn read_atom(mut r: Reader, last: Sort) -> Atom {
+    let b = peek(r)
+    if is_digit(b) { return Atom { html: read_number(mut r), sort: .Plain } }
+    if is_letter(b) { return Atom { html: read_letters(mut r), sort: .Plain } }
+    if b == '{' { return Atom { html: read_group(mut r), sort: .Plain } }
+    if b == '\\' { return read_command(mut r, last) }
+    let n = std.num.min(char_len(b), r.src.len() - r.at)
+    let text = r.src[r.at..r.at + n].clone()
+    r.at += n
+    match text {
+        "+" => sign_of("+", last)
+        "-" => sign_of("−", last)
+        "*" => Atom { html: "<mo>∗</mo>", sort: .Binary }
+        "/" => Atom { html: "<mo lspace=\"0\" rspace=\"0\">/</mo>", sort: .Binary }
+        "=" | "<" | ">" | ":" => Atom { html: "<mo>${bloodydocs.html.escape(text)}</mo>", sort: .Relation }
+        "," | ";" => Atom { html: "<mo separator=\"true\">$text</mo>", sort: .Comma }
+        "(" | "[" => bracket(text, .Open)
+        ")" | "]" => bracket(text, .Close)
+        "!" | "?" => Atom { html: "<mo lspace=\"0\" rspace=\"0\">$text</mo>", sort: .Close }
+        "|" => bracket(text, .Plain)
+        "~" => space(333)
+        "." => Atom { html: "<mo lspace=\"0\" rspace=\"0\">.</mo>", sort: .Plain }
+        _ => Atom { html: "<mi>${bloodydocs.html.escape(text)}</mi>", sort: .Plain }
+    }
+}
+
+/// `+` or its like: it belongs to what follows when nothing that it could join is before it.
+priv fn sign_of(text: str, last: Sort) -> Atom {
+    if last is .Plain || last is .Close { return Atom { html: "<mo form=\"infix\">$text</mo>", sort: .Binary } }
+    Atom { html: "<mo form=\"prefix\" lspace=\"0\" rspace=\"0\">$text</mo>", sort: .Open }
+}
+
+/// A bracket of the height of the text.
+priv fn bracket(text: str, sort: Sort) -> Atom {
+    Atom { html: "<mo stretchy=\"false\" lspace=\"0\" rspace=\"0\">$text</mo>", sort }
+}
+
+/// A space of so many thousandths of an em.
+priv fn space(size: i64) -> Atom {
+    let em = if size < 0 { "-0.${-size}" } else { "${size / 1000}.${1000 + size % 1000}".replace(".1", ".") }
+    let html = if size < 0 { "<mspace style=\"margin-left:${em}em\"/>" } else { "<mspace width=\"${em}em\"/>" }
+    Atom { html, sort: .None }
+}
+
+priv fn read_number(mut r: Reader) -> str {
+    let from = r.at
+    while r.at < r.src.len() && (is_digit(peek(r)) || (peek(r) == '.' && r.at + 1 < r.src.len() && is_digit(r.src.byte(r.at + 1)))) { r.at += 1 }
+    "<mn>${in_face(r.src[from..r.at].clone(), r.face)}</mn>"
+}
+
+/// Reads a letter, or in an upright alphabet the whole word.
+priv fn read_letters(mut r: Reader) -> str {
+    let from = r.at
+    r.at += 1
+    let word = r.face.len() > 0 && r.face != "mathit" && r.face != "mathnormal"
+    while word && r.at < r.src.len() && is_letter(peek(r)) { r.at += 1 }
+    let text = in_face(r.src[from..r.at].clone(), r.face)
+    if word { "<mi mathvariant=\"normal\">$text</mi>" } else { "<mi>$text</mi>" }
+}
+
+/// `text` in the alphabet that `face` asks for.
+priv fn in_face(text: str, face: str) -> str {
+    let (capitals, small, digits): (u32, u32, u32) = match face {
+        "mathbb" => (0x1D538, 0x1D552, 0x1D7D8)
+        "mathcal" | "mathscr" => (0x1D49C, 0x1D4B6, 0)
+        "mathfrak" => (0x1D504, 0x1D51E, 0)
+        "mathbf" => (0x1D400, 0x1D41A, 0x1D7CE)
+        "mathsf" => (0x1D5A0, 0x1D5BA, 0x1D7E2)
+        "mathtt" => (0x1D670, 0x1D68A, 0x1D7F6)
+        _ => return text.clone()
+    }
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        let own = old_letter(face, b)
+        if own.len() > 0 {
+            out.push_str(own)
+        } else if b >= 'A' && b <= 'Z' {
+            push_char(mut out, capitals + (b - 'A').to_u32())
+        } else if b >= 'a' && b <= 'z' {
+            push_char(mut out, small + (b - 'a').to_u32())
+        } else if is_digit(b) && digits > 0 {
+            push_char(mut out, digits + (b - '0').to_u32())
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The letters that were characters before the alphabets they belong to, and have no other place
+/// in them.
+priv fn old_letter(face: str, b: u8) -> str {
+    let table = match face {
+        "mathbb" => "C ℂ H ℍ N ℕ P ℙ Q ℚ R ℝ Z ℤ"
+        "mathcal" | "mathscr" => "B ℬ E ℰ F ℱ H ℋ I ℐ L ℒ M ℳ R ℛ e ℯ g ℊ o ℴ"
+        "mathfrak" => "C ℭ H ℌ I ℑ R ℜ Z ℨ"
+        _ => return ""
+    }
+    let name = std.bytes.Bytes.new()
+    name.push_byte(b)
+    look(table, name.to_str() ?? "")
+}
+
+/// Appends a character outside the first plane.
+priv fn push_char(mut out: std.bytes.Bytes, code: u32) {
+    out.push_byte((0xF0 + code / 0x40000).to_u8())
+    out.push_byte((0x80 + code / 0x1000 % 0x40).to_u8())
+    out.push_byte((0x80 + code / 0x40 % 0x40).to_u8())
+    out.push_byte((0x80 + code % 0x40).to_u8())
+}
+
+/// Reads the group whose brace is at the reader.
+priv fn read_group(mut r: Reader) -> str {
+    r.at += 1
+    r.depth += 1
+    if r.depth > 60 {
+        report(mut r, "too many groups are in each other.")
+        r.at = r.src.len()
+        return ""
+    }
+    let row = read_row(mut r, .Brace, .None)
+    r.depth -= 1
+    if peek(r) == '}' { r.at += 1 } else { report(mut r, "a `{` is never closed.") }
+    joined(row)
+}
+
+/// Reads what `after` applies to: a group or one sign.
+priv fn argument(mut r: Reader, after: str) -> str {
+    skip(mut r)
+    let b = peek(r)
+    if b == '{' { return read_group(mut r) }
+    let name = command_here(r)
+    if b == 0 || b == '}' || b == '&' || b == '^' || b == '_' || name == "\\" || name == "end" || name == "right" {
+        report(mut r, "something is missing after `$after`.")
+        return "<mrow></mrow>"
+    }
+    if is_digit(b) || is_letter(b) {
+        r.at += 1
+        let text = in_face(r.src[r.at - 1..r.at].clone(), r.face)
+        return if is_digit(b) { "<mn>$text</mn>" } else { "<mi>$text</mi>" }
+    }
+    read_atom(mut r, .None).html
+}
+
+/// Reads the text in the braces at the reader as it is written.
+priv fn raw_argument(mut r: Reader) -> str {
+    skip(mut r)
+    if peek(r) != '{' { return "" }
+    let from = r.at + 1
+    let open: u64 = 0
+    while r.at < r.src.len() {
+        let b = peek(r)
+        r.at += 1
+        if b == '\\' {
+            r.at += 1
+        } else if b == '{' {
+            open += 1
+        } else if b == '}' {
+            open -= 1
+            if open == 0 { return r.src[from..r.at - 1].clone() }
+        }
+    }
+    r.at = r.src.len()
+    report(mut r, "a `{` is never closed.")
+    r.src[std.num.min(from, r.at)..].clone()
+}
+
+/// `text` as a reader sees it: with its spaces, and without the backslashes before signs.
+priv fn text_html(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == ' ' || b == '~' {
+            out.push_str("\u{A0}")
+        } else if !(b == '\\' || b == '{' || b == '}') || (i > 0 && text.byte(i - 1) == '\\') {
+            out.push_byte(b)
+        }
+    }
+    bloodydocs.html.escape(out.to_str() ?? "")
+}
+
+/// Reads the delimiter after `after`: a bracket, a bar or an arrow. Empty for `.`, which is none.
+priv fn delimiter(mut r: Reader, after: str) -> str {
+    skip(mut r)
+    let name = command_here(r)
+    if name.len() > 0 {
+        for table in [OPENS, CLOSES, BARS, RELATIONS] {
+            let text = look(table, name)
+            if text.len() > 0 {
+                r.at += name.len() + 1
+                return text
+            }
+        }
+    }
+    let b = peek(r)
+    if b == '(' || b == ')' || b == '[' || b == ']' || b == '|' || b == '/' || b == '.' || b == '<' || b == '>' {
+        r.at += 1
+        return if b == '.' { "" } else if b == '<' { "⟨" } else if b == '>' { "⟩" } else { r.src[r.at - 1..r.at].clone() }
+    }
+    report(mut r, "a bracket is missing after `$after`. Write `.` for none.")
+    ""
+}
+
+/// A bracket as high as what is beside it.
+priv fn tall(text: str, form: str) -> str {
+    if text.len() == 0 { return "" }
+    "<mo stretchy=\"true\" fence=\"true\" form=\"$form\" lspace=\"0\" rspace=\"0\">$text</mo>"
+}
+
+/// Reads the command at the reader.
+priv fn read_command(mut r: Reader, last: Sort) -> Atom {
+    let name = command_here(r)
+    r.at += name.len() + 1
+    if name.len() == 0 {
+        report(mut r, "a backslash at the end stands for nothing.")
+        return Atom { html: "", sort: .None }
+    }
+    if name == " " || name == "\n" { return space(333) }
+
+    let letter = look(LETTERS, name)
+    if letter.len() > 0 { return Atom { html: "<mi>$letter</mi>", sort: .Plain } }
+    let sign = if name == "&" { "&amp;" } else { look(SIGNS, name) }
+    if sign.len() > 0 { return Atom { html: "<mi mathvariant=\"normal\">$sign</mi>", sort: .Plain } }
+    let binary = look(BINARIES, name)
+    if binary.len() > 0 { return if name == "pm" || name == "mp" { sign_of(binary, last) } else { Atom { html: "<mo>$binary</mo>", sort: .Binary } } }
+    let relation = look(RELATIONS, name)
+    if relation.len() > 0 { return Atom { html: "<mo stretchy=\"false\">${bloodydocs.html.escape(relation)}</mo>", sort: .Relation } }
+    let sum = look(SUMS, name)
+    if sum.len() > 0 { return Atom { html: "<mo movablelimits=\"true\">$sum</mo>", sort: .Sum, limits: .Movable } }
+    let integral = look(INTEGRALS, name)
+    if integral.len() > 0 { return Atom { html: "<mo>$integral</mo>", sort: .Sum } }
+    let function = look(FUNCTIONS, name)
+    if function.len() > 0 { return Atom { html: "<mi>$function</mi>", sort: .Function } }
+    let bound = look(BOUNDS, name)
+    if bound.len() > 0 { return Atom { html: "<mo movablelimits=\"true\" lspace=\"0\" rspace=\"0\">$bound</mo>", sort: .Function, limits: .Movable } }
+    let accent = look(ACCENTS, name)
+    if accent.len() > 0 {
+        let wide = name.starts_with("wide") || name.starts_with("over")
+        let html = "<mover accent=\"true\">${argument(mut r, "\\$name")}<mo stretchy=\"$wide\">$accent</mo></mover>"
+        return Atom { html, sort: .Plain, limits: if name == "overbrace" { .Under } else { .Beside } }
+    }
+    let open = look(OPENS, name)
+    if open.len() > 0 { return bracket(open, .Open) }
+    let close = look(CLOSES, name)
+    if close.len() > 0 { return bracket(close, .Close) }
+    let bar = look(BARS, name)
+    if bar.len() > 0 { return bracket(bar, .Plain) }
+    let width = look(SPACES, name)
+    if width.len() > 0 { return space(std.num.parse_i64(width) ?? 0) }
+    if lists(FACES, name) {
+        let face = r.face.clone()
+        r.face = name.clone()
+        let html = argument(mut r, "\\$name")
+        r.face = face
+        return Atom { html, sort: .Plain }
+    }
+    read_form(mut r, name, last)
+}
+
+/// Reads what the command `name`, which has been read, makes of what follows it.
+priv fn read_form(mut r: Reader, name: str, last: Sort) -> Atom {
+    let called = "\\$name"
+    let html = match name {
+        "frac" | "cfrac" | "dfrac" | "tfrac" => {
+            let fraction = "<mfrac>${argument(mut r, called)}${argument(mut r, called)}</mfrac>"
+            if name == "frac" { fraction } else { "<mstyle displaystyle=\"${name != "tfrac"}\" scriptlevel=\"0\">$fraction</mstyle>" }
+        }
+        "binom" | "dbinom" | "tbinom" => "<mrow>${tall("(", "prefix")}<mfrac linethickness=\"0\">${argument(mut r, called)}${argument(mut r, called)}</mfrac>${tall(")", "postfix")}</mrow>"
+        "sqrt" => {
+            let degree = optional(mut r)
+            let body = argument(mut r, called)
+            if degree.len() > 0 { "<mroot>$body$degree</mroot>" } else { "<msqrt>$body</msqrt>" }
+        }
+        "text" | "textrm" | "textnormal" | "mbox" => "<mtext>${text_html(raw_argument(mut r))}</mtext>"
+        "textbf" => "<mtext style=\"font-weight:bold\">${text_html(raw_argument(mut r))}</mtext>"
+        "textit" => "<mtext style=\"font-style:italic\">${text_html(raw_argument(mut r))}</mtext>"
+        "texttt" => "<mtext style=\"font-family:monospace\">${text_html(raw_argument(mut r))}</mtext>"
+        "operatorname" => {
+            let under = peek(r) == '*'
+            if under { r.at += 1 }
+            let text = text_html(raw_argument(mut r))
+            if !under { return Atom { html: "<mi mathvariant=\"normal\">$text</mi>", sort: .Function } }
+            return Atom { html: "<mo movablelimits=\"true\" lspace=\"0\" rspace=\"0\">$text</mo>", sort: .Function, limits: .Movable }
+        }
+        "left" => {
+            let open = tall(delimiter(mut r, called), "prefix")
+            let row = read_row(mut r, .Right, .None)
+            let close = ""
+            if r.at < r.src.len() {
+                r.at += 6
+                close = tall(delimiter(mut r, "\\right"), "postfix")
+            } else {
+                report(mut r, "a `\\left` has no `\\right`.")
+            }
+            "<mrow>$open${row.html}$close</mrow>"
+        }
+        "middle" => return Atom { html: tall(delimiter(mut r, called), "infix"), sort: .Relation }
+        "big" | "Big" | "bigg" | "Bigg" | "bigl" | "bigr" | "Bigl" | "Bigr" | "biggl" | "biggr" | "Biggl" | "Biggr" | "bigm" | "Bigm" => {
+            let size = if name.starts_with("bigg") { "2.4em" } else if name.starts_with("Bigg") { "3em" } else if name.starts_with("big") { "1.2em" } else { "1.8em" }
+            let text = delimiter(mut r, called)
+            let sort: Sort = if name.ends_with("l") { .Open } else if name.ends_with("r") { .Close } else { .Plain }
+            return Atom { html: "<mo stretchy=\"true\" symmetric=\"true\" minsize=\"$size\" maxsize=\"$size\" lspace=\"0\" rspace=\"0\">$text</mo>", sort }
+        }
+        "overset" | "stackrel" => {
+            let over = argument(mut r, called)
+            return Atom { html: "<mover>${argument(mut r, called)}$over</mover>", sort: .Relation }
+        }
+        "underset" => {
+            let under = argument(mut r, called)
+            return Atom { html: "<munder>${argument(mut r, called)}$under</munder>", sort: .Relation }
+        }
+        "underbrace" => return Atom { html: "<munder accentunder=\"true\">${argument(mut r, called)}<mo stretchy=\"true\">⏟</mo></munder>", sort: .Plain, limits: .Under }
+        "underline" => "<munder accentunder=\"true\">${argument(mut r, called)}<mo stretchy=\"true\">_</mo></munder>"
+        "xrightarrow" | "xleftarrow" => {
+            let below = optional(mut r)
+            let above = argument(mut r, called)
+            let arrow = "<mo stretchy=\"true\" minsize=\"2em\">${if name == "xrightarrow" { "→" } else { "←" }}</mo>"
+            let pad = "<mspace width=\"0.4em\"/>"
+            let html = if below.len() > 0 { "<munderover>$arrow<mrow>$pad$below$pad</mrow><mrow>$pad$above$pad</mrow></munderover>" } else { "<mover>$arrow<mrow>$pad$above$pad</mrow></mover>" }
+            return Atom { html, sort: .Relation }
+        }
+        "boldsymbol" | "bm" => "<mrow style=\"font-weight:bold\">${argument(mut r, called)}</mrow>"
+        "not" => {
+            // A stroke is a character of its own that joins the one before it.
+            let crossed = argument(mut r, called)
+            let end = crossed.rfind("</m") ?? crossed.len()
+            return Atom { html: "${crossed[0..end]}\u{338}${crossed[end..]}", sort: .Relation }
+        }
+        "phantom" => "<mphantom>${argument(mut r, called)}</mphantom>"
+        "hphantom" => "<mpadded height=\"0\" depth=\"0\"><mphantom>${argument(mut r, called)}</mphantom></mpadded>"
+        "vphantom" => "<mpadded width=\"0\"><mphantom>${argument(mut r, called)}</mphantom></mpadded>"
+        "boxed" => "<mrow style=\"border:1px solid;padding:.3em .4em\">${argument(mut r, called)}</mrow>"
+        "substack" => read_table(mut r, "substack", "")
+        "bmod" => return Atom { html: "<mo lspace=\"0.222em\" rspace=\"0.222em\">mod</mo>", sort: .Binary }
+        "pmod" | "mod" => {
+            let of = argument(mut r, called)
+            let inner = "<mi>mod</mi><mspace width=\"0.333em\"/>$of"
+            if name == "mod" { "<mrow><mspace width=\"1em\"/>$inner</mrow>" } else { "<mrow><mspace width=\"1em\"/><mo stretchy=\"false\">(</mo>$inner<mo stretchy=\"false\">)</mo></mrow>" }
+        }
+        "hspace" => {
+            let size = raw_argument(mut r)
+            for i in 0..size.len() {
+                if !(is_digit(size.byte(i)) || is_letter(size.byte(i)) || size.byte(i) == '.' || size.byte(i) == '-') { size = "0" }
+            }
+            return Atom { html: "<mspace width=\"$size\"/>", sort: .None }
+        }
+        "tag" => "<mrow><mspace width=\"2em\"/><mtext>(${text_html(raw_argument(mut r))})</mtext></mrow>"
+        "label" => {
+            let _ = raw_argument(mut r)
+            ""
+        }
+        "notag" | "nonumber" | "limits" | "nolimits" => ""
+        "mathop" => return Atom { html: argument(mut r, called), sort: .Sum, limits: .Movable }
+        "mathrel" => return Atom { html: argument(mut r, called), sort: .Relation }
+        "mathbin" => return Atom { html: argument(mut r, called), sort: .Binary }
+        "mathopen" => return Atom { html: argument(mut r, called), sort: .Open }
+        "mathclose" => return Atom { html: argument(mut r, called), sort: .Close }
+        "mathord" | "mathpunct" | "mathinner" => argument(mut r, called)
+        "begin" => {
+            let env = raw_argument(mut r)
+            let base = if env.ends_with("*") { env[0..env.len() - 1].clone() } else { env.clone() }
+            if !lists(ENVIRONMENTS, base) {
+                r.problems.push("The environment `$env` in a formula is not known${suggested(base, ENVIRONMENTS, "")}")
+                r.broken = true
+                base = "aligned"
+            }
+            let columns = if base == "array" || base == "alignedat" { raw_argument(mut r) } else { "" }
+            read_table(mut r, base, columns)
+        }
+        _ => {
+            unknown(mut r, name)
+            "<mtext>\\${bloodydocs.html.escape(name)}</mtext>"
+        }
+    }
+    let sort: Sort = if html.len() == 0 { last } else { .Plain }
+    Atom { html, sort }
+}
+
+/// Reports a command that is not known, once.
+priv fn unknown(mut r: Reader, name: str) {
+    let names = ""
+    for table in [LETTERS, SIGNS, BINARIES, RELATIONS, SUMS, INTEGRALS, FUNCTIONS, BOUNDS, ACCENTS, OPENS, CLOSES, BARS] {
+        let words = table.split(" ")
+        for i in 0..words.len() {
+            if i % 2 == 0 {
+                names.push(words[i])
+                names.push(" ")
+            }
+        }
+    }
+    names.push("$FACES $FORMS")
+    let text = "The command `\\$name` in a formula is not known${suggested(name, names, "\\")}"
+    for problem in r.problems {
+        if problem == text { return }
+    }
+    r.problems.push(text)
+}
+
+/// The end of a report about `name`: the one of `names` that is close to it, if any.
+priv fn suggested(name: str, names: str, before: str) -> str {
+    let best = ""
+    let room = std.num.min(name.len() / 3, 2) + 1
+    for known in names.split(" ") {
+        if known.len() < 2 { continue }
+        if std.text.damerau_levenshtein(name, known, room - 1) is .Some(d) {
+            if d < room {
+                room = d
+                best = known.clone()
+                if room == 0 { break }
+            }
+        }
+    }
+    if best.len() > 0 { "; did you mean `$before$best`?" } else { "." }
+}
+
+/// Reads the row in the brackets at the reader, or answers nothing when there are none.
+priv fn optional(mut r: Reader) -> str {
+    skip(mut r)
+    if peek(r) != '[' { return "" }
+    r.at += 1
+    let row = read_row(mut r, .Bracket, .None)
+    if peek(r) == ']' { r.at += 1 } else { report(mut r, "a `[` is never closed.") }
+    joined(row)
+}
+
+/// Reads the rows of the environment `env`, whose `\begin` has been read, or of a `\substack`.
+/// `columns` is what `array` says of its columns.
+priv fn read_table(mut r: Reader, env: str, columns: str) -> str {
+    let stacked = env == "substack"
+    if stacked {
+        skip(mut r)
+        if peek(r) != '{' {
+            report(mut r, "something is missing after `\\substack`.")
+            return ""
+        }
+        r.at += 1
+    }
+    let pairs = env.starts_with("align") || env == "split"
+    let rows = std.bytes.Bytes.new()
+    let ruled = false
+    let done = false
+    while !done {
+        skip(mut r)
+        while command_here(r) == "hline" {
+            ruled = true
+            r.at += 6
+            skip(mut r)
+        }
+        // A line after the last `\\` is none.
+        if rows.len() > 0 && (peek(r) == 0 || (stacked && peek(r) == '}') || command_here(r) == "end") { break }
+        rows.push_str("<mtr>")
+        let column: u64 = 0
+        while true {
+            // In the second of a pair, a sign joins what is in the first.
+            let row = read_row(mut r, if stacked { .Line } else { .Cell }, if pairs && column % 2 == 1 { .Plain } else { .None })
+            rows.push_str("<mtd")
+            rows.push_str(cell_style(env, columns, column, ruled))
+            rows.push_str(">")
+            rows.push_str(row.html)
+            rows.push_str("</mtd>")
+            if peek(r) != '&' { break }
+            r.at += 1
+            column += 1
+        }
+        rows.push_str("</mtr>")
+        ruled = false
+        if command_here(r) == "\\" {
+            r.at += 2
+            // `\\[4pt]` asks for more space.
+            if peek(r) == '[' { r.at = std.num.min(bloodydocs.html.find_or_end(r.src, "]", r.at) + 1, r.src.len()) }
+        } else {
+            done = true
+        }
+    }
+    if stacked {
+        if peek(r) == '}' { r.at += 1 } else { report(mut r, "a `{` is never closed.") }
+    } else if command_here(r) == "end" {
+        r.at += 4
+        let _ = raw_argument(mut r)
+    } else {
+        report(mut r, "a `\\begin{$env}` has no `\\end{$env}`.")
+    }
+    let large = pairs || env.starts_with("gather") || env == "equation"
+    let table = "<mtable${if large { " displaystyle=\"true\"" } else { "" }}${if env == "smallmatrix" { " scriptlevel=\"1\"" } else { "" }}>${rows.to_str() ?? ""}</mtable>"
+    let (open, close) = match env {
+        "pmatrix" => ("(", ")")
+        "bmatrix" => ("[", "]")
+        "Bmatrix" => ("{", "}")
+        "vmatrix" => ("|", "|")
+        "Vmatrix" => ("‖", "‖")
+        "cases" => ("{", "")
+        "rcases" => ("", "}")
+        _ => return table
+    }
+    "<mrow>${tall(open, "prefix")}$table${tall(close, "postfix")}</mrow>"
+}
+
+/// The attributes of a cell in `column`: where its text stands, and the lines around it.
+priv fn cell_style(env: str, columns: str, column: u64, ruled: bool) -> str {
+    let class = ""
+    let style = ""
+    if env.starts_with("align") || env == "split" {
+        class = if column % 2 == 0 { "bd-math-end" } else { "bd-math-start" }
+    } else if env == "cases" || env == "rcases" {
+        class = "bd-math-left"
+    } else if env == "substack" {
+        style = "padding:0"
+    } else if env == "array" {
+        let at: u64 = 0
+        for i in 0..columns.len() {
+            let b = columns.byte(i)
+            if b == '|' && (at == column || (at == column + 1 && i + 1 == columns.len())) { style.push(if at == column { "border-left:1px solid;" } else { "border-right:1px solid;" }) }
+            if b == 'l' || b == 'c' || b == 'r' {
+                if at == column && b != 'c' { class = if b == 'l' { "bd-math-left" } else { "bd-math-right" } }
+                at += 1
+            }
+        }
+    }
+    if ruled { style.push("border-top:1px solid") }
+    let out = ""
+    if class.len() > 0 { out.push(" class=\"$class\"") }
+    if style.len() > 0 { out.push(" style=\"$style\"") }
+    out
+}
