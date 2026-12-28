@@ -291,14 +291,15 @@ priv fn call(mut st: Pre, opts: Options, id: u64) -> str {
 }
 
 /// Whether `at` is inside a tag of `html`: in the address of a link or what stands for an image.
-priv fn in_tag(html: str, at: u64) -> bool {
+/// `before` is the answer for `from`, a place before it.
+priv fn in_tag(html: str, from: u64, at: u64, before: bool) -> bool {
     let i = at
-    while i > 0 {
+    while i > from {
         i -= 1
         if html.byte(i) == '>' { return false }
         if html.byte(i) == '<' { return true }
     }
-    false
+    before
 }
 
 /// Use `id` as text, for a place that can hold no element: as the page writes it, or the label
@@ -396,6 +397,7 @@ priv fn call_or_wait(mut st: Pre, opts: Options, id: u64) -> str {
 priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
     let out = std.bytes.Bytes.new()
     let open = inline_open()
+    let tagged = false
     while st.at < html.len() {
         if st.next_block < st.at { st.next_block = bloody.html.find_or_end(html, BLOCK_MARK, st.at) }
         if st.next_inline < st.at { st.next_inline = bloody.html.find_or_end(html, open, st.at) }
@@ -406,6 +408,7 @@ priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
             break
         }
         if m == st.next_inline {
+            tagged = in_tag(html, st.at, m, tagged)
             let p = m + 3
             let id: u64 = 0
             while p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) >= 0x90 && html.byte(p + 2) <= 0x99 {
@@ -414,7 +417,7 @@ priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
             }
             if p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) == 0x81 { p += 3 }
             st.at = p
-            if in_tag(html, m) { bloody.html.push_escaped(mut out, written(st, id)) } else { out.push_str(call(mut st, opts, id)) }
+            if tagged { bloody.html.push_escaped(mut out, written(st, id)) } else { out.push_str(call(mut st, opts, id)) }
             continue
         }
         let end = bloody.html.find_or_end(html, "-->", m)
@@ -654,7 +657,7 @@ priv fn holds_blocks(name: str) -> bool {
 /// The value of the attribute `name` in the tag between `from` and `to`, as it is written.
 priv fn attr_at(html: str, from: u64, to: u64, name: str) -> Option<Span> {
     let needle = " $name=\""
-    let at = bloody.html.find_or_end(html, needle, from)
+    let at = bloody.html.find_or_end(html[0..to], needle, from)
     if at >= to { return .None }
     let start = at + needle.len()
     let end = bloody.html.find_or_end(html, "\"", start)
