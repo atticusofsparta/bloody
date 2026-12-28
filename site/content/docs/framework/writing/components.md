@@ -403,7 +403,18 @@ A gallery holds pictures that belong together. Enlarge one and the others follow
 ## Diagrams
 
 A `mermaid` code block is drawn when the site is built. It needs no JavaScript, and it follows
-the theme.
+the theme. The first word says which kind of diagram it is:
+
+| Starts with | Draws |
+|---|---|
+| `flowchart` or `graph` | Steps and choices, with shapes, labels, subgraphs and styles |
+| `sequenceDiagram` | Who says what to whom, in order |
+| `stateDiagram-v2` | What a thing can be, and what changes it |
+| `classDiagram` | Types with their members, and how they relate |
+| `erDiagram` | Entities with their attributes, and how many of each there are |
+
+Mermaid's other kinds, such as `gantt` and `pie`, are not drawn: a page with one shows a problem.
+So does a line that cannot be read, with its number.
 
 :::demo
 ```mermaid title="From a file to a page"
@@ -416,29 +427,89 @@ flowchart LR
 ```
 :::
 
-The drawing is made by Blood's own `mermaid` package. It draws flowcharts, `flowchart` and
-`graph`, with their shapes, labels, subgraphs and styles. Sequence diagrams, class diagrams
-and Mermaid's other kinds are not drawn yet: a page with one shows a problem. `click` and
-`linkStyle` lines are read and ignored.
+### Sequences
 
 :::demo
-```mermaid
-flowchart TD
-  subgraph site[Your site]
-    main[main.blood] --> pages[Pages]
+```mermaid title="Saving a file while the dev server runs"
+sequenceDiagram
+  actor W as Writer
+  participant S as Dev server
+  participant B as Browser
+  W->>+S: Saves a page
+  alt the page has a problem
+    S-->>B: The problem, over the page
+  else
+    S->>S: Render the page
+    S-->>-B: The new page
   end
-  subgraph lib[Library]
-    theme[Theme] --> out[[Built site]]
-  end
-  pages ==> theme
+  Note over S,B: One connection stays open
 ```
 :::
+
+A sequence can have `participant` and `actor` with another name after `as`, all of Mermaid's
+arrows, `activate` and `deactivate` or `+` and `-`, notes, `create` and `destroy`, `box`,
+`autonumber`, `title`, and the blocks `loop`, `alt`, `opt`, `par`, `critical`, `break` and `rect`.
+
+### States
+
+:::demo
+```mermaid title="The life of a page"
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> Review : submit
+  Review --> Draft : ask for changes
+  Review --> Published : approve
+  Published --> [*]
+  note right of Review : Two people read it
+```
+:::
+
+A state can hold others between braces, divided by `--` when they are active at the same time.
+`<<choice>>`, `<<fork>>` and `<<join>>` draw their shapes, and `direction` turns the drawing.
+
+### Classes
+
+:::demo
+```mermaid title="A component and what uses it"
+classDiagram
+  class Component {
+    <<interface>>
+    +str name
+    +render(Props use) str
+  }
+  Component <|.. Callout
+  Component <|.. Tabs
+  Site "1" *-- "many" Component : calls
+```
+:::
+
+### Entities
+
+:::demo
+```mermaid title="A shop"
+erDiagram
+  CUSTOMER ||--o{ ORDER : places
+  ORDER ||--|{ LINE : contains
+  CUSTOMER {
+    uuid id PK
+    string email UK "Lower case"
+  }
+  ORDER {
+    uuid id PK
+    uuid customer FK
+  }
+```
+:::
+
+The colors come from the theme, so a color for a `box` or a `rect` is left out. `click`,
+`linkStyle` and, outside flowcharts, `style` and `classDef` are read and ignored.
 
 | Setting | Does |
 |---|---|
 | `title="..."` | A caption under the diagram, read first by screen readers |
 
-A screen reader hears the connections as sentences. On a narrow screen a wide diagram scrolls.
+A screen reader hears what is connected to what as sentences. A drawing that is wider than its
+place shrinks a little, and then scrolls.
 
 ## The graph of pages
 

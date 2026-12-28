@@ -1,0 +1,563 @@
+/// Class diagrams and entity diagrams: boxes with rows in them, and what joins them.
+namespace bloodydocs.components
+
+/// One member of a class.
+priv struct Member {
+    text: str
+    /// Whether it belongs to the class and not to one object, which is underlined.
+    shared: bool = false
+    /// Whether something else has to provide it, which is slanted.
+    abstract: bool = false
+}
+
+priv struct ClassBox {
+    key: str
+    name: str
+    /// What stands between `<<` and `>>`, such as `interface`.
+    note: str = ""
+    fields: Vec<Member> = []
+    methods: Vec<Member> = []
+    group: Option<u64> = .None
+    /// The lines of a remark, which is drawn without rows.
+    remark: Vec<str> = []
+}
+
+/// A line between two boxes, with what it says at its middle and at its two ends.
+priv struct Relation {
+    from: u64
+    to: u64
+    first: LineEnd = .None
+    last: LineEnd = .None
+    first_text: str = ""
+    last_text: str = ""
+    label: str = ""
+    dashed: bool = false
+    /// Whether it only ties a remark to its class.
+    tie: bool = false
+}
+
+priv struct ClassDiagram {
+    dir: mermaid.Dir = .Down
+    boxes: Vec<ClassBox> = []
+    groups: Vec<str> = []
+    lines: Vec<Relation> = []
+}
+
+/// `text` with its generics written as in code: `List~int~` is `List<int>`. A `~` at the start is
+/// the sign for a member that its package can see.
+priv fn generics(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 1..text.len() {
+        if text.byte(i) != '~' { continue }
+        out.push(text[from..i])
+        out.push(if i + 1 < text.len() && is_id_byte(text.byte(i + 1)) { "<" } else { ">" })
+        from = i + 1
+    }
+    out.push(text[from..])
+    out
+}
+
+/// The place of the class `key`, which is added when it is new.
+priv fn class_at(mut d: ClassDiagram, key: str, group: Option<u64>) -> u64 {
+    for i in 0..d.boxes.len() {
+        if d.boxes[i].key == key { return i }
+    }
+    d.boxes.push(ClassBox { key: key.clone(), name: key.clone(), group })
+    d.boxes.len() - 1
+}
+
+/// Reads the name of a class at `at`, with its generics, and answers where it ends.
+priv fn read_class_name(mut d: ClassDiagram, text: str, at: u64, group: Option<u64>, line: u64) -> (u64, u64) fails { Misread } {
+    let start = at
+    let end = at
+    if at < text.len() && text.byte(at) == '`' {
+        start = at + 1
+        end = bloodydocs.html.find_or_end(text, "`", start)
+    } else {
+        end = id_end(text, at)
+        while end + 1 < text.len() && text.byte(end) == '.' && is_id_byte(text.byte(end + 1)) { end = id_end(text, end + 1) }
+    }
+    if end == start { fail Misread { line, message: "`$text` needs the name of a class at character ${at + 1}" } }
+    let key = text[start..end].clone()
+    let which = class_at(mut d, key, group)
+    if start > at { end = std.num.min(end + 1, text.len()) }
+    if end < text.len() && text.byte(end) == '~' {
+        let close = bloodydocs.html.find_or_end(text, "~", end + 1)
+        while close + 1 < text.len() && text.byte(close + 1) == '~' { close += 1 }
+        let last = std.num.min(close + 1, text.len())
+        // With a letter before it, the first `~` is not taken for a sign.
+        let inner = generics("x${text[end..last]}")
+        d.boxes[which].name = "$key${inner[1..]}"
+        end = last
+    }
+    (which, end)
+}
+
+priv fn add_member(mut b: ClassBox, written: str) {
+    let text = written.trim()
+    if text.starts_with("<<") {
+        b.note = text.replace("<<", "").replace(">>", "").trim()
+        return
+    }
+    if text.len() == 0 { return }
+    let member = Member { text: "" }
+    // The signs `$` and `*` stand after the brackets or at the very end.
+    let close = text.rfind(")") ?? text.len()
+    let is_method = close < text.len()
+    let head = if is_method { text[0..close + 1].clone() } else { text.clone() }
+    let tail = if is_method { text[close + 1..].trim() } else { "" }
+    if is_method {
+        if tail.starts_with("$") || tail.ends_with("$") { member.shared = true }
+        if tail.starts_with("*") || tail.ends_with("*") { member.abstract = true }
+        tail = tail.replace("$", "").replace("*", "").trim()
+        if tail.starts_with(":") { tail = tail[1..].trim() }
+        if tail.len() > 0 { tail = ": $tail" }
+    } else {
+        if head.ends_with("$") { member.shared = true }
+        if head.ends_with("*") { member.abstract = true }
+        if member.shared || member.abstract { head = head[0..head.len() - 1].trim() }
+    }
+    member.text = generics("$head$tail")
+    if is_method { b.methods.push(member) } else { b.fields.push(member) }
+}
+
+/// Reads what a relation has at one end, from `at`. Answers the end and where it stops.
+priv fn read_class_end(text: str, at: u64, before: bool) -> (LineEnd, u64) {
+    let signs: [(str, LineEnd); 5] = if before {
+        [("<|", .Triangle), ("<", .Open), ("*", .Solid), ("o", .Diamond), ("()", .Ring)]
+    } else {
+        [("|>", .Triangle), (">", .Open), ("*", .Solid), ("o", .Diamond), ("()", .Ring)]
+    }
+    for sign in signs {
+        if !bloodydocs.html.starts_at(text, at, sign.0) { continue }
+        let end = at + sign.0.len()
+        // An `o` that starts a name is no diamond.
+        if sign.0 == "o" && !before && end < text.len() && is_id_byte(text.byte(end)) { continue }
+        return (sign.1, end)
+    }
+    (.None, at)
+}
+
+/// Reads the text between quotes at `at`, if there is one.
+priv fn read_quoted(text: str, at: u64) -> (str, u64) {
+    let start = skip_spaces(text, at)
+    if start >= text.len() || text.byte(start) != '"' { return ("", start) }
+    let close = bloodydocs.html.find_or_end(text, "\"", start + 1)
+    (label_text(text[start + 1..close]), skip_spaces(text, std.num.min(close + 1, text.len())))
+}
+
+priv fn read_classes(text: DiagramText) -> ClassDiagram fails { Misread } {
+    let d = ClassDiagram {}
+    let inside: Option<u64> = .None
+    let group: Option<u64> = .None
+    let last_line: u64 = 0
+    for l in text.lines {
+        let t = l.text.clone()
+        last_line = l.line
+        if inside is .Some(at) {
+            if t == "}" { inside = .None } else { add_member(mut d.boxes[at], t) }
+            continue
+        }
+        if is_left_out(t, ["click", "link", "callback", "style", "classDef", "cssClass", "href"]) { continue }
+        if has_word(t, "direction") {
+            d.dir = read_dir(t[9..])
+            continue
+        }
+        if t == "}" {
+            if group is .None { fail Misread { line: l.line, message: "`}` closes nothing" } }
+            group = .None
+            continue
+        }
+        if has_word(t, "namespace") {
+            let title = t.replace("{", "")
+            d.groups.push(label_text(title[9..]))
+            group = .Some(d.groups.len() - 1)
+            continue
+        }
+        if t.starts_with("note ") {
+            let rest = t[5..].trim()
+            let about: Option<u64> = .None
+            if rest.starts_with("for ") {
+                let start = skip_spaces(rest, 4)
+                let read = read_class_name(mut d, rest, start, group, l.line)?
+                about = .Some(read.0)
+                rest = rest[read.1..].trim()
+            }
+            d.boxes.push(ClassBox { key: "note ${d.boxes.len()}", name: "", group, remark: wrap_words(label_text(rest), NOTE_SIZE, 200.0) })
+            if about is .Some(at) { d.lines.push(Relation { from: at, to: d.boxes.len() - 1, tie: true, dashed: true }) }
+            continue
+        }
+        if t.starts_with("<<") {
+            let close = bloodydocs.html.find_or_end(t, ">>", 0)
+            let start = skip_spaces(t, std.num.min(close + 2, t.len()))
+            let read = read_class_name(mut d, t, start, group, l.line)?
+            add_member(mut d.boxes[read.0], t[0..start])
+            continue
+        }
+        if has_word(t, "class") {
+            let read = read_class_name(mut d, t, skip_spaces(t, 5), group, l.line)?
+            let at = read.0
+            // A class first named by a relation belongs to the namespace that describes it.
+            if group is .Some(g) { d.boxes[at].group = .Some(g) }
+            let rest = t[read.1..].trim()
+            if rest.starts_with("[") {
+                let close = bloodydocs.html.find_or_end(rest, "]", 0)
+                d.boxes[at].name = label_text(rest[1..close])
+                rest = if close < rest.len() { rest[close + 1..].trim() } else { "" }
+            }
+            let brace = bloodydocs.html.find_or_end(rest, "{", 0)
+            if brace == rest.len() { continue }
+            let body = rest[brace + 1..].trim()
+            if body.ends_with("}") {
+                let parts = body[0..body.len() - 1].clone()
+                for part in parts.split(";") { add_member(mut d.boxes[at], part) }
+            } else {
+                inside = .Some(at)
+            }
+            continue
+        }
+        read_relation(mut d, t, l.line, group)?
+    }
+    if inside is .Some(at) { fail Misread { line: last_line, message: "the class `${d.boxes[at].key}` is still open; close it with `}`" } }
+    if group is .Some(_) { fail Misread { line: last_line, message: "a namespace is still open; close it with `}`" } }
+    d
+}
+
+/// Reads `A "1" <|-- "many" B : label`, or `A : member`.
+priv fn read_relation(mut d: ClassDiagram, t: str, line: u64, group: Option<u64>) fails { Misread } {
+    let from = read_class_name(mut d, t, 0, group, line)?
+    let after = skip_spaces(t, from.1)
+    if after < t.len() && t.byte(after) == ':' {
+        add_member(mut d.boxes[from.0], t[after + 1..])
+        return
+    }
+    if after == t.len() { return }
+    let first_text = read_quoted(t, after)
+    let first = read_class_end(t, first_text.1, true)
+    let dashed = bloodydocs.html.starts_at(t, first.1, "..")
+    if !dashed && !bloodydocs.html.starts_at(t, first.1, "--") {
+        fail Misread { line, message: "`$t` is not a relation, such as `Animal <|-- Dog`, or anything else that a class diagram has" }
+    }
+    let last = read_class_end(t, first.1 + 2, false)
+    let last_text = read_quoted(t, last.1)
+    let to = read_class_name(mut d, t, last_text.1, group, line)?
+    let colon = bloodydocs.html.find_or_end(t, ":", to.1)
+    d.lines.push(Relation {
+        from: from.0, to: to.0, first: first.0, last: last.0,
+        first_text: first_text.0, last_text: last_text.0, dashed,
+        label: if colon < t.len() { label_text(t[colon + 1..]) } else { "" },
+    })
+}
+
+/// How a relation is called out loud, from the side its sign is on.
+priv fn relation_words(end: LineEnd, dashed: bool) -> str {
+    match end {
+        .Triangle => if dashed { "is implemented by" } else { "is extended by" },
+        .Solid => "is made of",
+        .Diamond => "has",
+        .Open => if dashed { "is used by" } else { "is pointed to by" },
+        _ => "with",
+    }
+}
+
+// The space in a box beside its text, and over and under its rows.
+priv const ROWS_ASIDE: f32 = 12.0
+priv const ROWS_OVER: f32 = 7.0
+priv const NAME_HIGH: f32 = 36.0
+
+priv fn class_size(b: ClassBox) -> (f32, f32) {
+    if b.remark.len() > 0 {
+        return (widest(b.remark, NOTE_SIZE) + 24.0, b.remark.len().to_f32() * NOTE_LINE + 14.0)
+    }
+    let w = std.f32.max(72.0, text_width(b.name, TEXT_SIZE) * 1.04)
+    let h = NAME_HIGH
+    if b.note.len() > 0 {
+        w = std.f32.max(w, text_width(b.note, NOTE_SIZE) + 14.0)
+        h += 14.0
+    }
+    for m in b.fields { w = std.f32.max(w, code_width(m.text, NOTE_SIZE)) }
+    for m in b.methods { w = std.f32.max(w, code_width(m.text, NOTE_SIZE)) }
+    if b.fields.len() > 0 { h += b.fields.len().to_f32() * TEXT_LINE + ROWS_OVER * 2.0 }
+    if b.methods.len() > 0 { h += b.methods.len().to_f32() * TEXT_LINE + ROWS_OVER * 2.0 }
+    (w + ROWS_ASIDE * 2.0, h)
+}
+
+priv fn draw_class(mut out: std.bytes.Bytes, b: ClassBox, r: mermaid.Rect) {
+    if b.remark.len() > 0 {
+        draw_note(mut out, r, b.remark)
+        return
+    }
+    draw_box(mut out, r, 8.0, Paint { fill: DRAW_BOX, stroke: DRAW_BORDER })
+    let middle = r.x + r.w / 2.0
+    let y = r.y + NAME_HIGH
+    if b.note.len() > 0 {
+        y += 14.0
+        draw_text(mut out, middle, r.y + 15.0, "«${b.note}»", Type { size: 11.0, color: DRAW_SOFT })
+    }
+    draw_text(mut out, middle, y - 18.0, b.name, Type { weight: "600", italic: b.note == "abstract" })
+    for rows in [b.fields.clone(), b.methods.clone()] {
+        if rows.len() == 0 { continue }
+        draw_points(mut out, [mermaid.Pt.new(r.x, y), mermaid.Pt.new(r.x + r.w, y)], false, Paint { stroke: DRAW_BORDER })
+        y += ROWS_OVER
+        for m in rows {
+            draw_text(mut out, r.x + ROWS_ASIDE, y + TEXT_LINE / 2.0, m.text, Type { size: NOTE_SIZE, anchor: "start", code: true, italic: m.abstract, underline: m.shared })
+            y += TEXT_LINE
+        }
+        y += ROWS_OVER
+    }
+}
+
+/// Draws `text` next to the end of a line at `tip`: over a line that lies down, and otherwise on
+/// the side that the line leans away from.
+priv fn draw_end_text(mut out: std.bytes.Bytes, text: str, tip: mermaid.Pt, from: mermaid.Pt) {
+    if text.len() == 0 { return }
+    let look = Type { size: 11.0, color: DRAW_SOFT, anchor: "start" }
+    if std.f32.abs(from.x - tip.x) > std.f32.abs(from.y - tip.y) {
+        if from.x < tip.x { look.anchor = "end" }
+        draw_text(mut out, tip.x + if from.x < tip.x { -6.0 } else { 6.0 }, tip.y - 12.0, text, look)
+    } else {
+        let right = from.x < tip.x + 2.0
+        if !right { look.anchor = "end" }
+        draw_text(mut out, tip.x + if right { 10.0 } else { -10.0 }, tip.y + if from.y < tip.y { -11.0 } else { 11.0 }, text, look)
+    }
+}
+
+/// Finds a place for boxes of the given sizes and draws what is behind them: the frames of groups
+/// and the lines. The boxes are left to the caller.
+priv fn place_relations(sizes: Vec<(f32, f32, Option<u64>)>, lines: Vec<Relation>, groups: Vec<str>, dir: mermaid.Dir) -> (mermaid.Scene, std.bytes.Bytes) fails { mermaid.Error } {
+    // Beside each other, the signs and the text at the ends share the width of the gap.
+    let graph = Graph { dir, along: if dir is .Right || dir is .Left { 96.0 } else { 64.0 }, across: 36.0 }
+    for size in sizes { graph.boxes.push(GraphBox { w: size.0, h: size.1, group: size.2 }) }
+    for title in groups { graph.groups.push(GraphGroup { title: title.clone() }) }
+    for l in lines {
+        graph.lines.push(GraphLine { from: .Box(l.from), to: .Box(l.to), label: std.text.join(wrap_words(l.label, NOTE_SIZE, 180.0), "\n") })
+    }
+    let scene = place(graph)?
+    let out = std.bytes.Bytes.new()
+    for g in scene.subgraphs { draw_group(mut out, g, false) }
+    for i in 0..scene.edges.len() { draw_edge(mut out, scene.edges[i], lines[i].first, lines[i].last, lines[i].dashed) }
+    for i in 0..scene.edges.len() {
+        let e = scene.edges[i]
+        draw_edge_label(mut out, e)
+        let count = e.waypoints.len()
+        if count < 2 { continue }
+        draw_end_text(mut out, lines[i].first_text, e.waypoints[0], e.waypoints[1])
+        draw_end_text(mut out, lines[i].last_text, e.waypoints[count - 1], e.waypoints[count - 2])
+    }
+    (scene, out)
+}
+
+priv fn draw_classes(text: DiagramText, mut said: str) -> str fails { Misread, mermaid.Error } {
+    let d = read_classes(text)?
+    if d.boxes.len() == 0 { fail mermaid.Error.Empty }
+    let sizes: Vec<(f32, f32, Option<u64>)> = []
+    for b in d.boxes {
+        let size = class_size(b)
+        sizes.push((size.0, size.1, b.group))
+    }
+    for l in d.lines {
+        let from = d.boxes[l.from].name.clone()
+        let to = d.boxes[l.to].name.clone()
+        if l.tie {
+            say_out(mut said, "Note on $from: ${std.text.join(d.boxes[l.to].remark, " ")}.")
+        } else if l.first is .None && !(l.last is .None) {
+            say_out(mut said, "$to ${relation_words(l.last, l.dashed)} $from${said_after(l.label)}.")
+        } else {
+            say_out(mut said, "$from ${relation_words(l.first, l.dashed)} $to${said_after(l.label)}.")
+        }
+    }
+    if d.lines.len() == 0 { for b in d.boxes { say_out(mut said, "${b.name}.") } }
+    let (scene, out) = place_relations(sizes, d.lines, d.groups, d.dir)?
+    for i in 0..scene.nodes.len() { draw_class(mut out, d.boxes[i], scene.nodes[i].rect) }
+    picture(Canvas { left: 0.0, top: 0.0, right: scene.width, bottom: scene.height }, out)
+}
+
+/// One attribute of an entity.
+priv struct Attribute {
+    kind: str
+    name: str
+    /// Its keys, such as `PK`.
+    keys: str = ""
+    comment: str = ""
+}
+
+priv struct Entity {
+    key: str
+    name: str
+    rows: Vec<Attribute> = []
+}
+
+priv struct EntityDiagram {
+    dir: mermaid.Dir = .Down
+    boxes: Vec<Entity> = []
+    lines: Vec<Relation> = []
+}
+
+/// Reads the name of an entity at `at`, and another name for it in brackets. Answers its place
+/// and where it ends.
+priv fn read_entity_name(mut d: EntityDiagram, text: str, at: u64, line: u64) -> (u64, u64) fails { Misread } {
+    let end = at
+    let key = ""
+    if at < text.len() && text.byte(at) == '"' {
+        let quoted = read_quoted(text, at)
+        key = quoted.0.clone()
+        end = quoted.1
+    } else {
+        while end < text.len() && (is_id_byte(text.byte(end)) || text.byte(end) == '-' || text.byte(end) == '.') { end += 1 }
+        key = text[at..end].clone()
+    }
+    if key.len() == 0 { fail Misread { line, message: "`$text` needs the name of an entity at character ${at + 1}" } }
+    let which = d.boxes.len()
+    for i in 0..d.boxes.len() { if d.boxes[i].key == key { which = i } }
+    if which == d.boxes.len() { d.boxes.push(Entity { key: key.clone(), name: key }) }
+    if end < text.len() && text.byte(end) == '[' {
+        let close = bloodydocs.html.find_or_end(text, "]", end)
+        d.boxes[which].name = label_text(text[end + 1..close])
+        end = std.num.min(close + 1, text.len())
+    }
+    (which, skip_spaces(text, end))
+}
+
+/// The four signs for how many there are at the end of a line, as written after it. Before a line
+/// they are written the other way around.
+priv fn read_count(sign: str) -> LineEnd {
+    match sign {
+        "||" => .One,
+        "o|" | "|o" => .ZeroOrOne,
+        "|{" | "}|" => .OneOrMore,
+        "o{" | "}o" => .ZeroOrMore,
+        _ => .None,
+    }
+}
+
+priv fn count_words(end: LineEnd) -> str {
+    match end {
+        .One => "one",
+        .ZeroOrOne => "zero or one",
+        .OneOrMore => "one or more",
+        _ => "zero or more",
+    }
+}
+
+priv fn read_entities(text: DiagramText) -> EntityDiagram fails { Misread } {
+    let d = EntityDiagram {}
+    let inside: Option<u64> = .None
+    for l in text.lines {
+        let t = l.text.clone()
+        if inside is .Some(at) {
+            if t == "}" { inside = .None } else { d.boxes[at].rows.push(read_attribute(t, l.line)?) }
+            continue
+        }
+        if is_left_out(t, ["style", "classDef", "class"]) { continue }
+        if has_word(t, "direction") {
+            d.dir = read_dir(t[9..])
+            continue
+        }
+        let from = read_entity_name(mut d, t, 0, l.line)?
+        let at = from.1
+        if at == t.len() { continue }
+        if t.byte(at) == '{' {
+            inside = .Some(from.0)
+            let body = t[at + 1..].trim()
+            if body.ends_with("}") {
+                inside = .None
+                body = body[0..body.len() - 1].trim()
+            }
+            if body.len() > 0 { d.boxes[from.0].rows.push(read_attribute(body, l.line)?) }
+            continue
+        }
+        let sign = t[at..std.num.min(at + 6, t.len())].clone()
+        let dashed = sign.len() == 6 && sign.byte(2) == '.' && sign.byte(3) == '.'
+        let solid = sign.len() == 6 && sign.byte(2) == '-' && sign.byte(3) == '-'
+        if !dashed && !solid || read_count(sign[0..2]) is .None || read_count(sign[4..6]) is .None {
+            fail Misread { line: l.line, message: "`$t` is not a relation, such as `CUSTOMER ||--o{ ORDER : places`; the signs for how many are `||`, `|o`, `}|` and `}o`" }
+        }
+        let to = read_entity_name(mut d, t, skip_spaces(t, at + 6), l.line)?
+        let colon = bloodydocs.html.find_or_end(t, ":", to.1)
+        d.lines.push(Relation {
+            from: from.0, to: to.0, first: read_count(sign[0..2]), last: read_count(sign[4..6]), dashed,
+            label: if colon < t.len() { label_text(t[colon + 1..]) } else { "" },
+        })
+    }
+    if inside is .Some(at) {
+        fail Misread { line: text.lines[text.lines.len() - 1].line, message: "the entity `${d.boxes[at].key}` is still open; close it with `}`" }
+    }
+    d
+}
+
+/// Reads `string name PK, FK "comment"`.
+priv fn read_attribute(t: str, line: u64) -> Attribute fails { Misread } {
+    let quote = bloodydocs.html.find_or_end(t, "\"", 0)
+    let row = Attribute { kind: "", name: "", comment: label_text(t[quote..]) }
+    let words = t[0..quote].clone()
+    for word in words.replace(",", " ").split(" ") {
+        if word.len() == 0 { continue }
+        if row.kind.len() == 0 {
+            row.kind = generics(word)
+        } else if row.name.len() == 0 {
+            row.name = word.clone()
+        } else {
+            if row.keys.len() > 0 { row.keys.push(" ") }
+            row.keys.push(word)
+        }
+    }
+    if row.name.len() == 0 { fail Misread { line, message: "`$t` is not an attribute, which has a type and a name, such as `string email`" } }
+    row
+}
+
+/// How wide the four columns of an entity are.
+priv fn entity_columns(e: Entity) -> [f32; 4] {
+    let out: [f32; 4] = [0.0f32, 0.0f32, 0.0f32, 0.0f32]
+    for r in e.rows {
+        out[0] = std.f32.max(out[0], code_width(r.kind, NOTE_SIZE))
+        out[1] = std.f32.max(out[1], code_width(r.name, NOTE_SIZE))
+        out[2] = std.f32.max(out[2], text_width(r.keys, 11.0) * 1.04)
+        out[3] = std.f32.max(out[3], text_width(r.comment, NOTE_SIZE))
+    }
+    out
+}
+
+priv fn draw_entities(text: DiagramText, mut said: str) -> str fails { Misread, mermaid.Error } {
+    let d = read_entities(text)?
+    if d.boxes.len() == 0 { fail mermaid.Error.Empty }
+    let sizes: Vec<(f32, f32, Option<u64>)> = []
+    for e in d.boxes {
+        let w: f32 = 0.0
+        for column in entity_columns(e) { if column > 0.0 { w += column + 14.0 } }
+        let h = NAME_HIGH + if e.rows.len() > 0 { e.rows.len().to_f32() * TEXT_LINE + ROWS_OVER * 2.0 } else { 0.0 }
+        let name = std.f32.max(72.0, text_width(e.name, TEXT_SIZE) * 1.04)
+        sizes.push((std.f32.max(w - 14.0, name) + ROWS_ASIDE * 2.0, h, .None))
+    }
+    for l in d.lines {
+        say_out(mut said, "${d.boxes[l.from].name}, ${count_words(l.first)}, to ${d.boxes[l.to].name}, ${count_words(l.last)}${said_after(l.label)}.")
+    }
+    if d.lines.len() == 0 { for e in d.boxes { say_out(mut said, "${e.name}.") } }
+    let (scene, out) = place_relations(sizes, d.lines, [], d.dir)?
+    for i in 0..scene.nodes.len() {
+        let e = d.boxes[i]
+        let r = scene.nodes[i].rect
+        draw_box(mut out, r, 8.0, Paint { fill: DRAW_BOX, stroke: DRAW_BORDER })
+        draw_text(mut out, r.x + r.w / 2.0, r.y + 18.0, e.name, Type { weight: "600" })
+        if e.rows.len() == 0 { continue }
+        let y = r.y + NAME_HIGH
+        draw_points(mut out, [mermaid.Pt.new(r.x, y), mermaid.Pt.new(r.x + r.w, y)], false, Paint { stroke: DRAW_BORDER })
+        y += ROWS_OVER + TEXT_LINE / 2.0
+        let columns = entity_columns(e)
+        for row in e.rows {
+            let x = r.x + ROWS_ASIDE
+            let looks = [
+                (row.kind.clone(), Type { size: NOTE_SIZE, color: DRAW_SOFT, anchor: "start", code: true }),
+                (row.name.clone(), Type { size: NOTE_SIZE, anchor: "start", code: true }),
+                (row.keys.clone(), Type { size: 11.0, weight: "600", color: DRAW_SOFT, anchor: "start" }),
+                (row.comment.clone(), Type { size: NOTE_SIZE, color: DRAW_SOFT, anchor: "start" }),
+            ]
+            for c in 0..4 {
+                draw_text(mut out, x, y, looks[c].0, looks[c].1)
+                if columns[c] > 0.0 { x += columns[c] + 14.0 }
+            }
+            y += TEXT_LINE
+        }
+    }
+    picture(Canvas { left: 0.0, top: 0.0, right: scene.width, bottom: scene.height }, out)
+}
