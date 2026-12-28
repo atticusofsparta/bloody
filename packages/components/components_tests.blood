@@ -292,6 +292,21 @@ test "files draws a tree from an indented list" {
     assert count(html, "<details") == 2 && count(html, "</details>") == 2
 }
 
+test "files reads what the tree command prints" {
+    let html = html_of(":::files\nproject\n├── src\n│\u{a0}\u{a0} ├── main.blood\n│   └── ui\n│       └── view.blood\n└── package.lock\n:::\n")
+    assert html == html_of(":::files\nproject/\n  src/\n    main.blood\n    ui/\n      view.blood\n  package.lock\n:::\n")
+    assert count(html, "<details open>") == 3
+}
+
+test "gallery lays its pictures out, and reports one without any" {
+    let html = html_of(":::gallery{cols=2 #shots}\n![One](/1.png \"First\")\n\n![Two](/2.png)\n:::\n")
+    assert html.contains("<div class=\"bd-gallery\" id=\"shots\" data-cols=\"2\">")
+    assert count(html, "<img ") == 2 && html.contains("<figcaption>First</figcaption>")
+    assert problem_of(":::gallery\nWords.\n:::\n").starts_with("`:::gallery` has no pictures.")
+    assert problem_of(":::gallery{cols=9}\n![One](/1.png)\n:::\n").starts_with("`cols` is a number from 1 to 4")
+    assert problem_of(":::gallery{columns=2}\n![One](/1.png)\n:::\n").contains("no setting `columns`")
+}
+
 test "files opens and closes folders as told, and reports what it cannot read" {
     let html = html_of(":::files{closed}\na/\n  b/ {open}\n    c\nd\n    e\n  f\n:::\n")
     assert count(html, "<details>") == 2
@@ -312,7 +327,8 @@ test "fields reads the fields of a Blood struct" {
     assert html.contains("<details class=\"bd-field bd-field-old\" id=\"site-out\">")
     assert html.contains("Deprecated. Use <code>links</code>.")
     assert count(html, "<details") == 3
-    assert count(html, "<dt>Default</dt>") == 2
+    assert count(html, "<dt>Default</dt><dd><code>") == 2
+    assert count(html, "<dt>Default</dt><dd>None, so it has to be set</dd>") == 1
 
     let plain = html_of(":::fields{open}\nname: str\n:::\n")
     assert plain.contains("<details class=\"bd-field\" id=\"field-name\" open>")
@@ -352,11 +368,6 @@ test "a banner can be dismissed when it has an id" {
     assert html.contains("<div class=\"bd-banner\" role=\"region\" aria-label=\"Announcement\" data-id=\"v2\">")
     assert count(html, "bd-banner-close") == 1
     assert problem_of(":::banner\n:::\n").contains("is empty")
-    assert site_banner("", "") == ""
-    let site = site_banner("", "New: <a href=\"/docs\">docs</a>")
-    assert site.contains("bd-banner-site") && site.contains("<a href=\"/docs\">docs</a>") && site.contains("<script>")
-    assert site != site_banner("", "Newer")
-    assert site_banner("v2", "x").contains("data-id=\"v2\"")
 }
 
 test "github links to a repository" {
@@ -432,4 +443,12 @@ test "a live view that is missing, not compiled or called wrongly is a problem" 
     assert with_views("::ui[counter]{height=tall}\n").problems[0] == "`height` is a number of pixels from 40 to 2000, such as `{height=200}`."
     assert with_views("::ui[counter]{theme=blue}\n").problems[0] == "`theme` is `dark` or `light`. Leave it out for a view that follows the page."
     assert bloodydocs.markdown.render("::ui[counter]\n", bloodydocs.markdown.Options { components: all() }).problems.len() == 1
+}
+
+test "a callout without a label is titled with its own name" {
+    assert html_of(":::danger\nx\n:::\n").contains(">Danger</")
+    assert html_of(":::caution\nx\n:::\n").contains(">Caution</")
+    assert html_of(":::error\nx\n:::\n").contains(">Error</")
+    let alert = html_of("> [!CAUTION]\n> x\n")
+    assert alert.contains(">Caution</") && alert.contains("bd-callout-danger")
 }

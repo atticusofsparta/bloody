@@ -131,24 +131,54 @@ pub const SCRIPT: str = r#"(function () {
   // Keys: Mod is Command on Apple's computers and Control on others
   if (/Mac|iPhone|iPad/.test(navigator.platform)) all('kbd[data-mod]').forEach(function (k) { k.textContent = '\u2318'; k.title = 'Command'; });
 
-  // Pictures: enlarged on a click or with the keyboard
-  var viewer, enlarged, words;
-  function enlarge(img) {
-    if (!viewer) {
-      viewer = make('dialog', 'bd-zoomed');
-      enlarged = viewer.appendChild(make('img'));
-      words = viewer.appendChild(make('p'));
-      var close = viewer.appendChild(make('button', 'bd-tool'));
-      close.setAttribute('aria-label', 'Close');
-      close.innerHTML = glyph('<path d="m4 4 8 8M12 4l-8 8"/>');
-      viewer.addEventListener('click', function () { viewer.close(); });
-      doc.body.appendChild(viewer);
-    }
+  // Pictures: enlarged on a click or with the keyboard. Those of a gallery are looked through there.
+  var viewer, enlarged, words, place, back, on, looking, set = [];
+  function show(img) {
     var figure = img.closest('figure'), caption = figure && figure.querySelector('figcaption');
+    looking = img;
     enlarged.src = img.currentSrc || img.src;
     enlarged.alt = img.alt;
     words.textContent = caption ? caption.textContent : '';
+    place.textContent = (set.indexOf(img) + 1) + ' of ' + set.length;
     viewer.setAttribute('aria-label', img.alt || 'Picture');
+  }
+  function turn(by) { if (set.length > 1) show(set[(set.indexOf(looking) + by + set.length) % set.length]); }
+  function enlarge(img) {
+    if (!viewer) {
+      var button = function (parent, label, path, press) {
+        var b = parent.appendChild(make('button', 'bd-tool'));
+        b.type = 'button';
+        b.setAttribute('aria-label', label);
+        b.innerHTML = glyph(path);
+        b.addEventListener('click', function (e) { e.stopPropagation(); press(); });
+        return b;
+      };
+      viewer = make('dialog', 'bd-zoomed');
+      enlarged = viewer.appendChild(make('img'));
+      var bar = viewer.appendChild(make('div', 'bd-zoomed-bar')), from = null;
+      back = button(bar, 'Previous picture', '<path d="m10 3.5-4.5 4.5 4.5 4.5"/>', function () { turn(-1); });
+      words = bar.appendChild(make('p'));
+      place = bar.appendChild(make('span'));
+      place.setAttribute('role', 'status');
+      on = button(bar, 'Next picture', '<path d="m6 3.5 4.5 4.5-4.5 4.5"/>', function () { turn(1); });
+      button(viewer, 'Close', '<path d="m4 4 8 8M12 4l-8 8"/>', function () { viewer.close(); });
+      viewer.addEventListener('click', function () { viewer.close(); });
+      viewer.addEventListener('close', function () { looking.focus(); });
+      viewer.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowLeft') turn(-1);
+        if (e.key === 'ArrowRight') turn(1);
+      });
+      viewer.addEventListener('touchstart', function (e) { from = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+      viewer.addEventListener('touchend', function (e) {
+        var by = from === null ? 0 : e.changedTouches[0].clientX - from;
+        if (Math.abs(by) > 48) turn(by > 0 ? -1 : 1);
+      });
+      doc.body.appendChild(viewer);
+    }
+    var gallery = img.closest('.bd-gallery');
+    set = gallery ? Array.prototype.slice.call(gallery.querySelectorAll('.bd-can-zoom')) : [img];
+    back.hidden = on.hidden = place.hidden = set.length < 2;
+    show(img);
     viewer.showModal();
   }
   if (window.HTMLDialogElement) all('.bd-prose img').forEach(function (img) {
@@ -290,7 +320,7 @@ pub const SCRIPT: str = r#"(function () {
   function drawGraph(fig, stage, nodes, links) {
     var canvas = make('canvas'), pen = canvas.getContext('2d'), list = make('div', 'bd-graph-list');
     var width = 0, height = 0, heat = 1, frame = 0, hover = null, grab = null, from = null, moved = false;
-    var view = { x: 0, y: 0, k: 1 }, near = Number(fig.dataset.near) || 0, group = null, ul;
+    var view = { x: 0, y: 0, k: 1 }, shades = {}, shape = 1, spread = false, near = Number(fig.dataset.near) || 0, group = null, ul;
 
     nodes.forEach(function (n) { n.by = []; n.here = pathOf(n.url) === pathOf(location.href); });
     links.forEach(function (l) { l[0].by.push(l[1]); l[1].by.push(l[0]); });
@@ -323,7 +353,9 @@ pub const SCRIPT: str = r#"(function () {
           f = heat * 420 / Math.max(d, 60);
           a.vx -= dx * f / 10; a.vy -= dy * f / 10; b.vx += dx * f / 10; b.vy += dy * f / 10;
         }
-        a.vx -= a.x * 0.012 * heat; a.vy -= a.y * 0.02 * heat;
+        // A page without links has nothing else to hold it
+        f = heat * (a.by.length ? 0.0155 : 0.03);
+        a.vx -= a.x * f / shape; a.vy -= a.y * f * shape;
       }
       links.forEach(function (l) {
         a = l[0]; b = l[1];
@@ -342,14 +374,22 @@ pub const SCRIPT: str = r#"(function () {
       var box = nodes.reduce(function (b, n) {
         return [Math.min(b[0], n.x), Math.min(b[1], n.y), Math.max(b[2], n.x), Math.max(b[3], n.y)];
       }, [Infinity, Infinity, -Infinity, -Infinity]);
-      view.k = Math.min(1.6, (width - 120) / Math.max(1, box[2] - box[0]), (height - 72) / Math.max(1, box[3] - box[1]));
+      var across = (width - 104) / Math.max(1, box[2] - box[0]), down = (height - 72) / Math.max(1, box[3] - box[1]);
+      if (!spread) {
+        // Once, the drawing is stretched toward the shape of the stage
+        spread = true;
+        var by = Math.max(0.6, Math.min(1.7, down / across));
+        nodes.forEach(function (n) { if (by > 1) n.y *= by; else n.x /= by; });
+        return fit();
+      }
+      view.k = Math.min(1.6, across, down);
       view.x = width / 2 - (box[0] + box[2]) / 2 * view.k;
       view.y = height / 2 - (box[1] + box[3]) / 2 * view.k - 6;
     }
     function paint() {
       frame = 0;
       if (heat > 0.02) { move(); again(); }
-      var css = getComputedStyle(root), ink = function (name) { return css.getPropertyValue('--bd-' + name).trim(); };
+      var ink = function (name) { return shades[name]; };
       var dpr = window.devicePixelRatio || 1, taken = [];
       var close = function (n) { return !hover || n === hover || hover.by.indexOf(n) >= 0; };
       pen.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -371,8 +411,9 @@ pub const SCRIPT: str = r#"(function () {
         pen.fillRect(x, y, s, s);
         taken.push([x - 2, y - 2, x + s + 2, y + s + 2]);
       });
-      pen.font = '500 12px ' + (ink('font-sans') || 'sans-serif');
+      pen.font = '500 12px ' + getComputedStyle(fig).fontFamily;
       pen.textAlign = 'center';
+      pen.lineJoin = 'round';
       nodes.slice().sort(function (a, b) {
         var rank = function (n) { return (n === hover ? 1e4 : 0) + (n.here ? 1e3 : 0) + (hover && close(n) ? 500 : 0) + n.by.length; };
         return rank(b) - rank(a);
@@ -381,14 +422,26 @@ pub const SCRIPT: str = r#"(function () {
         var w = pen.measureText(n.title).width, x = n.x * view.k + view.x, y = n.y * view.k + view.y + n.size / 2 + 14;
         x = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, x));
         var box = [x - w / 2 - 3, y - 11, x + w / 2 + 3, y + 4];
-        if (n !== hover && taken.some(function (t) { return box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1]; })) return;
+        if (n !== hover && !n.here && taken.some(function (t) { return box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1]; })) return;
         taken.push(box);
         pen.globalAlpha = 1;
-        if (n === hover) { pen.fillStyle = ink('inset'); pen.fillRect(box[0], box[1], box[2] - box[0], box[3] - box[1]); }
+        // The ground around the letters keeps the lines behind them apart
+        pen.strokeStyle = ink('inset');
+        pen.lineWidth = 5;
+        pen.strokeText(n.title, x, y);
         pen.fillStyle = ink(n === hover || n.here ? 'ink' : 'muted');
         pen.fillText(n.title, x, y);
       });
       pen.globalAlpha = 1;
+    }
+    // A canvas cannot read `var()` or `light-dark()`. Each color is given to an element and read
+    // back from it, as the browser worked it out for this theme.
+    function mix() {
+      ['accent', 'ink', 'muted', 'line-strong', 'inset'].forEach(function (name) {
+        stage.style.color = 'var(--bd-' + name + ')';
+        shades[name] = getComputedStyle(stage).color;
+      });
+      stage.style.color = '';
     }
     function again() { if (!frame) frame = requestAnimationFrame(paint); }
     function resize() {
@@ -479,10 +532,13 @@ pub const SCRIPT: str = r#"(function () {
     fig.querySelector('.bd-bar').appendChild(tools);
     stage.appendChild(canvas);
     stage.appendChild(list);
+    // Spread wide in a wide stage, and tall in a tall one
+    if (stage.clientWidth) shape = Math.max(0.5, Math.min(2, stage.clientWidth / stage.clientHeight));
     for (var n = 0; n < (nodes.length > 400 ? 80 : 260); n++) move();
     heat = 0;
     if (window.ResizeObserver) new ResizeObserver(resize).observe(stage);
-    onTheme.push(again);
+    mix();
+    onTheme.push(function () { mix(); again(); });
     resize();
   }
   all('.bd-graph').forEach(function (fig) {
