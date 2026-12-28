@@ -106,8 +106,8 @@ Tabs nest, and a tab that holds only a code block gives it the whole panel:
 :::tabs
 ::tab[Program]
 ```blood
-fn main() {
-    print("Hello")
+fn greet(name: str) -> str {
+    "Hello, $name"
 }
 ```
 ::tab[Tests]
@@ -263,6 +263,26 @@ it is.
 | `highlight` | A line | Marks the entry the text is about |
 | `icon=database` | A line | Draws another icon than the one its name gives it |
 
+A tree can also be a real folder of your project, so that it cannot go out of date. Name the
+folders that pages may show in the site's program:
+
+```blood
+components: [bloodydocs.components.files_from(["content/docs/framework/writing"])],
+```
+
+Then a page draws one with `from`:
+
+:::demo
+::files{from="content/docs/framework/writing" only=".md"}
+:::
+
+The folder is read when the program starts, from where it runs. Hidden files are left out.
+
+| Setting | On | Does |
+|---|---|---|
+| `from="..."` | `::files` | Draws that folder, named as in the program |
+| `only=".md .json"` | `::files` | Keeps files with these names or endings |
+
 ## Struct fields
 
 Paste the fields of a Blood struct, `///` comments included, and get a row for each. The rows
@@ -293,6 +313,29 @@ the reason first. Every field has an address, made from the id and its name:
 | `#site` | What the fields' ids start with. Without it, the label |
 | `open` | Opens every row |
 
+When a field holds a function, say what goes in and out of it: `Param name:` and `Returns:` each
+start a part that lasts until the next empty line. A type links to its page once you say where
+that is, on a line of its own, the way Markdown defines a link.
+
+:::demo
+:::fields[Component]{open}
+/// Turns one use of the component into HTML.
+///
+/// Param use: What the page wrote: the label, the settings and the content.
+/// Returns: The HTML, or what `bloodydocs.problem` answers.
+pub render: fn(use: Props) -> str
+
+[Props]: /docs/framework/reference/api/components#Props
+:::
+:::
+
+| Line | Does |
+|---|---|
+| `Param use: ...` | Explains a parameter. Its type is read from the field's |
+| `Returns: ...` | Explains the answer |
+| `Deprecated: ...` | Strikes the name through and gives the reason |
+| `[Props]: ./api.md` | Links `Props` in every type and comment of the block |
+
 ## Comparisons
 
 Two sides show a change, or a right way and a wrong one.
@@ -302,11 +345,11 @@ Two sides show a change, or a right way and a wrong one.
 ::side[Avoid]{tone=danger}
 ```blood
 let name = user.name.clone()
-print(name)
+greet(name)
 ```
 ::side[Prefer]{tone=tip}
 ```blood
-print(user.name)
+greet(user.name)
 ```
 :::
 :::
@@ -341,7 +384,7 @@ A picture opens at full size when it is clicked, or with :kbd[Enter] when it has
 A picture that is a link stays a link. `{zoom=off}` leaves one alone.
 
 A gallery holds pictures that belong together. Enlarge one and the others follow: with
-:kbd[Left] and :kbd[Right], the buttons under it, or a swipe.
+:kbd[Left] and :kbd[Right], the buttons and small pictures under it, or a swipe.
 
 :::demo
 :::gallery{cols=2}
@@ -360,7 +403,18 @@ A gallery holds pictures that belong together. Enlarge one and the others follow
 ## Diagrams
 
 A `mermaid` code block is drawn when the site is built. It needs no JavaScript, and it follows
-the theme.
+the theme. The first word says which kind of diagram it is:
+
+| Starts with | Draws |
+|---|---|
+| `flowchart` or `graph` | Steps and choices, with shapes, labels, subgraphs and styles |
+| `sequenceDiagram` | Who says what to whom, in order |
+| `stateDiagram-v2` | What a thing can be, and what changes it |
+| `classDiagram` | Types with their members, and how they relate |
+| `erDiagram` | Entities with their attributes, and how many of each there are |
+
+Mermaid's other kinds, such as `gantt` and `pie`, are not drawn: a page with one shows a problem.
+So does a line that cannot be read, with its number.
 
 :::demo
 ```mermaid title="From a file to a page"
@@ -373,37 +427,98 @@ flowchart LR
 ```
 :::
 
-The drawing is made by Blood's own `mermaid` package. It draws flowcharts, `flowchart` and
-`graph`, with their shapes, labels, subgraphs and styles. Sequence diagrams, class diagrams
-and Mermaid's other kinds are not drawn yet: a page with one shows a problem. `click` and
-`linkStyle` lines are read and ignored.
+### Sequences
 
 :::demo
-```mermaid
-flowchart TD
-  subgraph site[Your site]
-    main[main.blood] --> pages[Pages]
+```mermaid title="Saving a file while the dev server runs"
+sequenceDiagram
+  actor W as Writer
+  participant S as Dev server
+  participant B as Browser
+  W->>+S: Saves a page
+  alt the page has a problem
+    S-->>B: The problem, over the page
+  else
+    S->>S: Render the page
+    S-->>-B: The new page
   end
-  subgraph lib[Library]
-    theme[Theme] --> out[[Built site]]
-  end
-  pages ==> theme
+  Note over S,B: One connection stays open
 ```
 :::
+
+A sequence can have `participant` and `actor` with another name after `as`, all of Mermaid's
+arrows, `activate` and `deactivate` or `+` and `-`, notes, `create` and `destroy`, `box`,
+`autonumber`, `title`, and the blocks `loop`, `alt`, `opt`, `par`, `critical`, `break` and `rect`.
+
+### States
+
+:::demo
+```mermaid title="The life of a page"
+stateDiagram-v2
+  [*] --> Draft
+  Draft --> Review : submit
+  Review --> Draft : ask for changes
+  Review --> Published : approve
+  Published --> [*]
+  note right of Review : Two people read it
+```
+:::
+
+A state can hold others between braces, divided by `--` when they are active at the same time.
+`<<choice>>`, `<<fork>>` and `<<join>>` draw their shapes, and `direction` turns the drawing.
+
+### Classes
+
+:::demo
+```mermaid title="A component and what uses it"
+classDiagram
+  class Component {
+    <<interface>>
+    +str name
+    +render(Props use) str
+  }
+  Component <|.. Callout
+  Component <|.. Tabs
+  Site "1" *-- "many" Component : calls
+```
+:::
+
+### Entities
+
+:::demo
+```mermaid title="A shop"
+erDiagram
+  CUSTOMER ||--o{ ORDER : places
+  ORDER ||--|{ LINE : contains
+  CUSTOMER {
+    uuid id PK
+    string email UK "Lower case"
+  }
+  ORDER {
+    uuid id PK
+    uuid customer FK
+  }
+```
+:::
+
+The colors come from the theme, so a color for a `box` or a `rect` is left out. `click`,
+`linkStyle` and, outside flowcharts, `style` and `classDef` are read and ignored.
 
 | Setting | Does |
 |---|---|
 | `title="..."` | A caption under the diagram, read first by screen readers |
 
-A screen reader hears the connections as sentences. On a narrow screen a wide diagram scrolls.
+A screen reader hears what is connected to what as sentences. A drawing that is wider than its
+place shrinks a little, and then scrolls.
 
 ## The graph of pages
 
-`::graph` draws every page of the site as a square and every link between two pages as a line.
-Drag a page to move it, or follow it with a click.
+`::graph` draws each page of the site as a square and every link between two pages as a line.
+Drag a page to move it, or follow it with a click. On a site with more pages than fit, a folder
+is a block of small squares, and a click opens it.
 
 :::demo
-::graph[This site]{height=380}
+::graph[The whole site]{height=440}
 :::
 
 :::demo
@@ -414,10 +529,12 @@ Drag a page to move it, or follow it with a click.
 |---|---|
 | `[Label]` | The title. Without it, Pages |
 | `height=380` | The height in pixels, from 160 to 1200. Without it, 400 |
+| `under="..."` | Keeps the pages whose address starts that way, such as `/docs/framework` |
 | `near=1` | Keeps the pages within that many links of this one, up to 6 |
+| `all` | Draws every page, with no folders |
 
-The List button shows the same pages as links, which is how to reach them with a keyboard or a
-screen reader.
+The folders around the page you are on start open. The List button shows every page as a link,
+which is how to reach them with a keyboard or a screen reader.
 
 ## GitHub
 
@@ -444,15 +561,24 @@ Blood 0.0.19 is out. [Read what changed](./pages.md).
 :::banner
 Without an id, a banner stays.
 :::
+:::banner{#dithered-example dithered}
+**Version 2** has a new look.
+:::
 :::
 
 | Setting | Does |
 |---|---|
 | `#banner-example` | Lets the reader dismiss it. It stays away for as long as the id stays the same |
 | `icon=rocket` | Draws an icon before the text |
+| `dithered` | Ends the banner in cells of the accent color |
 
 A banner across the top of the whole site is a setting of the site: see
-[Site](../reference/site.md).
+[Site](../reference/site.md). The theme has the same dithered look for it:
+
+```blood title="site/main.blood"
+theme: bloodydocs.theme.with(bloodydocs.theme.Options { banner: .Dithered }),
+banner: "Version 2 is out. <a href=\"/docs\">See what is new</a>",
+```
 
 ## Live views
 

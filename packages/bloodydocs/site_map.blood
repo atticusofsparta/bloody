@@ -161,7 +161,8 @@ priv fn twin_of(site: Site, page: Page, mut opts: bloodydocs.markdown.Options) -
 }
 
 /// `assets/graph.json`: every page of `src`, and which link to each other. `bodies` are its
-/// rendered pages. Two pages that link to each other are one link.
+/// rendered pages. A page's `trail` names the folders around it. Two pages that link to each other
+/// are one link.
 priv fn graph_json(src: Source, bodies: Vec<bloodydocs.markdown.Rendered>) -> str {
     let out = std.bytes.Bytes.with_capacity(src.pages.len() * 80)
     out.push_str("{\"nodes\":[")
@@ -172,9 +173,12 @@ priv fn graph_json(src: Source, bodies: Vec<bloodydocs.markdown.Rendered>) -> st
         bloodydocs.html.push_json(mut out, page.url)
         out.push_str(",\"title\":")
         bloodydocs.html.push_json(mut out, page.title)
-        out.push_str(",\"group\":")
-        bloodydocs.html.push_json(mut out, if page.trail.len() > 0 { page.trail[0].clone() } else { "" })
-        out.push_byte('}')
+        out.push_str(",\"trail\":[")
+        for t in 0..page.trail.len() {
+            if t > 0 { out.push_byte(',') }
+            bloodydocs.html.push_json(mut out, page.trail[t])
+        }
+        out.push_str("]}")
     }
     out.push_str("],\n\"links\":[")
     let seen: Map<u64, bool> = Map.new()
