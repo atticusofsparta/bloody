@@ -272,15 +272,15 @@ priv fn state_point(d: StateDiagram, key: str, drawn: Vec<u64>) -> GraphPoint {
 }
 
 /// How a state is called out loud.
-priv fn state_name(d: StateDiagram, key: str) -> str {
-    if key.starts_with("[*]>") { return "Start" }
-    if key.starts_with("[*]<") { return "End" }
+priv fn state_name(d: StateDiagram, key: str, words: bloodydocs.DiagramLabels) -> str {
+    if key.starts_with("[*]>") { return words.start.clone() }
+    if key.starts_with("[*]<") { return words.end.clone() }
     if find_group(d, key) is .Some(g) { return d.groups[g].title.clone() }
     if find_state(d, key) is .Some(at) { return std.text.join(d.boxes[at].lines, " ") }
     key.clone()
 }
 
-priv fn draw_states(text: DiagramText, mut said: str) -> str fails { Misread, mermaid.Error } {
+priv fn draw_states(text: DiagramText, mut said: Said) -> str fails { Misread, mermaid.Error } {
     let d = read_states(text)?
     let flat = d.dir is .Right || d.dir is .Left
     let graph = Graph { dir: d.dir, along: if flat { 64.0 } else { 52.0 } }
@@ -311,9 +311,11 @@ priv fn draw_states(text: DiagramText, mut said: str) -> str fails { Misread, me
             // Whichever end is the note, its text is what there is to say.
             let note = if l.from.starts_with("note ") { l.from.clone() } else { l.to.clone() }
             let about = if l.from.starts_with("note ") { l.to.clone() } else { l.from.clone() }
-            say_out(mut said, "Note on ${state_name(d, about)}: ${state_name(d, note)}.")
+            let line = bloodydocs.fill_in(said.words.note, state_name(d, about, said.words), state_name(d, note, said.words))
+            say_out(mut said, "$line.")
         } else {
-            say_out(mut said, "${state_name(d, l.from)} to ${state_name(d, l.to)}${said_after(l.label)}.")
+            let line = bloodydocs.fill_in(said.words.to, state_name(d, l.from, said.words), state_name(d, l.to, said.words))
+            say_out(mut said, "$line${said_after(l.label)}.")
         }
     }
     let scene = place(graph)?
@@ -357,10 +359,10 @@ priv fn draw_note(mut out: std.bytes.Bytes, r: mermaid.Rect, lines: Vec<str>) {
 }
 
 /// Adds `sentence` to what a diagram says out loud, up to a length that is still of use.
-priv fn say_out(mut said: str, sentence: str) {
-    if said.len() > 4000 { return }
-    if said.len() > 0 { said.push(" ") }
-    said.push(sentence.replace("\n", " "))
+priv fn say_out(mut said: Said, sentence: str) {
+    if said.text.len() > 4000 { return }
+    if said.text.len() > 0 { said.text.push(" ") }
+    said.text.push(sentence.replace("\n", " "))
 }
 
 priv fn said_after(label: str) -> str {

@@ -354,7 +354,7 @@ priv fn side_of(stage: Stage, actor: u64, depth: u64, right: bool) -> f32 {
     stage.middles[actor] + if right { depth.to_f32() * 4.0 } else { -4.0 }
 }
 
-priv fn draw_sequence(source: DiagramText, mut said: str) -> str fails { Misread, mermaid.Error } {
+priv fn draw_sequence(source: DiagramText, mut said: Said) -> str fails { Misread, mermaid.Error } {
     let s = read_sequence(source)?
     if s.actors.len() == 0 { fail mermaid.Error.Empty }
     let middles = actor_middles(s)
@@ -378,11 +378,14 @@ priv fn draw_sequence(source: DiagramText, mut said: str) -> str fails { Misread
                 // Work that starts with this message is there to receive it.
                 let starts = i + 1 < s.steps.len() && s.steps[i + 1] is .Begin(who) && who == to
                 draw_message(mut stage, s, from, to, text, MessageLook { dashed, first, last, number, starts })
-                say_out(mut said, "${actor_name(s, from)} to ${actor_name(s, to)}${said_after(text)}.")
+                let line = bloodydocs.fill_in(said.words.to, actor_name(s, from), actor_name(s, to))
+                say_out(mut said, "$line${said_after(text)}.")
             }
             .Note { from, to, side, text } => {
                 draw_remark(mut stage, from, to, side, text)
-                say_out(mut said, "Note on ${actor_name(s, from)}${if to != from { " and ${actor_name(s, to)}" } else { "" }}: $text.")
+                let about = if to != from { bloodydocs.fill_in(said.words.and, actor_name(s, from), actor_name(s, to)) } else { actor_name(s, from) }
+                let line = bloodydocs.fill_in(said.words.note, about, text)
+                say_out(mut said, "$line.")
             }
             .Begin(actor) => {
                 if stage.starts[actor] < 0.0 { stage.starts[actor] = stage.y }
@@ -394,14 +397,18 @@ priv fn draw_sequence(source: DiagramText, mut said: str) -> str fails { Misread
                 stage.y += 16.0
                 stage.blocks.push(OpenBlock { kind: kind.clone(), text: text.clone(), top: stage.y })
                 stage.y += if kind == "rect" { 0.0 } else { 20.0 }
-                if kind != "rect" { say_out(mut said, "${block_name(kind)}${said_after(text)}.") }
+                if kind != "rect" {
+                    let name = block_name(kind, said.words)
+                    say_out(mut said, "$name${said_after(text)}.")
+                }
             }
             .Also { kind, text } => {
                 stage.y += 16.0
                 let last = stage.blocks.len() - 1
                 stage.blocks[last].parts.push((stage.y, text.clone()))
                 stage.y += 20.0
-                say_out(mut said, "${block_name(kind)}${said_after(text)}.")
+                let name = block_name(kind, said.words)
+                say_out(mut said, "$name${said_after(text)}.")
             }
             .Close => close_block(mut stage),
         }
@@ -443,18 +450,17 @@ priv fn draw_sequence(source: DiagramText, mut said: str) -> str fails { Misread
 priv fn actor_name(s: Sequence, at: u64) -> str { std.text.join(s.actors[at].lines, " ") }
 
 /// What a word that starts a block, or a part of one, means.
-priv fn block_name(kind: str) -> str {
+priv fn block_name(kind: str, words: bloodydocs.DiagramLabels) -> str {
     match kind {
-        "loop" => "Repeated",
-        "alt" => "Either",
-        "else" => "Or else",
-        "opt" => "Optional",
-        "par" => "At the same time",
-        "and" => "And",
-        "critical" => "Critical",
-        "option" => "In the case of",
-        "break" => "Stop here",
-        _ => "Together",
+        "loop" => words.repeated.clone(),
+        "alt" => words.either.clone(),
+        "else" => words.or_else.clone(),
+        "opt" => words.optional.clone(),
+        "par" => words.parallel.clone(),
+        "and" => words.also.clone(),
+        "critical" => words.critical.clone(),
+        "option" => words.in_case.clone(),
+        _ => words.stop.clone(),
     }
 }
 
