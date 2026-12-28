@@ -307,11 +307,40 @@ priv fn push_panel(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Sour
 /// What a browser's tab and a search engine show for a page.
 priv struct Titles {
     title: str
+    /// The title with where the page is, when others are called the same. Empty when none is.
+    window: str = ""
     description: str = ""
 }
 
+/// The page's title and the section or folder it is in, when another page of its language has the same
+/// title, and otherwise nothing: three tabs called "Search" cannot be told apart.
+priv fn window_name(src: bloody.Source, index: u64) -> str {
+    let page = src.pages[index]
+    let others: Vec<Vec<bloody.Crumb>> = []
+    for i in 0..src.pages.len() {
+        if i != index && src.pages[i].title == page.title && src.pages[i].lang == page.lang { others.push(src.breadcrumb(src.pages[i].url)) }
+    }
+    if others.len() == 0 { return "" }
+    let way = src.breadcrumb(page.url)
+    // The outermost name that sets it apart from the rest, or all of them.
+    for i in 0..way.len() {
+        let name = way[i].title.clone()
+        let apart = name != page.title
+        for other in others {
+            if i < other.len() && other[i].title == name { apart = false }
+        }
+        if apart { return "${page.title} - $name" }
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str(page.title)
+    for step in way {
+        if step.title != page.title { out.push_str(" - ${step.title}") }
+    }
+    out.to_str() ?? ""
+}
+
 priv fn titles_of(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> Titles {
-    if at.page is .Some(i) { return Titles { title: src.pages[i].title.clone(), description: src.pages[i].description.clone() } }
+    if at.page is .Some(i) { return Titles { title: src.pages[i].title.clone(), window: window_name(src, i), description: src.pages[i].description.clone() } }
     if site.find_route(at.url) is .Some(i) { return Titles { title: site.routes[i].title.clone(), description: site.routes[i].description.clone() } }
     Titles { title: if at.docs { site.labels.missing_title.clone() } else { site.title.clone() } }
 }
@@ -329,7 +358,7 @@ priv fn docs_document(site: bloody.Site, src: bloody.Source, around: Frame, titl
     let f = around.clone()
     // A panel of one's own may well come without the page's actions.
     f.repo_shown = inside.contains("class=\"bd-repo\"")
-    push_open(mut out, site, f, layout, titles.title, titles.description)
+    push_open(mut out, site, f, layout, titles)
     if layout == "notebook" { push_own(mut out, site, src, f, .Header) }
     if layout == "dock" { push_dock(mut out, site, src, f) } else { push_topbar(mut out, site, f) }
     out.push_str("<div class=\"bd-shell\">\n")
