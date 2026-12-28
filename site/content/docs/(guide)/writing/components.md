@@ -589,8 +589,6 @@ the reader can use.
 ::ui[counter]{height=72}
 :::
 
-::ui[checklist]{height=280 title="A release checklist" source}
-
 | Setting | Does |
 |---|---|
 | `height=200` | The height in pixels, from 40 to 2000. The reader can drag the lower edge |

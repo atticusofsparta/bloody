@@ -38,6 +38,8 @@ fn stem(p: vec2f, x: f32, low: f32, high: f32) -> f32 {
 
 fn oval(p: vec2f, r: vec2f) -> f32 {
   let k = length(p / r);
+  // the middle, where the distance below has no value
+  if (k < 0.1) { return 1.0; }
   return abs((k - 1.0) * k / max(length(p / (r * r)), 0.0001)) - W;
 }
 
@@ -114,7 +116,7 @@ fn name(p0: vec2f) -> f32 {
 
 fn sky(c: vec2f, size: vec2f) -> vec3f {
   let x = c.x - 0.5 * size.x;
-  let d = 0.76 * size.y + x * x / 1040.0 - c.y;
+  let d = 0.73 * size.y + x * x / 1040.0 - c.y;
   let side = exp(-(x * x) / 8100.0);
   let drift = gnoise(vec2f(c.x * 0.02, 0.0)) * 0.3 + gnoise(vec2f(c.x * 0.07, 9.0)) * 0.12;
   let h = 34.0 * (0.35 + 0.65 * side) * (1.0 + drift);
@@ -129,7 +131,7 @@ fn sky(c: vec2f, size: vec2f) -> vec3f {
   let idx = i32(base) + i32(step(bayer8(c), level - base));
   let r = hash32(c + vec2f(17.0, 91.0));
   // no star touches the name
-  let calm = abs(c.x / size.x - 0.5) < 0.46 && abs(c.y / size.y - 0.385) < 0.185;
+  let calm = abs(c.x / size.x - 0.5) < 0.46 && abs(c.y / size.y - 0.365) < 0.185;
   if (d > 3.0 && idx < 4 && !calm && r.x < 0.003) { return mix(ramp(idx), vec3f(1.0, 0.90, 0.87), 0.25 + 0.6 * r.z); }
   return ramp(clamp(idx, 0, 7));
 }
@@ -137,7 +139,7 @@ fn sky(c: vec2f, size: vec2f) -> vec3f {
 fn shade(uv: vec2f, px: vec2f) -> vec4f {
   let col = sky(floor(px / params.cell), floor(frame.resolution / params.cell));
   // 9.74 is the width of the name where a small letter is 1 high
-  let origin = vec2f((frame.resolution.x - 9.74 * params.size) * 0.5, 0.47 * frame.resolution.y);
+  let origin = vec2f((frame.resolution.x - 9.74 * params.size) * 0.5, 0.45 * frame.resolution.y);
   let p = vec2f(px.x - origin.x, origin.y - px.y) / params.size;
   if (p.x < -0.1 || p.x > 9.9 || p.y < -0.6 || p.y > 1.5) { return vec4f(col, 1.0); }
   let ink = clamp(0.5 - name(p) * params.size, 0.0, 1.0);

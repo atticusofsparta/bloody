@@ -31,9 +31,9 @@ problem where the view would be, and `build` stops.
 ## Write a view
 
 A view is one Blood file in the site's `ui` folder. Its file name is the name pages call it
-by. This is `ui/checklist.blood`, running, with `source`:
+by. This is `ui/counter.blood`, running, with `source`:
 
-::ui[checklist]{height=280 title="A release checklist" source}
+::ui[counter]{height=72 title="A counter" source}
 
 Every view has the same four parts, in `namespace preview`:
 
