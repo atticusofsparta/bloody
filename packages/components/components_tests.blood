@@ -279,6 +279,31 @@ test "toc lists the page's headings" {
     assert problem_of("::toc{depth=7}\n\n## A\n").starts_with("`depth` is the lowest heading level")
 }
 
+test "fields explains what a function takes and answers, and links its types" {
+    let html = html_of(":::fields[Component]\n/// Draws it.\n///\n/// Param props: What the page wrote,\n/// as [Props].\n/// Param `at`: Where.\n/// Returns: The HTML.\n///\n/// Called once.\npub render: fn(bloodydocs.Props, Option<u64>) -> str needs { Fs }\n/// Param n: How many.\ngrow: Option<fn(n: u64) -> Vec<str>> = .None\n\n[Props]: ./api.md#props\n:::\n")
+    let props = "<a href=\"/docs/guide/api#props\"><code>bloodydocs.Props</code></a>"
+    assert html.contains("<dt>Type</dt><dd><code>fn(</code>$props<code>, Option&lt;u64&gt;) -&gt; str needs { Fs }</code></dd>")
+    assert html.contains("<dt>Parameters</dt><dd><div class=\"bd-field-part\"><p><code>props: </code>$props</p><p>What the page wrote,\nas <a href=\"/docs/guide/api#props\">Props</a>.</p>")
+    assert html.contains("<code>at: </code><code>Option&lt;u64&gt;</code></p><p>Where.</p>")
+    assert html.contains("<dt>Returns</dt><dd><div class=\"bd-field-part\"><p><code>str</code></p><p>The HTML.</p>")
+    assert html.contains("<p>Draws it.</p>\n<p>Called once.</p>")
+    assert html.contains("<dt>Parameter</dt><dd><div class=\"bd-field-part\"><p><code>n: </code><code>u64</code></p>")
+}
+
+test "fields reports a comment that does not fit its type" {
+    assert problem_of(":::fields\n/// Returns: Nothing.\nname: str\n:::\n") == "`name` is not a function, so its comment cannot have `Param` or `Returns:` lines."
+    assert problem_of(":::fields\n/// Param b: No.\nrun: fn(a: str) -> str\n:::\n") == "The comment on `run` explains `b`, which its type does not take."
+    assert problem_of(":::fields\n/// Param b: No.\nrun: fn() -> str\n:::\n").contains("explains `b`")
+}
+
+test "a function's type is read into what it takes and answers" {
+    let plain = read_fn("fn(a: Vec<(str, u64)>, fn(str) -> bool) -> Map<str, u64> needs { Fs } fails { Error }")
+    assert plain.takes.len() == 2 && plain.takes[0] == "a: Vec<(str, u64)>" && plain.takes[1] == "fn(str) -> bool"
+    assert plain.returns == "Map<str, u64>"
+    assert read_fn("Option<fn(Props) -> str>").returns == "str"
+    assert read_fn("Vec<str>").takes.len() == 0
+}
+
 test "files draws a tree from an indented list" {
     let html = html_of(":::files\nsrc/\n  main.blood  The `entry` {highlight}\n  ui/ {closed}\n    style.css\nempty/\nREADME.md\n:::\n")
     assert html.contains("<li><details open><summary class=\"bd-file\">")
@@ -296,6 +321,47 @@ test "files reads what the tree command prints" {
     let html = html_of(":::files\nproject\n├── src\n│\u{a0}\u{a0} ├── main.blood\n│   └── ui\n│       └── view.blood\n└── package.lock\n:::\n")
     assert html == html_of(":::files\nproject/\n  src/\n    main.blood\n    ui/\n      view.blood\n  package.lock\n:::\n")
     assert count(html, "<details open>") == 3
+}
+
+priv const LISTED: str = "ui/\n  gone/\n    a.txt\n  kit/\n    b{1}  x.blood\n  main.blood\n  notes.md\n"
+
+/// `src` as it renders on a site that shows the folder `site/ui`.
+priv fn with_folder(src: str) -> str {
+    let own: Vec<bloodydocs.Component> = [bloodydocs.Component { name: "files", render: files, raw: true, data: [bloodydocs.Attr { name: "site/ui", value: LISTED }, bloodydocs.Attr { name: "none", value: "" }] }]
+    bloodydocs.markdown.render(src, bloodydocs.markdown.Options { base_url: "/docs", file: "guide/install.md", components: and_built_in(own) }).html
+}
+
+test "files draws a folder of the project" {
+    let html = with_folder("::files{from=\"site/ui\"}\n")
+    assert html.contains("<span class=\"bd-file-name\">ui</span>")
+    assert html.contains("<span class=\"bd-file-name\">b{1}  x.blood</span></div>")
+    assert count(html, "<details open>") == 3
+    let shut = with_folder("::files{from=\"site/ui\" closed}\n")
+    assert count(shut, "<details open>") == 1 && count(shut, "<details>") == 2
+    let some = with_folder("::files{from=\"site/ui\" only=\".blood notes.md\"}\n")
+    assert !some.contains("gone") && !some.contains("a.txt") && some.contains("notes.md") && some.contains("kit")
+    // The component still draws what a page lists itself.
+    assert with_folder(":::files\na.txt\n:::\n").contains("<span class=\"bd-file-name\">a.txt</span>")
+}
+
+test "files_from reads folders first, without hidden files" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/ui/kit")?
+        std.sys.write_text("/p/ui/a.blood", "x")?
+        std.sys.write_text("/p/ui/.secret", "x")?
+        std.sys.write_text("/p/ui/kit/b.blood", "x")?
+        let made = files_from(["/p/ui/", "/p/none"])
+        assert made.data[0].name == "/p/ui/" && made.data[0].value == "ui/\n  kit/\n    b.blood\n  a.blood\n"
+        assert made.data[1].value == ""
+    }
+}
+
+test "files says why it cannot draw a folder" {
+    assert with_folder("::files{from=other}\n").contains("knows no <code>other</code>")
+    assert with_folder("::files{from=none}\n").contains("see that it exists and is not empty")
+    assert with_folder("::files{from=\"site/ui\" only=\".rs\"}\n").contains("ends in <code>.rs</code>")
+    assert problem_of("::files{from=src}\n").contains("bloodydocs.components.files_from")
+    assert problem_of(":::files{only=\".md\"}\na.md\n:::\n").starts_with("`only` goes with `from`")
 }
 
 test "gallery lays its pictures out, and reports one without any" {
@@ -363,6 +429,11 @@ test "compare sets two sides against each other" {
     assert html_of(":::compare{slider}\n::side\n![a](/a.png)\n::side\n![b](/b.png)\n:::\n").contains("bd-compare-slider")
 }
 
+test "a banner can be dithered" {
+    assert html_of(":::banner{dithered}\nNews.\n:::\n").contains("<div class=\"bd-banner bd-banner-dithered\" role=\"region\"")
+    assert problem_of(":::banner{rainbow}\nNews.\n:::\n").contains("It takes `icon`, `dithered`.")
+}
+
 test "a banner can be dismissed when it has an id" {
     let html = html_of(":::banner{#v2 icon=rocket}\nBlood 0.0.19 is out.\n:::\n\n:::banner\nStays.\n:::\n")
     assert html.contains("<div class=\"bd-banner\" role=\"region\" aria-label=\"Announcement\" data-id=\"v2\">")
@@ -388,6 +459,9 @@ test "graph takes a height and a distance" {
     assert html.contains("style=\"height:500px\"><noscript>")
     assert problem_of("::graph{height=tall}\n").contains("from 160 to 1200")
     assert problem_of("::graph{near=0}\n").contains("from 1 to 6")
+    assert html_of("::graph{under=\"/docs/guide\"}\n").contains("<figure class=\"bd-graph\" data-under=\"/docs/guide\">")
+    assert html_of("::graph{all}\n").contains("<figure class=\"bd-graph\" data-all>")
+    assert problem_of("::graph{under=guide}\n").starts_with("`under` is how the addresses")
 }
 
 test "a mermaid block is drawn with the theme's colors" {
@@ -401,9 +475,9 @@ test "a mermaid block is drawn with the theme's colors" {
 }
 
 test "a mermaid block that cannot be drawn is a problem" {
-    assert problem_of("```mermaid\nsequenceDiagram\n  A->>B: hi\n```\n") == "`sequenceDiagram` is a kind of Mermaid diagram that cannot be drawn yet. Only `flowchart` and `graph` can."
+    assert problem_of("```mermaid\npie\n  \"a\" : 1\n```\n") == "`pie` is a kind of Mermaid diagram that cannot be drawn yet. These can: `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram` and `erDiagram`."
     assert problem_of("```mermaid\n```\n").contains("is empty")
-    assert problem_of("```mermaid\nflowchart LR\n  a[Open --> b\n```\n").starts_with("Line 2 of a `mermaid` block does not read as a flowchart")
+    assert problem_of("```mermaid\nflowchart LR\n  a[Open --> b\n```\n").starts_with("Line 2 of a `mermaid` block cannot be drawn: ")
 }
 
 priv fn with_views(src: str) -> bloodydocs.markdown.Rendered {

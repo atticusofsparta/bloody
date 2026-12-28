@@ -37,6 +37,14 @@ pub enum Contents {
     Block
 }
 
+/// How the banner over the site looks.
+@derive(Copy, Eq)
+pub enum Banner {
+    Plain
+    /// Cells of the accent color thin out from both of its ends.
+    Dithered
+}
+
 /// A typeface the site serves itself: one variable font file in its public folder.
 pub struct Face {
     /// The family's name, such as `Geist`. Empty for the typefaces of the reader's system.
@@ -79,6 +87,8 @@ pub struct Options {
     /// The marker beside "On this page" that follows the reader: a line that steps in with each
     /// level (`.Rail`, the default), a straight one (`.Line`), or a tinted block (`.Block`).
     pub contents: Contents = .Rail
+    /// The look of `Site.banner`.
+    pub banner: Banner = .Plain
     /// The color of marks and links under the pointer, as CSS. `light-dark(#0a6, #3d9)` gives
     /// each theme its own. Empty for red.
     pub accent: str = ""
@@ -179,6 +189,19 @@ priv fn style_of(o: Options) -> str {
     css
 }
 
+/// The dithered look of the banner. The mask is the one of `:::banner{dithered}`.
+priv const DITHERED_BANNER: str = r#"
+.bd-news::before, .bd-news::after { content: ""; position: absolute; inset-block: 0; width: 15rem; background: var(--bd-accent); mask: var(--bd-dither); opacity: 0.45; pointer-events: none; }
+.bd-news::before { inset-inline-start: 0; }
+.bd-news::after { inset-inline-end: 0; transform: scaleX(-1); }
+.bd-news > * { z-index: 1; }
+.bd-news-close { background: var(--bd-ground); }
+@media (max-width: 879.98px) {
+  .bd-news::before { display: none; }
+  .bd-news::after { width: 7.5rem; mask-size: 7.5rem 1rem; }
+}
+"#
+
 priv fn join(parts: Vec<str>) -> str {
     let all = ""
     for part in parts { all.push(part) }
@@ -201,6 +224,7 @@ pub fn with(options: Options) -> bloodydocs.Theme {
             TOKENS.clone(), face_style(options.sans, "--bd-font-sans", SANS), face_style(options.mono, "--bd-font-mono", MONO),
             style_of(options), BASE_STYLE.clone(), SHELL_STYLE.clone(), SIDEBAR_STYLE.clone(),
             ARTICLE_STYLE.clone(), SEARCH_STYLE.clone(), HOME_STYLE.clone(),
+            if options.banner is .Dithered { DITHERED_BANNER.clone() } else { "" },
             bloodydocs.components.CODE_STYLE.clone(), bloodydocs.components.STYLE.clone(), LAST_STYLE.clone(),
         ]),
         script: join([
