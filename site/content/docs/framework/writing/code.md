@@ -119,7 +119,7 @@ github:ada/plot@v1.2.0
 ```
 :::
 
-It cannot know which [access](../../(blood)/tools/packages.md#approve-access) a package asks for, so say that in the text.
+It cannot know which access a package asks for, the `--caps` of the command, so say that in the text.
 
 ## Languages
 

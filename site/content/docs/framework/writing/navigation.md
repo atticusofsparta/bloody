@@ -67,8 +67,7 @@ The links to the previous and the next page, at the foot of each page, follow th
 ## Parts of a site
 
 `"root": true` makes a folder a part of the site with a sidebar of its own. With two or more, the
-reader switches between them at the top of the sidebar, and search can keep to one. This site has four: Blood,
-Native UI, Bloodydocs and the API reference.
+reader switches between them at the top of the sidebar, and search can keep to one.
 
 ```json title="content/docs/api/meta.json"
 {
@@ -79,8 +78,8 @@ Native UI, Bloodydocs and the API reference.
 }
 ```
 
-If one part is the main one and should have short addresses, put it in a folder in parentheses. Blood's
-own pages here are in `content/docs/(blood)`, and their addresses start at `/docs`.
+If one part is the main one and should have short addresses, put it in a folder in parentheses, which leaves no mark in
+them: `content/docs/(guide)/install.md` is at `/docs/install`.
 
 ### Versions
 

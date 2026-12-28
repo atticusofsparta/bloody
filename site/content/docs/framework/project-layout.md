@@ -32,7 +32,7 @@ my-docs/
     out/                  What `build` wrote
 :::
 
-`packages/reference` is there for the day you want [API pages](./customize/api-reference.md). Delete it if you
+`packages/reference` is there for the day you want [API pages](./blood-code.md). Delete it if you
 never do.
 
 ## Where the program runs

@@ -95,5 +95,5 @@ These are in the `scripts` folder of the repository. Copy that folder into your 
 | Script | What it does |
 |---|---|
 | `scripts/ui-views.sh docs` | Compiles the [live views](../writing/live-views.md) of the site in `docs` |
-| `scripts/reference.sh docs` | Captures your code for [the API reference](../customize/api-reference.md) |
+| `scripts/reference.sh docs` | Captures your code for [the API reference](../blood-code.md) |
 | `scripts/wsl.sh COMMAND` | On Windows, runs a command on a copy of the project inside WSL |

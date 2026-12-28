@@ -3,9 +3,7 @@ title: Bloodydocs
 description: A docs framework for Blood. Write Markdown, state what your site is in a few lines of Blood, and publish a folder of static files.
 ---
 
-Bloodydocs is a library. Your docs site is a small Blood program that describes the site and hands it
-to `bloodydocs.run`. The same program serves the pages while you write, checks them, and builds the
-files you publish.
+Your docs site is a small Blood program. It describes the site and hands it to `bloodydocs.run`:
 
 ```blood title="docs/main.blood" deps=bloodydocs
 namespace docs
@@ -14,12 +12,27 @@ pub fn main() -> u8 needs { bloodydocs.System } {
     bloodydocs.run(bloodydocs.Site {
         title: "Tidy",
         theme: bloodydocs.theme.standard(),
+        github: "https://github.com/you/tidy",
     })
 }
 ```
 
-That is a whole site, with a sidebar, search, light and dark, and highlighted code. The site you are
-reading is made the same way.
+The pages are Markdown files in a folder beside it:
+
+```md title="docs/content/docs/install.md"
+---
+title: Install
+description: Get Tidy onto your computer.
+---
+
+:::tip
+Tidy is one file. To remove it, delete that file.
+:::
+```
+
+That is a whole site, with a sidebar, search, light and dark, and highlighted code. The program has three commands you will
+use: `dev` serves the pages while you write, `check` finds broken links and typos, and `build` writes static files for
+any host. This site is made the same way.
 
 ## Where to look
 
@@ -32,11 +45,13 @@ Files, addresses, titles and drafts.
 Order the sidebar, and divide a big site.
 ::card[Components](./writing/components.md){icon=box}
 Tabs, callouts, steps, diagrams and more.
+::card[Documenting Blood code](./blood-code.md){icon=hash}
+API pages from your comments and signatures.
 ::card[Theme](./customize/theme.md){icon=sliders}
 Your colors, typefaces and layout.
 ::card[Deploying](./deploy.md){icon=globe}
 Build it, check it, put it on a host.
-::card[Coming from Fumadocs](./coming-from-fumadocs.md){icon=arrow-right wide}
+::card[Coming from Fumadocs](./coming-from-fumadocs.md){icon=arrow-right}
 What is called what, and what there is not.
 :::
 
@@ -55,7 +70,7 @@ off.
 | `bloodydocs` | Loads the content, renders Markdown, builds the search index, serves and builds the site |
 | `bloodydocs.theme` | The usual theme: layouts, stylesheet and browser script |
 | `bloodydocs.components` | The [components](./writing/components.md) pages call by name |
-| `bloodydocs.reference` | [API reference pages](./customize/api-reference.md) made from Blood code |
+| `bloodydocs.reference` | [API pages](./blood-code.md) made from Blood code |
 | `bloodydocs.cli` | The program that [starts a new site](./quick-start.md) |
 
 ## Before you build on it

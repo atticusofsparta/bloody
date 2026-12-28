@@ -83,7 +83,7 @@ The addresses of the stylesheet, the script and the search index end with a hash
 
 ### GitHub Pages
 
-Blood's own action installs [the version that `workspace.blood` names](../(blood)/tools/toolchains.md#pin-a-project), and the machine has
+Blood's own action installs the version that `workspace.blood` names under `toolchain`, and the machine has
 Clang. Save this as `.github/workflows/docs.yml`, choose "GitHub Actions" under Settings, Pages, and push.
 
 ```yaml title=".github/workflows/docs.yml"

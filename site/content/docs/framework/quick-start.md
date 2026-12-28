@@ -10,7 +10,17 @@ to installing Blood.
 :::steps
 ### Install Blood
 
-[Install Blood](../(blood)/install.md) 0.0.19, and Clang 16 or newer. `blood --version` should answer.
+Blood makes programs with Clang, 16 or newer: `sudo apt install clang` on Ubuntu and Debian, `xcode-select --install` on
+macOS. Then install Blood 0.0.19:
+
+```sh
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+sh install.sh --version 0.0.19
+export PATH="$HOME/.blood/bin:$PATH"
+```
+
+Put the last line into `~/.bashrc` or `~/.zshrc` too. `blood --version` should answer. [Blood's own
+site](https://blood-lang.org) has more about the language, and which systems it runs on.
 
 :::warning[On Windows]
 Do all of this inside WSL, in a folder under your Linux home such as `~/code`. Under `/mnt/c`, Blood's
@@ -135,7 +145,7 @@ blood pkg add github:OWNER/REPO@TAG --path packages/theme \
   --name bloodydocs.theme --caps Clock,Env,Fs,Net,Process,Stdio
 ```
 
-`--caps` [approves what they may touch](../(blood)/tools/packages.md#approve-access): files, the network for
+`--caps` approves what they may touch: files, the network for
 the dev server, the clock, the terminal, the environment, and Git for the days pages changed. The
 components and the theme touch nothing themselves, but Blood asks for the same list on every package that uses
 one with access.

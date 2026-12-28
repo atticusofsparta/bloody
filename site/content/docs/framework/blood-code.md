@@ -1,12 +1,24 @@
 ---
-title: API reference
-description: Make reference pages from the comments and signatures in your Blood code, and show a type's fields on any page.
+title: Documenting Blood code
+description: Make API pages from the comments and signatures in your code, show a type's fields on any page, and keep examples true.
 icon: hash
 ---
 
-`bloodydocs.reference` turns Blood code into pages: one for each topic you choose, with every type and function, its
-comment, what it needs, how it can fail, and a link to its line in the source. [Blood's own
-reference](/docs/reference) here is made by it.
+If your project is a Blood library, much of its reference is written already, in the `///` comments. Bloodydocs has four ways to use
+your code in the docs:
+
+| To show | Use |
+|---|---|
+| Every type and function | [API pages](#api-pages), made from comments and signatures |
+| The fields of one type, in the middle of a guide | [`::type`](#a-type-on-any-page) |
+| A piece of a file | [`::include`](./writing/includes.md#include-code), with a region of that file |
+| A user interface that runs in the page | [A live view](./writing/live-views.md) |
+
+## API pages
+
+The package `bloodydocs.reference` makes one page for each topic you choose. It has every type and function with its comment, what it
+needs, how it can fail, and a link to its line in the source. [The API of Bloodydocs](/docs/framework/reference/api) is made by it, and
+`site/reference/plan.json` in the repository is the plan behind it.
 
 It works in two steps. A script asks the compiler what your packages declare, and saves that as JSON files, which you commit. The
 site draws pages from those files, so building it needs neither the compiler nor your code.
@@ -73,8 +85,13 @@ With `--left` it lists the public names that are on no page.
 
 ### Draw the pages
 
-Add `bloodydocs.reference` to the site's `package.blood`, as the other packages of the framework are, and hand what
-it makes to the site:
+Add one more line to `deps` in the site's `package.blood`:
+
+```text title="docs/package.blood"
+Dep { name: "bloodydocs.reference", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
+```
+
+Then hand what the package makes to the site:
 
 ```blood title="docs/main.blood" deps=bloodydocs
 namespace docs
@@ -97,7 +114,7 @@ pub fn main() -> u8 needs { bloodydocs.System } {
 with the second. Name the folder in `meta.json`, or leave it to `"..."`.
 :::
 
-## Keep it up to date
+### Keep them up to date
 
 Run the script again when the code changes. `--check` writes nothing, and fails when the saved files do not match the code, which
 is a job for your tests:
@@ -109,6 +126,14 @@ reference: 3 declarations on 2 pages
 reference: rules.json no longer matches the code
 reference: run scripts/reference.sh docs and commit what it writes
 ```
+
+### Code in another place
+
+An origin without `here` is code outside this project. The script captures it when you say where it is, as
+`scripts/reference.sh docs plotlib=../plotlib`, and otherwise leaves its files as they are.
+
+The plan's settings are the fields of [`Plan`, `Section`, `Group` and
+`Topic`](/docs/framework/reference/api/reference).
 
 ## A type on any page
 
@@ -125,13 +150,10 @@ in the plan.
 | `skip="items"` | Shows all but these |
 | `doc` | Adds the comment of the type itself |
 
-[`:::fields`](../writing/components.md#struct-fields) looks similar, and takes the fields from the page's own text. Use it for what is
+[`:::fields`](./writing/components.md#struct-fields) looks similar, and takes the fields from the page's own text. Use it for what is
 not a Blood type.
 
-## Code in another place
+## Examples that keep working
 
-An origin without `here` is code outside this project. The script captures it when you say where it is, as
-`scripts/reference.sh docs plotlib=../plotlib`, and otherwise leaves its files as they are.
-
-The plan's settings are the fields of [`Plan`, `Section`, `Group` and
-`Topic`](/docs/framework/reference/api/reference).
+An example that is typed into a page can stop compiling without anyone noticing. Put it into a test of your package, between two
+`#region` comments, and [include that region](./writing/includes.md#include-code). `blood test` then runs what the page shows.

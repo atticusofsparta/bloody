@@ -29,7 +29,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | `<Accordions>`, `<Accordion>` | [`:::accordion`, `::item`](./writing/components.md#accordions) |
 | `<Files>`, `<Folder>`, `<File>` | [`:::files`](./writing/components.md#file-trees), as an indented list |
 | `<TypeTable>` | [`:::fields`](./writing/components.md#struct-fields) |
-| `<AutoTypeTable>` | [`::type`](./customize/api-reference.md#a-type-on-any-page), for Blood types |
+| `<AutoTypeTable>` | [`::type`](./blood-code.md#a-type-on-any-page), for Blood types |
 | `<InlineTOC>` | [`::contents`](./writing/components.md#contents) |
 | `<ImageZoom>` | [Any picture](./writing/components.md#pictures) |
 | `<GraphView>` | [`::graph`](./writing/components.md#the-graph-of-pages) |

@@ -148,4 +148,4 @@ fn command_pages() -> Vec<bloodydocs.File> {
 ```
 
 They go through everything a file does: components, search, links and the check. A `meta.json` can be made in
-the same way. The [API reference](../customize/api-reference.md) of this site works like that.
+the same way. The [API pages](../blood-code.md) of this site work like that.
