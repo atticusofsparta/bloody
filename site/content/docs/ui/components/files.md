@@ -82,7 +82,7 @@ reader says how many entries a folder has. It works without JavaScript. In print
   background: none;
   font-family: var(--bd-font-mono);
 }
-.bd-files .bd-icon { color: var(--bd-accent); }
+.bd-files .bd-icon { color: var(--bd-faint); }
 ```
 ::result
 :::files

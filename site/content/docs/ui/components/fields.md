@@ -94,7 +94,7 @@ and what they open to is a list of terms: Type, Default, Parameters, Returns. In
 ```css
 .bd-fields { border-radius: 0; background: none; }
 .bd-field { border-top: 1px solid var(--bd-line); }
-.bd-field .bd-field-name { color: var(--bd-accent); }
+.bd-field .bd-field-name { font-weight: 400; }
 ```
 ::result
 :::fields[Options]{#restyled}

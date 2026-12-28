@@ -48,13 +48,14 @@ A screen reader finds headings of the third level, as in the rest of the page. T
 :::restyle{#steps}
 ```css
 .bd-steps > h3::before {
-  background: var(--bd-accent-fill);
-  color: var(--bd-accent-ink);
+  border-radius: 50%;
+  background: var(--bd-ink);
+  color: var(--bd-panel);
 }
 ```
 ::result
 :::steps
-### A number on the accent
+### A number in a circle
 
 It stands out more.
 

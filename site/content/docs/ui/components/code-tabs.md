@@ -93,8 +93,8 @@ The bar is a `tablist`. Without JavaScript, and in print, the blocks stand under
 :::restyle{#code-tabs}
 ```css
 .bd-code-bar [aria-selected="true"] {
-  background: var(--bd-accent-fill);
-  color: var(--bd-accent-ink);
+  background: var(--bd-ink);
+  color: var(--bd-panel);
 }
 ```
 ::result
