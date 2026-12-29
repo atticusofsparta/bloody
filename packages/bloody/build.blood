@@ -21,6 +21,9 @@ pub struct Built {
 /// writes. Nothing else in the folder is ever removed.
 priv const MANIFEST: str = ".bloody-files"
 
+/// How that file starts.
+priv const MANIFEST_NOTE: str = "# The files `build` wrote here. The next build removes those it no longer writes.\n"
+
 /// The folder a build writes to, and what it has written there.
 priv struct Output {
     dir: str
@@ -133,7 +136,7 @@ priv fn sweep(mut out: Output) -> u64 needs { std.sys.Fs } fails { Error } {
         if held == 0 { std.sys.Fs.remove(path) ?? () }
     }
     let list = std.bytes.Bytes.with_capacity(out.written.len() * 32)
-    list.push_str("# The files `build` wrote here. The next build removes those it no longer writes.\n")
+    list.push_str(MANIFEST_NOTE)
     for name in out.written {
         list.push_str(name)
         list.push_byte('\n')
@@ -300,8 +303,11 @@ priv fn put_media(mut out: Output, site: Site, src: Source, bodies: Vec<bloody.m
     }
 }
 
-/// Builds the whole site into `site.out`. Nothing is written when a page or a link has a problem.
+/// Builds the whole site into `site.out`. Nothing is written when a page or a link has a problem, or
+/// when the folder has files that no build wrote.
 pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
+    let taken = out_problem(site)
+    if taken.len() > 0 { fail Error { path: "Site.out", message: taken } }
     let sources = site.load_all()?
     let known = site.in_language(site.default_lang()).knowing(sources)
     let rendered: Vec<Vec<bloody.markdown.Rendered>> = []
@@ -311,6 +317,9 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
     let notes = known.notes(sources, rendered)
 
     let out = Output { dir: site.out.clone() }
+    // A build that is cut short leaves the next one a folder it knows.
+    if !file_exists(join_path(out.dir, MANIFEST)) { put(mut out, MANIFEST, MANIFEST_NOTE)? }
+    out.written.clear()
     let records: u64 = 0
     let css = known.stylesheet()
     known.versions.push(Attr { name: "bloody.css", value: content_hash(css) })

@@ -340,6 +340,8 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
             let folder = parent_of(f.path)
             let _ = add_folder(mut ld, folder)
             let meta = parse_meta(join_path(content, f.file), f.text)?
+            meta.title = plain_title(site, meta.title, meta.file, line_with(f.text, "\"title\""))?
+            meta.description = plain_title(site, meta.description, meta.file, line_with(f.text, "\"description\""))?
             for key in meta.unknown {
                 ld.notes.push(Error { path: meta.file.clone(), message: "sets `$key`, which is not a setting and does nothing" })
             }
@@ -442,12 +444,13 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
         BadFrontmatter { line, message } => fail Error { path: "$file:$line", message },
     }
     let fm = doc.frontmatter
-    let title = fm.title.clone()
+    let title = plain_title(site, fm.title, file, line_with(f.text, "title:"))?
+    let description = plain_title(site, fm.description, file, line_with(f.text, "description:"))?
     let body = doc.body.clone()
     if title.len() == 0 {
         let (heading, rest) = split_heading(doc.body)
         if heading.len() > 0 {
-            title = heading
+            title = plain_title(site, heading, file, line_with(f.text, "# "))?
             body = rest
         } else {
             let leaf = leaf_of(path)
@@ -463,7 +466,7 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
             url: "",
             file: f.file.clone(),
             title,
-            description: fm.description.clone(),
+            description,
             icon: fm.icon.clone(),
             full: fm.full,
             body,

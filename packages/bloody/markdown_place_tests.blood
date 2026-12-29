@@ -131,3 +131,29 @@ test "the title of a component is rendered, and its label is not" {
 test "a title in bold is not made bold again in Markdown" {
     assert plainly(":::note[**Bold** and a [link](b.md)]\nx\n:::\n") == "> **Bold** and a [link](/docs/guide/b)\n>\n> x\n"
 }
+
+test "components that stand too deep in each other are a problem, and what they hold is shown" {
+    let page = render("${":::note\n".repeat(3000)}Deep :kbd[x].\n${":::\n".repeat(3000)}\nAfter.\n", own_options())
+    assert page.problems.len() == 1 && page.problem_lines[0] == 51
+    assert page.problems[0] == "Components stand more than 50 deep in each other here, so only what this one holds is shown. A `:::` may be missing further up."
+    assert page.html.split("<x-note>").len() == 51
+    assert page.html.contains("<p>Deep <x-kbd>x|</x-kbd>.</p>") && page.html.contains("</x-note>\n<p>After.</p>")
+    assert plainly("${":::note\n".repeat(3000)}Deep.\n${":::\n".repeat(3000)}\nAfter.\n").ends_with("> Deep.\n\nAfter.\n")
+    // As many beside each other are fine, and so are 50 levels.
+    assert render(":::note\nx\n:::\n\n".repeat(200), own_options()).problems.len() == 0
+    assert render("${":::note\n".repeat(50)}x\n${":::\n".repeat(50)}", own_options()).problems.len() == 0
+}
+
+test "the end of a quote ends what stands too deep in it" {
+    let page = render("${":::note\n".repeat(49)}> :::note\n> :::note\n> b\n\nc\n${":::\n".repeat(49)}", own_options())
+    // The one that is too deep, and the one around it, which the quote ends.
+    assert page.problems.len() == 2 && page.problem_lines[0] == 51 && page.problem_lines[1] == 50
+    assert page.html.contains("</blockquote>\n<p>c</p></x-note>")
+}
+
+test "components in a line can stand too deep too" {
+    let page = render("a ${":kbd[".repeat(3000)}x${"]".repeat(3000)} b\n", own_options())
+    assert page.problems.len() == 1 && page.problems[0].starts_with("Components stand more than 50 deep")
+    assert page.html.split("<x-kbd>").len() == 51
+    assert plainly("${":kbd[".repeat(60)}x${"]".repeat(60)}\n").len() > 0
+}

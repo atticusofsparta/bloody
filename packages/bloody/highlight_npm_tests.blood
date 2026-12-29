@@ -1,0 +1,78 @@
+namespace bloody.highlight
+
+/// `text` for pnpm, Yarn and Bun, divided by `|`, and a `?` for each command that has no counterpart.
+priv fn said(text: str) -> str {
+    let untold: Vec<Untold> = []
+    let all = npm_versions(Code { text: text.clone(), lang: "npm" }, mut untold)
+    let out = "${all[1].text} | ${all[2].text} | ${all[3].text}"
+    for one in untold { out.push(" ?${one.line} ${one.text}") }
+    out
+}
+
+test "packages are added and removed" {
+    assert said("npm install") == "pnpm install | yarn install | bun install"
+    assert said("npm i") == "pnpm install | yarn install | bun install"
+    assert said("npm install tidy @a/b@2") == "pnpm add tidy @a/b@2 | yarn add tidy @a/b@2 | bun add tidy @a/b@2"
+    assert said("npm add tidy") == "pnpm add tidy | yarn add tidy | bun add tidy"
+    assert said("npm i -D tidy") == "pnpm add -D tidy | yarn add -D tidy | bun add -D tidy"
+    assert said("npm install tidy --save-dev") == "pnpm add tidy --save-dev | yarn add tidy --dev | bun add tidy --dev"
+    assert said("npm install --save tidy") == "pnpm add tidy | yarn add tidy | bun add tidy"
+    assert said("npm install --save-exact -O tidy") == "pnpm add --save-exact -O tidy | yarn add --exact -O tidy | bun add --exact --optional tidy"
+    assert said("npm install -g tidy") == "pnpm add -g tidy | yarn global add tidy | bun add -g tidy"
+    assert said("npm uninstall tidy") == "pnpm remove tidy | yarn remove tidy | bun remove tidy"
+    assert said("npm rm --global tidy") == "pnpm remove --global tidy | yarn global remove tidy | bun remove --global tidy"
+    assert said("npm ci") == "pnpm install --frozen-lockfile | yarn install --immutable | bun install --frozen-lockfile"
+    assert said("npm update") == "pnpm update | yarn up '*' | bun update"
+    assert said("npm update tidy") == "pnpm update tidy | yarn up tidy | bun update tidy"
+}
+
+test "scripts are run" {
+    assert said("npm run dev") == "pnpm run dev | yarn dev | bun run dev"
+    assert said("npm run") == "pnpm run | yarn run | bun run"
+    assert said("npm run dev -- --port 4000") == "pnpm run dev --port 4000 | yarn dev --port 4000 | bun run dev --port 4000"
+    // Yarn has a command of that name.
+    assert said("npm run link") == "pnpm run link | yarn run link | bun run link"
+    assert said("npm start") == "pnpm start | yarn start | bun run start"
+    // `bun test` is Bun's own.
+    assert said("npm test -- -u") == "pnpm test -u | yarn test -u | bun run test -u"
+    assert said("npm t") == "pnpm test | yarn test | bun run test"
+}
+
+test "packages are run, and projects started" {
+    assert said("npx tidy .") == "pnpm dlx tidy . | yarn dlx tidy . | bunx tidy ."
+    assert said("npx -y tidy@latest init") == "pnpm dlx tidy@latest init | yarn dlx tidy@latest init | bunx tidy@latest init"
+    assert said("npx -p @a/tidy tidy --fix") == "pnpm --package=@a/tidy dlx tidy --fix | yarn dlx -p @a/tidy tidy --fix | bunx -p @a/tidy tidy --fix"
+    assert said("npm exec -- tidy .") == "pnpm dlx tidy . | yarn dlx tidy . | bunx tidy ."
+    assert said("npm create tidy@latest") == "pnpm create tidy@latest | yarn create tidy | bun create tidy@latest"
+    assert said("npm create tidy@5 app -- --template a") == "pnpm create tidy@5 app --template a | yarn create tidy@5 app --template a | bun create tidy@5 app --template a"
+    assert said("npm init @a/app") == "pnpm create @a/app | yarn create @a/app | bun create @a/app"
+    assert said("npm init -y") == "pnpm init | yarn init -y | bun init -y"
+    assert said("npm publish --access public") == "pnpm publish --access public | yarn npm publish --access public | bun publish --access public"
+}
+
+test "what stands around the commands stays" {
+    assert said("# npm install\nmkdir a && cd a\nnode a.js") == "# npm install\nmkdir a && cd a\nnode a.js | # npm install\nmkdir a && cd a\nnode a.js | # npm install\nmkdir a && cd a\nnode a.js"
+    assert said("cd app && npm install && npm run dev") == "cd app && pnpm install && pnpm run dev | cd app && yarn install && yarn dev | cd app && bun install && bun run dev"
+    assert said("$$ sudo npm i -g tidy # once") == "$$ sudo pnpm add -g tidy # once | $$ sudo yarn global add tidy # once | $$ sudo bun add -g tidy # once"
+    assert said("NODE_ENV=test npm run a; npx b") == "NODE_ENV=test pnpm run a; pnpm dlx b | NODE_ENV=test yarn a; yarn dlx b | NODE_ENV=test bun run a; bunx b"
+    assert said("npm install \\\n  tidy \\\n  -D").starts_with("pnpm add \\\n  tidy \\\n  -D | yarn add \\\n  tidy \\\n  -D")
+    assert said("npx tidy \"a && npm b\"").starts_with("pnpm dlx tidy \"a && npm b\" | ")
+    assert said("\n  npm install\n\n").starts_with("\n  pnpm install\n\n | ")
+    assert said("npmx install") == "npmx install | npmx install | npmx install"
+}
+
+test "what the others have no word for stays, and is told" {
+    assert said("ls\nnpm whoami") == "ls\nnpm whoami | ls\nnpm whoami | ls\nnpm whoami ?1 npm whoami"
+    assert said("npm install --legacy-peer-deps").ends_with("npm install --legacy-peer-deps ?0 npm install --legacy-peer-deps")
+    assert said("npm audit fix").ends_with("?0 npm audit fix")
+    assert said("npx -c 'a b'").ends_with("?0 npx -c 'a b'")
+    assert said("npm").ends_with("?0 npm")
+}
+
+test "the tabs share a group, and what the block sets" {
+    let untold: Vec<Untold> = []
+    let all = npm_versions(Code { text: "tidy -D\nnpm run dev", lang: "package-install", title: "Terminal", marked: [], numbered: true }, mut untold)
+    assert all.len() == 4 && all[0].text == "npm install tidy -D\nnpm run dev" && all[1].text == "pnpm add tidy -D\npnpm run dev"
+    for one in all { assert one.group == NPM_GROUP && one.lang == "sh" && one.title == "Terminal" && one.numbered }
+    assert npm_versions(Code { text: "npm i", lang: "npm", group: "mine" }, mut untold)[3].group == "mine"
+}

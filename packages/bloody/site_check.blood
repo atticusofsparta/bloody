@@ -1,0 +1,103 @@
+/// The check of the settings that addresses are made of. A mistake in one of them would otherwise
+/// show as many broken links, or as none.
+namespace bloody
+
+/// What is wrong with where the site says it is: `root` and `base_url`. Every address starts with
+/// those, so no link can be checked before they are right.
+priv fn place_problems(site: Site) -> Vec<Error> {
+    let out: Vec<Error> = []
+    for (name, path) in [("Site.root", site.root.clone()), ("Site.base_url", site.base_url.clone())] {
+        if path.len() == 0 || (path == "/" && name == "Site.base_url") { continue }
+        let host = if has_scheme(path) { bloody.html.find_or_end(path, "/", bloody.html.find_or_end(path, "://", 0) + 3) } else { 0 }
+        let inner = path[host..].trim().clone()
+        while inner.starts_with("/") { inner = inner[1..].clone() }
+        while inner.ends_with("/") { inner = inner[0..inner.len() - 1].clone() }
+        if inner.len() == 0 {
+            out.push(Error { path: name.clone(), message: "`$path` is no folder: leave it out for a site at the top of its host" })
+        } else if host > 0 {
+            out.push(Error { path: name.clone(), message: "`$path` names a host, which belongs in `Site.origin`: write `/$inner`" })
+        } else if path != "/$inner" {
+            out.push(Error { path: name.clone(), message: "`$path` should start with a slash and not end with one: write `/$inner`" })
+        }
+    }
+    out
+}
+
+/// What is wrong with the other settings that hold addresses.
+priv fn setting_problems(site: Site) -> Vec<Error> {
+    let out: Vec<Error> = []
+    let wrong = origin_problem(site.origin)
+    if wrong.len() > 0 { out.push(Error { path: "Site.origin", message: wrong }) }
+    let repo = site.github
+    if repo.len() > 0 && !has_scheme(repo) {
+        let path = if repo.starts_with("github.com/") { repo[11..].clone() } else { repo.clone() }
+        while path.starts_with("/") { path = path[1..].clone() }
+        out.push(Error { path: "Site.github", message: "`$repo` is not a whole address: write `https://github.com/$path`" })
+    }
+    if site.edit_url.len() > 0 && !has_scheme(site.edit_url) && !site.edit_url.starts_with("/") {
+        out.push(Error { path: "Site.edit_url", message: "`${site.edit_url}` is not a whole address: write one such as `https://github.com/owner/name/edit/main/${site.content}`" })
+    }
+    link_problems(site.links, "Site.links", mut out)
+    tab_problems(site.tabs, "Site.tabs", mut out)
+    for locale in site.locales {
+        link_problems(locale.links, "Site.locales, `${locale.code}`: links", mut out)
+        tab_problems(locale.tabs, "Site.locales, `${locale.code}`: tabs", mut out)
+    }
+    for route in site.routes {
+        let url = route.url
+        if !url.starts_with("/") { out.push(Error { path: "Site.routes", message: "`$url` should start with a slash: write `/$url`" }) }
+    }
+    out
+}
+
+/// Whether `url` starts with `http://` or `https://`.
+priv fn has_scheme(url: str) -> bool {
+    let start = bloody.html.lower(url[0..bloody.html.find_or_end(url, "://", 0)])
+    start == "http" || start == "https"
+}
+
+/// What is wrong with `Site.origin`, or empty.
+priv fn origin_problem(origin: str) -> str {
+    if origin.len() == 0 { return "" }
+    let bare = origin.clone()
+    while bare.starts_with("/") { bare = bare[1..].clone() }
+    if !has_scheme(origin) {
+        // One with another scheme is not where a site is.
+        if bare.contains("://") { bare = bare[bloody.html.find_or_end(bare, "://", 0) + 3..].clone() }
+        return "`$origin` does not say `https://`: write `https://${bare[0..bloody.html.find_or_end(bare, "/", 0)]}`"
+    }
+    let host = bloody.html.find_or_end(origin, "/", bloody.html.find_or_end(origin, "://", 0) + 3)
+    if host >= origin.len() { return "" }
+    let path = origin[host..].clone()
+    while path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    if path.len() == 0 { return "`$origin` ends with a slash: write `${origin[0..host]}`" }
+    "`$origin` has a path in it: write `${origin[0..host]}`, and `root: \"$path\"` for a site in that folder"
+}
+
+/// What is wrong with `links`, and with those in their menus. `place` is the setting they are in.
+priv fn link_problems(links: Vec<Link>, place: str, mut out: Vec<Error>) {
+    for i in 0..links.len() {
+        let link = links[i]
+        let menu = link.items.len() > 0
+        if link.text.trim().len() == 0 {
+            let which = if link.url.len() > 0 { "the link to `${link.url}`" } else { "link ${i + 1}" }
+            out.push(Error { path: place.clone(), message: "$which has no text: write what it says, such as `text: \"Guide\"`${if link.icon_only { ", which is read aloud in place of the icon" } else { "" }}" })
+        }
+        if link.url.trim().len() == 0 && !menu && link.text.trim().len() > 0 {
+            out.push(Error { path: place.clone(), message: "`${link.text}` leads nowhere: write its address, such as `url: \"/docs\"`" })
+        }
+        link_problems(link.items, "$place, the menu `${link.text}`", mut out)
+    }
+}
+
+priv fn tab_problems(tabs: Vec<Tab>, place: str, mut out: Vec<Error>) {
+    for i in 0..tabs.len() {
+        let tab = tabs[i]
+        if tab.title.trim().len() == 0 { out.push(Error { path: place.clone(), message: "tab ${i + 1} has no title: write one, such as `title: \"Guides\"`" }) }
+        if tab.url.len() == 0 {
+            out.push(Error { path: place.clone(), message: "`${tab.title}` leads nowhere: write the address of its section, such as `url: \"/docs/guides\"`" })
+        } else if !is_external(tab.url) && !tab.url.starts_with("/") {
+            out.push(Error { path: place.clone(), message: "`${tab.title}` leads to `${tab.url}`: write `/${tab.url}`, from the top of the site" })
+        }
+    }
+}
