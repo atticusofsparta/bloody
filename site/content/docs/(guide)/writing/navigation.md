@@ -63,6 +63,8 @@ A separator starts a group in the sidebar, and the next one ends it:
 }
 ```
 
+The [breadcrumb](../../ui/layouts/breadcrumb.md) of a page names the label it stands under.
+
 ### A name that is not there
 
 It stops the build:

@@ -11,7 +11,7 @@ on.
 |---|---|
 | `source.sidebar(url)` | The nodes to show beside the page: those of its part of the site, or the whole tree |
 | `source.tabs(url)` | The parts of the site and the versions a reader can switch between, with the current one marked |
-| `source.breadcrumb(url)` | The parts of the site and the folders around the page, each with its address, for a breadcrumb above the title |
+| `source.breadcrumb(url)` | The way to the page: the parts of the site, then the folders and labels around it in the sidebar. A folder has an address, and a label has none |
 | `source.neighbors(index)` | The places in `source.pages` of the page before and the page after |
 
 ## Draw it
