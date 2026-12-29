@@ -141,6 +141,15 @@ async function sample() {
   await order('東京')
   test('and then nothing more is', asked.length, before)
 
+  // A beginning whose words are in many files has its answer in the index. It is that of the script.
+  const bare = {}
+  for (const [name, body] of Object.entries(small)) bare[name] = body.replace('"words":"A*c', '"words":"A*\x7f')
+  const slow = [], ready = []
+  for (const q of ['c', 's', 'S']) {
+    test(`the answer to ${q} is that of the script`, await open(small, undefined, ready).query(q), await open(bare, undefined, slow).query(q))
+  }
+  test('and needs fewer files', ready.length < slow.length, true)
+
   // A site that was published while somebody has it open: the files have new names.
   const moving = { ...small }
   const reader = open(moving)

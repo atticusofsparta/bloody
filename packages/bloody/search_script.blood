@@ -485,13 +485,18 @@ pub const SCRIPT: str = r#"(() => {
     // The pages that answer `ask`, best first, each with its best sections.
     async function find(ask, tag) {
       var units = ask.units, last = units[units.length - 1], all = units.concat(ask.names), alone = all.length === 1;
-      var typing = last.last && last.need && wide(last.word);
+      var typing = last.last && last.need && wide(last.word), whole = false, ready;
       var allowed = tag.length ? ix.raw.tags.map(one => {
         for (var t = one; t; t = ix.raw.tags[t[2]]) if (tag.indexOf(t[0]) >= 0) return true;
         return false;
       }) : null;
       function begun() { gather(last); return !last.sets.some(found => found.whole); }
-      await fetchAll([].concat.apply([], all.map(u => filesFor(u, alone))));
+      if (typing && alone) {
+        // `Props` may be the very name of something.
+        if (ask.capital) { await fetchAll(filesFor(last)); whole = !begun(); }
+        if (!whole && (ready = await answer(last.word, allowed))) return { list: ready, units: units };
+      }
+      await fetchAll([].concat.apply([], all.map(u => filesFor(u, alone && !whole))));
       // A word that has just been begun and can still become most words says nothing yet.
       if (typing && !alone && units.some(u => u.need && u !== last) && begun()) {
         ask.needed &= ~(1 << units.length - 1);
@@ -507,6 +512,22 @@ pub const SCRIPT: str = r#"(() => {
       // Only what a page has to hold is marked: not each `the`.
       return { list: list, units: units.filter(u => u.need) };
     }
+    // What was found for the beginning of a word when the site was built, or nothing when `allowed` leaves little of it.
+    async function answer(w, allowed) {
+      var pages = null;
+      await fetchAll(between(range('*' + w)));
+      scan('*', w, (t, it, i) => {
+        if (t !== w) return;
+        pages = [];
+        for (var made = numbers(it.places[i]), j = 0; j < made.length;) {
+          var one = { page: made[j] >> 3, docs: [] };
+          for (var n = made[j++] & 7; n--;) one.docs.push([ix.first[one.page] + made[j++], 1]);
+          if (!allowed || allowed[ix.tag[one.page]]) pages.push(one);
+        }
+      });
+      return allowed && pages && pages.length < 5 ? null : pages;
+    }
+
     // Which of `units` the word stands for, or -1.
     function unitOf(word, units) {
       return units.findIndex(u => {

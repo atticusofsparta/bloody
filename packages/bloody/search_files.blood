@@ -12,11 +12,15 @@
 ///
 /// - `!` common words, which are in titles and headings only.
 /// - `#` names with a `.` or a `_` in them.
+/// - `*` what the beginning of a word finds, when the words that start with it are in many files.
 /// - `-` the plain words alone, for typing errors.
 namespace bloody.search
 
 /// How big a file of words is at most, in bytes, unless one word fills more.
 priv const PART: u64 = 8000
+
+/// A beginning whose words are in more files than this has its answer written down.
+priv const WIDE: u64 = 2
 
 /// How big an index is at most, in bytes, for its files to be there together too: that of a site of
 /// about a thousand pages.
@@ -24,6 +28,9 @@ priv const ALL: u64 = 8000000
 
 /// How big a file with many others in it is, in bytes. A browser reads one between two frames.
 priv const TOGETHER: u64 = 500000
+
+/// What the hits of a page that is looked up count for, next to those of others.
+priv const ASIDE_WEIGHT: f64 = 0.05
 
 /// A file of words being written.
 priv struct Part {
@@ -63,8 +70,19 @@ priv fn cut(move ix: Index, most: u64) -> Vec<bloody.File> {
             put_word(mut vocabulary, "-", word, "", most)
         }
     }
+    let answers: Vec<Part> = []
+    let beginnings = wide_beginnings(plain)
+    if beginnings.len() > 0 {
+        let terms = plain_terms(ix, words)
+        let room = room_for(ix)
+        for beginning in beginnings {
+            let answer = answer_of(ix, terms, mut room, beginning)
+            put_word(mut answers, "*", beginning, answer.view_of(), most)
+        }
+    }
     let parts = common
     parts.append_move(move names)
+    parts.append_move(move answers)
     parts.append_move(move vocabulary)
     parts.append_move(move plain)
     write_files(ix, parts)
@@ -129,6 +147,40 @@ priv fn letters(text: str) -> u64 {
         if text.byte(i) & 0xC0 != 0x80 { n += 1 }
     }
     n
+}
+
+/// Which of the sorted `parts` holds `key`, or would.
+priv fn part_of(parts: Vec<Part>, key: str) -> u64 {
+    let low: u64 = 0
+    let high = parts.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if std.text.cmp(parts[mid].key, key) == std.Ordering.Greater { high = mid } else { low = mid + 1 }
+    }
+    if low > 0 { low - 1 } else { 0 }
+}
+
+/// The beginnings of words that are in more than `WIDE` of the files.
+priv fn wide_beginnings(parts: Vec<Part>) -> Vec<str> {
+    let out: Vec<str> = []
+    let had: Map<str, bool> = Map.new()
+    for part in parts {
+        for k in 0..2 {
+            let word: view str = if k == 0 { part.first } else { part.last }
+            let at: u64 = 0
+            while at < word.len() {
+                at += char_at(word, at).size
+                if at >= word.len() { break }
+                let start = word[0..at].clone()
+                if part_of(parts, "$start\u{ffff}") - part_of(parts, start) < WIDE { break }
+                if had.contains(start) { continue }
+                had.insert(start.clone(), true)
+                out.push(start)
+            }
+        }
+    }
+    out.sort()
+    out
 }
 
 /// Writes the parts and what results show as files, with a directory that says what is where.
@@ -319,6 +371,7 @@ priv fn weigh(mut ix: Index) {
         let next: u64 = 0
         while at < ix.postings[id].out.len() {
             let place = read_place(ix.postings[id].out.view_of(), mut at, mut next)
+            if place.doc < half { ix.postings[id].guides += 1 } else { ix.postings[id].others += 1 }
             if place.count_at == 0 { continue }
             let count = digit(ix.postings[id].out.byte(place.count_at)).to_f64()
             let value = std.f64.round(count * 2.2 / (count + damps[place.doc]) / 2.2 * 63.0).to_u64()
