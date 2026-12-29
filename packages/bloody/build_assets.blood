@@ -126,7 +126,7 @@ priv fn shared_for(site: Site, drawn: Vec<Drawn>) -> Shared {
 priv fn is_element(mark: str) -> bool { mark.starts_with("<") }
 
 /// What the theme's script needs to fetch what a page did not bring: `bloodyMore.parts`, with the
-/// address and the marks of each script, and `bloodyMore.style`, the whole stylesheet, when the
+/// address of each script and a selector for its marks, and `bloodyMore.style`, the whole stylesheet, when the
 /// site's leaves something out.
 priv fn push_more(mut out: std.bytes.Bytes, parts: Vec<PageScript>, urls: Vec<str>, whole: str) {
     if parts.len() == 0 && whole.len() == 0 { return }
@@ -138,10 +138,24 @@ priv fn push_more(mut out: std.bytes.Bytes, parts: Vec<PageScript>, urls: Vec<st
         out.push_byte('[')
         bloody.html.push_json(mut out, urls[i])
         out.push_byte(',')
-        bloody.html.push_json(mut out, std.text.join(parts[i].marks, " "))
+        let selectors: Vec<str> = []
+        for mark in parts[i].marks { selectors.push(selector_of(mark)) }
+        bloody.html.push_json(mut out, std.text.join(selectors, ","))
         out.push_byte(']')
     }
     out.push_str("]};\n")
+}
+
+/// The CSS selector of a mark: `.name` for a class name, and for an element such as `<kbd data-mod` its
+/// name with its attributes, `kbd[data-mod]`.
+priv fn selector_of(mark: str) -> str {
+    if !is_element(mark) { return ".$mark" }
+    let out = ""
+    let words = mark.replace("<", "")
+    for part in words.split(" ") {
+        if out.len() == 0 { out.push(part) } else { out.push("[$part]") }
+    }
+    out
 }
 
 /// `html`, a document that the theme drew, with everything in it that its theme left to the build.

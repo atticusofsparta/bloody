@@ -59,7 +59,7 @@ test "a page links the scripts for what is on it" {
         assert built("assets/bloody-box.js") == "box();"
         // The one that they all have knows where the others are.
         let js = built("assets/bloody.js")
-        assert js.ends_with("core('x-menu');") && js.contains("[\"/assets/bloody-box.js?v=") && js.contains("\"x-box\"]")
+        assert js.ends_with("core('x-menu');") && js.contains("[\"/assets/bloody-box.js?v=") && js.contains("\".x-box\"]")
     }
 }
 
@@ -140,4 +140,11 @@ test "the dev server has everything on every page, so an edit can bring anything
         let after = text_of(server.respond("/docs"))
         assert after.contains("x-box") && linked(after) == before && !after.contains("<!--bloody:")
     }
+}
+
+test "the script finds the marks of a page script with a selector" {
+    assert selector_of("bd-tabs") == ".bd-tabs" && selector_of("<img") == "img" && selector_of("<kbd data-mod") == "kbd[data-mod]"
+    let out = std.bytes.Bytes.new()
+    push_more(mut out, [PageScript { name: "a", marks: ["x-a", "<img"], script: "" }], ["/assets/bloody-a.js?v=1"], "/assets/bloody-whole.css?v=2")
+    assert (out.to_str() ?? "") == "window.bloodyMore={\"style\":\"/assets/bloody-whole.css?v=2\",\"parts\":[[\"/assets/bloody-a.js?v=1\",\".x-a,img\"]]};\n"
 }

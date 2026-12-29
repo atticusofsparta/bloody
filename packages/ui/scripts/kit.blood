@@ -16,16 +16,28 @@ priv const KIT_SCRIPT: str = r#"window.bloodyKit = window.bloodyKit || (function
   var more = window.bloodyMore || { parts: [] }, texts = {};
   doc.addEventListener('bd-arrive', function (e) {
     kinds.forEach(function (one) { all(one[0], e.target).forEach(one[1]); });
+    var whole = e.target.querySelector('[data-bd-whole]');
     more.parts = more.parts.filter(function (part) {
       if (doc.querySelector('script[src="' + part[0] + '"]')) return false;
-      if (!e.target.querySelector(part[1])) return true;
+      if (!whole && !e.target.querySelector(part[1])) return true;
       doc.body.appendChild(doc.createElement('script')).src = part[0];
     });
-    if (more.style && e.detail !== 'page') dress(e.target);
+    if (more.style && whole) restyle(sheet());
+    else if (more.style && e.detail !== 'page') dress(e.target);
   });
+  function sheet() { return doc.querySelector('link[rel="stylesheet"][href*="/bloody.css"]'); }
+  function restyle(link) {
+    if (!link) return;
+    var next = link.cloneNode();
+    next.removeAttribute('id');
+    next.media = 'all';
+    next.href = more.style;
+    more.style = '';
+    link.after(next);
+  }
   function text(url) { return texts[url] || (texts[url] = fetch(url).then(function (r) { return r.text(); })); }
   function dress(el) {
-    var link = doc.querySelector('link[rel="stylesheet"][href*="/bloody.css"]'), names = [];
+    var link = sheet(), names = [];
     if (!link) return;
     all('[class]', el).forEach(function (one) {
       one.classList.forEach(function (name) { if (/^(bd|tk)-/.test(name) && names.indexOf(name) < 0) names.push(name); });
@@ -35,13 +47,8 @@ priv const KIT_SCRIPT: str = r#"window.bloodyKit = window.bloodyKit || (function
     }
     text(link.href).then(only(false)).then(function () { return names.length && text(more.style).then(only(true)); }).then(function () {
       if (!names.length || !more.style) return;
-      console.warn('Bloody: a script added ' + names.join(', ') + ', which no page of this site has, so its stylesheet had left out the rules. They follow now. Set whole_assets of the site to have them from the start.');
-      var next = link.cloneNode();
-      next.removeAttribute('id');
-      next.media = 'all';
-      next.href = more.style;
-      more.style = '';
-      link.after(next);
+      console.warn('Bloody: a script added ' + names.join(', ') + ', which no page of this site has, so its stylesheet had left out the rules. They follow now. Set whole_assets of the site, or put data-bd-whole on an element of this page, to have them from the start.');
+      restyle(link);
     }).catch(function () {});
   }
   kit.read = function (key, area) { try { return (area || localStorage).getItem(key); } catch (e) { return null; } };
