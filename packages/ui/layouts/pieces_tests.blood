@@ -224,6 +224,13 @@ test "the contents of another page are not followed" {
     }
 }
 
+test "the contents take nothing from the start of a page" {
+    // The observer measures once the browser has a layout. Only a change of page needs it at once.
+    assert in_order(CONTENTS_SCRIPT, ["function start(e) {", "watch.observe(article)", "if (watch && article && !e) return;", "measure();"])
+    // Numbers in the reader's language take long to set up: when idle, and only where one is shown.
+    assert in_order(CONTENTS_SCRIPT, ["if (percent || !at.amount) return", "(window.requestIdleCallback || setTimeout)(function () {", "new Intl.NumberFormat(root.lang, { style: 'percent' })"])
+}
+
 test "the page does not wait for the layout of a closed drawer" {
     // On small screens in every layout, and at every width in the dock's.
     for style in [SIDEBAR_STYLE, DOCK_STYLE] {
@@ -233,7 +240,7 @@ test "the page does not wait for the layout of a closed drawer" {
     // The folders and the place in the tree wait too, until the browser is idle or the drawer opens.
     // Until then there is no place to keep.
     assert SIDEBAR_SCRIPT.contains(".matches||d.querySelector('.bd-dock'))addEventListener('hashchange',b.bdPlace);else b.bdPlace()")
-    assert LAYOUT_SCRIPT.contains("if (!tree.bdPlaced) idle(function () { tree.bdPlace(); });")
+    assert in_order(LAYOUT_SCRIPT, ["if (!tree.bdPlaced) idle(function () {", "tree.parentNode.style.contentVisibility = 'visible';", "requestAnimationFrame(function () { idle(function () { tree.bdPlace(); }); });"])
     assert LAYOUT_SCRIPT.contains("if (open) { if (tree) tree.bdPlace();")
     assert LAYOUT_SCRIPT.contains("if (tree.bdPlaced) save('sessionStorage', 'bd-scroll'")
 }

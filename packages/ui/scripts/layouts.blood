@@ -246,8 +246,12 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     });
   }
   if (tree) {
-    // A closed drawer gets its layout now that the page is there, and opens without a wait
-    if (!tree.bdPlaced) idle(function () { tree.bdPlace(); });
+    // A closed drawer gets its layout now that the page is there, and opens without a wait. The layout comes
+    // with a frame of its own, and the folders after that, so that a slow phone answers in between
+    if (!tree.bdPlaced) idle(function () {
+      tree.parentNode.style.contentVisibility = 'visible';
+      requestAnimationFrame(function () { idle(function () { tree.bdPlace(); }); });
+    });
     var kept = function (key) { try { return JSON.parse(sessionStorage.getItem(key)) || {}; } catch (x) { return {}; } };
     var keep = function (folder, open) {
       var folders = kept('bd-folders'), html = kept('bd-tree'), url = folder.closest('nav').dataset.rest, name = url + tree.bdWay(folder);
@@ -394,7 +398,6 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   var doc = document, root = doc.documentElement;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   var bar, title, article, dock, menu, now, usual, lists, heads, rings, amounts, percent;
-  try { percent = new Intl.NumberFormat(root.lang, { style: 'percent' }); } catch (e) {}
   function find() {
     var named = doc.querySelector('.bd-toc-now');
     bar = doc.querySelector('.bd-strip');
@@ -427,6 +430,7 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
     at.stuck = bar && style.position === 'sticky' ? (parseFloat(style.top) || 0) + box.height : 0;
     at.bar = box ? box.bottom + y : 0;
     at.foot = dock ? at.height - dock.getBoundingClientRect().top : 0;
+    at.amount = amounts.some(function (one) { return one.offsetParent; });
     at.title = title ? title.getBoundingClientRect().bottom + y : 0;
     at.heads = heads.map(function (h) { return h ? h.getBoundingClientRect().top + y : NaN; });
     lists.forEach(function (list) {
@@ -434,6 +438,21 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
       list.rows = list.height ? list.links.map(function (a) { return [a.offsetTop, a.offsetTop + a.offsetHeight]; }) : [];
     });
     first = last = -2;
+  }
+
+  // How far the reader is, as a number, where that is shown. A browser takes long to set up the numbers of a
+  // language, so the first one comes when it has nothing else to do
+  function tell() {
+    var words = percent.format(Math.max(0, shown));
+    if (words !== said) { said = words; amounts.forEach(function (one) { one.textContent = words; }); }
+  }
+  function amount() {
+    if (percent || !at.amount) return at.amount && tell();
+    percent = { format: function (part) { return Math.round(part * 100) + '%'; } };
+    (window.requestIdleCallback || setTimeout)(function () {
+      try { percent = new Intl.NumberFormat(root.lang, { style: 'percent' }); } catch (e) {}
+      tell();
+    });
   }
 
   function follow() {
@@ -446,9 +465,8 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
     if (Math.abs(part - shown) > 0.002 || part === 1 && shown !== 1) {
       shown = part;
       rings.forEach(function (ring) { ring.style.strokeDasharray = part.toFixed(3) + ' 1'; });
-      var words = percent ? percent.format(part) : Math.round(part * 100) + '%';
-      if (words !== said) { said = words; amounts.forEach(function (one) { one.textContent = words; }); }
     }
+    amount();
     if (!heads.length) return;
 
     // In view: every heading on the screen, and the one above it whose text still fills the top
@@ -495,13 +513,15 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   window.addEventListener('load', again);
   // Again on `bd-page`: the article, its headings or the contents are other elements than before
   var watch = window.ResizeObserver && new ResizeObserver(again);
-  function start() {
+  function start(e) {
     find();
     if (watch) {
       watch.disconnect();
       if (article) watch.observe(article);
       lists.forEach(function (list) { watch.observe(list.box.querySelector('ol')); });
     }
+    // As the page starts, the observer measures once the browser has laid it out anyway
+    if (watch && article && !e) return;
     measure();
     follow();
   }
