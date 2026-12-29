@@ -72,17 +72,20 @@ priv struct Loaded {
     icon: str
     /// Its index page or link, or empty.
     url: str
+    /// The last label in it, which what comes after a `...folder` stands under too.
+    label: str = ""
     /// The title of its index page, when it has one.
     index_title: str
     index_icon: str
 }
 
-/// Where a folder being loaded is: the root folder around it, and the names of the folders that
-/// hold it.
+/// Where a folder being loaded is: the root folder around it, the names of the folders that hold
+/// it, and the label it stands under.
 priv struct Place {
     root: str
     level: u64
     trail: Vec<str>
+    label: str = ""
     /// Whether the folder being loaded is shown without its name, by `...folder`.
     flat: bool = false
 }
@@ -609,6 +612,7 @@ priv fn add_page(mut ld: Loader, path: str, place: Place) -> Option<u64> fails {
     page.url = address_of(ld.base_url, path)
     page.root = place.root.clone()
     page.trail = place.trail.clone()
+    if place.label.len() > 0 && place.label != page.title { page.trail.push(place.label.clone()) }
     let index = ld.pages.len()
     if ld.by_url.lookup(page.url) is .Some(other) {
         let twin = ld.pages[other].file.clone()
@@ -674,7 +678,14 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
         if out.description.len() == 0 { out.description = page.description.clone() }
     }
     if out.title.len() == 0 && !top { out.title = folder_title(name) }
-    if !top && !around.flat { place.trail.push(out.title.clone()) }
+    if around.flat {
+        // Without its name on show, what it holds stands under the label before it.
+        place.label = around.label.clone()
+    } else if !top {
+        // The label before a root folder is not in the sidebar that the reader sees there.
+        if !meta.root && around.label.len() > 0 && around.label != out.title { place.trail.push(around.label.clone()) }
+        place.trail.push(out.title.clone())
+    }
     if index_path.len() > 0 {
         ld.placed.insert(index_path.clone(), true)
         if add_page(mut ld, index_path, place)? is .Some(at) {
@@ -690,7 +701,10 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
             Entry.Except { path } => {
                 if named(ld, rel, path, false).len() == 0 { fail missing(ld, rel, path, "pages") }
             }
-            Entry.Rule { label, icon } => out.nodes.push(Node.Separator { name: label.clone(), icon: icon.clone() })
+            Entry.Rule { label, icon } => {
+                out.nodes.push(Node.Separator { name: label.clone(), icon: icon.clone() })
+                place.label = label.clone()
+            }
             Entry.Link { text, url, icon, external } => out.nodes.push(Node.Page { name: text.clone(), url: url.clone(), icon: icon.clone(), external })
             Entry.Rest { reversed } => {
                 let rest: Vec<str> = []
@@ -711,7 +725,8 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
                 if key.len() == 0 { fail missing(ld, rel, path, "pages") }
                 let folder = key[0..key.len() - 1].clone()
                 take(mut ld, key, meta.file)?
-                let sub = load_folder(mut ld, folder, Place { root: place.root.clone(), level: place.level, trail: place.trail.clone(), flat: true })?
+                let sub = load_folder(mut ld, folder, Place { root: place.root.clone(), level: place.level, trail: place.trail.clone(), label: place.label.clone(), flat: true })?
+                place.label = sub.label.clone()
                 if sub.url.len() > 0 {
                     out.nodes.push(Node.Page { name: sub.title.clone(), url: sub.url.clone(), icon: sub.icon.clone(), external: is_external(sub.url) })
                 }
@@ -747,6 +762,7 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
         ld.roots[root_index].icon = out.icon.clone()
         ld.roots[root_index].nodes = nodes
     }
+    out.label = place.label.clone()
     out
 }
 
