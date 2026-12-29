@@ -1,0 +1,212 @@
+namespace bloody.otel
+
+/// A recorder that keeps everything, at the date 1,000 seconds.
+priv fn keeper(command: str) -> Recorder {
+    let on = Route { console: true }
+    let settings = Settings { traces: on.clone(), metrics: on.clone(), logs: on }
+    Recorder.new(move settings, command, 7, Moment { now: 0, wall: 1_000_000_000_000 })
+}
+
+/// So many milliseconds after the start.
+priv fn at(ms: u64) -> Moment { Moment { now: ms * 1_000_000, wall: 1_000_000_000_000 + ms * 1_000_000 } }
+
+priv fn ms(n: u64) -> u64 { n * 1_000_000 }
+
+/// The value of `key` in `about`, as it is shown.
+priv fn of(about: Vec<otel.Attribute>, key: str) -> str {
+    for a in about {
+        if a.key == key {
+            return match a.value {
+                .Str(s) => s.clone(),
+                .Int(n) => "$n",
+                other => std.text.show(other),
+            }
+        }
+    }
+    ""
+}
+
+/// The names of the spans, each with the name of the one it is a part of.
+priv fn tree_of(spans: Vec<otel.SpanData>) -> str {
+    let out = ""
+    for s in spans {
+        let above = "-"
+        for other in spans {
+            if s.parent_span_id is .Some(id) && id == other.context.span.span_id { above = other.name.clone() }
+        }
+        out.push("${s.name}<$above ")
+    }
+    out
+}
+
+test "a build is one trace: the command, its phases, and a span for each page" {
+    let r = keeper("build")
+    let whole = r.began("build", at(0))
+    let read = r.began("read", at(1))
+    r.ended(read, ms(5))
+    let render = r.began("render", at(5))
+    let page = r.page("/docs/a", "docs/a.md", ms(5))
+    r.ended(page, ms(7))
+    r.ended(render, ms(8))
+    r.counted("pages", 1, ms(9))
+    r.ended(whole, ms(10))
+    assert tree_of(r.spans) == "read<build page<render render<build build<- "
+    for s in r.spans { assert s.context.span.trace_id == r.spans[0].context.span.trace_id && s.status is .Unset }
+    let page = r.spans[1]
+    assert page.start_time_unix_nano == 1_000_005_000_000 && page.end_time_unix_nano == 1_000_007_000_000
+    assert of(page.attributes, "bloody.page.url") == "/docs/a" && of(page.attributes, "bloody.page.file") == "docs/a.md"
+    assert of(r.spans[3].attributes, "bloody.pages") == "1"
+}
+
+test "pages that are rendered beside each other all belong to the work around them" {
+    let r = keeper("build")
+    let render = r.began("render", at(0))
+    let a = r.page("/a", "a.md", ms(1))
+    let b = r.page("/b", "b.md", ms(1))
+    r.ended(a, ms(3))
+    let c = r.page("/c", "c.md", ms(3))
+    r.ended(c, ms(4))
+    r.ended(b, ms(5))
+    assert r.open.len() == 1
+    r.ended(render, ms(6))
+    assert tree_of(r.spans) == "page<render page<render page<render render<- "
+    // Work that somebody ends twice, or never began, is no matter.
+    r.ended(render, ms(7))
+    r.ended(99, ms(7))
+    assert r.spans.len() == 4
+}
+
+test "what goes wrong is an event of the work it happened in, and fails what is around it" {
+    let r = keeper("check")
+    let whole = r.began("check", at(0))
+    let read = r.began("read", at(0))
+    r.ended(read, ms(1))
+    let _ = r.began("links", at(1))
+    r.went_wrong("content/docs/a.md:12", "links to `/b`, which is nowhere", ms(2))
+    r.said(.Error, "content/docs/a.md:12", "links to `/b`, which is nowhere", ms(2))
+    // `links` never ended by itself: it is where the check stopped.
+    r.ended(whole, ms(3))
+    assert tree_of(r.spans) == "read<check links<check check<- "
+    let links = r.spans[1]
+    assert links.status == otel.SpanStatus.Error("content/docs/a.md:12: links to `/b`, which is nowhere") && r.spans[2].status is .Error && r.spans[0].status is .Unset
+    assert links.events.len() == 1 && links.events[0].name == "exception"
+    assert of(links.events[0].attributes, "exception.message").contains("which is nowhere") && of(links.events[0].attributes, "code.line.number") == "12"
+
+    let line = r.logs[0]
+    assert line.severity_number is .Error && line.span_id == Option.Some(links.context.span.span_id) && line.trace_id == Option.Some(links.context.span.trace_id)
+    assert of(line.attributes, "code.file.path") == "content/docs/a.md" && of(line.attributes, "code.line.number") == "12"
+    let readings = r.metrics(ms(4))
+    assert readings[0].name == "bloody.build.duration"
+    if readings[0].data is .Gauge(g) { assert of(g.data_points[0].attributes, "bloody.outcome") == "failed" }
+}
+
+test "a request goes on with the trace of whoever asked" {
+    let r = keeper("dev")
+    let head = "GET /docs/a?q=secret HTTP/1.1\r\nHost: localhost:3000\r\nTraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\ntracestate: v=1\r\n\r\n"
+    let id = r.asked("GET", "/docs/a?q=secret", head, at(0))
+    let reload = r.began("reload", at(0))
+    r.ended(reload, ms(2))
+    let page = r.page("/docs/a", "a.md", ms(2))
+    r.ended(page, ms(3))
+    let more = r.answered(id, "/docs/{page}", 200, 512, ms(4))
+    let s = r.spans[2]
+    assert s.name == "GET /docs/{page}" && s.kind is .Server && s.parent_is_remote && s.context.trace_state.to_header() == "v=1"
+    assert s.context.span.trace_id.to_hex() == "4bf92f3577b34da6a3ce929d0e0e4736"
+    assert more == "Server-Timing: traceparent;desc=\"00-4bf92f3577b34da6a3ce929d0e0e4736-${s.context.span.span_id.to_hex()}-01\"\r\n"
+    assert tree_of(r.spans) == "reload<GET /docs/{page} page<GET /docs/{page} GET /docs/{page}<- "
+    for (key, value) in [("http.request.method", "GET"), ("url.path", "/docs/a"), ("url.scheme", "http"), ("http.route", "/docs/{page}"), ("http.response.status_code", "200"), ("http.response.body.size", "512"), ("server.address", "localhost"), ("server.port", "3000")] {
+        assert of(s.attributes, key) == value
+    }
+    // What a reader searched for is nobody's business.
+    assert !std.text.show(r.spans).contains("secret")
+}
+
+test "a request from nowhere is its own trace, and an odd one says little" {
+    let r = keeper("preview")
+    let a = r.asked("GET", "/x", "GET /x HTTP/1.1\r\nHost: [::1]:80\r\ntraceparent: 00-0-0-01\r\n\r\n", at(0))
+    let _ = r.answered(a, "", 404, 10, ms(1))
+    let b = r.asked("HACK\"", "/", "HACK\" / HTTP/1.1\r\n\r\n", at(2))
+    let _ = r.answered(b, "", 500, 10, ms(3))
+    assert r.spans[0].name == "GET" && r.spans[0].parent_span_id is .None && r.spans[0].status is .Unset
+    assert of(r.spans[0].attributes, "server.address") == "[::1]" && of(r.spans[0].attributes, "server.port") == "80"
+    assert r.spans[1].name == "HTTP" && of(r.spans[1].attributes, "http.request.method") == "_OTHER"
+    assert r.spans[1].status is .Error && of(r.spans[1].attributes, "error.type") == "500"
+    assert r.spans[0].context.span.trace_id != r.spans[1].context.span.trace_id
+}
+
+test "how long pages and requests take is counted in buckets" {
+    let r = keeper("dev")
+    for took in [1u64, 3, 700] {
+        let id = r.asked("GET", "/", "GET / HTTP/1.1\r\n\r\n", at(0))
+        let _ = r.answered(id, "/", 200, 1, ms(took))
+    }
+    let id = r.asked("GET", "/", "GET / HTTP/1.1\r\n\r\n", at(0))
+    let _ = r.answered(id, "", 404, 1, ms(20_000))
+    // A page that is rendered while nobody asks is counted, and is no span.
+    let page = r.page("/a", "a.md", ms(0))
+    r.ended(page, ms(2))
+    assert r.spans.len() == 4
+    let all = r.metrics(ms(1))
+    assert all.len() == 2 && all[0].name == "bloody.page.render.duration" && all[1].name == "http.server.request.duration" && all[1].unit == "s"
+    let .Histogram(h) = all[1].data else { fail std.NotFound {} }
+    assert h.aggregation_temporality is .Cumulative && h.data_points.len() == 2
+    let first = h.data_points[0]
+    assert first.count == 3 && first.bucket_counts == [2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0] && first.max == Option.Some(0.7) && first.min == Option.Some(0.001)
+    assert h.data_points[1].bucket_counts[14] == 1 && of(h.data_points[1].attributes, "http.route") == ""
+    assert first.start_time_unix_nano == 1_000_000_000_000
+}
+
+test "spreads can be sent as what was added since the last time" {
+    let r = keeper("dev")
+    r.settings.delta = true
+    let page = r.page("/a", "a.md", ms(0))
+    r.ended(page, ms(2))
+    let first = r.metrics(ms(5))
+    assert first.len() == 1 && r.metrics(ms(6)).len() == 0
+    let page = r.page("/a", "a.md", ms(7))
+    r.ended(page, ms(8))
+    let .Histogram(h) = r.metrics(ms(9))[0].data else { fail std.NotFound {} }
+    assert h.aggregation_temporality is .Delta && h.data_points[0].count == 1 && h.data_points[0].start_time_unix_nano == 1_000_006_000_000
+}
+
+test "what there is no room for is dropped, pages first, and counted" {
+    let r = keeper("build")
+    r.settings.span_queue = 16
+    r.settings.log_queue = 2
+    let whole = r.began("build", at(0))
+    let render = r.began("render", at(0))
+    for i in 0..100u64 {
+        let page = r.page("/p$i", "p.md", ms(1))
+        r.ended(page, ms(1))
+        r.said(.Warning, "p.md", "odd", ms(1))
+    }
+    r.ended(render, ms(2))
+    r.ended(whole, ms(3))
+    assert r.spans.len() == 16 && r.lost_spans == 86 && r.logs.len() == 2 && r.lost_logs == 98
+    let last = r.spans[15]
+    assert last.name == "build" && of(last.attributes, "bloody.dropped_spans") == "86"
+}
+
+test "a trace that is not kept costs no spans, and its numbers and lines still count" {
+    let r = keeper("build")
+    r.tracer = otel.Tracer.seeded(otel.TracerConfig { scope: teller(), sampler: otel.Sampler.always_off() }, 3)
+    let whole = r.began("build", at(0))
+    let page = r.page("/a", "a.md", ms(1))
+    r.ended(page, ms(2))
+    r.said(.Info, "", "wrote 1 pages", ms(2))
+    r.ended(whole, ms(3))
+    assert r.spans.len() == 0 && r.lost_spans == 0 && r.metrics(ms(4)).len() == 2
+    assert r.logs.len() == 1 && r.logs[0].trace_id is .Some && r.logs[0].flags & 1 == 0
+    let id = r.asked("GET", "/", "GET / HTTP/1.1\r\n\r\n", at(5))
+    assert r.answered(id, "/", 200, 1, ms(6)) == ""
+}
+
+test "a line belongs to what ended a moment ago, and later to nothing" {
+    let r = keeper("dev")
+    let links = r.began("links", at(0))
+    r.ended(links, ms(5))
+    r.said(.Warning, "a.md:3", "odd", ms(6))
+    r.said(.Info, "", "everything is right again", ms(900))
+    assert r.logs[0].span_id == Option.Some(r.spans[0].context.span.span_id) && r.logs[1].trace_id is .None
+    assert r.logs[0].severity_text == "WARN" && r.logs[0].body == Option.Some(otel.AttrValue.Str("a.md:3: odd"))
+}

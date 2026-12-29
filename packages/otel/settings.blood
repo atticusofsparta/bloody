@@ -1,0 +1,263 @@
+/// `bloody.otel`: what a site's builds and servers do, as traces, metrics and logs for anything that
+/// takes OpenTelemetry. The standard variables of the environment say where they go, and nothing
+/// goes anywhere without them.
+namespace bloody.otel
+
+/// The release of this package, as it names itself to a collector.
+priv const VERSION: str = "0.1.0"
+
+/// How long an answer may take, and how long a build waits at its end, unless
+/// `OTEL_EXPORTER_OTLP_TIMEOUT` says otherwise. The standard says 10 seconds, which is too long to
+/// hold up a build for.
+priv const TIMEOUT_MS: u64 = 2_000
+
+/// How many spans, or log records, wait to be sent at most. The standard says 2,048, and a build of
+/// 10,000 pages ends that many spans faster than some collectors take them.
+priv const QUEUE: u64 = 16_384
+
+/// Where one signal goes: the traces, the metrics or the logs.
+@derive(Show)
+pub struct Route {
+    /// The address it is posted to, or nothing when it is not sent.
+    url: str = ""
+    /// Whether it is printed on stdout.
+    console: bool = false
+    /// Whether it is sent as JSON, and not as protobuf.
+    json: bool = false
+    /// Whether it is compressed with gzip.
+    gzip: bool = false
+    /// Headers of the request, such as the key of a service.
+    headers: Vec<otel.Header> = []
+    /// Milliseconds an answer may take.
+    timeout_ms: u64 = TIMEOUT_MS
+}
+
+/// Whether anything comes of the signal.
+pub fn Route.used(r: Route) -> bool { r.console || r.url.len() > 0 }
+
+/// What the environment asks for.
+@derive(Show)
+pub struct Settings {
+    traces: Route = Route {}
+    metrics: Route = Route {}
+    logs: Route = Route {}
+    /// What all of it is about: the name of the service and what else the environment says of it.
+    resource: otel.Resource = otel.Resource.empty()
+    sampler: otel.Sampler = otel.Sampler.parent_based(otel.SampleRule.always_on())
+    limits: otel.SpanLimits = otel.SpanLimits.default()
+    /// The span that the command is a part of, such as a step of a pipeline.
+    parent: Option<otel.TraceContext> = Option.None
+    /// Whether a histogram holds what was added since it was last sent, and not since the start.
+    delta: bool = false
+    /// How many spans and how many log records may wait. What comes on top is dropped, and counted.
+    span_queue: u64 = QUEUE
+    log_queue: u64 = QUEUE
+    /// How many go in one request.
+    span_batch: u64 = 512
+    log_batch: u64 = 512
+    /// Milliseconds between two rounds of sending spans and logs, and between two of metrics.
+    delay_ms: u64 = 5_000
+    metric_delay_ms: u64 = 60_000
+    /// What the environment asks for and does not get, a line for each.
+    doubts: Vec<str> = []
+}
+
+/// Whether nothing is asked for, so that there is nothing to record.
+pub fn Settings.idle(s: Settings) -> bool { !s.traces.used() && !s.metrics.used() && !s.logs.used() }
+
+/// Reads the standard variables. `name` is that of the service when they give none.
+pub fn Settings.from_env(name: str) -> Settings needs { std.sys.Env } {
+    let out = Settings {}
+    if same(value("OTEL_SDK_DISABLED"), "true") { return out }
+    out.traces = route("TRACES", "v1/traces", mut out.doubts)
+    out.metrics = route("METRICS", "v1/metrics", mut out.doubts)
+    out.logs = route("LOGS", "v1/logs", mut out.doubts)
+    // What is wrong with a variable for all three is wrong three times.
+    let once: Vec<str> = []
+    for one in out.doubts {
+        if !once.contains(one) { once.push(one.clone()) }
+    }
+    out.doubts = once
+    if out.idle() { return out }
+
+    let named = otel.resource_from_env()
+    let has_name = false
+    for a in named.attributes {
+        if a.key == "service.name" { has_name = true }
+    }
+    let about: Vec<otel.Attribute> = []
+    if !has_name { about.push(otel.Attribute.str("service.name", if name.trim().len() > 0 { name.trim() } else { "bloody" })) }
+    for a in named.attributes { about.push(a.clone()) }
+    about.push(otel.Attribute.str("telemetry.sdk.name", "bloody.otel"))
+    about.push(otel.Attribute.str("telemetry.sdk.language", "blood"))
+    about.push(otel.Attribute.str("telemetry.sdk.version", VERSION))
+    out.resource = otel.Resource.new(move about)
+
+    out.sampler = sampler(value("OTEL_TRACES_SAMPLER"), value("OTEL_TRACES_SAMPLER_ARG"), mut out.doubts)
+    let longest = number("OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT", 0, mut out.doubts)
+    out.limits.max_attribute_value_len = small(number("OTEL_SPAN_ATTRIBUTE_VALUE_LENGTH_LIMIT", longest, mut out.doubts))
+    out.limits.max_events = small(number("OTEL_SPAN_EVENT_COUNT_LIMIT", 128, mut out.doubts))
+    out.parent = otel.extract_trace_context_from_str(value("TRACEPARENT"), value("TRACESTATE"))
+
+    let kind = value("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE")
+    out.delta = same(kind, "delta") || same(kind, "lowmemory")
+    if kind.len() > 0 && !out.delta && !same(kind, "cumulative") {
+        out.doubts.push("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE is `$kind`, which is none of cumulative, delta and lowmemory")
+    }
+    out.span_queue = at_least_one(number("OTEL_BSP_MAX_QUEUE_SIZE", QUEUE, mut out.doubts), QUEUE)
+    out.log_queue = at_least_one(number("OTEL_BLRP_MAX_QUEUE_SIZE", QUEUE, mut out.doubts), QUEUE)
+    out.span_batch = at_least_one(number("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", 512, mut out.doubts), 512)
+    out.log_batch = at_least_one(number("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", 512, mut out.doubts), 512)
+    out.delay_ms = at_least_one(number("OTEL_BSP_SCHEDULE_DELAY", 5_000, mut out.doubts), 5_000)
+    out.metric_delay_ms = at_least_one(number("OTEL_METRIC_EXPORT_INTERVAL", 60_000, mut out.doubts), 60_000)
+    out
+}
+
+/// The trimmed value of a variable, and nothing when it is not set.
+priv fn value(name: str) -> str needs { std.sys.Env } {
+    let raw = std.sys.Env.var(name) ?? ""
+    raw.trim().clone()
+}
+
+priv fn same(a: str, b: str) -> bool { a.lower() == b }
+
+priv fn at_least_one(n: u64, otherwise: u64) -> u64 { if n == 0 { otherwise } else { n } }
+
+priv fn small(n: u64) -> u32 { if n > 4_000_000_000 { 4_000_000_000 } else { n.to_u32() } }
+
+/// The number in the variable `name`, or `otherwise` when it holds none.
+priv fn number(name: str, otherwise: u64, mut doubts: Vec<str>) -> u64 needs { std.sys.Env } {
+    let raw = value(name)
+    if raw.len() == 0 { return otherwise }
+    try {
+        std.num.parse_u64(raw)?
+    } catch {
+        std.Malformed | std.Overflow => {
+            doubts.push("$name is `$raw`, which is not a number of 0 or more; $otherwise is used")
+            otherwise
+        },
+    }
+}
+
+/// The value of the variable `what` for one signal, or of the one for all of them.
+priv fn setting(signal: str, what: str) -> (str, str) needs { std.sys.Env } {
+    let own = "OTEL_EXPORTER_OTLP_${signal}_$what"
+    let found = value(own)
+    if found.len() > 0 { return (own, found) }
+    let general = "OTEL_EXPORTER_OTLP_$what"
+    (general, value(general))
+}
+
+/// Where `signal` goes; `path` is what is added to an address that is for every signal.
+priv fn route(signal: str, path: str, mut doubts: Vec<str>) -> Route needs { std.sys.Env } {
+    let out = Route {}
+    let exporter = "OTEL_${signal}_EXPORTER"
+    let wanted = value(exporter)
+    let sent = wanted.len() == 0
+    let asked = false
+    for part in wanted.split(",") {
+        let one = part.trim()
+        if one.len() == 0 || same(one, "none") { continue }
+        if same(one, "otlp") {
+            sent = true
+            asked = true
+        } else if same(one, "console") || same(one, "logging") {
+            out.console = true
+        } else {
+            doubts.push("$exporter names `$one`, which is not supported: it can be otlp, console or none")
+        }
+    }
+    if !sent { return out }
+
+    let (from, address) = setting(signal, "ENDPOINT")
+    if address.len() == 0 {
+        if asked { doubts.push("$exporter is otlp, but OTEL_EXPORTER_OTLP_ENDPOINT is not set, so nothing is sent") }
+        return out
+    }
+    if !address.lower().starts_with("http://") && !address.lower().starts_with("https://") {
+        doubts.push("$from should start with http:// or https://, so nothing is sent")
+        return out
+    }
+    if holds_password(address) {
+        doubts.push("$from holds a name or a password, which belong in OTEL_EXPORTER_OTLP_HEADERS, so nothing is sent")
+        return out
+    }
+    let (spoken, protocol) = setting(signal, "PROTOCOL")
+    if same(protocol, "http/json") {
+        out.json = true
+    } else if protocol.len() > 0 && !same(protocol, "http/protobuf") {
+        doubts.push("$spoken is `$protocol`, which is not supported, so nothing is sent: it can be http/protobuf or http/json, which a collector takes on port 4318")
+        return out
+    }
+    let (squeezed, compression) = setting(signal, "COMPRESSION")
+    if same(compression, "gzip") {
+        out.gzip = true
+    } else if compression.len() > 0 && !same(compression, "none") {
+        doubts.push("$squeezed is `$compression`, which is neither gzip nor none; nothing is compressed")
+    }
+    let (keys, headers) = setting(signal, "HEADERS")
+    // What it holds may be a secret, so it is not repeated.
+    out.headers = otel.parse_headers_env(headers) ?? {
+        doubts.push("$keys should be a list such as `name=value,name=value`, so nothing is sent")
+        return out
+    }
+    let (named, timeout) = setting(signal, "TIMEOUT")
+    if timeout.len() > 0 { out.timeout_ms = at_least_one(number(named, TIMEOUT_MS, mut doubts), TIMEOUT_MS) }
+    // An address for one signal is the whole of it; one for all of them gets the path of the signal.
+    out.url = if from.contains("_${signal}_") { address } else { joined_url(address, path) }
+    out
+}
+
+/// `address` with `path` below it, in front of its query.
+priv fn joined_url(address: str, path: str) -> str {
+    let end = address.len()
+    for i in 0..address.len() {
+        if address.byte(i) == '?' { end = i; break }
+    }
+    let base = address[0..end].clone()
+    let gap = if base.ends_with("/") { "" } else { "/" }
+    "$base$gap$path${address[end..]}"
+}
+
+/// Whether `address` has a name, a password or both in front of its host.
+priv fn holds_password(address: str) -> bool { "$address/".split("/")[2].contains("@") }
+
+/// The scheme, host and port of `url`: what can be printed of it, since the rest may hold a secret.
+priv fn origin_of(url: str) -> str {
+    let from: u64 = 0
+    while from + 3 <= url.len() && url[from..from + 3] != "://" { from += 1 }
+    if from + 3 > url.len() { return url.clone() }
+    let host = from + 3
+    let end = host
+    while end < url.len() && url.byte(end) != '/' && url.byte(end) != '?' && url.byte(end) != '#' {
+        // What stands before an @ is a name and a password.
+        if url.byte(end) == '@' { host = end + 1 }
+        end += 1
+    }
+    "${url[0..from]}://${url[host..end]}"
+}
+
+/// The sampler that `name` asks for, with its argument.
+priv fn sampler(name: str, arg: str, mut doubts: Vec<str>) -> otel.Sampler {
+    let share = 1.0
+    if arg.len() > 0 && name.lower().contains("ratio") {
+        let read = std.num.parse_f64(arg) ?? -1.0
+        if read >= 0.0 && read <= 1.0 {
+            share = read
+        } else {
+            doubts.push("OTEL_TRACES_SAMPLER_ARG is `$arg`, which is not a number from 0 to 1; every trace is kept")
+        }
+    }
+    match name.lower() {
+        "" | "parentbased_always_on" => otel.Sampler.parent_based(otel.SampleRule.always_on()),
+        "parentbased_always_off" => otel.Sampler.parent_based(otel.SampleRule.always_off()),
+        "parentbased_traceidratio" => otel.Sampler.parent_based(otel.SampleRule.ratio(share)),
+        "always_on" => otel.Sampler.always_on(),
+        "always_off" => otel.Sampler.always_off(),
+        "traceidratio" => otel.Sampler.trace_id_ratio(share),
+        _ => {
+            doubts.push("OTEL_TRACES_SAMPLER is `$name`, which is not supported; every trace is kept")
+            otel.Sampler.parent_based(otel.SampleRule.always_on())
+        },
+    }
+}

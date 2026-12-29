@@ -1,0 +1,118 @@
+/// Who is told what the framework does while it does it. `bloody.otel` turns this into traces,
+/// metrics and logs. A program that wants something else provides a layer of its own around
+/// `bloody.run`.
+namespace bloody
+
+/// How much a line that the framework prints matters.
+@derive(Copy, Eq)
+pub enum Level {
+    /// What happened, such as how many pages a build wrote.
+    Info
+    /// What is likely a mistake and stops nothing: see `Site.notes`.
+    Warning
+    /// What is wrong with the site or the command.
+    Error
+}
+
+/// Told what the framework does. Every function does nothing unless a layer says otherwise, so a
+/// layer writes only those it needs:
+///
+///     layer Watch.Loud: bloody.Watch needs { std.sys.Stdio } {
+///         fn page(url: str, file: str) -> u64 { std.sys.Stdio.eprintln("rendering $url"); 0 }
+///     }
+///
+/// and `main` is `provide { Watch.Loud } { bloody.run(site) }`. What a function answers for a piece
+/// of work is what `ended` and `answered` are given for it later. Nothing here is given the text of
+/// a page.
+pub shareable service Watch default Watch.Nobody {
+    /// A piece of work begins, inside those that have not ended. `work` is `build` or `check` for the
+    /// whole command, `load` or `reload` for the dev server's, and in them `history`, `read`, `tree`,
+    /// `render`, `links`, `search`, `write`, `media`, `public` and `sweep`.
+    fn began(_work: str) -> u64 { 0 }
+    /// The Markdown of a page is about to be rendered: its address, and its file in the content folder.
+    fn page(_url: str, _file: str) -> u64 { 0 }
+    /// Work is done, and with it whatever began in it and has not ended.
+    fn ended(_work: u64) {}
+    /// Something went wrong in the work that began last, or in the page or file at `_path`.
+    fn failed(_path: str, _message: str) {}
+    /// How many of something there are: `pages`, `records` of search, `files` and `bytes` written,
+    /// files `removed`, and `problems`.
+    fn counted(_what: str, _n: u64) {}
+    /// `dev` or `preview` got a request: its method, its path and query, and its lines and headers as
+    /// they came. 0 for a request that is not worth a word.
+    fn asked(_method: str, _target: str, _head: [u8]) -> u64 { 0 }
+    /// The request is answered. `_route` is the kind of address it matched, such as `/docs/{page}`, and
+    /// empty when it matched none. Answers header lines to send with it, each ending in `\r\n`.
+    fn answered(_request: u64, _route: str, _status: u64, _bytes: u64) -> str { "" }
+    /// A line is printed: what it is about, such as a file, or nothing, and what it says.
+    fn said(_level: Level, _path: str, _message: str) {}
+}
+
+/// Tells nobody. It is what a program has that provides no other.
+pub layer Watch.Nobody: Watch {}
+
+/// The kind of address that `target` is on `site`, which was answered with `reply`: the address of a
+/// route, or one with a name in braces for what differs, such as `/docs/{page}`. Empty when it
+/// matched nothing.
+priv fn route_of(site: Site, target: str, reply: Reply) -> str {
+    if reply.status >= 400 { return "" }
+    let path = target[0..bloody.html.find_or_end(target, "?", 0)].clone()
+    let here = site.in_language(site.lang_of(path))
+    let url = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    if path.starts_with(here.asset_url("")) { return "${here.asset_url("")}{file}" }
+    if here.find_route(url) is .Some(_) { return url }
+    let docs = here.docs_url()
+    if url == docs { return docs }
+    let under = if docs == "/" { "/" } else { "$docs/" }
+    if path.starts_with(under) {
+        if reply.kind.starts_with("text/html") { return "$under{page}" }
+        if path.ends_with(".md") { return "$under{page}.md" }
+        return "$under{file}"
+    }
+    "${site.root}/{file}"
+}
+
+// What follows is for a program that does the framework's work itself, with nobody to tell.
+
+/// Builds the whole site into `site.out`. Nothing is written when a page or a link has a problem, or
+/// when the folder has files that no build wrote.
+pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
+    provide { Watch.Nobody } { build_watched(site)? }
+}
+
+/// Renders every page of `src`, in order.
+pub fn Site.render_all(site: Site, src: Source) -> Vec<bloody.markdown.Rendered> {
+    provide { Watch.Nobody } { render_watched(site, src) }
+}
+
+/// Loads every language of the site, in the order of `Site.locales`.
+pub fn Site.load_all(site: Site) -> Vec<Source> needs { std.sys.Fs } fails { Error } {
+    provide { Watch.Nobody } { load_watched(site)? }
+}
+
+/// Reads the content again when a file changed. Answers whether one did.
+pub fn Server.refresh(mut s: Server) -> bool needs { std.sys.Fs } {
+    provide { Watch.Nobody } { refresh_watched(mut s) }
+}
+
+/// Renders one page that has not been looked at since the content changed and, after the last,
+/// checks every link. Answers whether anything was left to do; `problems` is complete when
+/// nothing is.
+pub fn Server.check_next(mut s: Server) -> bool needs { std.sys.Fs } {
+    provide { Watch.Nobody } { check_watched(mut s) }
+}
+
+/// Answers a `GET` for `target`, the path and query of a request, from what `refresh` last read.
+pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } {
+    provide { Watch.Nobody } { respond_watched(mut s, target) }
+}
+
+/// Serves the site until the program is stopped.
+pub fn serve(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    provide { Watch.Nobody } { serve_watched(site, at)? }
+}
+
+/// Serves the built site in `site.out` until the program is stopped.
+pub fn preview(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    provide { Watch.Nobody } { preview_watched(site, at)? }
+}

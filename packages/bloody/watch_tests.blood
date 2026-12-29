@@ -1,0 +1,118 @@
+namespace bloody
+
+/// Writes down what it is told, with the number of the work in front of what it is about.
+priv layer Watch.Notebook(book: std.sync.Shared<std.sync.Mutex<Vec<str>>>): Watch {
+    fn began(work: str) -> u64 { noted(book, "began $work") }
+    fn page(url: str, file: str) -> u64 { noted(book, "page $url $file") }
+    fn ended(work: u64) { let _ = noted(book, "ended $work") }
+    fn failed(path: str, message: str) { let _ = noted(book, "failed $path: $message") }
+    fn counted(what: str, n: u64) { let _ = noted(book, "$n $what") }
+    fn asked(method: str, target: str, _head: [u8]) -> u64 { noted(book, "$method $target") }
+    fn answered(request: u64, route: str, status: u64, _bytes: u64) -> str {
+        let _ = noted(book, "answered $request $route $status")
+        "X-Request: $request\r\n"
+    }
+    fn said(_level: Level, path: str, message: str) { let _ = noted(book, "said $path: $message") }
+}
+
+priv fn noted(book: std.sync.Shared<std.sync.Mutex<Vec<str>>>, line: str) -> u64 {
+    std.sync.Shared.with_mutex<Vec<str>, u64>(book, |mut lines: Vec<str>| -> u64 {
+        lines.push(line.clone())
+        lines.len()
+    })
+}
+
+priv fn lines_of(book: std.sync.Shared<std.sync.Mutex<Vec<str>>>) -> str {
+    std.sync.Shared.with_mutex<Vec<str>, str>(book, |mut lines: Vec<str>| -> str { std.text.join(lines, "\n") })
+}
+
+/// The lines of `all` that begin with one of `kinds`.
+priv fn lines_with(all: str, kinds: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in all.split("\n") {
+        for kind in kinds {
+            if line.starts_with(kind) { out.push(line.clone()) }
+        }
+    }
+    out
+}
+
+test "whoever watches a build hears its work in order, its pages and its counts" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        let book = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer std.sync.Shared.release_mutex(move book)
+        let built = provide { Watch.Notebook(book) } { build_watched(site)? }
+        let all = lines_of(book)
+        let works = lines_with(all, ["began"])
+        assert std.text.join(works, " ") == "began read began tree began render began links began search began write began media began public began sweep"
+        let pages = lines_with(all, ["page"])
+        assert pages.len() == built.pages && pages[0].contains("/docs")
+        assert all.contains("${built.pages} pages") && all.contains("${built.records} records") && all.contains(" files") && all.contains(" bytes")
+        // All of it ended: as many ends as beginnings.
+        assert lines_with(all, ["ended"]).len() == works.len() + pages.len()
+        // Nobody hears a word of what a page says.
+        assert !all.contains("First text.")
+        // The same files are written when nobody watches.
+        let again = build(site)?
+        assert again.pages == built.pages && again.records == built.records
+    }
+}
+
+test "work that fails has no end" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\n[gone](/docs/nowhere)\n")?
+        let book = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer std.sync.Shared.release_mutex(move book)
+        let failed = provide { Watch.Notebook(book) } {
+            try { let _ = build_watched(site)?; false } catch { Error { .. } => true }
+        }
+        let all = lines_of(book).split("\n")
+        assert failed && all[all.len() - 1] == "began links"
+    }
+}
+
+test "the dev server tells of a load, of each page it renders once, and of a reload" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        let book = std.sync.Shared.new_mutex<Vec<str>>([])
+        defer std.sync.Shared.release_mutex(move book)
+        provide { Watch.Notebook(book) } {
+            let server = Server.new(site)
+            let _ = refresh_watched(mut server)
+            assert !refresh_watched(mut server)
+            let _ = respond_watched(mut server, "/docs/one")
+            let _ = respond_watched(mut server, "/docs/one")
+            let first = lines_of(book)
+            assert std.text.join(lines_with(first, ["began"]), " ") == "began load began read began tree"
+            assert lines_with(first, ["page"]).len() == 1
+            std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\nOther text, and more.\n")?
+            assert refresh_watched(mut server)
+            assert lines_with(lines_of(book), ["began reload"]).len() == 1
+            std.sys.write_text("/dev/docs/one.md", "---\nfull: maybe\n---\n\nBroken frontmatter.\n")?
+            let _ = refresh_watched(mut server)
+            assert lines_with(lines_of(book), ["failed"]).len() == 1
+        }
+    }
+}
+
+test "a request has the kind of address it matched" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        let server = Server.new(site)
+        let _ = server.refresh()
+        for (target, route) in [
+            ("/docs/one", "/docs/{page}"),
+            ("/docs/one?q=1", "/docs/{page}"),
+            ("/docs/one.md", "/docs/{page}.md"),
+            ("/assets/bloody.css?v=1", "/assets/{file}"),
+            ("/llms.txt", "/{file}"),
+            ("/docs/nope", ""),
+        ] {
+            assert route_of(server.site, target, server.respond(target)) == route
+        }
+        let sent = response_bytes(text_reply(200, "text/html", "abc"), false, "X-Request: 1\r\n").to_str() ?? ""
+        assert sent.contains("\r\nX-Request: 1\r\nConnection: close\r\n\r\nabc")
+    }
+}

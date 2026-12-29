@@ -246,9 +246,19 @@ pub fn Site.load(site: Site) -> Source needs { std.sys.Fs } fails { Error } {
     src
 }
 
-/// Loads every language of the site, in the order of `Site.locales`.
-pub fn Site.load_all(site: Site) -> Vec<Source> needs { std.sys.Fs } fails { Error } {
+/// Does what `Site.load_all` says.
+priv fn load_watched(site: Site) -> Vec<Source> needs { std.sys.Fs, bloody.Watch } fails { Error } {
+    let reading = Watch.began("read")
     let content = site.read_content()?
+    Watch.ended(reading)
+    let work = Watch.began("tree")
+    let sources = load_sources(site, content)?
+    Watch.ended(work)
+    sources
+}
+
+/// The sources of the site made of `content`, one for each language.
+priv fn load_sources(site: Site, content: Content) -> Vec<Source> needs { std.sys.Fs } fails { Error } {
     let views = site.views()?
     let out: Vec<Source> = []
     if site.locales.len() == 0 {

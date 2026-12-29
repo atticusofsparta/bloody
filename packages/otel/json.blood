@@ -1,0 +1,166 @@
+/// Metrics and logs as OTLP JSON. Blood's `otel` writes both as protobuf, and only traces as JSON.
+///
+/// The rules are those of the standard: names in lowerCamelCase, whole numbers of 64 bits in
+/// quotes, ids as lowercase hex, and an enumeration as its number.
+namespace bloody.otel
+
+priv fn push_attributes(mut out: std.bytes.Bytes, attributes: Vec<otel.Attribute>) {
+    out.push_str("\"attributes\":[")
+    for i in 0..attributes.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_str("{\"key\":")
+        std.json.push_str(mut out, attributes[i].key)
+        out.push_str(",\"value\":")
+        push_value(mut out, attributes[i].value)
+        out.push_str("}")
+    }
+    out.push_str("]")
+}
+
+priv fn push_value(mut out: std.bytes.Bytes, value: otel.AttrValue) {
+    match value {
+        .Str(s) => {
+            out.push_str("{\"stringValue\":")
+            std.json.push_str(mut out, s)
+            out.push_str("}")
+        },
+        .Bool(b) => out.push_str(if b { "{\"boolValue\":true}" } else { "{\"boolValue\":false}" }),
+        .Int(n) => out.push_str("{\"intValue\":\"$n\"}"),
+        .Float(x) => {
+            out.push_str("{\"doubleValue\":")
+            push_number(mut out, x)
+            out.push_str("}")
+        },
+        // Nothing here makes a list or bytes.
+        _ => out.push_str("{}"),
+    }
+}
+
+priv fn push_number(mut out: std.bytes.Bytes, x: f64) {
+    if x.is_finite() {
+        let buf: [u8; 64] = [0u8; 64]
+        let at: u64 = 0
+        std.json.put_f64(mut buf, mut at, x)
+        out.push_bytes(buf[0..at])
+    } else {
+        out.push_str(if x.is_nan() { "\"NaN\"" } else if x > 0.0 { "\"Infinity\"" } else { "\"-Infinity\"" })
+    }
+}
+
+/// What everything in a request is about, and who tells it: the part before the signal itself.
+priv fn push_about(mut out: std.bytes.Bytes, signal: str, resource: otel.Resource, scope: otel.Scope) {
+    out.push_str("{\"resource$signal\":[{\"resource\":{")
+    push_attributes(mut out, resource.attributes)
+    out.push_str("},\"scope$signal\":[{\"scope\":{\"name\":")
+    std.json.push_str(mut out, scope.name)
+    out.push_str(",\"version\":")
+    std.json.push_str(mut out, scope.version)
+    out.push_str("},")
+}
+
+/// The body of a request that sends `metrics`.
+priv fn metrics_json(resource: otel.Resource, scope: otel.Scope, metrics: Vec<otel.Metric>) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    push_about(mut out, "Metrics", resource, scope)
+    out.push_str("\"metrics\":[")
+    for i in 0..metrics.len() {
+        let m = metrics[i]
+        if i > 0 { out.push_str(",") }
+        out.push_str("{\"name\":")
+        std.json.push_str(mut out, m.name)
+        out.push_str(",\"description\":")
+        std.json.push_str(mut out, m.description)
+        out.push_str(",\"unit\":")
+        std.json.push_str(mut out, m.unit)
+        match m.data {
+            .Gauge(g) => {
+                out.push_str(",\"gauge\":{")
+                push_points(mut out, g.data_points)
+                out.push_str("}}")
+            },
+            .Sum(s) => {
+                out.push_str(",\"sum\":{")
+                push_points(mut out, s.data_points)
+                out.push_str(",\"aggregationTemporality\":${s.aggregation_temporality.to_i32()},\"isMonotonic\":${s.is_monotonic}}}")
+            },
+            .Histogram(h) => {
+                out.push_str(",\"histogram\":{\"dataPoints\":[")
+                for p in 0..h.data_points.len() {
+                    if p > 0 { out.push_str(",") }
+                    push_spread(mut out, h.data_points[p])
+                }
+                out.push_str("],\"aggregationTemporality\":${h.aggregation_temporality.to_i32()}}}")
+            },
+        }
+    }
+    out.push_str("]}]}]}")
+    out.into_vec()
+}
+
+priv fn push_points(mut out: std.bytes.Bytes, points: Vec<otel.NumberDataPoint>) {
+    out.push_str("\"dataPoints\":[")
+    for i in 0..points.len() {
+        let p = points[i]
+        if i > 0 { out.push_str(",") }
+        out.push_str("{")
+        push_attributes(mut out, p.attributes)
+        if p.start_time_unix_nano > 0 { out.push_str(",\"startTimeUnixNano\":\"${p.start_time_unix_nano}\"") }
+        out.push_str(",\"timeUnixNano\":\"${p.time_unix_nano}\"")
+        match p.value {
+            .Some(.Int(n)) => out.push_str(",\"asInt\":\"$n\""),
+            .Some(.Float(x)) => {
+                out.push_str(",\"asDouble\":")
+                push_number(mut out, x)
+            },
+            .None => (),
+        }
+        out.push_str("}")
+    }
+    out.push_str("]")
+}
+
+priv fn push_spread(mut out: std.bytes.Bytes, p: otel.HistogramDataPoint) {
+    out.push_str("{")
+    push_attributes(mut out, p.attributes)
+    if p.start_time_unix_nano > 0 { out.push_str(",\"startTimeUnixNano\":\"${p.start_time_unix_nano}\"") }
+    out.push_str(",\"timeUnixNano\":\"${p.time_unix_nano}\",\"count\":\"${p.count}\"")
+    for (name, value) in [("sum", p.sum), ("min", p.min), ("max", p.max)] {
+        if value is .Some(x) {
+            out.push_str(",\"$name\":")
+            push_number(mut out, x)
+        }
+    }
+    out.push_str(",\"bucketCounts\":[")
+    for i in 0..p.bucket_counts.len() { out.push_str(if i > 0 { ",\"${p.bucket_counts[i]}\"" } else { "\"${p.bucket_counts[i]}\"" }) }
+    out.push_str("],\"explicitBounds\":[")
+    for i in 0..p.explicit_bounds.len() {
+        if i > 0 { out.push_str(",") }
+        push_number(mut out, p.explicit_bounds[i])
+    }
+    out.push_str("]}")
+}
+
+/// The body of a request that sends `records`.
+priv fn logs_json(resource: otel.Resource, scope: otel.Scope, records: Vec<otel.LogRecord>) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(256 + records.len() * 384)
+    push_about(mut out, "Logs", resource, scope)
+    out.push_str("\"logRecords\":[")
+    for i in 0..records.len() {
+        let r = records[i]
+        if i > 0 { out.push_str(",") }
+        out.push_str("{\"timeUnixNano\":\"${r.time_unix_nano}\",\"observedTimeUnixNano\":\"${r.observed_time_unix_nano}\"")
+        out.push_str(",\"severityNumber\":${r.severity_number.to_i32()},\"severityText\":")
+        std.json.push_str(mut out, r.severity_text)
+        if r.body is .Some(body) {
+            out.push_str(",\"body\":")
+            push_value(mut out, body)
+        }
+        out.push_str(",")
+        push_attributes(mut out, r.attributes)
+        if r.trace_id is .Some(id) { out.push_str(",\"traceId\":\"${id.to_hex()}\"") }
+        if r.span_id is .Some(id) { out.push_str(",\"spanId\":\"${id.to_hex()}\"") }
+        out.push_str(",\"flags\":${r.flags}}")
+    }
+    out.push_str("]}]}]}")
+    out.into_vec()
+}

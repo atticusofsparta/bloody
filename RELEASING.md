@@ -25,6 +25,7 @@ or uploaded.
    (cd site && blood run site.main -- check)
    scripts/reference.sh --check site
    scripts/check-examples.sh
+   scripts/otel-test.sh
    scripts/new-test.sh
    ```
 

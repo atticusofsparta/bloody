@@ -1,0 +1,176 @@
+/// `run`, which does what `bloody.run` does and tells a collector about it.
+namespace bloody.otel
+
+/// What `run` needs: what `bloody.run` does, and what it takes to send in the background.
+pub bundle System = { bloody.System, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Signals, std.tasks.Tasks }
+
+/// The machine as it is, with threads to send from: what a `main` provides around `run`.
+pub bundle Host = { std.sys.Host, std.tasks.PoolTasks }
+
+/// Records what `bloody.run` tells, and wakes the sender when there is enough for a request: 0 on
+/// `bell` does. Any other number is the time by which the last of it should be sent.
+priv layer Watching(book: std.sync.Shared<std.sync.Mutex<Recorder>>, bell: std.sync.Channel<u64>): bloody.Watch needs { std.sys.Clock } {
+    fn began(work: str) -> u64 {
+        let at = moment()
+        std.sync.Shared.with_mutex<Recorder, u64>(book, |mut r: Recorder| -> u64 { r.began(work, at) })
+    }
+    fn page(url: str, file: str) -> u64 {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex<Recorder, u64>(book, |mut r: Recorder| -> u64 { r.page(url, file, now) })
+    }
+    fn ended(work: u64) {
+        let now = std.sys.Clock.now()
+        let full = std.sync.Shared.with_mutex<Recorder, bool>(book, |mut r: Recorder| -> bool {
+            r.ended(work, now)
+            r.spans.len() == r.settings.span_batch
+        })
+        if full { let _ = bell.try_send(0) }
+    }
+    fn failed(path: str, message: str) {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex<Recorder, ()>(book, |mut r: Recorder| -> () { r.went_wrong(path, message, now) })
+    }
+    fn counted(what: str, n: u64) {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex<Recorder, ()>(book, |mut r: Recorder| -> () { r.counted(what, n, now) })
+    }
+    fn asked(method: str, target: str, head: [u8]) -> u64 {
+        let at = moment()
+        std.sync.Shared.with_mutex<Recorder, u64>(book, |mut r: Recorder| -> u64 { r.asked(method, target, head, at) })
+    }
+    fn answered(request: u64, route: str, status: u64, bytes: u64) -> str {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex<Recorder, str>(book, |mut r: Recorder| -> str { r.answered(request, route, status, bytes, now) })
+    }
+    fn said(level: bloody.Level, path: str, message: str) {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex<Recorder, ()>(book, |mut r: Recorder| -> () { r.said(level, path, message, now) })
+    }
+}
+
+priv fn moment() -> Moment needs { std.sys.Clock } {
+    let wall = std.sys.Clock.wall().ns
+    Moment { now: std.sys.Clock.now(), wall: if wall > 0 { wall.to_u64() } else { 0 } }
+}
+
+/// Runs the command that the program was given, as `bloody.run` does, and sends what it did to the
+/// collector that the environment names. The standard variables of OpenTelemetry say what is sent
+/// where. Without them nothing is recorded and nothing is sent.
+///
+/// A collector that is away costs a build no more than `OTEL_EXPORTER_OTLP_TIMEOUT`, 2 seconds when
+/// it is not set, and a line on stderr. It never changes the exit status.
+pub fn run(site: bloody.Site) -> u8 needs { bloody.otel.System } {
+    let command = std.sys.Env.arg(0) ?? ""
+    let serving = command == "dev" || command == "preview"
+    if !serving && command != "build" && command != "check" { return bloody.run(site) }
+    let settings = Settings.from_env(site.title)
+    for line in settings.doubts { tell(line) }
+    if settings.idle() { return bloody.run(site) }
+
+    let at = moment()
+    let bytes = std.sys.Random.bytes(8) ?? []
+    let seed = at.now ^ at.wall
+    for b in bytes { seed = seed.wrapping_mul(257) ^ b.to_u64() }
+    let longest = std.num.max<u64>(settings.traces.timeout_ms, std.num.max<u64>(settings.metrics.timeout_ms, settings.logs.timeout_ms)) * 1_000_000
+    let every = settings.delay_ms * 1_000_000
+    let book = std.sync.Shared.new_mutex<Recorder>(Recorder.new(settings.clone(), command, seed, at))
+    defer std.sync.Shared.release_mutex(move book)
+    let bell = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move bell)
+    // A collector can be on this machine and need no TLS, which is up to who sets its address.
+    provide { http.DnsLookup, http.ClientFetch(http.ClientFetchConfig { allow_http: true, allow_private_ips: true }) } {
+        // Where nothing can run beside the site, all of it is sent when the work is done.
+        if std.tasks.Tasks.carrier_limit() < 3 {
+            let status = provide { Watching(book, bell) } { bloody.run(site) }
+            let sender = new_sender(settings, serving, at.now)
+            send_round(mut sender, book, true, std.sys.Clock.now() + longest)
+            say_end(sender, book)
+            return status
+        }
+        let over = std.sync.WaitFlag.new()
+        defer std.sync.WaitFlag.close(move over)
+        // Held here before anything else runs, so that every thread leaves these signals to the one
+        // that waits for them.
+        let held: Option<std.sys.SignalWatcher> = if serving { stop_signals() } else { Option.None }
+        defer let_go(move held)
+        let status: u8 = 0
+        scope {
+            let stopping = fork { if serving { finish_when_stopped(bell, over, longest) } }
+            let sending = fork {
+                let sender = new_sender(settings, serving, at.now)
+                send_until_told(mut sender, book, bell, every, longest)
+                over.notify_all()
+            }
+            status = provide { Watching(book, bell) } { bloody.run(site) }
+            let _ = bell.try_send(std.sys.Clock.now() + longest)
+            if !over.wait_timeout(longest + GRACE_NS) {
+                // Something that has no time limit of its own, such as asking for the address of a host.
+                tell("gave up on the collector, which takes too long")
+                std.sys.Process.exit(status)
+            }
+            let _ = std.tasks.Task.join(move sending)
+            let _ = std.tasks.Task.join(move stopping)
+        }
+        status
+    }
+}
+
+/// Waits for somebody to stop a server, sends what it has not sent yet, and stops it. Ends when the
+/// sender is done for another reason.
+priv fn finish_when_stopped(bell: std.sync.Channel<u64>, over: std.sync.WaitFlag, longest: u64) needs { std.sys.Signals, std.sys.Process, std.sys.Clock } {
+    let heard = match stop_signals() {
+        .Some(w) => w,
+        .None => return,
+    }
+    while !over.is_set() {
+        let got = std.sys.Signals.wait(heard, Option.Some(STOP_LOOK_NS)) ?? Option.None
+        if got is .Some(signal) {
+            // Whoever stops a server does not want to wait for a collector.
+            let wait = std.num.min<u64>(longest, LAST_NS)
+            let _ = bell.try_send(std.sys.Clock.now() + wait)
+            let _ = over.wait_timeout(wait + GRACE_NS)
+            std.sys.Process.exit(if signal is .Int { 130 } else { 143 })
+        }
+    }
+    heard.close() ?? ()
+}
+
+/// What hears that a server is to stop. Without it, a server stops at once and loses its last seconds.
+priv fn stop_signals() -> Option<std.sys.SignalWatcher> needs { std.sys.Signals } {
+    try { Option.Some(std.sys.Signals.open([.Int, .Term])?) } catch { std.sys.IoError { .. } => Option.None }
+}
+
+priv fn let_go(move watcher: Option<std.sys.SignalWatcher>) needs { std.sys.Signals } {
+    match move watcher {
+        .Some(w) => w.close() ?? (),
+        .None => (),
+    }
+}
+
+/// How often a server looks whether its sender is done, and how long its last requests may take.
+priv const STOP_LOOK_NS: u64 = 250_000_000
+priv const LAST_NS: u64 = 500_000_000
+
+/// How much longer than its time limit the sender is waited for.
+priv const GRACE_NS: u64 = 300_000_000
+
+/// Sends what `book` has whenever the bell rings, and every so often, until it is told by when to
+/// be done.
+priv fn send_until_told(mut s: Sender, book: std.sync.Shared<std.sync.Mutex<Recorder>>, bell: std.sync.Channel<u64>, every: u64, longest: u64) needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    loop {
+        let until = match bell.recv_timeout(every) {
+            .Ok(time) => time,
+            .Err(.Timeout) => 0,
+            .Err(.Closed) => std.sys.Clock.now() + longest,
+        }
+        send_round(mut s, book, until > 0, until)
+        if until > 0 { break }
+    }
+    if !s.serving { say_end(s, book) }
+}
+
+/// Says what became of all that was recorded.
+priv fn say_end(s: Sender, book: std.sync.Shared<std.sync.Mutex<Recorder>>) needs { std.sys.Stdio } {
+    let words = std.sync.Shared.with_mutex<Recorder, Vec<str>>(book, |mut r: Recorder| -> Vec<str> { closing_words(s, r) })
+    for line in words { tell(line) }
+}

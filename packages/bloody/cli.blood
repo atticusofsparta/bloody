@@ -2,8 +2,9 @@
 /// looks for what is wrong with it, and `preview` serves what `build` wrote.
 namespace bloody
 
-/// What `run` needs: the files, the network for `dev`, and Git for the days pages changed.
-pub bundle System = { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Process }
+/// What `run` needs: the files, the network for `dev`, and Git for the days pages changed. Nobody
+/// is told what it does, unless the program provides a `bloody.Watch`.
+pub bundle System = { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Process, bloody.Watch }
 
 priv const USAGE: str = "usage: <program> <command> [options]
 
@@ -120,59 +121,90 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
     if args.out.len() > 0 { own.out = args.out.clone() }
     let at = Listen { port: args.port, host: args.host.clone(), tries: if args.port_given { 0 } else { 20 } }
     if args.command == "preview" {
-        try { preview(own, at)? } catch { e => return report([e]) }
+        try { preview_watched(own, at)? } catch { e => return report([e]) }
         return 0
     }
 
-    let past = read_history(own.content)
-    own.history = past.days
-    if past.shallow { std.sys.Stdio.eprintln("bloody: this is a shallow Git clone, so pages show no \"last updated\" day; fetch the whole history to get them") }
     if args.command == "dev" {
-        try { serve(own, at)? } catch { e => return report([e]) }
+        add_history(mut own)
+        try { serve_watched(own, at)? } catch { e => return report([e]) }
         return 0
     }
+    let whole = Watch.began(args.command)
+    add_history(mut own)
+    let status = check_or_build(own, args.command)
+    Watch.ended(whole)
+    status
+}
+
+/// Asks Git for the days the site's pages changed.
+priv fn add_history(mut site: Site) needs { std.sys.Process, std.sys.Stdio, bloody.Watch } {
+    let work = Watch.began("history")
+    let past = read_history(site.content)
+    Watch.ended(work)
+    site.history = past.days
+    if past.shallow { say(.Warning, "", "this is a shallow Git clone, so pages show no \"last updated\" day; fetch the whole history to get them") }
+}
+
+/// Runs `check` or `build`, and answers the exit status.
+priv fn check_or_build(own: Site, command: str) -> u8 needs { bloody.System } {
     let started = std.sys.Clock.now()
-    if args.command == "check" {
+    if command == "check" {
         let server = Server.new(own)
-        let _ = server.refresh()
-        while server.check_next() {}
+        let _ = refresh_watched(mut server)
+        while check_watched(mut server) {}
         let wrong = server.wrong()
         if wrong.len() > 0 { return report(wrong) }
         let pages: u64 = 0
         for src in server.sources { pages += src.pages.len() }
         say_notes(server.notes())
         let ms = (std.sys.Clock.now() - started) / 1_000_000
-        std.sys.Stdio.eprintln("bloody: $pages pages, and nothing wrong with them, in $ms ms")
+        Watch.counted("pages", pages)
+        Watch.counted("problems", 0)
+        say(.Info, "", "$pages pages, and nothing wrong with them, in $ms ms")
         return 0
     }
-    let built = try { build(own)? } catch { e => return report([e]) }
+    let built = try { build_watched(own)? } catch { e => return report([e]) }
     say_notes(built.notes)
     let ms = (std.sys.Clock.now() - started) / 1_000_000
     let pages = built.pages
     let records = built.records
     let out = built.out
     let removed = built.removed
-    std.sys.Stdio.eprintln("bloody: wrote $pages pages and $records search records to $out/ in $ms ms")
-    if removed > 0 { std.sys.Stdio.eprintln("bloody: removed $removed files of an earlier build") }
+    Watch.counted("problems", 0)
+    say(.Info, "", "wrote $pages pages and $records search records to $out/ in $ms ms")
+    if removed > 0 { say(.Info, "", "removed $removed files of an earlier build") }
     0
 }
 
+/// Prints a line about `path`, or about nothing in particular, and tells whoever is watching.
+priv fn say(level: Level, path: str, message: str) needs { std.sys.Stdio, bloody.Watch } {
+    let kind = if level is .Warning && path.len() > 0 { "note: " } else { "" }
+    let about = if path.len() > 0 { "$path: " } else { "" }
+    std.sys.Stdio.eprintln("bloody: $kind$about$message")
+    Watch.said(level, path, message)
+}
+
 /// Prints what is worth knowing and is not wrong, a line for each.
-priv fn say_notes(notes: Vec<Error>) needs { std.sys.Stdio } {
-    for e in notes { std.sys.Stdio.eprintln("bloody: note: ${e.path}: ${e.message}") }
+priv fn say_notes(notes: Vec<Error>) needs { std.sys.Stdio, bloody.Watch } {
+    for e in notes { say(.Warning, e.path, e.message) }
 }
 
 /// Prints what is wrong, one problem a line, and answers the exit status for it.
-priv fn report(errors: Vec<Error>) -> u8 needs { std.sys.Stdio } {
+priv fn report(errors: Vec<Error>) -> u8 needs { std.sys.Stdio, bloody.Watch } {
     let lines: u64 = 0
     for e in errors {
-        let path = e.path
         // `build` joins its problems into one error with a line for each.
-        for line in "$path: ${e.message}".split("\n") {
-            std.sys.Stdio.eprintln("bloody: $line")
+        for line in "${e.path}: ${e.message}".split("\n") {
+            let cut = bloody.html.find_or_end(line, ": ", 0)
+            let path = if cut < line.len() { line[0..cut].clone() } else { "" }
+            let message = if cut < line.len() { line[cut + 2..].clone() } else { line.clone() }
+            Watch.failed(path, message)
+            say(.Error, path, message)
             lines += 1
         }
     }
+    Watch.counted("problems", lines)
     if lines > 1 { std.sys.Stdio.eprintln("bloody: $lines problems") }
     1
 }

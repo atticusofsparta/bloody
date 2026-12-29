@@ -11,6 +11,7 @@ set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 starter=packages/cli/new.blood
+telemetry=packages/otel/settings.blood
 # An address or a dependency that names a release, up to its number.
 named='(madster456/bloody(\.git", tag: "|/|/blob/|@)|git clone --branch )v'
 number='[0-9]+\.[0-9]+\.[0-9]+'
@@ -20,6 +21,7 @@ if [[ $# -gt 0 ]]; then
     [[ "$1" =~ ^$number$ ]] || { echo "version: a release is three numbers, such as 0.2.0" >&2; exit 2; }
     sed -i -E "s/^(priv const RELEASE: str = \"v)$number\"/\1$1\"/" "$starter"
     sed -i -E "s/^(    version: \")$number\"/\1$1\"/" packages/*/package.blood
+    sed -i -E "s/^(priv const VERSION: str = \")$number\"/\1$1\"/" "$telemetry"
     pages | while IFS= read -r page; do sed -i -E "s#($named)$number#\1$1#g" "$page"; done
 fi
 
@@ -35,6 +37,7 @@ wrong=0
 say() { echo "version: $*" >&2; wrong=1; }
 grep -q "^priv const TOOLCHAIN: str = \"$blood\"" "$starter" || say "$starter: names another Blood than $blood, the one in workspace.blood"
 cmp -s "$starter" new.blood || say "new.blood: differs from $starter; copy that over it"
+grep -q "^priv const VERSION: str = \"$release\"" "$telemetry" || say "$telemetry: tells collectors another version than $release"
 for package in packages/*/package.blood; do
     grep -q "^    version: \"$release\"" "$package" || say "$package: is not version $release"
 done
