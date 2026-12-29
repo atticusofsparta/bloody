@@ -17,7 +17,7 @@
 # the modules of the folders. A view whose `Model` has a field `theme: ui.tokens.Theme` follows
 # the page's theme.
 #
-# Needs Blood, and Clang and wasm-ld 19 or newer. The first run fetches Blood's `ui` packages.
+# Needs Blood, and Clang and wasm-ld 18 or newer. The first run fetches Blood's `ui` packages.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
