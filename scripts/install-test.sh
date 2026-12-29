@@ -52,6 +52,16 @@ PATH="$work/home/.local/bin:$PATH" install || { kill "$running"; fail "did not i
 kill "$running"
 ! grep -q "PATH" "$work/said" || fail "speaks of the PATH, which has the folder"
 
+# What it is for: the new site has nothing wrong with it, can be built, and answers.
+(cd "$work/site" && "$work/home/.local/bin/bloody" check && "$work/home/.local/bin/bloody" build) > "$work/said" 2>&1 || fail "the program could not build a new site"
+"$work/home/.local/bin/bloody" serve "$work/site/out" --port 3398 > "$work/said" 2>&1 &
+running=$!
+for _ in $(seq 50); do curl -fs -o "$work/page" http://127.0.0.1:3398/docs && break; sleep 0.1; done
+curl -fs -H "Accept: text/markdown" -o "$work/page.md" http://127.0.0.1:3398/docs || true
+kill "$running"
+grep -q "<html" "$work/page" 2>/dev/null || fail "the new site does not answer with a page"
+grep -q "^# " "$work/page.md" 2>/dev/null || fail "the new site does not answer with Markdown"
+
 install --to "$work/bin" --version "v$release" || fail "did not install to another folder"
 rm "$work/bin/bloody"
 
