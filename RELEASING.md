@@ -54,7 +54,9 @@ sites with a `bloody.json`, is a file of the release on GitHub, which has to be 
 
    ```sh
    scripts/release.sh
-   gh release create v0.2.0 out/release/bloody-0.2.0-* --verify-tag --title "Bloody 0.2.0"
+   scripts/install-test.sh
+   scripts/changelog.sh 0.2.0 > out/notes.md
+   gh release create v0.2.0 out/release/bloody-0.2.0-* --verify-tag --title "Bloody 0.2.0" --notes-file out/notes.md
    ```
 
 6. Do what the quick start says, and this in an empty folder:
@@ -65,7 +67,8 @@ sites with a `bloody.json`, is a file of the release on GitHub, which has to be 
    cd my-docs && blood run -- check
    ```
 
-7. Publish the site: `cd site && blood run site.main -- build`, and put `site/out` on its host.
+7. Publish the site: `cd site && blood run site.main -- build`, and put `site/out` on its host. This comes last, because its
+   `install.sh` installs the new release for everybody from then on.
 
 ## Rules
 

@@ -59,6 +59,7 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/otel-test.sh` | What `bloody.otel` sends, against a collector that is strict about the protocol. Needs Python 3 |
 | `scripts/settings-test.sh` | The program `bloody` from `new` to `build`, and that `eject` changes no file of a site. Needs Python 3 and curl |
 | `scripts/release.sh` | That the ready-made program builds and runs in a system with nothing else in it. Leaves it in `out/release` |
+| `scripts/install-test.sh` | That `site/public/install.sh` installs what `release.sh` left, and nothing that was changed on the way |
 | `scripts/new-test.sh` | That a stranger can start a site: from a tagged copy of this folder, with empty caches |
 | `scripts/changelog.sh` | That `CHANGELOG.md` is in order. Lists the commits to the packages that came after its last change |
 | `scripts/version.sh` | That every file names the same release and the same Blood |
