@@ -16,34 +16,64 @@ its release until you move it to another one.
 - **A JSON Schema of `bloody.json`**, so that editors complete the settings and explain them. A mistake in the file is
   reported with its line and with what is allowed there.
 - **OpenTelemetry.** The new package `bloody.otel` sends traces, metrics and logs of builds and of the dev server to a
-  collector. The standard `OTEL_` variables switch it on, and without them nothing is sent.
-- A site that is a program in Blood can give `bloody.run` a service of its own, `bloody.Watch`, which is told what a
-  build or the dev server does and when.
-- An OpenAPI file can be given as text, with `bloody.openapi.add_text`.
-- Components, code blocks and the contents list work in content that a script adds to a page. The script sends the
-  event `bd-arrive` for new content, and `bd-page` when the article is another one.
-- `bloody.live_part` marks a part of a page, such as a list of its headings, that `dev` can change in place. It is for a
-  UI of your own.
+  collector. The standard `OTEL_` variables switch it on, and without them nothing is sent. The program `bloody` has it
+  built in.
+- Search finds a word whose first letter is wrong, missing or swapped, such as `nistall`.
+- For scripts of your own: `bloody.ui.in_place` and the attribute `data-bd-page` say that a script can follow a change
+  of page. The event `bd-arrive` comes with new content, `bd-page` after every change of page, and `bd-heading` when the
+  contents mark other headings. Fire `bd-arrive` yourself on what your script adds, and components in it work.
+- `whole_assets`, or `"wholeAssets"` in `bloody.json`, keeps all styles and scripts on every page. The attribute
+  `data-bd-whole` does it for one page.
+- For themes and UIs of your own: `Theme.files`, `Theme.page_scripts`, `Theme.prefixes`, `Site.has_asset`,
+  `bloody.first_styles`, `bloody.PAGE_SCRIPTS`, and `bloody.live_part`, which marks what `dev` can change in place.
+- `bloody.Watch`, a service that is told what a build or the dev server does and when.
+- `bloody.openapi.add_text` takes an OpenAPI file as text.
 
 ### Changed
 
+These can ask for a change in your site:
+
 - **`bloody.serve` and `bloody.preview` need `std.sys.Poll` too.** Only a program that calls one of them itself has to
   change, and only when it lists what it needs one by one: add `std.sys.Poll`, or write `needs { bloody.System }`. A
-  site that calls `bloody.run`, as every site does that `bloody new` or `new.blood` made, stays as it is.
+  site that calls `bloody.run`, as every site does that `new.blood` made, stays as it is.
+- **A search box of your own:** `query` answers a promise, so write `await search.query(...)`. `load()` is optional, and
+  `full` is gone. `query` also takes the `signal` of an `AbortController`.
+- **A script that reads the search index itself:** `assets/search.json` is only a directory now, and the words and texts
+  are in many small files under `assets/search/`. `search-text.json` and `search-more.json` are gone. This format can
+  change again, so ask `bloodySearch`, or read the pages as Markdown.
+- **An index made in Blood:** `Index.files()` answers all files to serve, in place of `Index.finish()` and
+  `Index.text()`. `Index.new_brief()` is gone.
+- **A script that adds HTML with components in it:** a built page has only the styles and scripts it uses. Fire
+  `bd-arrive` on the new element. When no page of the site has that component, set `whole_assets` too. The browser's
+  console names what was missing. Class names of your own always stay.
+- **A script that sets up blocks when a page loads** has to listen for `bd-arrive` too, because in `dev` an edit no longer
+  loads the page again.
+- **A program that reads the sidebar from the HTML of built pages:** closed folders of a long sidebar are in one shared
+  file now. Read `sitemap.xml` or `llms.txt` instead.
+
+These do not:
+
+- A click on a link to another page of the docs changes only the article. The sidebar, its open folders and its place
+  stay. Sites with a script of their own, for counting visits for example, load each page as before, until the script
+  has `data-bd-page`. So do the dock layout and browsers without the Navigation API.
+- A page gets only the styles and scripts it uses. A typical one is about 34 kB instead of 56, and shows on a phone
+  before the stylesheet has arrived.
+- Search loads what a question needs: 10 to 30 kB of the index before the first result, where a site of 1,000 pages
+  loaded 1.4 MB. On a slow connection that result comes in 0.7 seconds instead of 2.8. Results appear with their
+  excerpts at once. The first letters of a word find guides before API pages.
 - `dev` shows an edit in the open page as soon as the file is saved, and leaves the rest of the page as it was: where
-  you scrolled to, what you opened and what you typed. Before, it loaded the page again. It does that still when more
-  than the text of a page changes. On systems other than Linux, and in a Windows folder used from WSL, an edit takes a
-  fraction of a second to show, and a new page about a second.
-- A script of your own that sets up blocks when a page loads has to listen for `bd-arrive` too, because in `dev` an edit
-  no longer loads the page again.
+  you scrolled to, what you opened and what you typed. It loads the page again when more than its text changed. On
+  systems other than Linux, and in a Windows folder used from WSL, an edit takes a fraction of a second to show, and a
+  new page about a second.
 - `dev` and `preview` use no processor time while nothing happens. Only where the system does not tell of changes, such
   as in a Windows folder used from WSL, `dev` looks at the files while a page is open.
-- Large sites build in about two thirds of the time. A single page of 100 MB needs less than half the memory.
+- Large sites build faster, and a single page of 100 MB needs less than half the memory.
 - From a checkout, `blood run bloody.cli.main -- new` starts a site with a `bloody.json`. Add `--blood` for a site that
   is a program in Blood. `new.blood` starts such a site as before.
 
 ### Fixed
 
+- When the stylesheet or the script of a page does not arrive, icons keep their size, all text shows and the menu works.
 - Line numbers above 9999 have room beside the code.
 - When a component names an address that the page has already, the second one gets a number, as headings do.
 
