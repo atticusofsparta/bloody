@@ -2,12 +2,14 @@
 /// menus and folders still open, and the drawer opens as the target of a link.
 namespace bloody.ui
 
-/// Runs in `<head>` before the page paints, so nothing the reader chose flashes in late: the
-/// theme, the hidden sidebar and the closed banner. On a phone it also lets the browser leave out
-/// the layout of what is far below the window, on a page that starts at its top. That ends within
-/// moments: see `LAYOUT_SCRIPT`. A click or a printout ends it at once, and so does a script that
-/// did not arrive.
-pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';try{if(matchMedia('(max-width: 879.98px)').matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}}catch(e){}})()"#
+/// Runs in `<head>` before the page paints, so nothing the reader chose flashes in late: the theme,
+/// the hidden sidebar and the closed banner. After a link inside the site it keeps the page before
+/// on the screen until the whole article is there, so that a slow connection shows no sidebar
+/// beside an empty panel. After a second it shows what has arrived. On a phone it also lets the
+/// browser leave out the layout of what is far below the window, on a page that starts at its top.
+/// That ends within moments: see `LAYOUT_SCRIPT`. A click or a printout ends it at once, and so
+/// does a script that did not arrive.
+pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';if(document.referrer.indexOf(location.origin+'/')===0){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');document.head.appendChild(x);setTimeout(function(){x.remove()},1000)}try{if(matchMedia('(max-width: 879.98px)').matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}}catch(e){}})()"#
 
 /// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
 /// left them, and scrolls the tree to where it was. A closed drawer has no layout at first, so that
