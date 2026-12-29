@@ -1134,13 +1134,16 @@ pub fn fill_text(text: str, opts: Options, mut reports: Vec<str>) -> str {
         } else if filled.byte(i) == '\\' && end < filled.len() && inline_name(filled[end..], 0) > 0 {
             i = end
             end += 1
-        } else {
+        } else if inline_name(filled, i) > i {
             let name = filled[i..inline_name(filled, i)]
-            if name.len() > 0 && near(name[1..], names).len() > 0 {
+            if name == ":var" {
+                reports.push("`:var[` is never closed: write the name of a variable and `]` after it.")
+            } else if near(name[1..], names).len() > 0 {
                 reports.push("`$name[...]` is not drawn in a title or a description, which are plain text: only `:var[...]` is read there. Say it in words, or write `\\$name[` if it is meant as text.")
             }
         }
-        out.push_str(filled[i..end])
+        // One byte may be a part of a character.
+        for at in i..end { out.push_byte(filled.byte(at)) }
         i = end
     }
     out.to_str() ?? ""
