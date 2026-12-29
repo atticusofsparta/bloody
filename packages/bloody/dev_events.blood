@@ -265,12 +265,19 @@ priv fn take_events(mut e: Ears, mut server: Server) -> bool needs { std.sys.Fs,
             e.due = if heard.now { now } else { std.num.min(now + SETTLE_NS, e.since + SETTLE_MOST_NS) }
         }
         if heard.files.len() == 0 { continue }
-        let before = server.included.clone()
+        let before = places_of(server)
         if refresh_files(mut server, heard.files) { changed = true }
-        // A page can include a file from a folder nobody listened to yet.
-        if server.included != before { hear_all(mut e, server.site, server.looked) }
+        // A page can include a file from a folder nobody listened to yet, and the settings can name one.
+        if places_of(server) != before { hear_all(mut e, server.site, server.looked) }
     }
     changed
+}
+
+/// Where the files of `server` are.
+priv fn places_of(server: Server) -> Vec<str> {
+    let out = beside(server)
+    for dir in [server.site.content.clone(), server.site.public_dir.clone(), server.site.ui.clone(), server.site.ui_built.clone()] { out.push(dir.clone()) }
+    out
 }
 
 /// Listens to the folder at `path` and those in it.

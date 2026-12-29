@@ -57,6 +57,8 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `cd site && blood run site.main -- check` | Every page: links, pictures, components, settings. Compile the live views first |
 | `scripts/check-examples.sh` | That the Blood examples in the pages compile, pass their tests and print what the page says |
 | `scripts/otel-test.sh` | What `bloody.otel` sends, against a collector that is strict about the protocol. Needs Python 3 |
+| `scripts/settings-test.sh` | The program `bloody` from `new` to `build`, and that `eject` changes no file of a site. Needs Python 3 and curl |
+| `scripts/release.sh` | That the ready-made program builds and runs in a system with nothing else in it. Leaves it in `out/release` |
 | `scripts/new-test.sh` | That a stranger can start a site: from a tagged copy of this folder, with empty caches |
 | `scripts/version.sh` | That every file names the same release and the same Blood |
 | `scripts/reference.sh --check site` | That the captured API files match the code |

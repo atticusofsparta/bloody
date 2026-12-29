@@ -42,12 +42,16 @@ programs you build. All are Copyright (c) 2026 Anomaly, under the [MIT License](
 | `bloody` | `md`, `syntax`, and through them `ansi` and `html` |
 | `bloody.ui` | `color`, `mermaid`, and through them `xml` |
 | `bloody.openapi` | `yaml` |
+| `bloody.otel` | `http`, `otel`, and through them `proto`, `schedule`, `tls` and others of Blood's own |
 | The program that draws our pictures, in `site/art` | `shader`, `image`, `color`, `svg`, and through it `xml` |
 | Live views | `ui`, `ui.tokens`, `ui.web` and what they need |
 
 Blood itself holds and follows work by others, in its standard library too, such as the data tables of Unicode. Its
 [own notices](https://github.com/anomalyco/blood/blob/HEAD/THIRD-PARTY-NOTICES.md) list all of it. They matter to you when you give
 others a program that Blood compiled, or publish a site with live views, which are such programs.
+
+On Linux, the program that `scripts/release.sh` builds also holds the GNU C Library, under the GNU Lesser General Public License 2.1 or
+later. The script and this repository are all it takes to link the program with another version of that library.
 
 ## MIT License
 

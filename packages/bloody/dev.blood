@@ -114,6 +114,8 @@ pub struct Server {
     priv made: Map<str, str>
     /// Files that pages include, some of them outside the content folder.
     priv included: Vec<str>
+    /// What is wrong with the files that describe the site.
+    priv untold: Vec<Error>
     /// The pages that browsers may have open, the latest last.
     priv shown: Vec<Shown>
     /// The names of the pictures that changed since the start, in order.
@@ -142,6 +144,7 @@ pub fn Server.new(site: Site) -> Server {
         kept: Map.new(),
         made: Map.new(),
         included: [],
+        untold: [],
         shown: [],
         pictures: [],
     }
@@ -149,7 +152,7 @@ pub fn Server.new(site: Site) -> Server {
 
 /// Does what `Server.refresh` says.
 priv fn refresh_watched(mut s: Server) -> bool needs { std.sys.Fs, bloody.Watch } {
-    let now = look_at(s.site, s.included)
+    let now = look_at(s.site, beside(s))
     let found = if s.read { changes(s.looked, now) } else { [] }
     s.looked = now
     if s.read && found.len() == 0 { return false }
@@ -184,6 +187,7 @@ priv fn refresh_files(mut s: Server, paths: Vec<str>) -> bool needs { std.sys.Fs
 @overflow(wrap)
 priv fn take_in(mut s: Server, found: Vec<Change>) needs { std.sys.Fs, bloody.Watch } {
     let work = Watch.began(if s.read { "reload" } else { "load" })
+    describe_again(mut s, found)
     s.read = true
     s.made.clear()
     s.checked = false
@@ -206,6 +210,13 @@ priv fn take_in(mut s: Server, found: Vec<Change>) needs { std.sys.Fs, bloody.Wa
         }
     }
     s.errors.clear()
+    if s.untold.len() > 0 {
+        // The pages that last loaded are still served, under what is wrong.
+        for e in s.untold { Watch.failed(e.path, e.message) }
+        Watch.ended(work)
+        s.errors = s.untold.clone()
+        return
+    }
     let sources = try {
         load_again(s.site, mut s.texts)?
     } catch {
@@ -221,7 +232,7 @@ priv fn take_in(mut s: Server, found: Vec<Change>) needs { std.sys.Fs, bloody.Wa
     s.known.files.clear()
     // The pages may include other files than they did.
     s.included = sources[0].included.clone()
-    look_at_included(mut s.looked, s.included)
+    look_at_included(mut s.looked, beside(s))
     s.shared = s.others
     for src in sources {
         for page in src.pages { s.shared = (s.shared ^ hash_text(page.url) ^ (hash_text(page.file) * 31)) * 1099511628211 }

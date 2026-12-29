@@ -1,0 +1,114 @@
+/// Sites that files describe and not code, such as one with a `bloody.json`. The framework reads those
+/// files again when they change, and says what is wrong with the site in their words.
+namespace bloody
+
+/// Where a site comes from that a program made of files. A site that is written in Blood has none.
+pub struct Described {
+    /// The files, as they were read: the one that describes the site, then those that it names.
+    pub files: Vec<File> = []
+    /// Files it names that could not be read.
+    pub missing: Vec<str> = []
+    /// Makes the site of the files read so far.
+    pub make: Option<fn(Vec<File>) -> Made> = .None
+    /// Says a problem of the site in the words of the files. Without it, problems name the fields of
+    /// `Site`.
+    pub explain: Option<fn(Vec<File>, Error) -> Error> = .None
+}
+
+/// What the files of a site make.
+pub struct Made {
+    pub site: Site
+    /// What is wrong with the files. With any, `site` is not to be used.
+    pub problems: Vec<Error> = []
+    /// Files that are needed besides those given, each with the place that names it, such as
+    /// `bloody.json:7`.
+    pub wants: Vec<Attr> = []
+}
+
+/// The site that the file at `path` describes. `how.make` is given its text, then again with that of
+/// each file it wants, until it wants no more.
+pub fn describe(path: str, how: Described) -> Made needs { std.sys.Fs } {
+    let .Some(make) = how.make else { return Made { site: Site { theme: Theme.plain() } } }
+    let files: Vec<File> = []
+    let missing: Vec<str> = []
+    let problems: Vec<Error> = []
+    try { files.push(File { path: path.clone(), text: read_text(path)? }) } catch {
+        e => {
+            problems.push(e)
+            missing.push(path.clone())
+        }
+    }
+    let made = make(files).clone()
+    while made.wants.len() > 0 && problems.len() == 0 {
+        for want in made.wants {
+            let name = want.name
+            try { files.push(File { path: name.clone(), text: read_text(name)? }) } catch {
+                Error { message, .. } => {
+                    problems.push(Error { path: want.value.clone(), message: "names the file `$name`: $message" })
+                    missing.push(name.clone())
+                }
+            }
+        }
+        if problems.len() == 0 { made = make(files).clone() }
+    }
+    if problems.len() > 0 { made.problems = problems }
+    made.site.described = Described { files, missing, make: how.make, explain: how.explain }
+    made
+}
+
+/// The files that say what `site` is.
+priv fn describing(site: Site) -> Vec<str> {
+    let out: Vec<str> = []
+    for file in site.described.files { out.push(file.path.clone()) }
+    out.append_cloned(site.described.missing)
+    out
+}
+
+/// The files outside the folders of the site that it hangs on: those that pages include, and those
+/// that describe it.
+priv fn beside(s: Server) -> Vec<str> {
+    let out = s.included.clone()
+    for path in describing(s.site) { out.push(std.path.normalize(path)) }
+    out
+}
+
+/// Makes the site again when `found` has a file that describes it. What is wrong with those files is in
+/// `s.untold` then, and the site stays as it was.
+@overflow(wrap)
+priv fn describe_again(mut s: Server, found: Vec<Change>) needs { std.sys.Fs } {
+    if s.site.described.make is .None { return }
+    let own: Vec<str> = []
+    for path in describing(s.site) { own.push(std.path.normalize(path)) }
+    let hit = false
+    for one in found {
+        if own.contains(std.path.normalize(one.path)) { hit = true }
+    }
+    if !hit { return }
+    let path = s.site.described.files[0].path.clone()
+    let made = describe(path, s.site.described)
+    s.untold = made.problems.clone()
+    if made.problems.len() > 0 {
+        // What it names now may be other files.
+        s.site.described = made.site.described.clone()
+        if s.site.described.files.len() == 0 { s.site.described.files.push(File { path, text: "" }) }
+    } else {
+        // What Git said about the pages is not asked again.
+        made.site.history = s.site.history.clone()
+        made.site.out = s.site.out.clone()
+        s.site = made.site
+        s.known = s.site.clone()
+        s.kept.clear()
+        // Everything around the text can be another now, so the open pages load again.
+        s.others += 1
+        s.dress = (s.dress ^ s.others) * 1099511628211
+    }
+    s.looked = look_at(s.site, beside(s))
+}
+
+/// `errors` in the words of the files that describe `site`.
+priv fn in_its_words(site: Site, errors: Vec<Error>) -> Vec<Error> {
+    let .Some(explain) = site.described.explain else { return errors.clone() }
+    let out: Vec<Error> = []
+    for e in errors { out.push(explain(site.described.files, e).clone()) }
+    out
+}

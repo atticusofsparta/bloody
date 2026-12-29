@@ -1,0 +1,169 @@
+/// The values of a settings file, each with its place in the file, so that what is wrong with one can
+/// be said with the number of its line.
+namespace bloody.settings
+
+/// A value in the file.
+priv struct Node {
+    /// Where it begins, in bytes.
+    at: u64
+    held: Held
+}
+
+priv enum Held {
+    Nothing
+    Text { value: str }
+    Flag { value: bool }
+    /// A number as it is written.
+    Number { raw: str }
+    List { items: Vec<Node> }
+    Object { fields: Vec<Entry> }
+}
+
+/// A name in an object, and its value.
+priv struct Entry {
+    name: str
+    /// Where the name begins, in bytes.
+    at: u64
+    node: Node
+}
+
+/// Reads `text`, the text of the file `file`.
+priv fn read_tree(file: str, text: str) -> Node fails { bloody.Error } {
+    if text.trim().len() == 0 { fail bloody.Error { path: file.clone(), message: "is empty; `{ \"title\": \"My project\" }` is a whole site" } }
+    try {
+        let _ = std.json.Value.parse(text)?
+        let bytes: [u8] = text
+        let from: u64 = 0
+        while from < bytes.len() && is_space(bytes[from]) { from += 1 }
+        read_node(std.json.Cursor.new(bytes[from..]), bytes, from)?
+    } catch {
+        std.json.Bad { at, .. } => fail bloody.json_trouble(file, text, at),
+    }
+}
+
+/// The value under `cursor`, which begins at the byte `at` of `whole`.
+priv fn read_node(cursor: std.json.Cursor, whole: [u8], at: u64) -> Node fails { std.json.Bad } {
+    let c = cursor
+    let held = match c.kind()? {
+        .Null => Held.Nothing
+        .Bool => Held.Flag { value: c.as_bool()? }
+        .Str => Held.Text { value: c.as_str()? }
+        .Number => Held.Number { raw: std.text.from_utf8_slice(c.raw()?) ?? "" }
+        .Array => {
+            let items: Vec<Node> = []
+            while c.next_elem()? is .Some(item) {
+                items.push(read_node(item, whole, at + c.offset() - item.raw()?.len())?)
+            }
+            Held.List { items }
+        }
+        .Object => {
+            let fields: Vec<Entry> = []
+            while c.next_field()? is .Some(field) {
+                let starts = at + c.offset() - field.value.raw()?.len()
+                // Back over the colon to the quote before the name.
+                let quote = starts - 1
+                while whole[quote] != ':' { quote -= 1 }
+                quote -= 1
+                while whole[quote] != '"' { quote -= 1 }
+                fields.push(Entry { name: field.key_str()?, at: quote - field.key_raw.len() - 1, node: read_node(field.value, whole, starts)? })
+            }
+            Held.Object { fields }
+        }
+    }
+    Node { at, held }
+}
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\r' || c == '\t' }
+
+/// What a value is, for a sentence such as "`title` should be text, not a list".
+priv fn kind_name(node: Node) -> str {
+    match node.held {
+        Held.Nothing => "`null`"
+        Held.Text { value } => if value.len() == 0 { "an empty text" } else { "a text" }
+        Held.Flag { value } => if value { "`true`" } else { "`false`" }
+        Held.Number { .. } => "a number"
+        Held.List { .. } => "a list"
+        Held.Object { .. } => "an object"
+    }
+}
+
+/// The value called `name` in the object `node`.
+priv fn value_at(node: Node, name: str) -> Option<Node> {
+    if node.held is Held.Object { fields } {
+        for field in fields {
+            if field.name == name { return .Some(field.node.clone()) }
+        }
+    }
+    .None
+}
+
+/// The text called `name` in the object `node`, or `usual`.
+priv fn text_at(node: Node, name: str, usual: str = "") -> str {
+    if value_at(node, name) is .Some(found) {
+        if found.held is Held.Text { value } { return value.clone() }
+    }
+    usual.clone()
+}
+
+/// The answer called `name` in the object `node`, or `usual`.
+priv fn flag_at(node: Node, name: str, usual: bool) -> bool {
+    if value_at(node, name) is .Some(found) {
+        if found.held is Held.Flag { value } { return value }
+    }
+    usual
+}
+
+/// The number called `name` in the object `node`, or `usual`.
+priv fn number_at(node: Node, name: str, usual: u64) -> u64 {
+    if value_at(node, name) is .Some(found) {
+        if found.held is Held.Number { raw } { return std.num.parse_u64(raw) ?? usual }
+    }
+    usual
+}
+
+/// The values called `name` in the object `node`: those of a list, or the one that stands in its place.
+priv fn list_at(node: Node, name: str) -> Vec<Node> {
+    if value_at(node, name) is .Some(found) {
+        match found.held {
+            Held.List { items } => return items.clone()
+            Held.Nothing => return []
+            _ => return [found.clone()]
+        }
+    }
+    []
+}
+
+/// The texts called `name` in the object `node`.
+priv fn texts_at(node: Node, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in list_at(node, name) {
+        if one.held is Held.Text { value } { out.push(value.clone()) }
+    }
+    out
+}
+
+/// The names in the object `node` with their texts, in order.
+priv fn pairs_of(node: Node) -> Vec<bloody.Attr> {
+    let out: Vec<bloody.Attr> = []
+    if node.held is Held.Object { fields } {
+        for field in fields {
+            if field.node.held is Held.Text { value } { out.push(bloody.Attr { name: field.name.clone(), value: value.clone() }) }
+        }
+    }
+    out
+}
+
+test "each value knows its place" {
+    let text = "{\n  \"title\": \"A \\\"b\\\"\",\n  \"links\" : [ { \"text\": \"x\" }, 7 ],\n  \"math\":true, \"n\": null\n}\n"
+    let root = read_tree("bloody.json", text)?
+    let .Object { fields } = root.held else { fail std.NotFound {} }
+    assert fields.len() == 4 && root.at == 0
+    assert fields[0].name == "title" && bloody.line_at(text, fields[0].at) == 2 && text.byte(fields[0].at) == '"'
+    assert text_at(root, "title") == "A \"b\""
+    assert bloody.line_at(text, fields[1].at) == 3 && text.byte(fields[1].node.at) == '['
+    let links = list_at(root, "links")
+    assert links.len() == 2 && text.byte(links[0].at) == '{' && text.byte(links[1].at) == '7'
+    assert text_at(links[0], "text") == "x"
+    assert flag_at(root, "math", false) && !flag_at(root, "n", false)
+    assert text.byte(fields[3].at + 1) == 'n' && fields[3].node.held is Held.Nothing
+}

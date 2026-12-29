@@ -10,9 +10,10 @@ A `Site` needs a `theme`. Everything else has a default.
 let site = bloody.Site { title: "Tidy", theme: bloody.ui.theme() }
 ```
 
-::type[bloody.Site]{skip="history, facts, versions, shared"}
+::type[bloody.Site]{skip="history, facts, versions, shared, described"}
 
-`history`, `facts`, `versions` and `shared` are filled in by `run` and `build`, for the theme.
+`history`, `facts`, `versions` and `shared` are filled in by `run` and `build`, for the theme. `described` is for a site that is made of a
+settings file and not of code.
 
 ## Links [#link]
 
