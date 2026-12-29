@@ -267,17 +267,18 @@ priv fn join(parts: Vec<str>) -> str {
 /// `css` as readers get it. No page is painted before its stylesheet has arrived, so what is only
 /// for those who read the source stays at home. `TOKENS` is served as it is written: sites read it.
 priv fn without_comments(css: str) -> str {
-    let out = std.bytes.Bytes.new()
+    let out = std.bytes.Bytes.with_capacity(css.len())
+    let s: [u8] = css
     let quote: u8 = 0
     let from: u64 = 0
     let i: u64 = 0
-    while i < css.len() {
-        let c = css.byte(i)
+    while i < s.len() {
+        let c = s[i]
         if quote != 0 {
             if c == '\\' { i += 1 } else if c == quote { quote = 0 }
         } else if c == '"' || c == '\'' {
             quote = c
-        } else if c == '/' && i + 1 < css.len() && css.byte(i + 1) == '*' {
+        } else if c == '/' && i + 1 < s.len() && s[i + 1] == '*' {
             out.push_str(css[from..i])
             from = bloody.html.find_or_end(css, "*/", i + 2) + 2
             i = from - 1
