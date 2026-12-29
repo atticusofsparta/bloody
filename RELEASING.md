@@ -39,6 +39,7 @@ A release has two parts:
    scripts/check-examples.sh
    scripts/otel-test.sh
    scripts/settings-test.sh
+   python3 scripts/skill-test.py
    scripts/new-test.sh
    ```
 

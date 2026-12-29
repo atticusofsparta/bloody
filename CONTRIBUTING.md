@@ -32,6 +32,7 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 | `site/content/docs` | The pages: `(guide)`, `ui` and `headless`. The API pages are made from `site/reference` |
 | `site/ui` | The live views, one Blood file each |
 | `site/reference` | What `scripts/reference.sh` captured, and the plan for it |
+| `skills/bloody` | What an agent reads to write docs with Bloody. bloodydocs.com hands it out |
 | `scripts` | What the tables below name |
 
 ## On Windows
@@ -58,6 +59,7 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/check-examples.sh` | That the Blood examples in the pages compile, pass their tests and print what the page says |
 | `scripts/otel-test.sh` | What `bloody.otel` sends, against a collector that is strict about the protocol. Needs Python 3 |
 | `scripts/settings-test.sh` | The program `bloody` from `new` to `build`, and that `eject` changes no file of a site. Needs Python 3 and curl |
+| `python3 scripts/skill-test.py` | That `skills/bloody` and the `AGENTS.md` of a new site fit the program: every example, command, component and setting. Needs Python 3 |
 | `scripts/release.sh` | That the ready-made program builds and runs in a system with nothing else in it. Leaves it in `out/release` |
 | `scripts/install-test.sh` | That `site/public/install.sh` installs what `release.sh` left, and nothing that was changed on the way |
 | `scripts/new-test.sh` | That a stranger can start a site: from a tagged copy of this folder, with empty caches |
