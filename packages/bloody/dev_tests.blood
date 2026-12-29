@@ -277,3 +277,20 @@ test "a file that describes the site makes it again, and is waited for while it 
         }
     }
 }
+
+test "a site that is described with another folder and then the first one has its pages as they are" {
+    provide { std.sys.MemFs } {
+        let _ = dev_site()?
+        std.sys.Fs.make_dir_all("/dev/other")?
+        std.sys.write_text("/dev/other/index.md", "Elsewhere.\n")?
+        let file = "/dev/site.txt"
+        std.sys.write_text(file, "Site\n/dev/docs\nend")?
+        let server = Server.new(describe(file, Described { make: .Some(site_said_by) }).site)
+        let _ = server.refresh()
+        std.sys.write_text(file, "Site\n/dev/other\nend")?
+        assert server.refresh() && text_of(server.respond("/docs")).contains("Elsewhere.") && server.respond("/docs/one").status == 404
+        std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\nWritten meanwhile.\n")?
+        std.sys.write_text(file, "Site\n/dev/docs\nend")?
+        assert server.refresh() && text_of(server.respond("/docs/one")).contains("Written meanwhile.")
+    }
+}
