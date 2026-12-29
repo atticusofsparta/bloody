@@ -102,25 +102,75 @@ test "pages are fetched early in a built site only, and reload in the dev server
         seed_site()?
         let site = test_site()
         let served = text_of(site.respond("/docs"))
-        assert !served.contains("speculationrules")
+        assert !served.contains("data-early")
         assert served.contains("__bloody/rev")
         let _ = bloody.build(site)?
         let built = std.sys.Fs.read_text("/work/out/docs/index.html")?
-        assert built.contains("<script type=\"speculationrules\">{\"prefetch\":")
+        assert built.contains(" data-early=\"/docs\">")
         assert !built.contains("__bloody/rev")
         site.theme = with(Options { prefetch: false })
         let _ = bloody.build(site)?
-        assert !std.sys.Fs.read_text("/work/out/docs/index.html")?.contains("speculationrules")
+        assert !std.sys.Fs.read_text("/work/out/docs/index.html")?.contains("data-early")
     }
 }
 
 test "a page is on its way when the pointer has rested on its link for a moment" {
-    // Only where the rules in the head are, so that one option turns both off.
-    assert LAYOUT_SCRIPT.contains("var rules = doc.querySelector('script[type=\"speculationrules\"]');\n  if (rules) {")
-    assert LAYOUT_SCRIPT.contains("JSON.stringify({ prefetch: [{ urls: [a.href], eagerness: 'immediate' }] })")
-    // A browser without such rules gets a link instead, and a pointer that only passes fetches nothing.
-    assert LAYOUT_SCRIPT.contains("else { one.rel = 'prefetch'; one.href = a.href; }")
-    assert LAYOUT_SCRIPT.contains("clearTimeout(rest);\n      if (!a ||")
+    // Only where the option is on: see the test before this one.
+    assert PAGES_SCRIPT.contains("base = root.dataset.early") && PAGES_SCRIPT.contains("if (base === undefined) return;")
+    // A page that cannot change in place is left to the browser: by its rules, or by a link where it has none.
+    assert PAGES_SCRIPT.contains("JSON.stringify({ prefetch: [{ urls: [a.href], eagerness: 'immediate' }] })")
+    assert PAGES_SCRIPT.contains("else { one.rel = 'prefetch'; one.href = a.href; }")
+    // A pointer that only passes fetches nothing.
+    assert PAGES_SCRIPT.contains("clearTimeout(rest);") && PAGES_SCRIPT.contains("begun.stop.abort()")
+}
+
+/// How the page `/docs` of `site` starts once it is built.
+priv fn built_start(site: bloody.Site) -> str needs { std.sys.Fs } fails { bloody.Error, std.sys.IoError, std.Malformed } {
+    let _ = bloody.build(site)?
+    std.sys.Fs.read_text("/work/out/docs/index.html")?
+}
+
+test "a change of page takes along what is outside the article" {
+    // The icons, whose shapes each page numbers for itself, the marked row, the menus and the head.
+    for part in ["icons(next);", "mark(page);", "all(BESIDE)", "all(ABOUT, doc.head)", "voice.textContent = page.title"] { assert PAGES_SCRIPT.contains(part) }
+    // First the parts of the new article start, and then the page is another one.
+    assert in_order(PAGES_SCRIPT, ["main.dispatchEvent(new Event('bd-arrive', { bubbles: true }))", "e.scroll();", "doc.dispatchEvent(new Event('bd-page'));"])
+    // What goes wrong is the browser's to show, at the address that was asked for.
+    assert PAGES_SCRIPT.contains("if (!e.signal.aborted) location.reload();")
+}
+
+test "pages change in place unless the site has something that counts on a page that loads" {
+    let place = " data-early=\"/docs\">"
+    provide { std.sys.MemFs } {
+        seed_site()?
+        assert built_start(test_site())?.contains(place)
+        // A script of the site's own, in the theme or in the head, until it says that it can follow.
+        let site = test_site()
+        site.theme.script.push("count();")
+        assert built_start(site)?.contains(" data-early=\"\">")
+        site.theme = theme()
+        site.theme.script.push(in_place("count();"))
+        site.theme.script.push(in_place("more();"))
+        assert built_start(site)?.contains(place)
+        site.theme.script.push("last();")
+        assert !built_start(site)?.contains(place)
+        site.theme = theme()
+        site.head = "<script defer src=\"https://example.com/count.js\"></script>"
+        assert !built_start(site)?.contains(place)
+        site.head = "<script defer src=\"https://example.com/count.js\" data-bd-page></script><script type=\"application/ld+json\">{}</script>"
+        assert built_start(site)?.contains(place)
+        // What it draws itself around the article may be another on each page, and the dock is.
+        let own = test_site()
+        own.theme = with(Options { sidebar_top: .Some(bloody.ui.sidebar_top) })
+        assert !built_start(own)?.contains(place)
+        own.theme = with(Options { layout: .Dock })
+        assert !built_start(own)?.contains(place)
+        // A page with a script in it, or that says so, is loaded, and the others are not.
+        let page = test_site()
+        std.sys.write_text("/work/content/docs/index.md", "---\ntitle: Welcome\n---\n\n<div data-bd-load></div>\n")?
+        assert !built_start(page)?.contains(place)
+        assert std.sys.Fs.read_text("/work/out/docs/guide/setup/index.html")?.contains(place)
+    }
 }
 
 test "what a script adds to the page works like what was there" {

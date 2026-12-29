@@ -18,6 +18,8 @@ priv struct Frame {
     /// Off for pages the program draws, such as the home page.
     docs: bool = true
     dev: bool
+    /// Whether the page can change into another one without a document being loaded.
+    in_place: bool = false
     /// Whether the button to `Site.github` is beside the page's actions, so that the rows of icons
     /// leave it out.
     repo_shown: bool = false
@@ -60,6 +62,12 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame, layout:
     esc(mut out, if f.docs { layout } else { setting(site, "layout") })
     out.push_byte('"')
     if setting(site, "folded") == "yes" { out.push_str(" data-folded") }
+    // See `PAGES_SCRIPT`.
+    if !f.dev && wants(site, "prefetch") {
+        out.push_str(" data-early=\"")
+        if f.in_place { esc(mut out, site.docs_url()) }
+        out.push_byte('"')
+    }
     if site.banner.len() > 0 {
         let mark = fingerprint(site.banner)
         out.push_str(" data-banner=\"$mark\"")
@@ -80,13 +88,38 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame, layout:
     out.push_str("\">\n<script>")
     out.push_str(THEME_SCRIPT)
     out.push_str("</script>\n")
-    if !f.dev && wants(site, "prefetch") {
-        out.push_str("<script type=\"speculationrules\">{\"prefetch\":[{\"where\":{\"and\":[{\"href_matches\":\"/*\"},{\"not\":{\"href_matches\":\"/*.*\"}},{\"not\":{\"selector_matches\":\"[target=_blank]\"}}]},\"eagerness\":\"moderate\"}]}</script>\n")
-    }
     out.push_str("</head>\n<body>\n<a class=\"bd-skip\" href=\"#content\">")
     esc(mut out, words.skip)
     out.push_str("</a>\n")
     push_banner(mut out, site, f)
+}
+
+/// Whether every script in `html` says that it can follow when a page changes without a document being
+/// loaded, and nothing else says that the page has to be: see `in_place`.
+priv fn follows(html: str) -> bool {
+    if html.contains("data-bd-load") { return false }
+    let at = bloody.html.find_or_end(html, "<script", 0)
+    while at < html.len() {
+        let end = bloody.html.find_or_end(html, ">", at)
+        // Data, such as JSON-LD, does nothing.
+        if !html[at..end].contains("application/") && !html[at..end].contains("data-bd-page") { return false }
+        at = bloody.html.find_or_end(html, "<script", end)
+    }
+    true
+}
+
+/// Whether the page can change into another one of the docs without a document being loaded. What the
+/// theme draws can. What a site draws itself around the article, or runs, may count on a page that
+/// loads: then it does. What the page itself holds has to pass `follows` too.
+priv fn changes_in_place(site: bloody.Site, f: Frame, layout: str) -> bool {
+    if f.dev || !f.docs || f.page is .None || layout == "dock" || !wants(site, "prefetch") { return false }
+    for own in site.theme.pieces {
+        if own.name != "article_top" && own.name != "article_end" && own.name != "sidebar_notice" && own.name != "footer" { return false }
+    }
+    let length = std.num.parse_u64(setting(site, "script")) ?? 0
+    let script = site.theme.script
+    if length == 0 || script.len() < length { return false }
+    all_follow(script[length..]) && follows(site.head)
 }
 
 /// The line across the top of every page, which a reader can close.

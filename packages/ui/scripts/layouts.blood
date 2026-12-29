@@ -16,10 +16,10 @@ pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.
 /// was. What is in a folder that the reader opened is kept for the next page. A closed drawer has no
 /// layout at first, so that a phone need not measure a thousand rows before it paints the page. There
 /// this waits until the browser is idle, or until the drawer opens if that is sooner.
-priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),g=function(k){try{return JSON.parse(sessionStorage[k])}catch(e){return{}}};b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part;e;e=e.parentNode.closest('details'))k='/'+(e.previousSibling||e.firstChild).textContent+k;return p+k};b.bdWay=function(e){for(var w='',l=e.closest('li');l;l=l.parentNode.closest('li'))w='/'+[].indexOf.call(l.parentNode.children,l)+w;return w};b.bdUp=function(e){e.querySelectorAll('[data-in]>a:only-child').forEach(function(a){var f=d.createElement('details'),s=d.createElement('summary');f.append(s);f.bdTo=a.href;a.after(f);if(a.parentNode.dataset.in){s.className='bd-toggle';s.setAttribute('aria-label',a.textContent)}else{s.append.apply(s,a.childNodes);a.remove()}})};b.bdFill=function(f,h){f.insertAdjacentHTML('beforeend',h);f.bdTo='';b.bdUp(f)};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';b.bdUp(b);var o=g('bd-folders'),t=g('bd-tree'),n=b.getElementsByTagName('details'),i=0,f,w,h,a;for(;f=n[i++];){w=o[b.bdKey(f)];if(w){if(f.bdTo&&(h=t[f.closest('nav').dataset.rest+b.bdWay(f)]))b.bdFill(f,h);f.open=!f.bdTo;f.bdWant=f.bdTo}else if(w===0&&!f.querySelector('[aria-current]'))f.open=false}b.scrollTop=+g('bd-scroll')||0;if(a=b.querySelector('[data-part] [aria-current]')){n=b.getBoundingClientRect();w=a.getBoundingClientRect();if(w.top<n.top+24||w.bottom>n.bottom-24)b.scrollTop+=w.top-n.top-n.height/2}};if(matchMedia('(max-width: 879.98px)').matches||d.querySelector('.bd-dock'))addEventListener('hashchange',b.bdPlace);else b.bdPlace()}catch(e){}})()"#
+priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),g=function(k){try{return JSON.parse(sessionStorage[k])}catch(e){return{}}};b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part;e;e=e.parentNode.closest('details'))k='/'+(e.previousSibling||e.firstChild).textContent+k;return p+k};b.bdWay=function(e){for(var w='',l=e.closest('li');l;l=l.parentNode.closest('li'))w='/'+[].indexOf.call(l.parentNode.children,l)+w;return w};b.bdUp=function(e){e.querySelectorAll('[data-in]>a:only-child').forEach(function(a){var f=d.createElement('details'),s=d.createElement('summary');f.append(s);f.dataset.to=a.href;a.after(f);if(a.parentNode.dataset.in){s.className='bd-toggle';s.setAttribute('aria-label',a.textContent)}else{s.append.apply(s,a.childNodes);a.remove()}})};b.bdFill=function(f,h){f.insertAdjacentHTML('beforeend',h);delete f.dataset.to;b.bdUp(f)};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';b.bdUp(b);var o=g('bd-folders'),t=g('bd-tree'),n=b.getElementsByTagName('details'),i=0,f,w,h,a;for(;f=n[i++];){w=o[b.bdKey(f)];if(w){if(f.dataset.to&&(h=t[f.closest('nav').dataset.rest+b.bdWay(f)]))b.bdFill(f,h);f.open=!(f.bdWant=f.dataset.to)}else if(w===0&&!f.querySelector('[aria-current]'))f.open=false}b.scrollTop=+g('bd-scroll')||0;if(a=b.querySelector('[data-part] [aria-current]')){n=b.getBoundingClientRect();w=a.getBoundingClientRect();if(w.top<n.top+24||w.bottom>n.bottom-24)b.scrollTop+=w.top-n.top-n.height/2}};if(matchMedia('(max-width: 879.98px)').matches||d.querySelector('.bd-dock'))addEventListener('hashchange',b.bdPlace);else b.bdPlace()}catch(e){}})()"#
 
 /// Served as part of `assets/bloody.js`: the theme switch, menus, the drawer, the sidebar,
-/// the banner, copying a page, and fetching pages early.
+/// the banner and copying a page.
 pub const LAYOUT_SCRIPT: str = r#"(function () {
   'use strict';
   var doc = document, root = doc.documentElement;
@@ -35,20 +35,25 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
 
   // On a phone the article paints before what is far below it has a layout. That gets one now, a few
   // blocks in each frame, and from then on the page is like any other.
-  if ('late' in root.dataset) {
+  var turn = 0;
+  function later() {
+    var mine = ++turn;
+    if (!('late' in root.dataset)) return;
     var late = all('.bd-prose > :nth-child(n + 9)'), next = 0;
     root.bdLate = true;
     var some = function () {
-      for (var began = performance.now(); next < late.length && performance.now() - began < 10; next++) {
+      if (mine === turn) for (var began = performance.now(); next < late.length && performance.now() - began < 10; next++) {
         late[next].style.contentVisibility = 'visible';
         late[next].offsetHeight;
       }
-      if (next < late.length && 'late' in root.dataset) return requestAnimationFrame(some);
-      delete root.dataset.late;
+      if (mine === turn && next < late.length && 'late' in root.dataset) return requestAnimationFrame(some);
+      if (mine === turn) delete root.dataset.late;
       late.forEach(function (el) { el.style.contentVisibility = ''; if (!el.getAttribute('style')) el.removeAttribute('style'); });
     };
     requestAnimationFrame(some);
   }
+  later();
+  doc.addEventListener('bd-page', later);
 
   // The theme: light, dark, or whatever the system says
   var system = matchMedia('(prefers-color-scheme: dark)');
@@ -72,13 +77,12 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   // Menus: one open at a time, closed by a click elsewhere, Escape, or leaving with the keyboard
   function closeMenus(but) { all('details.bd-menu[open]').forEach(function (m) { if (m !== but) m.open = false; }); }
   each('details.bd-menu', function (menu) {
-    var summary = menu.querySelector('summary');
     menu.addEventListener('toggle', function () { if (menu.open) closeMenus(menu); });
     menu.addEventListener('focusout', function (e) { if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false; });
     menu.addEventListener('click', function (e) { if (e.target.closest('.bd-sheet a')) menu.open = false; });
     menu.addEventListener('keydown', function (e) {
       var down = e.key === 'ArrowDown', up = e.key === 'ArrowUp';
-      if (e.key === 'Escape' && menu.open) { e.stopPropagation(); menu.open = false; summary.focus(); }
+      if (e.key === 'Escape' && menu.open) { e.stopPropagation(); menu.open = false; menu.querySelector('summary').focus(); }
       else if (down || up || e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
         menu.open = true;
@@ -95,11 +99,10 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   var opener = doc.querySelector('.bd-drawer-open'), tree = doc.querySelector('.bd-side-scroll');
   var narrow = matchMedia('(max-width: 879.98px)');
   if (sidebar && opener) {
-    var others = all('.bd-topbar, .bd-dock, .bd-header, .bd-news, .bd-panel, .bd-route, .bd-footer, .bd-skip');
     var drawer = function (open) {
       if (open === ('drawer' in root.dataset)) return;
       if (open) root.dataset.drawer = ''; else delete root.dataset.drawer;
-      others.forEach(function (el) { el.inert = open; });
+      all('.bd-topbar, .bd-dock, .bd-header, .bd-news, .bd-panel, .bd-route, .bd-footer, .bd-skip').forEach(function (el) { el.inert = open; });
       opener.setAttribute('aria-expanded', String(open));
       if (open) { if (tree) tree.bdPlace(); sidebar.setAttribute('role', 'dialog'); sidebar.setAttribute('aria-modal', 'true'); sidebar.querySelector('.bd-drawer-close').focus({ preventScroll: true }); }
       else { sidebar.removeAttribute('role'); sidebar.removeAttribute('aria-modal'); if (opener.getClientRects().length) opener.focus({ preventScroll: true }); }
@@ -117,6 +120,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') drawer(false); });
     narrow.addEventListener('change', function () { drawer(false); });
     window.addEventListener('pageshow', function (e) { if (e.persisted) drawer(false); });
+    doc.addEventListener('bd-page', function () { drawer(false); });
     // Tab goes round inside the drawer, not out to the browser's own bars and back to the page
     sidebar.addEventListener('keydown', function (e) {
       if (e.key !== 'Tab' || !('drawer' in root.dataset)) return;
@@ -266,7 +270,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     var reach = function () { all('.bd-tree[data-rest]', tree).forEach(rest); };
     // Puts in what belongs in the folder. Answers whether it is there now
     var fill = function (folder) {
-      if (!folder.bdTo) return true;
+      if (!folder.dataset.to) return true;
       var from = rests[folder.closest('nav').dataset.rest], html = from && from.all && from.all[tree.bdWay(folder)];
       if (!html) return false;
       tree.bdFill(folder, html);
@@ -274,12 +278,12 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     };
     var unfold = function (folder) {
       if (fill(folder)) { folder.open = true; return; }
-      rest(folder.closest('nav')).then(function () { if (!fill(folder)) throw 0; folder.open = true; keep(folder, true); }).catch(function () { location.href = folder.bdTo; });
+      rest(folder.closest('nav')).then(function () { if (!fill(folder)) throw 0; folder.open = true; keep(folder, true); }).catch(function () { location.href = folder.dataset.to; });
     };
     var near = function (e) {
       var row = e.target.closest('summary'), folder = row && row.parentNode;
       reach();
-      if (folder && folder.bdTo) rest(folder.closest('nav')).then(function () { fill(folder); }, function () {});
+      if (folder && folder.dataset.to) rest(folder.closest('nav')).then(function () { fill(folder); }, function () {});
     };
     tree.addEventListener('pointerover', near, { passive: true });
     tree.addEventListener('focusin', near);
@@ -372,27 +376,6 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     if (/^en\b/.test(lang) || day.length !== 3) return;
     try { time.textContent = new Date(+day[0], day[1] - 1, +day[2]).toLocaleDateString(lang, { dateStyle: 'long' }); } catch (e) {}
   });
-
-  // Fetch a page when the pointer rests on a link to it. The rules in the head do so too, before this
-  // script is there and without it, but the browser lets the pointer rest for longer first.
-  var rules = doc.querySelector('script[type="speculationrules"]');
-  if (rules) {
-    var fetched = {}, rest, knows = HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules');
-    var early = function (e) {
-      var a = e.target.closest && e.target.closest('a[href]');
-      clearTimeout(rest);
-      if (!a || a.origin !== location.origin || a.target || a.pathname === location.pathname || /\./.test(a.pathname) || fetched[a.pathname]) return;
-      rest = setTimeout(function () {
-        fetched[a.pathname] = true;
-        var one = doc.createElement(knows ? 'script' : 'link');
-        if (knows) { one.type = 'speculationrules'; one.textContent = JSON.stringify({ prefetch: [{ urls: [a.href], eagerness: 'immediate' }] }); }
-        else { one.rel = 'prefetch'; one.href = a.href; }
-        doc.head.appendChild(one);
-      }, e.type === 'touchstart' ? 0 : 65);
-    };
-    doc.addEventListener('mouseover', early, { passive: true });
-    doc.addEventListener('touchstart', early, { passive: true });
-  }
 })();
 "#
 

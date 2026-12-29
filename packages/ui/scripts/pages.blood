@@ -1,0 +1,239 @@
+/// How the reader gets from one page to the next.
+namespace bloody.ui
+
+/// Served as part of `assets/bloody.js`: fetches a page while the pointer rests on a link to it, and
+/// changes from one page of the docs to another without loading a document.
+///
+/// What a click changes is the panel with the article, the marked row of the page tree, the title
+/// and what the head says about the page. The rest of the window stays, and with it the scripts, the
+/// stylesheet and the place in the sidebar. It needs a browser with the Navigation API, which keeps the
+/// history, the place on each page, the focus and the stop button as they are for any link. In others,
+/// and between two pages that are not alike enough, a link is a link: see `changes_in_place`.
+priv const PAGES_SCRIPT: str = r#"(function () {
+  'use strict';
+  var doc = document, root = doc.documentElement, base = root.dataset.early, line = navigator.connection || {}, nav = window.navigation;
+  function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  if (base === undefined) return;
+  // The address of the docs, on a page that can change into another one
+  if (!nav || !window.NavigateEvent || !NavigateEvent.prototype.scroll) base = '';
+  function name(url) { return url.pathname + url.search; }
+  function near(path) { return base && !line.saveData && (path === base || path.indexOf(base === '/' ? '/' : base + '/') === 0); }
+
+  // The pages at hand, by their address: `ready` once one is parsed and can be put in
+  var pages = {}, main = doc.getElementById('content');
+  function get(path) {
+    var page = pages[path];
+    if (page && Date.now() - page.time < 300000) {
+      if (page.text && !page.main) read(page);
+      return page;
+    }
+    page = pages[path] = { path: path, time: Date.now(), stop: new AbortController() };
+    page.ready = fetch(path, { signal: page.stop.signal }).then(function (r) {
+      // One that is elsewhere now, or is no longer, is the browser's to show
+      if (!r.ok || r.redirected || !/html/.test(r.headers.get('content-type'))) throw new Error(r.status);
+      return r.text();
+    }).then(function (text) { page.text = text; read(page); });
+    page.ready.catch(function () { if (!page.unlike) delete pages[path]; });
+    return page;
+  }
+  // A page writes the shapes of its icons once, at its top, and numbers them as they come. The new page's
+  // icons are pointed at the shapes that are here, and new shapes are added to them
+  var shapes = {}, count = 0;
+  function icons(next) {
+    var known = doc.querySelector('symbol'), sheet = known && known.parentNode, to = {};
+    if (!count) all('symbol').forEach(function (one) { shapes[one.innerHTML] = '#' + one.id; });
+    count++;
+    all('symbol', next).forEach(function (one) {
+      var shape = one.innerHTML, from = '#' + one.id;
+      if (!shapes[shape]) {
+        if (!sheet) { sheet = doc.importNode(one.parentNode, false); doc.body.prepend(sheet); }
+        one = doc.importNode(one, true);
+        one.id = 'bd:' + count + '-' + one.id.slice(3);
+        shapes[shape] = '#' + one.id;
+        sheet.appendChild(one);
+      }
+      to[from] = shapes[shape];
+    });
+    all('use', next).forEach(function (one) {
+      var from = one.getAttribute('href');
+      if (to[from] && to[from] !== from) one.setAttribute('href', to[from]);
+    });
+  }
+  // What stands beside the panel and can differ from page to page
+  var BESIDE = '.bd-languages, .bd-switch, .bd-header-tabs, .bd-notice', ABOUT = 'link[rel="canonical"], link[rel="alternate"], meta[name="description"], meta[name="robots"], meta[name^="twitter:"], meta[property]';
+  function read(page) {
+    var next = new DOMParser().parseFromString(page.text, 'text/html'), html = next.documentElement, end = next.getElementById('bd-end'), own = doc.getElementById('bd-end');
+    var alike = html.dataset.early === root.dataset.early && html.lang === root.lang && html.dataset.layout === root.dataset.layout && end && own && end.getAttribute('src') === own.getAttribute('src');
+    page.main = next.getElementById('content');
+    page.beside = all(BESIDE, next);
+    if (!alike || !page.main || page.beside.length !== all(BESIDE).length) { page.unlike = true; throw new Error('another kind of page'); }
+    icons(next);
+    page.title = next.title;
+    page.about = all(ABOUT, next.head);
+    page.tree = next.querySelector('.bd-tree[data-part]');
+  }
+
+  // The page tree stays as it is but for the row that is marked and the folders around it
+  var side = doc.querySelector('.bd-side-scroll');
+  function row(tree, way) {
+    for (var steps = way.split('/').slice(1), list = tree.firstElementChild, li, i = 0; i < steps.length; i++) {
+      if (!list) return;
+      li = list.children[steps[i]];
+      list = li && li.querySelector('ul');
+    }
+    return li;
+  }
+  // The folders around a row, and the one whose own page it is
+  function around(a) { for (var out = [], d = a.parentNode.querySelector(':scope > details') || a.closest('details'); d; d = d.parentNode.closest('details')) out.unshift(d); return out; }
+  function mark(page) {
+    var tree = side && side.querySelector('.bd-tree[data-part]'), next = page.tree;
+    if (!tree || !next) return;
+    if (tree.dataset.part !== next.dataset.part || tree.dataset.rest !== next.dataset.rest) {
+      // Another part of the site
+      try { sessionStorage.setItem('bd-scroll', side.scrollTop); } catch (e) {}
+      tree.replaceWith(page.tree = doc.adoptNode(next));
+      if (side.bdPlaced) { side.bdPlaced = false; side.bdPlace(); }
+      return;
+    }
+    var from = tree.querySelector('a[aria-current]'), to = next.querySelector('a[aria-current]'), folders = {}, here;
+    try { folders = JSON.parse(sessionStorage.getItem('bd-folders')) || {}; } catch (e) {}
+    side.bdPlace();
+    if (from) from.removeAttribute('aria-current');
+    tree.dataset.still = '';
+    if (to) {
+      around(to).forEach(function (folder) {
+        var ours = row(tree, side.bdWay(folder)), box = ours && ours.querySelector('details');
+        if (!box) return;
+        if (box.dataset.to) side.bdFill(box, folder.querySelector('ul').outerHTML);
+        box.open = true;
+      });
+      here = row(tree, side.bdWay(to));
+      here = here && here.querySelector('a');
+      if (here) here.setAttribute('aria-current', 'page');
+    }
+    // A folder that was open for the page alone closes behind it
+    if (from) around(from).forEach(function (box) {
+      if (here && box.contains(here) || folders[side.bdKey(box)] === 1) return;
+      var theirs = row(next, side.bdWay(box));
+      if (theirs && !theirs.querySelector(':scope > details[open]')) box.open = false;
+    });
+    requestAnimationFrame(function () { requestAnimationFrame(function () { delete tree.dataset.still; }); });
+    if (here && here.getClientRects().length) {
+      var box = side.getBoundingClientRect(), at = here.getBoundingClientRect();
+      if (at.top < box.top + 24 || at.bottom > box.bottom - 24) side.scrollTop += at.top - box.top - box.height / 2;
+    }
+  }
+
+  // The pages the reader has been on, by their place in the history, for the way back
+  var been = {}, keys = [], now = { path: name(location) }, voice;
+  function leave() {
+    var key = nav.currentEntry.key;
+    now.main = main;
+    now.title = doc.title;
+    if (!now.tree) now.tree = side && side.querySelector('.bd-tree[data-part]') && side.querySelector('.bd-tree[data-part]').cloneNode(true);
+    if (!now.about) now.about = all(ABOUT, doc.head);
+    if (!now.beside) now.beside = all(BESIDE).map(function (el) { return el.cloneNode(true); });
+    if (keys.indexOf(key) < 0) keys.push(key);
+    been[key] = now;
+    if (keys.length > 12) delete been[keys.shift()];
+  }
+
+  var narrow = matchMedia('(max-width: 879.98px)');
+  function show(page, e, back) {
+    var old = main;
+    if (window.getSelection) getSelection().removeAllRanges();
+    all('dialog[open]').forEach(function (one) { one.close(); });
+    main = doc.adoptNode(page.main);
+    // On a phone what is far below comes a little later, as on a page that loads
+    if (back || location.hash || !narrow.matches) delete root.dataset.late; else root.dataset.late = '';
+    old.replaceWith(main);
+    doc.title = page.title;
+    now = page;
+    delete pages[page.path];
+    if (page.text) pages[page.path] = { path: page.path, time: page.time, text: page.text, ready: Promise.resolve() };
+    mark(page);
+    if (!back) main.dispatchEvent(new Event('bd-arrive', { bubbles: true }));
+    root.style.scrollBehavior = 'auto';
+    e.scroll();
+    root.style.scrollBehavior = '';
+    doc.dispatchEvent(new Event('bd-page'));
+    if (location.hash && !back) window.dispatchEvent(new HashChangeEvent('hashchange'));
+
+    // What nobody sees in this frame
+    setTimeout(function () {
+      if (now !== page) return;
+      all(ABOUT, doc.head).forEach(function (el) { el.remove(); });
+      page.about.forEach(function (el) { doc.head.appendChild(doc.adoptNode(el)); });
+      all(BESIDE).forEach(function (el, i) { if (page.beside[i] && el.innerHTML !== page.beside[i].innerHTML) el.innerHTML = page.beside[i].innerHTML; });
+      all('.bd-side-links a, .bd-header a').forEach(function (a) {
+        if (a.getAttribute('aria-current') === 'page') a.removeAttribute('aria-current');
+        if (a.origin === location.origin && name(a) === page.path) a.setAttribute('aria-current', 'page');
+      });
+      // A screen reader says the title of a page that loads, and of this one
+      if (!voice) {
+        voice = doc.createElement('div');
+        voice.className = 'bd-sr';
+        voice.setAttribute('aria-live', 'assertive');
+        doc.body.appendChild(voice);
+      }
+      voice.textContent = '';
+      setTimeout(function () { voice.textContent = page.title; }, 100);
+    }, 50);
+  }
+
+  if (base) nav.addEventListener('navigate', function (e) {
+    var to = new URL(e.destination.url), path = name(to), back = e.navigationType === 'traverse', was, page;
+    if (!e.canIntercept || e.hashChange || e.formData || e.downloadRequest !== null || e.navigationType === 'reload' || to.origin !== location.origin || path === now.path) return;
+    if (back) {
+      was = been[e.destination.key];
+      if (was && was.path !== path) was = null;
+    } else if (e.destination.sameDocument || !near(path) || /\./.test(to.pathname)) return;
+    if (!was) {
+      page = get(path);
+      if (page.unlike && !back) return;
+    }
+    leave();
+    e.intercept({
+      handler: function () {
+        if (was) return show(was, e, true);
+        if (page.main && !page.unlike) return show(page, e, false);
+        return page.ready.then(function () { if (!e.signal.aborted) show(page, e, false); }).catch(function (err) {
+          // The address is the new one already: the browser takes it from here
+          if (!e.signal.aborted) location.reload();
+        });
+      }
+    });
+  });
+
+  // A page is fetched when the pointer rests on a link to it, or at once where an answer takes long. A
+  // finger does not rest: it fetches as it comes down
+  var loaded = performance.getEntriesByType && performance.getEntriesByType('navigation')[0], far = loaded && loaded.responseStart - loaded.requestStart > 80;
+  var rules = window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules'), done = {}, rest, begun;
+  function fetchFor(a) {
+    var path = name(a), page, one;
+    if (near(path)) {
+      page = pages[path];
+      get(path);
+      if (!page && pages[path]) begun = pages[path];
+      if (!pages[path] || !pages[path].unlike) return;
+    }
+    if (done[path]) return;
+    done[path] = true;
+    one = doc.createElement(rules ? 'script' : 'link');
+    if (rules) { one.type = 'speculationrules'; one.textContent = JSON.stringify({ prefetch: [{ urls: [a.href], eagerness: 'immediate' }] }); }
+    else { one.rel = 'prefetch'; one.href = a.href; }
+    doc.head.appendChild(one);
+  }
+  function early(e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    clearTimeout(rest);
+    // The pointer only passed
+    if (begun && !begun.text && Date.now() - begun.time < 65 && (!a || name(a) !== begun.path)) { begun.stop.abort(); delete pages[begun.path]; }
+    begun = null;
+    if (!a || a.origin !== location.origin || a.target || a.hasAttribute('download') || a.pathname === location.pathname || /\./.test(a.pathname)) return;
+    if (e.type === 'touchstart' || far && near(name(a))) fetchFor(a); else rest = setTimeout(function () { fetchFor(a); }, 65);
+  }
+  doc.addEventListener('mouseover', early, { passive: true });
+  doc.addEventListener('touchstart', early, { passive: true });
+})();
+"#
