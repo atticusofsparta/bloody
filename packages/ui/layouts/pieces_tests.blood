@@ -44,6 +44,27 @@ test "every piece draws itself alone, the same as on a whole page" {
     }
 }
 
+test "the repository has one button: beside the page's actions, or else among the icons" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = whole_site()
+        let src = site.load()?
+        let at = first_spot()
+        let link = "target=\"_blank\" rel=\"noreferrer noopener\" aria-label=\"GitHub\""
+        let html = shown(site, "/docs")
+        assert in_order(html, ["class=\"bd-split\"", "<a class=\"bd-repo\" $link", "href=\"https://github.com/me/it\"", "class=\"bd-page\""])
+        assert times(html, "aria-label=\"GitHub\"") == 1
+        // A panel without the actions leaves it to the foot of the sidebar.
+        let own = docs_layout(site, src, at, "<main id=\"content\">Mine</main>")
+        assert times(own, "aria-label=\"GitHub\"") == 1
+        assert in_order(own, ["class=\"bd-side-foot\"", "aria-label=\"GitHub\"", "Mine</main>"])
+        site.theme = with(Options { actions: false })
+        let less = shown(site, "/docs")
+        assert !less.contains("bd-repo")
+        assert times(less, "aria-label=\"GitHub\"") == 1
+    }
+}
+
 test "a piece with nothing to show is empty" {
     provide { std.sys.MemFs } {
         seed_site()?
