@@ -89,12 +89,22 @@
     'tray': 'M2.5 9.5 4 3.5H12L13.5 9.5V12.5H2.5Z M2.5 9.5H5.5L6.5 11H9.5L10.5 9.5H13.5',
     'trash': 'M3 4.5H13 M6 4.5V3H10V4.5 M4.5 4.5 5 13H11L11.5 4.5 M6.8 7V10.8 M9.2 7V10.8'
   };
-  var pen = CanvasRenderingContext2D.prototype, fillText = pen.fillText;
+  var pen = CanvasRenderingContext2D.prototype, fillText = pen.fillText, rect = pen.rect, box = [0, 0, 0, 0];
+  // The host cuts text off at its box, whose width layout only estimates. So text a little wider
+  // than that is squeezed into it. The box is the last rectangle the host makes before the text.
+  pen.rect = function (x, y, w, h) {
+    box = [x, x + w / 2, x + w, w];
+    return rect.call(this, x, y, w, h);
+  };
   pen.fillText = function (text, x, y) {
     var size = parseFloat((/([\d.]+)px/.exec(this.font) || [0, 0])[1]);
     // A browser rounds the size it answers, and a layer that zooms has text of any size.
     var parts = Math.round(size * 64), odd = parts % 2 === 1 && Math.abs(size * 64 - parts) < 0.01;
-    if (!odd || !/^[a-z0-9]+(\.[a-z0-9]+)*$/.test(text)) return fillText.call(this, text, x, y);
+    if (!odd || !/^[a-z0-9]+(\.[a-z0-9]+)*$/.test(text)) {
+      var edge = box[{ left: 0, center: 1, right: 2 }[this.textAlign]], wide = this.measureText(text).width;
+      var squeeze = Math.abs(edge - x) < 0.01 && wide > box[3] && wide < box[3] * 1.3;
+      return squeeze ? fillText.call(this, text, x, y, box[3]) : fillText.call(this, text, x, y);
+    }
     if (!SHAPES[text]) return;
     this.save();
     this.translate(x, y);
