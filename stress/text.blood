@@ -1,0 +1,249 @@
+/// The text of the stress test. A section is made from its number alone, so any of them can be made
+/// at any time, in any order, and is the same each time: a browser that shows the last of 12,000
+/// sections need not make the others.
+///
+/// What a block looks like is a template. `@` and a letter stand for what differs:
+///
+///   @a to @f   a name, the same one in the whole block      @A to @F   that name as a type
+///   @w a word   @t a title   @s a sentence   @p a paragraph with marks, links and components in it
+///   @n a number   @i the section   @j a number that is not used twice in a section
+///   @k a block of code   @o a short one   @@ the sign itself
+namespace stress
+
+/// A section is no shorter than this many bytes. 128 of them are a megabyte.
+pub const SECTION: u64 = 8192
+
+priv const WORDS: str = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua enim ad minim veniam quis nostrud exercitation ullamco laboris nisi aliquip ex ea commodo consequat duis aute irure in reprehenderit voluptate velit esse cillum eu fugiat nulla pariatur excepteur sint occaecat cupidatat non proident sunt culpa qui officia deserunt mollit anim id est laborum porta vitae mauris cursus mattis molestie iaculis at erat pellentesque habitant morbi tristique senectus netus malesuada fames ac turpis egestas integer eget aliquet nibh praesent feugiat pretium fusce placerat orci sagittis vulputate"
+
+/// Code in one language: how it starts, what comes again and again, and how it ends.
+priv struct Sample {
+    lang: str
+    head: str
+    body: str
+    tail: str = ""
+}
+
+priv const CODE: [Sample; 18] = [
+    Sample { lang: "blood", head: "/// @s\npub struct @A {\n    @b: str\n    @c: u64 = @n\n    @d: Vec<str> = []\n}\n", body: "\n/// @s\npub fn @A.@w@j(x: @A, limit: u64) -> u64 {\n    let total: u64 = @n // @s\n    for item in x.@d {\n        if item.len() > limit && item != \"@w @w\" { total += item.len() * @n }\n    }\n    match total {\n        0 => x.@c\n        _ => total % @n\n    }\n}\n" },
+    Sample { lang: "rust", head: "use std::collections::HashMap;\n\n#[derive(Debug, Clone, Default)]\npub struct @A<'a> {\n    @b: &'a str,\n    @c: HashMap<String, Vec<u64>>,\n}\n", body: "\nimpl<'a> @A<'a> {\n    /// @s\n    pub fn @w@j(&mut self, @d: &str) -> Result<u64, Box<dyn std::error::Error>> {\n        let @e = self.@c.entry(@d.to_owned()).or_insert_with(Vec::new);\n        @e.push(0x@n_u64.wrapping_mul(@n));\n        println!(\"{:?} @w {}\", @e, self.@b); // @s\n        Ok(@e.iter().filter(|n| **n > @n).sum())\n    }\n}\n" },
+    Sample { lang: "ts", head: "import { @a, type @B } from './@c'\n\nexport interface @A<T extends @B = @B> {\n  readonly @b: T[]\n  @c?: Record<string, number>\n}\n", body: "\n/** @s */\nexport async function @w@j<T>(@d: @A, limit = @n): Promise<T | null> {\n  const rows = await @a.query(`select * from @w where id = $${@d.@b.length + @n}`)\n  // @s\n  return rows.filter((r) => /^[a-z]+@n$/gi.test(r.name) && r.size >= limit)[0] ?? null\n}\n" },
+    Sample { lang: "tsx", head: "'use client'\nimport { useMemo, useState } from 'react'\n", body: "\nexport function @A@j({ @a, @b = @n }: { @a: string[]; @b?: number }) {\n  const [open, setOpen] = useState<boolean>(false)\n  const shown = useMemo(() => @a.slice(0, @b), [@a, @b])\n  return (\n    <section className=\"@w @w-@n\" onClick={() => setOpen(!open)}>\n      {/* @s */}\n      {shown.map((item) => <li key={item}>{item.toUpperCase()} &amp; @w</li>)}\n      {open && <p style={{ margin: @n }}>@s</p>}\n    </section>\n  )\n}\n" },
+    Sample { lang: "python", head: "from dataclasses import dataclass, field\nimport asyncio\n\n\n@@dataclass(frozen=True)\nclass @A:\n    \"\"\"@s\"\"\"\n    @b: str = \"@w\"\n    @c: list[int] = field(default_factory=list)\n", body: "\n\nasync def @w@j(@d: @A, *, limit: int = @n) -> dict[str, float]:\n    # @s\n    out = {f\"{k!r}-@w\": v / @n.5 for k, v in enumerate(@d.@c) if v % 2 == 0}\n    while len(out) < limit and not None:\n        await asyncio.sleep(0.0@n)\n        out[\"@w\"] = 1e-@n\n    return out\n" },
+    Sample { lang: "go", head: "package @a\n\nimport (\n\t\"context\"\n\t\"fmt\"\n)\n\ntype @A struct {\n\t@B string `json:\"@b,omitempty\"`\n\t@C map[string][]int\n}\n", body: "\n// @W@j: @s\nfunc (x *@A) @W@j(ctx context.Context, n int) (string, error) {\n\tfor i, v := range x.@C[\"@w\"] {\n\t\tif v > @n && i != n {\n\t\t\treturn fmt.Sprintf(\"%s-%04d\\n\", x.@B, v<<2), nil\n\t\t}\n\t}\n\tselect {\n\tcase <-ctx.Done():\n\t\treturn \"\", ctx.Err()\n\tdefault:\n\t\treturn `@w @w`, nil\n\t}\n}\n" },
+    Sample { lang: "sql", head: "-- @s\ncreate table if not exists @a (\n  id bigint generated always as identity primary key,\n  @b text not null default '@w',\n  @c numeric(12, 2) check (@c >= @n)\n);\n", body: "\nwith @w@j as (\n  select @b, count(*) filter (where @c > @n) as hits, sum(@c) over (partition by @b order by id) as running\n  from @a left join @d on @d.id = @a.id /* @s */\n  where @b like '%@w%' and created_at > now() - interval '@n days'\n  group by 1 having count(*) > @n\n)\nselect * from @w@j order by hits desc nulls last limit @n;\n" },
+    Sample { lang: "json", head: "{\n  \"name\": \"@a\",\n  \"version\": \"@n.@n.0\",\n", body: "  \"@w-@j\": {\n    \"@b\": [@n, -@n.5, 1e@n, true, null],\n    \"@c\": \"@s\",\n    \"@d\": { \"@w\": \"\\u00e9 \\\"@w\\\"\", \"@e\": false }\n  },\n", tail: "  \"end\": @n\n}\n" },
+    Sample { lang: "yaml", head: "# @s\nname: @a\non:\n  push:\n    branches: [main, \"@w/**\"]\n", body: "@w@j: &@b@j\n  image: \"@c:@n.@n\"\n  replicas: @n\n  @d: ~\n  steps:\n    - name: @s\n      run: |\n        echo \"@w\" >> $$OUT\n        ./@w --limit=@n\n    - { uses: @w/@w, with: { @e: true } }\n" },
+    Sample { lang: "css", head: ":root {\n  --@a: #@n;\n  --@b: clamp(1rem, @nvw, @npx);\n}\n", body: "\n/* @s */\n.@w-@j > a:not(:hover)::before,\n@@media (min-width: @npx) {\n  background: color-mix(in oklab, var(--@a) @n%, transparent);\n  transition: transform @nms cubic-bezier(.2, .8, .2, 1);\n  content: \"@w\";\n  margin: calc(var(--@b) * -1) auto 0 !important;\n}\n" },
+    Sample { lang: "html", head: "<!doctype html>\n<!-- @s -->\n<main id=\"@a\" data-@b=\"@n\">\n", body: "  <section class=\"@w @w-@j\" hidden>\n    <h2 style=\"color: #@n\">@t &amp; @w</h2>\n    <img src=\"/@w/@w.png\" alt=\"@s\" width=@n loading='lazy'>\n    <button onclick=\"@a(@n)\" disabled>@w</button>\n  </section>\n", tail: "</main>\n" },
+    Sample { lang: "sh", head: "#!/usr/bin/env bash\nset -euo pipefail\n@A=\"$${1:-@w}\"\n", body: "\n# @s\n@w@j() {\n  local n=@n\n  for f in \"$$HOME\"/@w/*.{md,txt}; do\n    [[ -f \"$$f\" && $$n -gt @n ]] || continue\n    curl -fsSL \"https://example.com/@w?page=$$n\" | sed -E 's/[0-9]+/@w/g' > \"/tmp/@w.$$$$\"\n  done\n}\n" },
+    Sample { lang: "java", head: "package com.example.@a;\n\nimport java.util.*;\n", body: "\n/** @s */\n@@Deprecated\npublic final class @A@j<T extends Comparable<T>> implements Runnable {\n    private static final long @B = 0x@nL;\n    @@Override public void run() {\n        var @c = new ArrayList<Map<String, Integer>>(@n);\n        if (@c.isEmpty()) throw new IllegalStateException(\"@s\");\n        System.out.printf(\"%d%n\", @B * @n); // @s\n    }\n}\n" },
+    Sample { lang: "cpp", head: "#include <vector>\n#include <string_view>\n\nnamespace @a {\n", body: "\n// @s\ntemplate <typename T, std::size_t N = @n>\n[[nodiscard]] constexpr auto @w@j(const std::vector<T>& @b, std::string_view @c) noexcept -> double {\n    double @d = @n.25f;\n    for (auto&& x : @b) { @d += static_cast<double>(x) * N; }\n    return @c == \"@w\\n\" ? @d : -1.0;\n}\n", tail: "}  // namespace @a\n" },
+    Sample { lang: "swift", head: "import Foundation\n", body: "\n/// @s\npublic struct @A@j: Codable, Hashable {\n    let @b: String\n    var @c: [Int]? = nil\n    func @d(_ limit: Int = @n) async throws -> String {\n        guard let first = @c?.first, first > limit else { return \"@w \\(limit)\" }\n        return @b + \"@s\"\n    }\n}\n" },
+    Sample { lang: "graphql", head: "# @s\nscalar @A\n", body: "\n\"\"\"@s\"\"\"\ntype @B@j implements Node @@key(fields: \"id\") {\n  id: ID!\n  @c(first: Int = @n, after: String): [@A!]!\n  @d: Float @@deprecated(reason: \"@w\")\n}\n" },
+    Sample { lang: "toml", head: "# @s\n[package]\nname = \"@a\"\nversion = \"@n.0.0\"\n", body: "\n[@w.\"@w-@j\"]\n@b = [\"@w\", '@w', \"@w\"]\n@c = @n.5\n@d = { path = \"../@w\", optional = true }\nsince = 2026-12-@nT00:00:00Z\n" },
+    Sample { lang: "md", head: "---\ntitle: @t\n---\n\n# @t\n", body: "\n## @t @j\n\n@s **@w** and `@w`, or [@w](./@w.md).\n\n- [ ] @s\n- @w\n\n> @s\n" },
+]
+
+/// How a block of code is shown: what stands after its language.
+priv const SHOWN: [str; 8] = ["", " title=\"@a/@b\"", " lineNumbers", " lineNumbers=@n {2,5-7}", " title=\"@b\" icon=terminal {1,3}", "", " title=\"@c\" lineNumbers", " {4-6}"]
+
+/// Whole blocks. The heavier ones are here more than once, so that they come more often.
+priv const BLOCKS: [str; 40] = [
+    "@p\n\n@p\n",
+    "@p\n",
+    "### @t [step]\n\n@p\n\n#### @t :badge[@w]{tone=tip}\n\n@p\n",
+    "- @s\n- **@w** @s\n  - @s\n  - `@w` @w\n    1. @s\n    2. @s\n       - @w [@w](#s-@i)\n- @s\n",
+    "- [x] @s\n- [ ] @s\n- [ ] ~~@s~~\n\n1. @s\n\n   :::tip[@t]\n   @p\n   :::\n\n2. @s\n",
+    "> @p\n>\n> - @s\n> - @w\n>\n> > @s\n",
+    ":::note[@t]\n@p\n:::\n\n:::warning\n@s\n\n:::danger[@t]\n@p\n\n@o\n:::\n:::\n",
+    "> [!IMPORTANT]\n> @p\n\n> [!TIP]\n> @s\n",
+    "@k\n",
+    "@k\n",
+    "@k\n",
+    "@k\n",
+    "@k\n",
+    "@k\n",
+    "@p\n\n@k\n",
+    ":::tabs\n::tab[@A]{icon=command}\n@p\n\n@o\n::tab[@B]\n@p\n\n- @s\n- @s\n::tab[@C]{icon=window}\n:::note\n@s\n:::\n@o\n:::\n",
+    ":::accordion\n::item[@t?]{open}\n@p\n\n@o\n::item[@t?]\n@p\n\n:::tip[@t]\n@p\n:::\n::item[@s]\n| @w | @w |\n|---|--:|\n| `@w` | @n |\n| @w | @n |\n::item[@t :badge[@w]]\n@k\n::item[@t?]\n@p\n:::\n",
+    ":::accordion{single}\n::item[@t?]\n@p\n::item[@t?]\n:::accordion\n::item[@t]\n@o\n::item[@t]\n:::details[@t]\n@p\n\n@o\n:::\n:::\n::item[@t?]\n- @s\n- @s\n::item[@t?]\n@p\n::item[@t?]\n@k\n::item[@t?]\n@p\n:::\n",
+    ":::accordion\n::item[@t?]\n@p\n::item[@t?]\n@p\n::item[@t?]\n@p\n::item[@t?]\n@p\n::item[@t?]\n@p\n::item[@t?]\n@p\n::item[@t?]\n@p\n::item[@t?]\n@p\n:::\n",
+    ":::details[@t]\n@p\n\n@k\n:::\n",
+    ":::steps\n### @t\n@p\n\n@o\n### @t\n@p\n### @t\n@o\n\n@s\n:::\n",
+    ":::cards\n::card[@t](#s-@i){icon=folder}\n@s\n::card[@t](#s-@i){icon=rocket}\n@s\n::card[@t](#s-@i){icon=sliders wide}\n@s\n:::\n",
+    ":::files\n@a/\n  @b.blood    @w @w {highlight}\n  @c.json\n  @d/\n    @e.md     @w `@w`\n    @f/ {closed}\n      @w.ts\n      @w.css\n      @w.png\n  README.md\n:::\n",
+    ":::fields[@A]\n/// @s\npub @a: str\n/// @s\n///\n/// @s\npub @b: Vec<@A> = []\n/// Deprecated: Use `@a`.\npub @c: u64 = @n\n/// @s\npub @d: Option<fn(str, u64) -> bool> = .None\n:::\n",
+    "```mermaid\nflowchart LR\n  a[@w] --> b(@w @w)\n  b --> c{@w?}\n  c -->|@w| d[@w]\n  c -->|@w| e([@w])\n  d -.-> f[(@w)]\n  e ==> f\n  f --> a\n```\n",
+    "```mermaid title=\"@t\"\nsequenceDiagram\n  participant A as @w\n  participant B as @w\n  participant C as @w\n  A->>B: @w @w\n  B->>C: @w\n  loop @w\n    C-->>B: @w @n\n  end\n  B-->>A: @w\n  Note over A,B: @w @w\n```\n",
+    "```mermaid\nstateDiagram-v2\n  [*] --> @a\n  @a --> @b: @w\n  @b --> @c: @w @w\n  @c --> @a\n  @c --> [*]\n```\n",
+    "```mermaid\nclassDiagram\n  class @A {\n    +str @a\n    -u64 @b\n    +@c(limit) bool\n  }\n  class @D\n  @A <|-- @D\n  @A --> @E : @w\n```\n",
+    "@s\n\n```math\n\\sum_{i=1}^{n} \\frac{x_i^{@n} + \\sqrt{@n}}{\\alpha_i \\cdot i!} = \\int_0^{\\infty} e^{-t^2} \\, dt\n```\n\n```math\n\\begin{pmatrix} a_{11} & a_{12} & @n \\\\ a_{21} & \\frac{1}{@n} & a_{23} \\\\ 0 & \\beta & \\gamma^2 \\end{pmatrix}\n```\n",
+    "```math\nf(x) = \\begin{cases} x^2 + @n & x > 0 \\\\ \\sqrt{x} & x \\le 0 \\end{cases}\n```\n\n@p\n",
+    "| @w | @w | @w | @w |\n|:---|:--:|--:|---|\n@r| `@a@n` | **@w** @w | @n | @s |\n",
+    "| @t | @w | @w |\n|---|---|--:|\n@r| [@w](#s-@i) | :badge[@w]{tone=warning} `@w` | @n.@n |\n",
+    "```npm\nnpm install @w @w -D\nnpx @w --init\n```\n",
+    "```sh tab=\"@a\" tab-group=\"@c\"\n@w install @w@n\n```\n\n```sh tab=\"@b\" tab-group=\"@c\"\ncurl -fsSLO https://example.com/@w.sh && sh @w.sh\n```\n",
+    "```console\n$ @w sort ~/@w\nmoved @n files into @n folders\n$ @w --limit @n\n@s\n```\n",
+    "```diff\n--- a/@a.ts\n+++ b/@a.ts\n@@@@ -@n,6 +@n,8 @@@@\n   const @b = @n\n-  return @c(@b)\n+  // @s\n+  return @c(@b, @n)\n }\n```\n\n```blood\nfn @a(rows: u64) -> u64 {\n    rows / @n // [!code --]\n    (rows + @n) / @n // [!code ++]\n    // [!code highlight]\n    rows * 2\n}\n```\n",
+    ":::compare\n::side[Before]\n@o\n::side[After]\n@o\n:::\n",
+    "::github[madster456/bloody]{description=\"@s\"}\n\n:::banner[@w]{icon=rocket}\n@s\n:::\n",
+    "@p[^n@i-@j]\n\n@s\n",
+    "<div class=\"note\">\n\n@p\n\n</div>\n\n---\n\n@p\n",
+]
+
+/// What makes one section.
+priv struct Writer {
+    rng: std.rand.Rng
+    words: Vec<str>
+    section: u64
+    /// How often `@j` was used.
+    used: u64 = 0
+    /// The marks of the footnotes that still need their note.
+    notes: Vec<str> = []
+}
+
+priv fn Writer.word(mut w: Writer) -> str {
+    let n = w.words.len()
+    w.words[w.rng.below(n)].clone()
+}
+
+priv fn capital(word: str) -> str {
+    let s: [u8] = word
+    let out = std.bytes.Bytes.new()
+    for i in 0..s.len() { out.push_byte(if i == 0 && s[i] >= 'a' && s[i] <= 'z' { s[i] - 32 } else { s[i] }) }
+    out.to_str() ?? ""
+}
+
+priv fn Writer.words_in(mut w: Writer, count: u64, mut out: std.bytes.Bytes) {
+    for i in 0..count {
+        let word = w.word()
+        if i > 0 { out.push_byte(' ') }
+        out.push_str(if i == 0 { capital(word) } else { word })
+    }
+}
+
+/// A paragraph as documentation has them: mostly words, with something in every sentence that has to be read.
+priv const MARKED: [str; 16] = ["**@w @w**", "*@w*", "~~@w~~", "`@w_@w`", "`let @a: u64 = @n{:blood}`", "[@w @w](#s-@i)", ":badge[@w]{tone=tip}", ":kbd[Ctrl+K]", ":icon[box]", ":term[@w]{def=\"@s\"}", "`x^{@n} + \\sqrt{y}{:math}`", "https://example.com/@w/@n", "`@w: @n{:ts}`", "***@w***", "[`@w`](#s-@i)", "@n&nbsp;%"]
+
+priv fn Writer.paragraph(mut w: Writer, mut out: std.bytes.Bytes) {
+    let sentences = 2 + w.rng.below(3)
+    for i in 0..sentences {
+        if i > 0 { out.push_byte(' ') }
+        let before = 4 + w.rng.below(8)
+        let after = 3 + w.rng.below(7)
+        w.words_in(before, mut out)
+        out.push_byte(' ')
+        let at = w.rng.below(MARKED.len())
+        w.fill(MARKED[at], mut out)
+        for _ in 0..after {
+            out.push_byte(' ')
+            out.push_str(w.word())
+        }
+        out.push_byte('.')
+    }
+}
+
+/// Writes a block of code in a language of its own, with what is repeated `times` times.
+priv fn Writer.code(mut w: Writer, times: u64, shown: bool, mut out: std.bytes.Bytes) {
+    let sample = CODE[w.rng.below(CODE.len())]
+    // Markdown shown as code may hold fences of its own.
+    let fence = if sample.lang == "md" { "````" } else { "```" }
+    out.push_str(fence)
+    out.push_str(sample.lang)
+    let text = sample.head.clone()
+    for _ in 0..times { text.push(sample.body) }
+    text.push(sample.tail)
+    let how = if shown { SHOWN[w.rng.below(SHOWN.len())] } else { "" }
+    w.fill("$how\n$text", mut out)
+    out.push_str(fence)
+}
+
+/// Writes `template` with its signs filled in.
+priv fn Writer.fill(mut w: Writer, template: str, mut out: std.bytes.Bytes) {
+    let s: [u8] = template
+    let names: Vec<str> = []
+    for _ in 0..6 {
+        let name = w.word()
+        // Two names of a block are never the same, and none is a word of a language.
+        names.push(if name.len() < 4 { "${name}_${names.len()}x" } else { "$name${names.len()}" })
+    }
+    let i: u64 = 0
+    while i < s.len() {
+        if s[i] != '@' || i + 1 >= s.len() {
+            out.push_byte(s[i])
+            i += 1
+            continue
+        }
+        let sign = s[i + 1]
+        i += 2
+        if sign >= 'a' && sign <= 'f' {
+            out.push_str(names[(sign - 'a').to_u64()])
+        } else if sign >= 'A' && sign <= 'F' {
+            out.push_str(capital(names[(sign - 'A').to_u64()]))
+        } else if sign == 'r' {
+            // The rest of the template is a row, and there are several.
+            let row = template[i..].clone()
+            for _ in 0..4 + w.rng.below(9) { w.fill(row, mut out) }
+            return
+        } else {
+            w.sign(sign, mut out)
+        }
+    }
+}
+
+priv fn Writer.sign(mut w: Writer, sign: u8, mut out: std.bytes.Bytes) {
+    match sign {
+        'w' => out.push_str(w.word())
+        'W' => out.push_str(capital(w.word()))
+        'n' => { let n = 1 + w.rng.below(98); out.push_str("$n") }
+        'i' => { let n = w.section; out.push_str("$n") }
+        'j' => {
+            w.used += 1
+            let n = w.used
+            out.push_str("$n")
+        }
+        't' => { let n = 2 + w.rng.below(3); w.words_in(n, mut out) }
+        's' => {
+            let n = 5 + w.rng.below(9)
+            w.words_in(n, mut out)
+            out.push_byte('.')
+        }
+        'p' => w.paragraph(mut out)
+        'k' => { let n = 1 + w.rng.below(3); w.code(n, true, mut out) }
+        'o' => w.code(1, false, mut out)
+        _ => out.push_byte(sign)
+    }
+}
+
+/// The Markdown of section `number` of the text that `seed` gives.
+pub fn section(seed: u64, number: u64) -> str {
+    let w = Writer {
+        rng: std.rand.seeded(std.rand.splitmix_mix(seed ^ (number << 20)))
+        words: WORDS.split(" ")
+        section: number
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("## ")
+    w.words_in(3, mut out)
+    out.push_str(" $number [#s-$number]\n\n")
+    while out.len() < SECTION {
+        let at = w.rng.below(BLOCKS.len())
+        let first = w.used
+        w.fill(BLOCKS[at], mut out)
+        out.push_byte('\n')
+        if at == BLOCKS.len() - 2 {
+            let mark = first + 1
+            w.notes.push("n$number-$mark")
+        }
+    }
+    for i in 0..w.notes.len() {
+        let mark = w.notes[i].clone()
+        out.push_str("[^$mark]: ")
+        w.paragraph(mut out)
+        out.push_str("\n\n")
+    }
+    out.to_str() ?? ""
+}
+
+/// How many sections make `megabytes`.
+pub fn sections_in(megabytes: u64) -> u64 { megabytes * 1_000_000 / SECTION + 1 }
