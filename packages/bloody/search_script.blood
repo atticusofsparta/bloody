@@ -302,7 +302,7 @@ pub const SCRIPT: str = r#"(() => {
         if (t === w) weight = 1;
         else if (!u.name && stem(t) === root) { whole = true; weight = 0.9; }
         // While a word is being typed it can still become a longer one, unless it is one already.
-        else if (open && u.last && !exact) weight = 0.5 + 0.35 * w.length / t.length;
+        else if (open && u.last && (!exact || u.common)) weight = 0.5 + 0.35 * w.length / t.length;
         else if (open && w.length > 2) weight = (exact ? 0 : 0.15) + 0.35 * w.length / t.length;
         if (!weight) return;
         it.weight = weight;
@@ -338,7 +338,7 @@ pub const SCRIPT: str = r#"(() => {
         c.list.forEach(it => {
           if (!c.exact || it.weight >= 0.9) count += it.to - it.from;
         });
-        count = Math.min(count, docs);
+        count = Math.min(count, units.length + ask.names.length > 1 ? docs : docs / 2);
         var rare = Math.log(1 + (docs - count + 0.5) / (count + 0.5)) * (u.name ? 1.5 : u.common && !(needed & bit) ? 0.25 : 1);
         c.list.forEach(it => {
           var places = it.places, weight = it.weight * rare;
@@ -383,7 +383,7 @@ pub const SCRIPT: str = r#"(() => {
     // A closer look at the best pages: whether what was typed is there as it was typed, how much
     // of a title or a heading was asked for, and how close to each other the words are.
     function look(list, ask, weight) {
-      var near = new Map(), shown = ask.units.filter(u => u.need), last = ask.units[ask.units.length - 1], going = last.last && !last.found.whole;
+      var near = new Map(), shown = ask.units.filter(u => u.need), last = ask.units[ask.units.length - 1], going = last.last && (!last.found.whole || last.common);
       list.forEach(it => {
         // The title is looked at even when nothing but a keyword was found in it.
         near.set(ix.first[it.page], []);
