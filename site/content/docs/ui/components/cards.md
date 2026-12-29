@@ -71,12 +71,12 @@ the title and not the whole text. A link to another site opens in a new tab.
   background: none;
   box-shadow: inset 0 0 0 1px var(--bd-line-strong);
 }
-.bd-card:hover { box-shadow: inset 0 0 0 1px var(--bd-accent); }
+.bd-card:hover { box-shadow: inset 0 0 0 1px var(--bd-ink); }
 ```
 ::result
 :::cards
 ::card[Outlined](./cards.md){icon=box}
-The line takes the accent under the pointer.
+The line gets stronger under the pointer.
 ::card[Not filled](./cards.md){icon=layers}
 The ground is the page's own.
 :::

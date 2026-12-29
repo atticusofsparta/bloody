@@ -91,7 +91,8 @@ quote, put `>` before them.
 2. Run it.
 :::
 
-An inline component can go anywhere text can, headings, titles and table cells included.
+An inline component can go anywhere text can: into headings, table cells and the `[Label]` of a block. The `title` at the top of a page is
+plain text.
 
 Nothing is called inside a code fence or a code span. To write an inline component's syntax as plain text, put a
 backslash before the colon: `\:badge[text]`.

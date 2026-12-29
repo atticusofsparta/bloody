@@ -31,7 +31,6 @@ More of `Options` is about the layout:
 | Option | What it does |
 |---|---|
 | `width: .Wide` | Sets the text wider, for pages that are mostly tables and code |
-| `contents` | How the list of headings shows the reader's place: `.Rail`, `.Line` or `.Block` |
 | `open_level: 1` | Starts with the outermost folders of the sidebar open |
 | `folded: true` | Starts with the sidebar hidden, until the reader shows it |
 | `banner: .Dithered` | Draws [`Site.banner`](../components/banner.md#across-the-whole-site) with square cells at both ends |
@@ -131,8 +130,9 @@ hides the switch:
 
 ## The logo and the icon
 
-`Site.logo` is an inline SVG, drawn beside the title. Use `currentColor` or a `--bd-` property in it, and it follows the
-theme. 
+`Site.logo` is an inline SVG, drawn next to the site's name. Use `currentColor` or a `--bd-` property in it, and it follows the
+theme.
+
 `Site.favicon` names the icons for browser tabs and bookmarks, from `public`. With several, a browser takes the one that suits it:
 
 ```blood deps=bloody

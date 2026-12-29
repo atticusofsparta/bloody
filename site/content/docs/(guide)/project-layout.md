@@ -42,7 +42,7 @@ the commands say `cd docs` first. From another folder it finds no pages and says
 
 ```console
 $ docs/docs check
-bloody: content/docs: not found
+bloody: content/docs: is not there, so the site has no pages. Write the first one in `content/docs/index.md`: `# Welcome` on a line of its own, and some text under it
 ```
 
 Each of those folders is a field of [`Site`](./reference/site.md): `content`, `public_dir`, `ui` and `out`.

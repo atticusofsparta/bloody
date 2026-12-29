@@ -155,6 +155,13 @@ jobs:
 
 We have not run this workflow on GitHub yet. Its commands are those above, and the rest follows GitHub's documentation.
 
+### A custom domain
+
+With a custom domain, such as `docs.example.com`, state it as the `origin`, and leave `root` empty, since the site is then at the top of its host.
+Connecting the domain is done at the host. On GitHub Pages it is a field under Settings, Pages.
+
+### With live views
+
 A site with [live views](./writing/live-views.md) needs `scripts/ui-views.sh docs` before the build, and `wasm-ld` for that.
 
 ## In a folder of a host, under a base path [#in-a-folder-of-a-host]

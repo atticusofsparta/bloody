@@ -11,7 +11,7 @@ priv const ARTICLE_STYLE: str = r#".bd-page { display: grid; grid-template-colum
   /* Known from the panel, not from the list: the browser paints a long article before it has read
      what follows it, and the column would jump when the list arrives. */
   .bd-panel:not(.bd-no-toc, .bd-full) .bd-page { grid-template-columns: minmax(0, var(--bd-article)) var(--bd-toc); }
-  .bd-toc { display: block; }
+  .bd-toc { display: flex; }
   .bd-panel:not(.bd-no-toc, .bd-full) .bd-toc-menu { display: none; }
   .bd-panel:not(.bd-no-toc, .bd-full) .bd-toc-menu + .bd-split { margin-inline-start: auto; }
 }
@@ -64,7 +64,7 @@ priv const ARTICLE_STYLE: str = r#".bd-page { display: grid; grid-template-colum
 .bd-prose li:has(> input[type="checkbox"], > p > input[type="checkbox"]) { list-style: none; margin-inline-start: -1.5rem; }
 .bd-anchor { position: absolute; inset-inline-end: 100%; padding-inline-end: 0.5rem; color: var(--bd-faint) !important; font-weight: 400; text-decoration: none !important; opacity: 0; }
 .bd-prose :is(h2, h3, h4, h5, h6):hover > .bd-anchor, .bd-anchor:focus-visible { opacity: 1; }
-.bd-anchor:hover { color: var(--bd-accent) !important; }
+.bd-anchor:hover { color: var(--bd-ink) !important; }
 :target { scroll-margin-top: 0; }
 
 /* Tables */
@@ -116,30 +116,29 @@ priv const ARTICLE_STYLE: str = r#".bd-page { display: grid; grid-template-colum
   .bd-pager .bd-next { grid-column: 1; }
 }
 
-/* The contents beside the article */
-.bd-toc { position: sticky; inset-block-start: calc(var(--bd-top) + var(--bd-bar) + 3rem); align-self: start; max-height: calc(100vh - var(--bd-top) - var(--bd-bar) - 5rem); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; margin-inline-start: -4px; padding-inline-start: 4px; font-size: var(--bd-ui); line-height: 1.4; }
-.bd-toc > p { margin: 0 0 0.625rem; color: var(--bd-ink); }
-.bd-toc ol, .bd-toc-menu ol { position: relative; margin: 0; padding: 0; list-style: none; }
-.bd-toc a, .bd-toc-menu a { display: block; padding-block: 0.25rem; color: var(--bd-muted); text-decoration: none; overflow-wrap: anywhere; }
-.bd-toc a:hover, .bd-toc-menu a:hover, .bd-toc a[data-on], .bd-toc-menu a[data-on] { color: var(--bd-ink); }
-.bd-toc a { padding-inline: 1rem 0.25rem; border-inline-start: 1px solid var(--bd-line); }
-.bd-toc .bd-d3 a { padding-inline-start: 1.625rem; }
-.bd-toc .bd-d4 a { padding-inline-start: 2.25rem; }
-.bd-toc-menu a { padding: 0.375rem 0.5rem; border-radius: calc(var(--bd-radius-card) - 4px); }
-.bd-toc-menu a:hover { background: var(--bd-active); }
-.bd-toc-menu .bd-d3 a { padding-inline-start: 1.25rem; }
-.bd-toc-menu .bd-d4 a { padding-inline-start: 2rem; }
-/* With the script the line follows the depth, and a second one over it lights the part in view */
-.bd-toc ol[data-rail] a { border-color: transparent; }
-.bd-rail { position: absolute; inset-block-start: 0; inset-inline-start: 0; overflow: visible; pointer-events: none; }
-.bd-rail path { fill: none; stroke-width: 1px; stroke: var(--bd-line-strong); shape-rendering: crispEdges; }
-.bd-rail-lit { clip-path: inset(var(--bd-from, 0) -4px calc(100% - var(--bd-to, 0px)) -4px); transition: clip-path 180ms ease-out; }
-.bd-rail-lit path { stroke: var(--bd-accent); }
-.bd-rail-cell { position: absolute; inset-block-start: 0; inset-inline-start: 0; width: 5px; height: 5px; background: var(--bd-accent); transform: translate(var(--bd-x, 0), var(--bd-y, 0)); transition: transform 180ms ease-out; pointer-events: none; }
-[data-contents="block"] .bd-toc a { padding: 0.3125rem 0.625rem; border: 0; border-radius: var(--bd-radius-chip); }
-[data-contents="block"] .bd-toc .bd-d3 a { padding-inline-start: 1.25rem; }
-[data-contents="block"] .bd-toc .bd-d4 a { padding-inline-start: 1.875rem; }
-[data-contents="block"] .bd-toc a[data-on] { background: var(--bd-raised); }
+/* The contents beside the article: a line, and over it a thumb that covers the headings in view */
+.bd-toc { position: sticky; inset-block-start: calc(var(--bd-top) + var(--bd-bar) + 2.875rem); flex-direction: column; align-self: start; max-height: calc(100vh - var(--bd-top) - var(--bd-bar) - 4.5rem); font-size: var(--bd-ui); line-height: 1.4; }
+.bd-toc-head { display: flex; align-items: center; gap: 0.5rem; flex: none; height: 1.5rem; color: var(--bd-muted); }
+.bd-toc-head > .bd-icon { width: 0.875rem; height: 0.875rem; }
+.bd-read { display: flex; align-items: center; gap: 0.375rem; margin-inline-start: auto; color: var(--bd-faint); font-size: 0.75rem; line-height: 1rem; font-variant-numeric: tabular-nums; }
+/* A box of its own, so that a new number moves nothing around it */
+.bd-read-amount { width: 2.375rem; height: 1rem; contain: strict; text-align: end; white-space: nowrap; }
+.bd-ring { flex: none; transform: rotate(-90deg); }
+.bd-ring circle { stroke: var(--bd-active); }
+.bd-ring circle + circle { stroke: var(--bd-ink); }
+:root[data-short] .bd-read { display: none; }
+.bd-toc-list { position: relative; }
+.bd-toc > .bd-toc-list { min-height: 0; margin-block-start: 0.5rem; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.bd-toc-list ol { margin: 0; padding: 0; list-style: none; }
+.bd-toc-list > ol { box-shadow: inset 1px 0 0 var(--bd-line); }
+.bd-toc-list > ol:dir(rtl) { box-shadow: inset -1px 0 0 var(--bd-line); }
+.bd-toc-list a { display: block; padding-block: 0.3125rem; padding-inline: 0.875rem 0.25rem; color: var(--bd-muted); text-decoration: none; overflow-wrap: anywhere; }
+.bd-toc-list .bd-d3 a { padding-inline-start: 1.625rem; }
+.bd-toc-list .bd-d4 a { padding-inline-start: 2.375rem; }
+.bd-toc-list a:hover, .bd-toc-list a[data-on] { color: var(--bd-ink); }
+/* One pixel high, stretched to the headings it covers: moving it is no work for the page */
+.bd-toc-thumb { position: absolute; inset-block-start: 0; inset-inline-start: 0; width: 1px; height: 1px; background: var(--bd-ink); transform: scaleY(0); transform-origin: 0 0; pointer-events: none; }
+:root[data-ready] .bd-toc-thumb { transition: transform 200ms cubic-bezier(0.2, 0, 0, 1); }
 
 /* Nothing at this address */
 .bd-missing { display: grid; justify-items: center; align-content: center; min-height: calc(100dvh - var(--bd-top) - var(--bd-bar) - var(--bd-gap)); padding: 2rem 1.25rem 6rem; text-align: center; }
@@ -155,20 +154,16 @@ priv const ARTICLE_STYLE: str = r#".bd-page { display: grid; grid-template-colum
   .bd-title h1 { font-size: 2rem; }
   .bd-lede { font-size: 1.0625rem; }
   .bd-page { padding-top: 1.25rem; }
-  .bd-panel:not(.bd-no-toc) .bd-crumbs-top { display: block; margin-bottom: 0.625rem; color: var(--bd-muted); font-size: var(--bd-ui); line-height: 1.4; }
-  .bd-crumbs-top ol { flex-wrap: wrap; }
-  .bd-crumbs-top li { display: flex; align-items: center; }
-  .bd-crumbs-top .bd-icon { width: 0.75rem; height: 0.75rem; margin-inline: 0.375rem; color: var(--bd-faint); }
-  .bd-crumbs-top .bd-pill { height: auto; padding: 0; background: none; color: inherit; }
+  .bd-panel:not(.bd-no-toc) .bd-crumbs-top { display: block; margin-bottom: 0.625rem; font-size: var(--bd-ui); line-height: 1.4; }
+  .bd-crumbs-top .bd-pill { display: inline; height: auto; padding: 0; background: none; color: inherit; line-height: inherit; }
   .bd-crumbs-top .bd-pill .bd-icon { display: none; }
   .bd-crumbs-top .bd-pill > span { text-box: normal; line-height: inherit; }
-  .bd-crumbs-top .bd-pill { line-height: inherit; }
-  .bd-crumbs-top a { position: relative; color: inherit; text-decoration: none; }
+  .bd-crumbs-top a { position: relative; }
   .bd-crumbs-top a::after { content: ""; position: absolute; inset: -0.6875rem -0.25rem; }
   .bd-prose h2 { font-size: 1.4375rem; margin-top: 2.5rem; }
   .bd-prose h3 { font-size: 1.1875rem; }
   .bd-anchor { display: none; }
-  .bd-toc-menu a { padding-block: 0.6875rem; }
+  .bd-toc-menu .bd-toc-list a { padding-block: 0.6875rem; }
   .bd-edit { min-height: 2.5rem; }
   .bd-feedback fieldset button, .bd-feedback .bd-button { height: 2.5rem; padding-inline: 1.125rem; }
   /* Smaller letters make a phone zoom in on the field */
