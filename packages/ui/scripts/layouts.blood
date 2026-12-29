@@ -101,9 +101,96 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   // The sidebar on wide screens: hidden and shown, its folders and its place kept between pages
   var toggle = doc.querySelector('.bd-side-toggle'), dock = doc.querySelector('.bd-dock');
   function setSidebar(open) {
-    if (open) delete root.dataset.sidebar; else root.dataset.sidebar = 'closed';
+    if (!open && sidebar && sidebar.contains(doc.activeElement)) toggle.focus({ preventScroll: true });
+    slide(function () { if (open) delete root.dataset.sidebar; else root.dataset.sidebar = 'closed'; });
     save('localStorage', 'bd-sidebar', open ? 'open' : 'closed');
     toggle.setAttribute('aria-expanded', String(open));
+  }
+
+  // Opening and closing lays the page out once, at its new width. Then every part of it moves from
+  // where it was to where it is with a transform, which is work for the compositor alone. A click
+  // halfway starts from where the parts are at that moment.
+  var shell = doc.querySelector('.bd-shell'), panel = doc.querySelector('.bd-panel'), article = doc.querySelector('.bd-article');
+  var calm = matchMedia('(prefers-reduced-motion: reduce)'), moves = [], edge = null;
+  function slide(change) {
+    var moving = sidebar && shell && panel && panel.animate && !calm.matches;
+    var rtl = getComputedStyle(root).direction === 'rtl', floating = root.dataset.layout === 'floating';
+    var parts = moving ? pieces(all('.bd-strip > *, .bd-page > *, .bd-panel > :not(.bd-strip, .bd-page)')) : [];
+    function start(el) { var r = el.getBoundingClientRect(); return r.width ? (rtl ? r.right : r.left) : null; }
+    function left() { return panel ? start(panel) : 0; }
+    // How far the sidebar is from its place beside the panel now: nothing, all the way, or between
+    var closed = root.dataset.sidebar === 'closed', peeking = closed && moving && !edge && getComputedStyle(sidebar).visibility === 'visible';
+    var share = edge ? edge.from + (edge.to - edge.from) * (edge.move.effect.getComputedTiming().progress || 0) : closed ? 1 : 0;
+    var was = parts.map(start), text = article ? start(article) : 0, side = left(), line = mark(), top = line && line.getBoundingClientRect().top;
+
+    moves.forEach(function (one) { one.onfinish = null; one.cancel(); });
+    moves = [];
+    edge = null;
+    root.dataset.sliding = '';
+    change();
+    var is = parts.map(start), way = (rtl ? 1 : -1) * (floating ? sidebar && sidebar.offsetWidth + 32 : Math.abs(left() - side));
+    if (line && window.scrollY > 0) window.scrollBy({ top: line.getBoundingClientRect().top - top, behavior: 'instant' });
+    if (!moving) return delete root.dataset.sliding;
+    // At either end of the page there may be nothing to scroll by: then the text glides to its height
+    if (line) top -= line.getBoundingClientRect().top;
+    if (article) text -= start(article);
+
+    var to = root.dataset.sidebar === 'closed' ? 1 : 0;
+    var how = { duration: Math.max(110, 220 * Math.abs(to - share)), easing: 'cubic-bezier(0.3, 0, 0.1, 1)' };
+    function move(el, from, end, pseudo, down) {
+      var one = el.animate([{ transform: 'translate(' + from + 'px, ' + (down || 0) + 'px)' }, { transform: 'translate(' + end + 'px, 0)' }], pseudo ? { duration: how.duration, easing: how.easing, pseudoElement: pseudo } : how);
+      moves.push(one);
+      return one;
+    }
+    edge = { from: share, to: to, move: move(sidebar, peeking ? 0 : way * share, way * to) };
+    if (!floating) move(shell, way * (share - to), 0, '::before');
+    parts.forEach(function (el, i) {
+      if (is[i] === null) return;
+      // The contents that have room again come with the text, not over it
+      if (was[i] === null) moves.push(el.animate([{ opacity: 0, transform: 'translateX(' + (el.matches('.bd-toc') ? text : 0) + 'px)' }, { opacity: 1, transform: 'none' }], how));
+      else {
+        var down = line && article.contains(el) ? top : 0;
+        if (Math.abs(was[i] - is[i]) > 0.5 || Math.abs(down) > 0.5) move(el, was[i] - is[i], 0, '', down);
+      }
+    });
+    edge.move.onfinish = function () {
+      moves = [];
+      edge = null;
+      // Out of sight already: it need not fade as it does after a look
+      sidebar.style.transition = 'none';
+      delete root.dataset.sliding;
+      getComputedStyle(sidebar).visibility;
+      sidebar.style.transition = '';
+    };
+  }
+
+  // Of a long article only the blocks near the window move: nobody sees the others, and the browser
+  // would have to paint them all
+  function pieces(list) {
+    var out = [];
+    list.forEach(function (el) {
+      var box = el.getBoundingClientRect(), height = window.innerHeight;
+      if (box.bottom < -height / 2 || box.top > height * 2) return;
+      if (box.height > height * 2 && el.children.length && el.matches('.bd-article, .bd-prose, section')) out = out.concat(pieces(all(':scope > *', el)));
+      else out.push(el);
+    });
+    return out;
+  }
+
+  // The first thing that starts under the bar: what the reader has in view keeps its height
+  function mark() {
+    if (!article) return null;
+    var bar = doc.querySelector('.bd-strip'), line = bar ? bar.getBoundingClientRect().bottom : 0, el = article;
+    for (;;) {
+      var next = null, box;
+      for (var i = 0; i < el.children.length && !next; i++) {
+        box = el.children[i].getBoundingClientRect();
+        if (box.height && box.bottom > line) next = el.children[i];
+      }
+      if (!next) return el;
+      el = next;
+      if (box.top >= line) return el;
+    }
   }
   if (toggle) {
     toggle.setAttribute('aria-expanded', String(root.dataset.sidebar !== 'closed'));
