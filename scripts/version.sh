@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 starter=packages/cli/new.blood
 # An address or a dependency that names a release, up to its number.
-named='madster456/bloody(\.git", tag: "|/|@)v'
+named='(madster456/bloody(\.git", tag: "|/|/blob/|@)|git clone --branch )v'
 number='[0-9]+\.[0-9]+\.[0-9]+'
 pages() { grep -rlE "$named$number" README.md site --include='*.md' --include='*.blood' || true; }
 
