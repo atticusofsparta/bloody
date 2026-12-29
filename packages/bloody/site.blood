@@ -134,6 +134,10 @@ pub struct Site {
     pub footer: str = ""
     /// CSS added after the theme's own, such as `:root { --bd-accent: #0a7; }`.
     pub style: str = ""
+    /// Every page gets the whole stylesheet and every script of the theme. A built site leaves out the
+    /// styles that nothing in its pages and scripts names. Set this when a script of yours fetches HTML
+    /// with components from elsewhere, or draws them with class names that it puts together.
+    pub whole_assets: bool = false
     /// The site's own components, on top of the theme's. One with the same name as a theme's
     /// replaces it.
     pub components: Vec<Component> = []
@@ -252,10 +256,20 @@ pub fn Site.asset_url(site: Site, name: str) -> str {
     "$root/assets/$file"
 }
 
-/// The file the asset `name` is in: search indexes other than the default language's are named
-/// after their language.
+/// Whether a build has written the theme asset `name`: one of `Theme.files`, say.
+pub fn Site.has_asset(site: Site, name: str) -> bool {
+    let file = asset_file(site, name)
+    for v in site.versions {
+        if v.name == file { return true }
+    }
+    false
+}
+
+/// The file the asset `name` is in: the search indexes and the page trees of other languages than the
+/// default one are named after their language.
 priv fn asset_file(site: Site, name: str) -> str {
-    if !name.starts_with("search") || !name.ends_with(".json") || lang_prefix(site).len() == 0 { return name.clone() }
+    let spoken = name.ends_with(".json") && (name.starts_with("search") || name.starts_with("tree"))
+    if !spoken || lang_prefix(site).len() == 0 { return name.clone() }
     let stem = name[0..name.len() - 5]
     let lang = site.lang
     "$stem.$lang.json"

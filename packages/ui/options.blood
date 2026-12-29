@@ -123,7 +123,9 @@ pub struct Options {
     /// question that names the address of its Markdown. Nothing is sent before the reader follows
     /// the link. It needs `Site.origin`.
     pub assistants: bool = true
-    /// Whether the browser fetches a page when the pointer rests on a link to it.
+    /// Whether the browser fetches a page when the pointer rests on a link to it, and changes to it
+    /// without loading a whole document. Where the site has a script of its own, it does so only when that
+    /// script says that it can follow: see `in_place`.
     pub prefetch: bool = true
     /// Your own header, on pages outside the docs and across the top of the notebook layout. This
     /// and the ones below are functions that answer HTML. Each has a usual one that yours can call
@@ -289,6 +291,33 @@ priv fn without_comments(css: str) -> str {
     out.to_str() ?? css
 }
 
+/// Says that `script`, one of the site's own at the end of `bloody.Theme.script`, can follow when the
+/// reader goes to another page of the docs without loading a document. A script that is not in here
+/// runs on every page that loads, and with it on a site every page loads.
+///
+/// After such a change the page fires `bd-arrive` on its new `<main>`, with everything in it, and
+/// then `bd-page` on `document`. An event from the way back has only the second one, since that `<main>`
+/// has been here before. A `<script>` in `Site.head` or in a page says the same with the attribute
+/// `data-bd-page`, and an element with `data-bd-load` says that its page has to be loaded.
+pub fn in_place(script: str) -> str {
+    "$FOLLOWS$script$FOLLOWS_NO_MORE"
+}
+
+priv const FOLLOWS: str = "\n/* bd-page */"
+priv const FOLLOWS_NO_MORE: str = "/* bd-page ends */\n"
+
+/// Whether all of `scripts` is in `in_place`.
+priv fn all_follow(scripts: str) -> bool {
+    let at: u64 = 0
+    while at < scripts.len() {
+        let from = bloody.html.find_or_end(scripts, FOLLOWS, at)
+        if scripts[at..from].trim().len() > 0 { return false }
+        if from == scripts.len() { return true }
+        at = bloody.html.find_or_end(scripts, FOLLOWS_NO_MORE, from) + FOLLOWS_NO_MORE.len()
+    }
+    true
+}
+
 /// The theme with every component of `bloody.ui`, in its usual look.
 pub fn theme() -> bloody.Theme {
     with(Options {})
@@ -297,28 +326,36 @@ pub fn theme() -> bloody.Theme {
 /// The theme with the settings `options`, such as `with(Options { layout: .Notebook })` or one
 /// of the presets, `with(Options.square())`.
 pub fn with(options: Options) -> bloody.Theme {
-    bloody.Theme {
+    let theme = bloody.Theme {
         page: bloody.ui.page,
         route: bloody.ui.route,
         not_found: bloody.ui.not_found,
         style: join([
             TOKENS.clone(), face_style(options.sans, "--bd-font-sans", SANS), face_style(options.mono, "--bd-font-mono", MONO),
             style_of(options), without_comments(join([
-                BASE_STYLE.clone(), SHELL_STYLE.clone(), SIDEBAR_STYLE.clone(),
+                ICON_STYLE.clone(), BASE_STYLE.clone(), SHELL_STYLE.clone(), SIDEBAR_STYLE.clone(),
                 ARTICLE_STYLE.clone(), SEARCH_STYLE.clone(), HOME_STYLE.clone(), layout_style(options.layout),
                 if options.sidebar_notice is .Some(_) { NOTICE_STYLE.clone() } else { "" },
                 if options.banner is .Dithered { DITHERED_BANNER.clone() } else { "" },
                 CODE_STYLE.clone(), COMPONENT_STYLE.clone(), PROSE_STYLE.clone(), LAST_STYLE.clone(),
             ])),
         ]),
-        script: join([
-            bloody.search.SCRIPT.clone(), LAYOUT_SCRIPT.clone(), CONTENTS_SCRIPT.clone(), SEARCH_SCRIPT.clone(),
-            CODE_SCRIPT.clone(), COMPONENT_SCRIPT.clone(),
-        ]),
+        script: slim(join([
+            KIT_SCRIPT.clone(), SHEET_SCRIPT.clone(), LAYOUT_SCRIPT.clone(),
+            CONTENTS_SCRIPT.clone(), OPEN_SCRIPT.clone(), COPY_SCRIPT.clone(), PAGES_SCRIPT.clone(),
+        ])),
+        page_scripts: page_scripts(),
+        prefixes: ["bd-", "tk-"],
+        unseen: ["bd-sidebar", "[data-late"],
+        files: .Some(theme_files),
         components: components(),
         icons: OWN_ICONS.split(" "),
         settings: settings_of(options),
         pieces: pieces_of(options),
         row: options.sidebar_row,
     }
+    // Whatever comes after it is the site's own: see `changes_in_place`.
+    let length = theme.script.len()
+    theme.settings.push(bloody.Attr { name: "script", value: "$length" })
+    theme
 }

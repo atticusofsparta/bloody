@@ -403,6 +403,8 @@ priv fn docs_around(site: bloody.Site, src: bloody.Source, around: Frame, titles
     // A panel of one's own may well come without the page's actions.
     let repo = "class=\"bd-repo\""
     f.repo_shown = panel.start.contains(repo) || inside.contains(repo) || panel.end.contains(repo)
+    f.waits = f.dev || has_styles(inside) || has_styles(panel.start) || has_styles(panel.end)
+    f.in_place = changes_in_place(site, f, layout) && follows(panel.start) && follows(inside) && follows(panel.end)
     push_open(mut out, site, f, layout, titles)
     if layout == "notebook" { push_own(mut out, site, src, f, .Header) }
     if layout == "dock" { push_dock(mut out, site, src, f) } else { push_topbar(mut out, site, f) }
@@ -460,8 +462,96 @@ pub fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let end = std.bytes.Bytes.with_capacity(4096)
     push_panel_end(mut end, site, src, view.index, f)
     let panel = Panel { start: start.into_str() ?? "", end: end.into_str() ?? "" }
-    docs_around(site, src, f, titles_of(site, src, at), own_layout(site), panel, view.body.html)
+    let body = view.body.html
+    if !view.dev {
+        if fold_of(body) is .Some(fold) {
+            f.fold = fold.blocks
+            return docs_around(site, src, f, titles_of(site, src, at), own_layout(site), panel, "${body[..fold.at]}${bloody.FOLD}${body[fold.at..]}")
+        }
+    }
+    docs_around(site, src, f, titles_of(site, src, at), own_layout(site), panel, body)
 }
+
+/// Where the first screen of an article ends, for sure.
+@derive(Copy)
+priv struct Fold {
+    /// The offset in its HTML.
+    at: u64
+    /// How many blocks are before it.
+    blocks: u64
+}
+
+/// About how many letters fill a window that `PHONE` is about.
+priv const FIRST_TEXT: u64 = 1500
+
+/// The blocks whose text is all in sight. A component may hide some, as closed rows and tabs do.
+priv const PLAIN: str = " p h1 h2 h3 h4 h5 h6 ul ol blockquote "
+
+/// The end of the first block of `html` that has `FIRST_TEXT` before it. Nothing for an article that is
+/// shorter, or whose tags do not match. What is not `PLAIN` counts as little, and code by its lines.
+priv fn fold_of(html: str) -> Option<Fold> {
+    let open: Vec<str> = []
+    let text: u64 = 0
+    let blocks: u64 = 0
+    let from: u64 = 0
+    let plain = false
+    let i: u64 = 0
+    while i < html.len() {
+        let tag = bloody.html.find_or_end(html, "<", i)
+        if plain { text += letters(html, i, tag) }
+        let end = bloody.html.find_or_end(html, ">", tag)
+        if end >= html.len() { return .None }
+        let name_from = if html.byte(tag + 1) == '/' { tag + 2 } else { tag + 1 }
+        let name_to = name_from
+        while name_to < end && html.byte(name_to) != ' ' && html.byte(name_to) != '/' && html.byte(name_to) != '\n' { name_to += 1 }
+        let name = html[name_from..name_to].clone()
+        i = end + 1
+        if open.len() == 0 {
+            from = tag
+            plain = PLAIN.contains(" $name ")
+        }
+        if html.byte(tag + 1) == '!' { continue }
+        if html.byte(tag + 1) == '/' {
+            // An end tag also ends what was left open inside.
+            let found = false
+            while open.len() > 0 && !found {
+                found = open[open.len() - 1] == name
+                open.truncate(open.len() - 1)
+            }
+            if !found { return .None }
+        } else if name == "script" || name == "style" {
+            i = bloody.html.find_or_end(html, "</$name>", end)
+            open.push(name)
+            continue
+        } else if !(html.byte(end - 1) == '/' || VOID.contains(" $name ")) {
+            open.push(name)
+            continue
+        }
+        if open.len() > 0 { continue }
+        blocks += 1
+        // A block has some height whatever is in it.
+        text += 40
+        if html[from..i].starts_with("<figure class=\"bd-code\"") {
+            let code = html[from..i].clone()
+            text += std.num.min(code.split("<span class=\"bd-line").len() * 30, 400)
+        }
+        if text >= FIRST_TEXT && i < html.len() { return .Some(Fold { at: i, blocks }) }
+    }
+    .None
+}
+
+/// How many letters `text` has between two places. Those of many languages take two or three bytes each.
+priv fn letters(text: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to {
+        let c = text.byte(i)
+        if c < 128 || c >= 192 { n += 1 }
+    }
+    n
+}
+
+/// Elements that have no end tag.
+priv const VOID: str = " area base br col embed hr img input link meta source track wbr "
 
 /// `bloody.Theme.not_found` of the standard theme: a page of the docs that says nothing is at
 /// this address, with the search field and a way back.

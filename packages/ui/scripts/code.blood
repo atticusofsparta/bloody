@@ -4,16 +4,12 @@ namespace bloody.ui
 /// Copy buttons, and the tabs of code that comes in versions. Tabs with a group switch with every
 /// other tab of that group on the page, by the `bd-tab` event, and are remembered. The button's
 /// words come from `bd-words` when the page is not in English: see `Labels.for_scripts`.
-pub const CODE_SCRIPT: str = r##"(function () {
+pub const CODE_SCRIPT: str = "$KIT_SCRIPT$COPY_SCRIPT"
+
+priv const COPY_SCRIPT: str = r##"(function (kit) {
   'use strict';
-  var doc = document;
-  var words = doc.getElementById('bd-words');
-  try { words = words ? JSON.parse(words.textContent) : {}; } catch (e) { words = {}; }
-  function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
-  // As in the script of the components
-  var kinds = [];
-  function each(sel, f) { kinds.push([sel, f]); all(sel).forEach(f); }
-  doc.addEventListener('bd-arrive', function (e) { kinds.forEach(function (one) { all(one[0], e.target).forEach(one[1]); }); });
+  var doc = document, all = kit.all, each = kit.each;
+  var word = kit.words({"copy_code":"Copy code","copied":"Copied"});
 
   // Copy buttons
   var draw = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
@@ -42,7 +38,7 @@ pub const CODE_SCRIPT: str = r##"(function () {
   function addCopy(holder, code) {
     var button = doc.createElement('button');
     var timer;
-    var name = words.copy_code || 'Copy code';
+    var name = word('copy_code');
     button.type = 'button';
     button.className = 'bd-copy';
     button.setAttribute('aria-label', name);
@@ -50,7 +46,7 @@ pub const CODE_SCRIPT: str = r##"(function () {
     button.addEventListener('click', function () {
       write(textOf(code)).then(function () {
         button.setAttribute('data-done', '');
-        button.setAttribute('aria-label', words.copied || 'Copied');
+        button.setAttribute('aria-label', word('copied'));
         clearTimeout(timer);
         timer = setTimeout(function () {
           button.removeAttribute('data-done');
@@ -93,8 +89,8 @@ pub const CODE_SCRIPT: str = r##"(function () {
     var before = button.getBoundingClientRect().top;
     choose(tabs, label);
     if (group) {
-      try { localStorage.setItem('bd-tab:' + group, label); } catch (e) {}
-      doc.dispatchEvent(new CustomEvent('bd-tab', { detail: { group: group, label: label } }));
+      try { localStorage.setItem(kit.tab + ':' + group, label); } catch (e) {}
+      doc.dispatchEvent(new CustomEvent(kit.tab, { detail: { group: group, label: label } }));
     }
     // Tabs further up may have changed their height: keep this one where it was.
     var moved = button.getBoundingClientRect().top - before;
@@ -118,15 +114,15 @@ pub const CODE_SCRIPT: str = r##"(function () {
     });
     if (tabs.dataset.group) {
       try {
-        var kept = localStorage.getItem('bd-tab:' + tabs.dataset.group);
+        var kept = localStorage.getItem(kit.tab + ':' + tabs.dataset.group);
         if (kept) choose(tabs, kept);
       } catch (e) {}
     }
   });
-  doc.addEventListener('bd-tab', function (e) {
+  doc.addEventListener(kit.tab, function (e) {
     all('.bd-code-tabs').forEach(function (tabs) {
       if (e.detail && tabs.dataset.group === e.detail.group) choose(tabs, e.detail.label);
     });
   });
-})();
+})(window.bloodyKit);
 "##

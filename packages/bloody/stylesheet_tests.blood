@@ -1,0 +1,173 @@
+/// Tests for `bloody.css`: what is left out of a stylesheet, and what never is.
+namespace bloody.css
+
+/// The rules of `css` that a page needs which holds `html`, in a window narrower than 880 pixels.
+priv fn first(css: str, html: str) -> str {
+    let sheet = Sheet.read(css)
+    sheet.write_first(sheet.look(html, ["drawer"]), 880, "/docs/assets")
+}
+
+/// The rules of `css` for a site whose only document is `html`, of a theme whose names start with `x-`.
+priv fn used(css: str, html: str) -> str {
+    let words = Words.new(["x-"])
+    words.look(html)
+    Sheet.read(css).write_for(words)
+}
+
+test "a stylesheet loses its comments and the spaces that mean nothing" {
+    assert compact("/* a */ .a , .b > .c { color: red ; margin: 0 0.5rem -0.25rem 10.5px; }\n\n") == ".a,.b>.c{color:red;margin:0 .5rem -.25rem 10.5px}"
+    assert compact("a:hover { color: red } a :hover { color: red }") == "a:hover{color:red}a :hover{color:red}"
+    assert compact("@media (min-width: 10px) and (hover) { a { width: calc(1px + 2px); } }") == "@media (min-width:10px) and (hover){a{width:calc(1px + 2px)}}"
+    assert compact("li:nth-child(n + 9) + li { top: 0 }") == "li:nth-child(n + 9) + li{top:0}"
+}
+
+test "what is in quotes stays as it is" {
+    let css = ".a::after{content:\"/* ; } 0.5  { */\"}"
+    assert compact(css) == css
+    let url = ".a{background:url(\"data:image/svg+xml,%3Csvg viewBox='0 0 0.5 1'  %3E\")}"
+    assert compact(url) == url
+    assert compact(".a { content: '\\'}' } .b { top: 0 }") == ".a{content:'\\'}'}.b{top:0}"
+}
+
+test "names with digits keep them" {
+    assert compact(".a0.b { top: 0.5px }") == ".a0.b{top:.5px}"
+    assert compact("a { color: rgb(0 0 0 / 0.28); font: 500 0.75rem/0.9 x }") == "a{color:rgb(0 0 0 / .28);font:500 .75rem/.9 x}"
+    assert compact(":root { --a: ; --b: 1px }") == ":root{--a: ;--b:1px}"
+}
+
+test "blocks that hold no rules are kept whole" {
+    let css = "@layer a,b;@font-face{font-family:\"F\";src:url(\"f.woff2\")}@keyframes x{from{top:0}50%{top:1px}}@property --p{syntax:\"*\";inherits:false}"
+    assert compact(css) == css
+    assert compact("@media print { } a { }") == ""
+    assert compact("a { top: 0") == "a{top:0}"
+}
+
+test "a rule inside a rule goes with it" {
+    assert compact(".a { top: 0; &:hover { top: 1px; } --x: 1px }") == ".a{top:0;&:hover{top:1px;}--x:1px}"
+}
+
+test "a site is sent the rules whose names it has" {
+    let css = ".x-a { top: 0 } .x-b { top: 1px } .x-a .x-b, .x-a .own { top: 2px } p { top: 3px }"
+    assert used(css, "<p class=\"x-a\">") == ".x-a{top:0}.x-a .own{top:2px}p{top:3px}"
+    assert used(css, "<p class=\"x-a x-b\">") == compact(css)
+    assert used("@media (hover) { .x-b { top: 0 } }", "") == ""
+}
+
+test "a name that a script puts together counts as there" {
+    assert used(".x-badge-tip { top: 0 }", "<script>el.className = 'x-badge-' + kind</script>") == ".x-badge-tip{top:0}"
+    // The prefix alone says nothing.
+    assert used(".x-badge-tip { top: 0 }", "<script>el.id = 'x-' + serial</script>") == ""
+}
+
+test "one of the choices in brackets is enough" {
+    let css = ":is(.x-a, .x-b) li { top: 0 } :where(.x-b) li { top: 1px } p:not(.x-b) { top: 2px } p:has(.x-b) { top: 3px }"
+    assert used(css, "<ul class=x-a>") == ":is(.x-a,.x-b) li{top:0}p:not(.x-b){top:2px}"
+}
+
+test "a custom property goes when nothing reads it, and stays when a page does" {
+    let css = ":root { --x-one: 1px; --x-two: var(--x-one); --x-three: 3px; --own: 4px } .x-a { top: var(--x-two) }"
+    assert used(css, "<p class=\"x-a\">") == ":root{--x-one:1px;--x-two:var(--x-one);--own:4px}.x-a{top:var(--x-two)}"
+    assert used(css, "<p style=\"top: var(--x-three)\">") == ":root{--x-three:3px;--own:4px}"
+}
+
+test "a page holds the rules for what is in it" {
+    let css = "a { top: 0 } b { top: 1px } .p { top: 2px } .q { top: 3px } .p > a, .q > a { top: 4px }"
+    assert first(css, "<div class=\"p\"><a>") == "a{top:0}.p{top:2px}.p>a{top:4px}"
+    // The words of the text are not elements.
+    assert first(css, "<i>b q</i> a &lt;b class=q>") == ""
+}
+
+test "what needs the reader comes later" {
+    let css = "a:hover, a.on { top: 0 } a:focus-visible { top: 1px } a:checked { top: 2px }"
+    assert first(css, "<a class=on>") == "a.on{top:0}a:checked{top:2px}"
+}
+
+test "what a window of that width does not use comes later" {
+    let css = "@media (min-width: 880px) { a { top: 0 } } @media (max-width: 879.98px) { a { top: 1px } } @container box (min-width: 61rem) { a { top: 2px } } @container (min-width: 40rem) { a { top: 3px } } @media print { a { top: 4px } }"
+    // What asks for nothing more than such a window needs no block around it.
+    assert first(css, "<a>") == "a{top:1px}@container (min-width:40rem){a{top:3px}}"
+    assert first("@media (max-width: 400px) { a { top: 0 } } @media (max-width: 1000px) and (hover) { a { top: 1px } }", "<a>") == "@media (max-width:400px){a{top:0}}@media (max-width:1000px) and (hover){a{top:1px}}"
+    // Anything that could still apply is there.
+    assert first("@media (min-width: 900px), (hover) { a { top: 0 } } @media not (min-width: 900px) { a { top: 1px } }", "<a>").len() > 80
+}
+
+test "an attribute counts with its value, and with what a script in the page may set" {
+    let css = "[data-kind=\"home\"] a { top: 0 } [data-kind=docs] a { top: 1px } [data-theme=\"dark\"] a { top: 2px } [data-side-open] a { top: 3px } a[href^=\"/\"] { top: 4px }"
+    let page = "<html data-kind=\"docs\"><a href=\"/\">"
+    assert first(css, page) == "[data-kind=docs] a{top:1px}a[href^=\"/\"]{top:4px}"
+    assert first(css, "$page<script>d.theme = 'dark'; d.sideOpen = ''</script>").contains("[data-side-open] a{top:3px}")
+    // A value that the script does not hold is one it cannot set.
+    assert !first(css, "$page<script>d.theme = d.kind</script>").contains("dark")
+    assert first(css, "$page<script>d.theme = 'dark'</script>").contains("[data-theme=\"dark\"] a{top:2px}")
+}
+
+test "what is closed is passed over, and what follows it is not" {
+    let css = "a { top: 0 } b { top: 1px } i { top: 2px } u { top: 3px }"
+    assert first(css, "<details><summary><a></a></summary><b></b><details open><b></b></details></details><i>") == "a{top:0}i{top:2px}"
+    assert first(css, "<details open><summary><a></a></summary><b></b></details><i>") == "a{top:0}b{top:1px}i{top:2px}"
+    assert first(css, "<dialog><b></b></dialog><template><b></b></template><style>b</style><!-- <b> --><i>") == "i{top:2px}"
+    assert first(css, "<aside class=\"drawer\"><aside><b></b></aside><b></b></aside><i>") == "i{top:2px}.drawer:where(:not(:target)){display:none}"
+    // Without its end tag nothing is passed over.
+    assert first(css, "<dialog><b></b><i>") == "b{top:1px}i{top:2px}"
+}
+
+test "an element without a class is another thing than one with a class" {
+    let css = "details:not([class]) { top: 0 } details:not([open]) { top: 1px }"
+    assert first(css, "<details class=\"m\"></details>") == "details:not([open]){top:1px}"
+    assert first(css, "<details></details>") == compact(css)
+}
+
+test "a page keeps the custom properties that its own rules and styles read" {
+    let css = ":root { --a: 1px; --b: var(--a); --c: 3px; --d: 4px } p { top: var(--b) } b { top: var(--c) }"
+    assert first(css, "<p>") == ":root{--a:1px;--b:var(--a)}p{top:var(--b)}"
+    assert first(css, "<html><i style=\"top: var(--d)\">") == ":root{--d:4px}"
+}
+
+test "layers keep their order when some of them are left out" {
+    let css = "@layer one { b { top: 0 } } @layer two { a { top: 1px } } @layer three { a { top: 2px } }"
+    assert first(css, "<a>") == "@layer one,two,three;@layer two{a{top:1px}}@layer three{a{top:2px}}"
+}
+
+test "addresses work from the page too" {
+    assert first("a { background: url(\"../fonts/a.png\") }", "<a>") == "a{background:url(\"/docs/fonts/a.png\")}"
+    assert first("a { background: url(a.png) }", "<a>") == "a{background:url(/docs/assets/a.png)}"
+    let same = "a{mask:url(\"data:image/svg+xml,x\"),url(/b.png),url(#c),url(https://example.com/d.png)}"
+    assert first(same, "<a>") == same
+}
+
+test "a stylesheet cannot end the element it is in" {
+    assert first("a::after { content: \"</style><b>\" }", "<a>") == "a::after{content:\"<\\/style><b>\"}"
+}
+
+test "a movement comes with the rule that names it" {
+    let css = "@keyframes go { to { top: 0 } } @keyframes stay { to { top: 0 } } a { animation: go 1s; transition: top 1s; cursor: pointer }"
+    assert first(css, "<a>") == "a{animation:go 1s}@keyframes go{to{top:0}}"
+}
+
+test "what is set again is sent once" {
+    let css = "a { top: 0; padding: 1px 2px; left: 0 } @media (max-width: 1000px) { a { top: 1px; padding: 3px } } b { top: 0 }"
+    assert first(css, "<a>") == "a{left:0}a{top:1px;padding:3px}"
+    // Not where the later rule asks for more, is of a layer, or may not be known to the browser.
+    assert first("a { top: 0 } @media (max-width: 400px) { a { top: 1px } }", "<a>") == "a{top:0}@media (max-width:400px){a{top:1px}}"
+    assert first("a { top: 0 } @layer x { a { top: 1px } }", "<a>") == "a{top:0}@layer x{a{top:1px}}"
+    assert first("a { height: 1px } a { height: 100dvh } a { color: red } a { color: light-dark(red, blue) }", "<a>").contains("a{height:1px}a{height:100dvh}a{color:red}")
+    assert first("a { top: 0 !important } a { top: 1px }", "<a>") == "a{top:0 !important}a{top:1px}"
+    // Other elements may match the other selector, so nothing follows from that.
+    assert first("a { top: 0 } a, b { top: 1px }", "<a><b>") == "a{top:0}a,b{top:1px}"
+}
+
+test "what the reader set in the system waits for the stylesheet" {
+    let css = "a { top: 0 } @media (forced-colors: active) { a { border: 1px solid } } @media (prefers-reduced-motion: reduce) { a { animation: none } }"
+    assert first(css, "<a>") == "a{top:0}"
+}
+
+test "what is not shown at first is hidden, and has no other rules" {
+    assert first(".drawer { top: 0 } .drawer .c { top: 1px } .c { top: 2px } [data-late] .c { top: 3px }", "<html data-late><i class=\"c\"><div class=\"drawer\"><i class=\"c\"></i></div>") == ".c{top:2px}[data-late] .c{top:3px}.drawer:where(:not(:target)){display:none}"
+}
+
+test "a name that is only looked for is not there" {
+    let css = ".x-a { top: 0 } .x-b { top: 1px } .x-c { top: 2px }"
+    assert used(css, "<script>all('.x-a, div > .x-b').length; el.className = 'x-c'</script>") == ".x-c{top:2px}"
+    assert used(css, "<p>The rule <code>.x-a { top: 0 }</code></p>") == ""
+    assert first(css, "<script>doc.querySelector('.x-a').classList.add('x-b')</script>") == ".x-b{top:1px}"
+}

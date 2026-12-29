@@ -1,0 +1,353 @@
+/// What the beginning of a word finds, when the words that start with it are in more files than a
+/// query should fetch: `c` on a big site. The build ranks the pages for it as the script does for
+/// any other question of one word, and writes down the best.
+namespace bloody.search
+
+/// How many pages an answer holds at most.
+priv const ANSWERS: u64 = 30
+
+/// How many of the best pages are looked at more closely, as in the script.
+priv const CLOSER: u64 = 80
+
+/// A word that is typed as it is: one without a `.` or a `_`.
+priv struct Term {
+    word: str
+    id: u64
+    size: u64
+}
+
+/// A word that the beginning can stand for, and how much it counts.
+@derive(Copy)
+priv struct Candidate {
+    id: u64
+    weight: f64
+    exact: bool
+    common: bool
+    open: bool
+    /// How much of the word was typed: all of it when it is another form of the same word.
+    typed: f64
+}
+
+/// A document or a page with what it counts.
+@derive(Copy)
+priv struct Scored {
+    at: u64
+    score: f64
+}
+
+/// A page that was found, with its documents.
+priv struct FoundPage {
+    page: u64
+    score: f64
+    docs: Vec<Scored>
+}
+
+/// Where in a title or a heading a candidate is.
+priv struct Named {
+    doc: u64
+    candidate: u64
+    place: Place
+}
+
+/// What of a title or a heading was asked for, see `said` in the script.
+@derive(Copy)
+priv struct Said {
+    like: u64
+    share: f64
+    single: bool
+}
+
+/// Room for the counts of every document and page, empty between two questions.
+priv struct Room {
+    docs: Vec<f64>
+    headings: Vec<bool>
+    titles: Vec<f64>
+    chosen: Vec<bool>
+    page_of: Vec<u64>
+}
+
+priv fn room_for(ix: Index) -> Room {
+    let page_of: Vec<u64> = Vec.with_capacity(ix.lengths.len())
+    for p in 0..ix.first.len() {
+        let end = if p + 1 < ix.first.len() { ix.first[p + 1] } else { ix.lengths.len() }
+        for _ in ix.first[p]..end { page_of.push(p) }
+    }
+    Room {
+        docs: Vec.filled(ix.lengths.len(), 0.0),
+        headings: Vec.filled(ix.lengths.len(), false),
+        titles: Vec.filled(ix.first.len(), 0.0),
+        chosen: Vec.filled(ix.first.len(), false),
+        page_of,
+    }
+}
+
+/// The words of the index that are typed as they are, in the order of `words`.
+priv fn plain_terms(ix: Index, words: Vec<str>) -> Vec<Term> {
+    let out: Vec<Term> = []
+    for word in words {
+        if word.contains(".") || word.contains("_") { continue }
+        if ix.terms.lookup(word) is .Some(id) { out.push(Term { word: word.clone(), id, size: letters(word) }) }
+    }
+    out
+}
+
+/// The best pages for `word`, the beginning of others: for each `page * 8 + n` and then `n` of its
+/// sections, counted from the page's first.
+priv fn answer_of(ix: Index, terms: Vec<Term>, mut room: Room, word: str) -> std.bytes.Bytes {
+    let half = if ix.guides < ix.first.len() { ix.first[ix.guides] } else { ix.lengths.len() }
+    let found: Vec<FoundPage> = []
+    find_in(ix, terms, mut room, word, 0, half, 1.0, mut found)
+    find_in(ix, terms, mut room, word, half, ix.lengths.len(), ASIDE_WEIGHT, mut found)
+    found.sort_by { a, b => by_score(a.score, b.score, a.page, b.page) }
+    let out = std.bytes.Bytes.with_capacity(256)
+    for i in 0..std.num.min(found.len(), ANSWERS) {
+        let docs = found[i].docs
+        let count: u64 = 0
+        let most: u64 = if i == 0 { 5 } else { 3 }
+        while count < docs.len() && count < most && docs[count].score >= docs[0].score * 0.25 { count += 1 }
+        push_number(mut out, found[i].page * 8 + count)
+        for k in 0..count { push_number(mut out, docs[k].at - ix.first[found[i].page]) }
+    }
+    out
+}
+
+/// The number after that of the last document of `page`.
+priv fn end_of(ix: Index, page: u64) -> u64 {
+    if page + 1 < ix.first.len() { ix.first[page + 1] } else { ix.lengths.len() }
+}
+
+/// The higher score first, and of two alike the lower number.
+priv fn by_score(a: f64, b: f64, one: u64, two: u64) -> std.Ordering {
+    if a > b { return std.Ordering.Less }
+    if b > a { return std.Ordering.Greater }
+    one.cmp(two)
+}
+
+/// Adds the pages with documents from `from` to `to` that `word` finds, each counted for `weight`.
+priv fn find_in(ix: Index, terms: Vec<Term>, mut room: Room, word: str, from: u64, to: u64, weight: f64, mut found: Vec<FoundPage>) {
+    let candidates = candidates_in(ix, terms, word, from)
+    if candidates.len() == 0 { return }
+    let exact = false
+    for one in candidates { if one.exact { exact = true } }
+    let whole = false
+    let count: u64 = 0
+    for one in candidates {
+        if one.weight >= 0.9 { whole = true }
+        if !exact || one.weight >= 0.9 { count += uses_in(ix, one.id, from) }
+    }
+    let docs = (to - from).to_f64()
+    let known = std.f64.min(count.to_f64(), docs / 2.0)
+    let rare = std.f64.ln(1.0 + (docs - known + 0.5) / (known + 0.5))
+
+    let names: Vec<Named> = []
+    for k in 0..candidates.len() {
+        let value = candidates[k].weight * rare
+        let posting = ix.postings[candidates[k].id].out.view_of()
+        let at: u64 = 0
+        let next: u64 = 0
+        while at < posting.len() {
+            let place = read_place(posting, mut at, mut next)
+            if place.doc < from { continue }
+            if place.doc >= to { break }
+            let page = room.page_of[place.doc]
+            if place.named { names.push(Named { doc: place.doc, candidate: k, place }) }
+            if place.title {
+                room.titles[page] = std.f64.max(room.titles[page], value * 5.0)
+            }
+            if place.heading { room.headings[place.doc] = true }
+            let uses: f64 = if place.count_at > 0 { digit(posting[place.count_at]).to_f64() * 2.2 / 63.0 } else { 0.0 }
+            let score = value * (uses + (if place.heading { 3.0 } else { 0.0 }))
+            room.docs[place.doc] = std.f64.max(room.docs[place.doc], score)
+        }
+    }
+
+    // The best pages, the best first. There are few places, so each is put right into its own.
+    let best: Vec<Scored> = []
+    let first_page = room.page_of[from]
+    let end_page = if to < ix.lengths.len() { room.page_of[to] } else { ix.first.len() }
+    for page in first_page..end_page {
+        let top: f64 = 0.0
+        let rest: f64 = 0.0
+        for doc in ix.first[page]..end_of(ix, page) {
+            if room.docs[doc] == 0.0 { continue }
+            // One word is asked for, so a title that has it says all of it.
+            if room.titles[page] > 0.0 || room.headings[doc] { room.docs[doc] = room.docs[doc] * 1.6 }
+            rest += room.docs[doc]
+            top = std.f64.max(top, room.docs[doc])
+        }
+        let score = room.titles[page] + top + 0.2 * std.f64.min(rest - top, 2.0 * top)
+        if score == 0.0 || (best.len() == CLOSER && score <= best[CLOSER - 1].score) { continue }
+        if best.len() == CLOSER { best.truncate(CLOSER - 1) }
+        let at = best.len()
+        let one = Scored { at: page, score }
+        best.push(one)
+        while at > 0 && best[at - 1].score < score {
+            best[at] = best[at - 1]
+            at -= 1
+        }
+        best[at] = one
+    }
+    let list: Vec<FoundPage> = []
+    for one in best {
+        let made = FoundPage { page: one.at, score: one.score, docs: [] }
+        for doc in ix.first[one.at]..end_of(ix, one.at) {
+            if room.docs[doc] > 0.0 { made.docs.push(Scored { at: doc, score: room.docs[doc] }) }
+        }
+        list.push(made)
+    }
+    for doc in from..to {
+        room.docs[doc] = 0.0
+        room.headings[doc] = false
+    }
+    for page in first_page..end_page { room.titles[page] = 0.0 }
+
+    for one in list { room.chosen[one.page] = true }
+    names.retain { one => room.chosen[room.page_of[one.doc]] }
+    names.sort_by { a, b => if a.doc == b.doc { a.candidate.cmp(b.candidate) } else { a.doc.cmp(b.doc) } }
+    for one in list { room.chosen[one.page] = false }
+
+    let going = !whole || ix.common.contains(word)
+    for i in 0..list.len() {
+        let page = list[i].page
+        let title = said_of(names, candidates, ix.first[page], going, true)
+        let gain: f64 = if title.like == 4 { 2.5 } else if title.like == 3 { 1.6 } else if title.like == 2 { 1.5 } else if title.like == 1 { 1.25 } else { 1.0 }
+        gain = gain * (1.0 + 0.6 * title.share)
+        let most: f64 = 1.0
+        for k in 0..list[i].docs.len() {
+            let doc = list[i].docs[k].at
+            if doc == ix.first[page] { continue }
+            let head = said_of(names, candidates, doc, going, false)
+            let more: f64 = if head.like == 4 { 2.0 } else if head.like == 3 && head.single && weight == 1.0 { 1.8 } else if head.like > 0 { 1.3 } else { 1.0 }
+            if more < 1.8 { more = more * (1.0 + 0.4 * head.share) }
+            list[i].docs[k].score = list[i].docs[k].score * more
+            most = std.f64.max(most, more)
+        }
+        list[i].score = list[i].score * (gain * most * weight)
+        list[i].docs.sort_by { a, b => by_score(a.score, b.score, a.at, b.at) }
+    }
+    found.append_move(move list)
+}
+
+/// The words that `word`, which is still being typed, can stand for in the documents from `from` on.
+priv fn candidates_in(ix: Index, terms: Vec<Term>, word: str, from: u64) -> Vec<Candidate> {
+    let root = word[0..stem(word)].clone()
+    let size = letters(word).to_f64()
+    let common = ix.common.contains(word)
+    let start = first_term(terms, root)
+    let exact = false
+    let end = start
+    while end < terms.len() && terms[end].word.starts_with(root) {
+        if terms[end].word == word && uses_in(ix, terms[end].id, from) > 0 { exact = true }
+        end += 1
+    }
+    let out: Vec<Candidate> = []
+    let whole = exact
+    for i in start..end {
+        let term = terms[i]
+        if uses_in(ix, term.id, from) == 0 { continue }
+        let same = term.word[0..stem(term.word)] == root
+        let open = term.word.starts_with(word)
+        let part = 0.35 * size / term.size.to_f64()
+        let weight: f64 = if term.word == word {
+            1.0
+        } else if same {
+            0.9
+        } else if open && (!exact || common) {
+            0.5 + part
+        } else if open && size > 2.0 {
+            part
+        } else {
+            continue
+        }
+        if same { whole = true }
+        out.push(Candidate { id: term.id, weight, exact: term.word == word, common: ix.common.contains(term.word), open, typed: if !open || same { 1.0 } else { size / term.size.to_f64() } })
+    }
+    if !whole {
+        for i in 0..out.len() { out[i].weight = 0.5 + 0.35 * out[i].typed }
+    }
+    out
+}
+
+/// In how many documents from `from` on, among the guides or after them, the word `id` is.
+priv fn uses_in(ix: Index, id: u64, from: u64) -> u64 {
+    if from == 0 { ix.postings[id].guides } else { ix.postings[id].others }
+}
+
+/// The first of `terms` that does not come before `word`.
+priv fn first_term(terms: Vec<Term>, word: str) -> u64 {
+    let low: u64 = 0
+    let high = terms.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if std.text.cmp(terms[mid].word, word) == std.Ordering.Less { low = mid + 1 } else { high = mid }
+    }
+    low
+}
+
+/// What of the title or the heading of `doc` was asked for. `names` are sorted by document.
+priv fn said_of(names: Vec<Named>, candidates: Vec<Candidate>, doc: u64, going: bool, title: bool) -> Said {
+    let at: u64 = 0
+    let high = names.len()
+    while at < high {
+        let mid = (at + high) / 2
+        if names[mid].doc < doc { at = mid + 1 } else { high = mid }
+    }
+    let out = Said { like: 0, share: 0.0, single: false }
+    let held: f64 = 0.0
+    let used: u64 = 0
+    let common: u64 = 0
+    let longer = false
+    let first = false
+    let last = false
+    let any = false
+    let size: u64 = 0
+    let plain: u64 = 0
+    while at < names.len() && names[at].doc == doc {
+        let one = names[at]
+        at += 1
+        if !(if title { one.place.title } else { one.place.heading }) { continue }
+        let name = one.place.name
+        size = name.size
+        plain = name.size - name.common
+        out.single = name.single
+        let open = candidates[one.candidate].open
+        let exact = candidates[one.candidate].exact
+        if exact || (going && open) {
+            any = true
+            if one.place.place == 0 { first = true }
+            if one.place.place + 1 == size { last = true }
+            if !exact { longer = true }
+        }
+        let bit: u64 = 1 << (one.place.place % 32)
+        if used & bit > 0 { continue }
+        used = used | bit
+        if candidates[one.candidate].common { common += 1 }
+        held += candidates[one.candidate].typed
+    }
+    if any { out.like = if first && size == 1 && !longer { 4 } else if last && !longer { 3 } else if first { 2 } else { 1 } }
+    if held > 0.0 { out.share = std.f64.min(1.0, held / (plain + common).to_f64()) }
+    out
+}
+
+/// The endings that forms of an English word differ by, the longest first.
+priv const ENDINGS: [str; 10] = ["ations", "ation", "ings", "ing", "ers", "er", "ed", "es", "ly", "e"]
+
+/// How much of `word` its other forms share, in bytes: `handl` of handle, handles, handling.
+/// `stem` in the script is the same.
+priv fn stem(word: str) -> u64 {
+    let size = letters(word)
+    for ending in ENDINGS {
+        if size < ending.len() + 3 || !word.ends_with(ending) { continue }
+        let n = word.len() - ending.len()
+        let vowel = false
+        for i in 0..n {
+            let c = word.byte(i)
+            if c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y' { vowel = true }
+        }
+        if !vowel { break }
+        let c = word.byte(n - 1)
+        let kept = c >= 128 || c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'l' || c == 's' || c == 'z'
+        return if !kept && word.byte(n - 2) == c { n - 1 } else { n }
+    }
+    if size > 3 && word.ends_with("s") && !word.ends_with("ss") { word.len() - 1 } else { word.len() }
+}

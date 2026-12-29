@@ -53,6 +53,14 @@ let site = bloody.Site {
 }
 ```
 
+A click on a link to another page of the docs changes the article and leaves the window around it, in browsers with the Navigation API
+and in every layout but the dock. With a script here, each page is loaded instead, so that nothing it counts is missed. Most services
+that count visits notice a change of the address by themselves. If yours does, say so with `data-bd-page`, and pages change fast again:
+
+```html
+<script defer src="https://example.com/count.js" data-bd-page></script>
+```
+
 It is written as it is, on every page. `check` reports a file of this site that it names and that is not there.
 Bloody itself loads nothing from other sites and counts nobody.
 
@@ -119,7 +127,7 @@ Any host that serves files will do. Two things to look for:
   `try_files $uri $uri/index.html` do.
 - `404.html` should be shown for addresses that lead nowhere.
 
-The addresses of the stylesheet, the script and the search index end with a hash of their contents, so a host may let browsers keep
+The addresses of the stylesheet, the script and the search index have a hash of their contents in them, so a host may let browsers keep
 `/assets` for good.
 
 ### GitHub Pages
