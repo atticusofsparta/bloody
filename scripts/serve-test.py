@@ -204,9 +204,12 @@ def cramped():
     try:
         resting = [connect() for _ in range(100)]
         assert get(page)[2] == text
-        busy = [connect() for _ in range(60)]
-        for c in busy:
-            c.sendall(b"GET /do")
+        # Each sends at once, so that all of them are at work when there is no room for the next.
+        busy = []
+        for _ in range(60):
+            busy.append(connect())
+            busy[-1].sendall(b"GET /do")
+        time.sleep(0.3)
         spent = lambda: sum(map(int, open(f"/proc/{small.pid}/stat").read().rsplit(")", 1)[1].split()[11:13]))
         before = spent()
         time.sleep(1)
