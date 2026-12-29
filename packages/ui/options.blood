@@ -264,6 +264,30 @@ priv fn join(parts: Vec<str>) -> str {
     all
 }
 
+/// `css` as readers get it. No page is painted before its stylesheet has arrived, so what is only
+/// for those who read the source stays at home. `TOKENS` is served as it is written: sites read it.
+priv fn without_comments(css: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let quote: u8 = 0
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < css.len() {
+        let c = css.byte(i)
+        if quote != 0 {
+            if c == '\\' { i += 1 } else if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '/' && i + 1 < css.len() && css.byte(i + 1) == '*' {
+            out.push_str(css[from..i])
+            from = bloody.html.find_or_end(css, "*/", i + 2) + 2
+            i = from - 1
+        }
+        i += 1
+    }
+    if from < css.len() { out.push_str(css[from..css.len()]) }
+    out.to_str() ?? css
+}
+
 /// The theme with every component of `bloody.ui`, in its usual look.
 pub fn theme() -> bloody.Theme {
     with(Options {})
@@ -278,11 +302,13 @@ pub fn with(options: Options) -> bloody.Theme {
         not_found: bloody.ui.not_found,
         style: join([
             TOKENS.clone(), face_style(options.sans, "--bd-font-sans", SANS), face_style(options.mono, "--bd-font-mono", MONO),
-            style_of(options), BASE_STYLE.clone(), SHELL_STYLE.clone(), SIDEBAR_STYLE.clone(),
-            ARTICLE_STYLE.clone(), SEARCH_STYLE.clone(), HOME_STYLE.clone(), layout_style(options.layout),
-            if options.sidebar_notice is .Some(_) { NOTICE_STYLE.clone() } else { "" },
-            if options.banner is .Dithered { DITHERED_BANNER.clone() } else { "" },
-            CODE_STYLE.clone(), COMPONENT_STYLE.clone(), PROSE_STYLE.clone(), LAST_STYLE.clone(),
+            style_of(options), without_comments(join([
+                BASE_STYLE.clone(), SHELL_STYLE.clone(), SIDEBAR_STYLE.clone(),
+                ARTICLE_STYLE.clone(), SEARCH_STYLE.clone(), HOME_STYLE.clone(), layout_style(options.layout),
+                if options.sidebar_notice is .Some(_) { NOTICE_STYLE.clone() } else { "" },
+                if options.banner is .Dithered { DITHERED_BANNER.clone() } else { "" },
+                CODE_STYLE.clone(), COMPONENT_STYLE.clone(), PROSE_STYLE.clone(), LAST_STYLE.clone(),
+            ])),
         ]),
         script: join([
             bloody.search.SCRIPT.clone(), LAYOUT_SCRIPT.clone(), CONTENTS_SCRIPT.clone(), SEARCH_SCRIPT.clone(),
