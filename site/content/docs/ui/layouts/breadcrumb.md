@@ -1,6 +1,6 @@
 ---
 title: Breadcrumb
-description: The way to the page: the part of the site, the folders around it, and the page itself.
+description: The way to the page, from the part of the site it is in.
 ---
 
 :::frame[Breadcrumb]{site=window page="/docs/guide/folders/downloads" part=".bd-crumbs" height=400}
@@ -9,9 +9,11 @@ bloody.ui.breadcrumb(site, src, view.spot(src))
 ```
 :::
 
-It is in the bar over the text, which stays while the page scrolls, and ends with the page itself. On small screens it stands over the heading.
+It is in the bar over the text, which stays while the page scrolls, and names every step down to the page itself. On small screens
+it stands over the heading. Where the way is too long for the line, the steps in the middle are shortened first.
 
-A folder leads to its first page. There is nothing to set: the names come from `meta.json`.
+There is nothing to set. The names are those of the sidebar: folders from `meta.json`, and the label a page stands under. A folder leads to its
+own page or to its first one, and a label leads nowhere.
 
 ## Keyboard and screen readers
 
@@ -34,7 +36,7 @@ To do without it:
 
 ## Replace it
 
-`src.breadcrumb(at.url)` answers the entries as values, each with a `title`, a `url` and an `icon`. Draw them over the title in
+`src.breadcrumb(at.url)` answers the steps before the page as values, each with a `title`, a `url` and an `icon`. Draw them over the title in
 `Options.article_top`:
 
 ```blood deps=bloody title="docs/article.blood"

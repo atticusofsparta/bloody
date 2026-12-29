@@ -19,6 +19,9 @@ Every `.md` file under `content/docs` is a page.
 A folder in parentheses groups files, and is in no address. Two files that would have the same address
 stop the build.
 
+A folder without an `index.md` is no page, but its address works: `/docs/guides` then leads to the first page of `guides`
+in the sidebar.
+
 Files and folders whose names start with `_` or `.` are left out: use them for notes, and for
 [pieces that other pages include](./includes.md).
 

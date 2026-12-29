@@ -87,7 +87,9 @@ test "a build removes what the last one wrote and nothing else" {
         let list = std.sys.Fs.read_text("/work/out/.bloody-files")?
         std.sys.write_text("/work/out/.bloody-files", "$list../outside.txt\n/work/outside.txt\n")?
         let second = build(site)?
-        assert second.removed == 2
+        // The page, its Markdown, and the way to it from the address of its folder.
+        assert second.removed == 3
+        assert !std.sys.Fs.exists("/work/out/docs/old/index.html")?
         assert !std.sys.Fs.exists("/work/out/docs/old/page/index.html")?
         assert !std.sys.Fs.exists("/work/out/docs/old/page")?
         assert !std.sys.Fs.exists("/work/out/docs/old/page.md")?
@@ -364,6 +366,34 @@ test "a site with no home page and no first page starts at the page there is" {
             let reply = site.respond(url)
             assert reply.status == 302 && reply.location == "/docs/start"
         }
+    }
+}
+
+test "a folder without a page is built as a way to its first page, and is no page itself" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "See [the guide](/docs/guide) and [more](/docs/guide/deep).\n" },
+            File { path: "guide/deep/one.md", text: "# One\n" }, File { path: "news/first.md", text: "# First\n" },
+        ])?
+        site.origin = "https://example.com"
+        site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+        // A route at the address of a folder is what is shown there.
+        site.routes = [Route { url: "/docs/news", title: "News", render: { _s, _c => "<p>All news</p>" } }]
+        assert build(site)?.pages == 6
+        for file in ["docs/guide", "docs/guide/deep"] {
+            let sent = std.sys.Fs.read_text("/work/out/$file/index.html")?
+            assert sent.contains("url=/docs/guide/deep/one\"") && sent.contains("<link rel=\"canonical\" href=\"/docs/guide/deep/one\">")
+            assert std.sys.Fs.read_text("/work/out/de/$file/index.html")?.contains("url=/de/docs/guide/deep/one\"")
+        }
+        assert std.sys.Fs.read_text("/work/out/docs/news/index.html")?.contains("All news")
+        for file in ["sitemap.xml", "llms.txt", "assets/search.json", "assets/graph.json"] {
+            let text = std.sys.Fs.read_text("/work/out/$file")?
+            assert text.contains("/docs/guide/deep/one") && !text.contains("/docs/guide<") && !text.contains("/docs/guide\"") && !text.contains("/docs/guide/deep\"") && !text.contains("/docs/guide/deep<")
+        }
+        // A heading is looked for on the page itself.
+        site.content = "/work/content/docs"
+        std.sys.write_text("/work/content/docs/index.md", "See [the guide](/docs/guide#setup).\n")?
+        assert build_error(site).contains("no heading `#setup`")
     }
 }
 
