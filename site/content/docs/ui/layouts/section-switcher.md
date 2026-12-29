@@ -3,7 +3,7 @@ title: Section switcher
 description: A menu of the parts of the site, each with a sidebar of its own.
 ---
 
-:::frame[Section switcher]{site=window page="/docs/guide/install" part=".bd-switch-main" open=".bd-switch-main" height=520}
+:::frame[Section switcher]{site=window page="/docs/guide/install" part=".bd-switch-main" open=".bd-switch-main" height=520 size=292x194 small=286x200}
 ```blood nocheck
 bloody.ui.section_switcher(site, src, view.spot(src))
 ```

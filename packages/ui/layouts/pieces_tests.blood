@@ -132,6 +132,19 @@ test "a site says something over the page tree, and writes its rows" {
     }
 }
 
+test "pages that share a title say where they are" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        std.sys.write_text("/work/content/docs/guide/meta.json", "{\"title\": \"Guide\"}")?
+        std.sys.write_text("/work/content/docs/guide/welcome.md", "---\ntitle: Welcome\ndescription: Shown.\nsummary: For search engines.\n---\nAgain.\n")?
+        let html = shown(test_site(), "/docs/guide/welcome")
+        assert html.contains("<title>Welcome - Guide - Test docs</title>") && html.contains("<meta property=\"og:title\" content=\"Welcome\">")
+        assert html.contains("<meta name=\"description\" content=\"For search engines.\">") && html.contains(">Shown.</p>")
+        // One at the top has no folder to name.
+        assert shown(test_site(), "/docs").contains("<title>Welcome - Test docs</title>")
+    }
+}
+
 priv fn own_page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let at = view.spot(src)
     let panel = "<main class=\"bd-panel bd-no-toc\" id=\"content\">${breadcrumb(site, src, at)}${view.body.html}</main>\n"

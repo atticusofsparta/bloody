@@ -3,7 +3,7 @@ title: Header
 description: The row across the window, with the site's title, its links, search and the switches.
 ---
 
-:::frame[Header]{site=window part=".bd-header" width=960 height=400 ground}
+:::frame[Header]{site=window part=".bd-header" width=960 height=400 ground size=960x57}
 ```blood nocheck
 bloody.ui.header(site, src, bloody.Spot { url: "/", docs: false })
 ```
@@ -12,7 +12,7 @@ bloody.ui.header(site, src, bloody.Spot { url: "/", docs: false })
 It stands over the pages of [the home layout](./home.md) and, with the parts of the site as tabs in it, over all of
 [the notebook layout](./notebook.md):
 
-:::frame[Header of the notebook layout]{site=notebook page="/docs/guide/install" part=".bd-header" width=960 height=400 ground}
+:::frame[Header of the notebook layout]{site=notebook page="/docs/guide/install" part=".bd-header" width=960 height=400 ground size=960x57}
 :::
 
 ## Settings

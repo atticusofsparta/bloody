@@ -3,7 +3,7 @@ title: Theme switch
 description: Light, dark, or whatever the reader's system says.
 ---
 
-:::frame[Theme switch]{site=window page="/docs/guide/install" part=".bd-sidebar .bd-theme" height=500}
+:::frame[Theme switch]{site=window page="/docs/guide/install" part=".bd-sidebar .bd-theme" height=500 size=86x30 small=128x30}
 ```blood nocheck
 bloody.ui.theme_switch(site, src, view.spot(src))
 ```

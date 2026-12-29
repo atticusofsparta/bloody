@@ -3,7 +3,7 @@ title: Footer
 description: The foot of the pages outside the docs, with the parts of the site and its links.
 ---
 
-:::frame[Footer]{site=window part=".bd-footer" width=900 height=700 ground phone}
+:::frame[Footer]{site=window part=".bd-footer" width=900 height=700 ground phone size=900x151 small=390x265}
 ```blood nocheck
 bloody.ui.footer(site, src, bloody.Spot { url: "/", docs: false })
 ```
