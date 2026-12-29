@@ -1,0 +1,103 @@
+namespace bloody.ui
+
+/// The files of the scripts that the page at `url` links, without their hashes.
+priv fn scripts_on(url: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let page = std.sys.Fs.read_text("/work/out$url/index.html")?
+    let names: Vec<str> = []
+    let from = bloody.html.find_or_end(page, "/assets/bloody", 0)
+    while from < page.len() {
+        let name = page[from + "/assets/".len()..bloody.html.find_or_end(page, "?", from)].clone()
+        if name.ends_with(".js") { names.push(name) }
+        from = bloody.html.find_or_end(page, "/assets/bloody", from + 1)
+    }
+    names
+}
+
+priv fn site_on(pages: Vec<(str, str)>) -> bloody.Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/work/content/docs")?
+    for page in pages { std.sys.write_text("/work/content/docs/${page.0}.md", "---\ntitle: Page\n---\n\n${page.1}\n")? }
+    bloody.Site { content: "/work/content/docs", out: "/work/out", public_dir: "/work/public", ui: "/work/ui", theme: theme() }
+}
+
+test "a page links the scripts of the components that are on it" {
+    provide { std.sys.MemFs } {
+        let site = site_on([
+            ("plain", "Some text and `code`.\n\n```js\nlet a = 1\n```"),
+            ("tabs", ":::tabs\n::tab[A]\na\n::tab[B]\nb\n:::"),
+            ("keys", "Press :kbd[Mod+K]."),
+            ("graph", "::graph"),
+            ("both", ":::details[More]\nx\n:::\n\n::graph"),
+        ])?
+        let _ = bloody.build(site)?
+        assert scripts_on("/docs/plain")? == ["bloody.js"]
+        assert scripts_on("/docs/tabs")? == ["bloody.js", "bloody-components.js"]
+        assert scripts_on("/docs/keys")? == ["bloody.js", "bloody-components.js"]
+        assert scripts_on("/docs/graph")? == ["bloody.js", "bloody-graph.js"]
+        assert scripts_on("/docs/both")? == ["bloody.js", "bloody-components.js", "bloody-graph.js"]
+        let shared = std.sys.Fs.read_text("/work/out/assets/bloody.js")?
+        assert shared.starts_with("window.bloodyMore={") && shared.contains("window.bloodyKit = window.bloodyKit ||")
+        assert !shared.contains("each('.bd-tabs', ") && !shared.contains("each('.bd-graph', ")
+        assert std.sys.Fs.read_text("/work/out/assets/bloody-components.js")?.contains("each('.bd-tabs', ")
+        // Every one is there, also for what a script of the site adds.
+        assert std.sys.Fs.read_text("/work/out/assets/bloody-views.js")?.contains("each('.bd-ui[data-view]', ")
+    }
+}
+
+test "a site can have all styles and scripts on every page" {
+    provide { std.sys.MemFs } {
+        let site = site_on([("plain", "Some text.")])?
+        let _ = bloody.build(site)?
+        assert !std.sys.Fs.read_text("/work/out/assets/bloody.css")?.contains(".bd-tablist")
+        assert std.sys.Fs.read_text("/work/out/assets/bloody.js")?.contains("/assets/bloody-whole.css?v=")
+        assert std.sys.Fs.read_text("/work/out/assets/bloody-whole.css")?.contains(".bd-tablist")
+        site.whole_assets = true
+        let _ = bloody.build(site)?
+        assert std.sys.Fs.read_text("/work/out/assets/bloody.css")?.contains(".bd-tablist")
+        let script = std.sys.Fs.read_text("/work/out/assets/bloody.js")?
+        assert script.contains("each('.bd-tabs', ") && script.contains("each('.bd-graph', ") && !script.starts_with("window.bloodyMore")
+        assert scripts_on("/docs/plain")? == ["bloody.js"]
+    }
+}
+
+test "the dev server gives every page all of them, so that an edit can bring the first tabs and the first graph" {
+    provide { std.sys.MemFs } {
+        let site = site_on([("plain", "Some text.")])?
+        let page = site.respond("/docs/plain")
+        let script = site.respond("/assets/bloody.js")
+        let style = site.respond("/assets/bloody.css")
+        for part in ["each('.bd-tabs', ", "each('.bd-graph', ", "each('.bd-ui[data-view]', ", "each('.bd-prose img', "] { assert text_of(script).contains(part) }
+        assert text_of(style).contains(".bd-tablist") && text_of(style).contains(".bd-graph")
+        // A page is the same before and after, but for its article: nothing in it depends on what the article holds.
+        std.sys.write_text("/work/content/docs/plain.md", "---\ntitle: Page\n---\n\nSome text.\n\n:::tabs\n::tab[A]\na\n:::\n\n::graph\n")?
+        let after = site.respond("/docs/plain")
+        assert links_of_assets(text_of(page)) == links_of_assets(text_of(after))
+        assert text_of(after).contains("class=\"bd-tabs") && !text_of(after).contains("<!--bloody:")
+    }
+}
+
+/// Every address of a file of the theme in `html`, in order.
+priv fn links_of_assets(html: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let from = bloody.html.find_or_end(html, "/assets/", 0)
+    while from < html.len() {
+        found.push(html[from..bloody.html.find_or_end(html, "\"", from)].clone())
+        from = bloody.html.find_or_end(html, "/assets/", from + 1)
+    }
+    found
+}
+
+test "what every page of a site has reads the same in fewer bytes" {
+    assert slim("(function () {\n  'use strict';\n  // Why\n\n  var a = 'b // c';\n})();\n") == "(function () {\n'use strict';\nvar a = 'b // c';\n})();\n"
+    // A text over several lines would lose the space in it.
+    for script in [COMPONENT_SCRIPT, CODE_SCRIPT, LAYOUT_SCRIPT, CONTENTS_SCRIPT, SEARCH_SCRIPT, bloody.search.SCRIPT] {
+        assert !slim(script).contains("`")
+    }
+}
+
+test "what a script adds gets its scripts, and styles that had been left out are said" {
+    assert KIT_SCRIPT.contains("doc.body.appendChild(doc.createElement('script')).src = part[0];")
+    assert KIT_SCRIPT.contains("console.warn('Bloody: a script added ' + names.join(', ')")
+    // The parts can be used without a site, and twice.
+    assert COMPONENT_SCRIPT.starts_with("window.bloodyKit = window.bloodyKit || (function () {")
+    assert CODE_SCRIPT.starts_with(KIT_SCRIPT)
+}

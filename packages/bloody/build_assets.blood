@@ -78,8 +78,9 @@ pub fn Site.whole_script(site: Site) -> str {
 /// Works out the shared files for the documents `drawn`.
 priv fn shared_for(site: Site, drawn: Vec<Drawn>) -> Shared {
     let theme = site.theme.clone()
+    if site.whole_assets { theme.prefixes = [] }
     // Documents without a place for more scripts have them all in the one they link.
-    if !(drawn.any { one => one.html.contains(PAGE_SCRIPTS) }) {
+    if site.whole_assets || !(drawn.any { one => one.html.contains(PAGE_SCRIPTS) }) {
         theme.script = site.whole_script()
         theme.page_scripts = []
     }
@@ -164,7 +165,8 @@ priv fn finish(mut shared: Shared, html: str) -> str {
     }
     if out.contains(FOLD) { out = out.replace(FOLD, "") }
     if out.contains(PAGE_SCRIPTS) {
-        shared.words.look(out)
+        // Not `out`: its rules name classes that the page does not have.
+        shared.words.look(html)
         let scripts = ""
         for i in 0..shared.parts.len() {
             let used = whole || shared.parts[i].marks.any { mark => if is_element(mark) { out.contains(mark) } else { shared.words.just_had(mark) } }

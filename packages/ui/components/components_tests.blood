@@ -584,11 +584,16 @@ test "components speak the language of the site" {
 
 test "the scripts know the usual words" {
     let known = bloody.Labels {}.for_scripts(true)
-    let from = bloody.html.find_or_end(COMPONENT_SCRIPT, "var WORDS = {", 0) + "var WORDS = {".len()
-    let end = bloody.html.find_or_end(COMPONENT_SCRIPT, "};", from)
-    let entries = COMPONENT_SCRIPT[from..end].replace("\",\"", "\"\n\"").split("\n")
-    assert entries.len() == 23
+    let entries: Vec<str> = []
+    let script = "$COMPONENT_SCRIPT$CODE_SCRIPT"
+    let at = bloody.html.find_or_end(script, "kit.words({", 0)
+    while at < script.len() {
+        let end = bloody.html.find_or_end(script, "});", at)
+        let some = script[at + "kit.words({".len()..end].clone().replace("\",\"", "\"\n\"")
+        for entry in some.split("\n") { entries.push(entry.clone()) }
+        at = bloody.html.find_or_end(script, "kit.words({", end)
+    }
+    // Two parts of the components' script say that something loads.
+    assert entries.len() == 26
     for entry in entries { assert known.contains(entry) }
-    assert known.contains("\"copy_code\":\"Copy code\"") && CODE_SCRIPT.contains("'Copy code'")
-    assert known.contains("\"copied\":\"Copied\"") && CODE_SCRIPT.contains("'Copied'")
 }
