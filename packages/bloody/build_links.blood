@@ -461,12 +461,13 @@ priv fn written_in(file: str, page: Page) -> str needs { std.sys.Fs } {
     try { read_text(file)? } catch { Error { .. } => page.body.clone() }
 }
 
-/// The line of `text` that links to `href`: the first that holds its last part. 0 when none does.
+/// The line of `text` that links to `href`: the first that holds its last part. 0 when none does. A link
+/// to a folder can be written as its `index.md`, so the heading counts before the name of the page.
 priv fn line_of(text: str, href: str) -> u64 {
     let target = split_target(href)
     let id = target.id
     let leaf = leaf_of(target.path)
-    for needle in ["($href", "$leaf.md#$id", "$leaf#$id", "(#$id", "/$leaf.md", "$leaf.md", "/$leaf", leaf.clone()] {
+    for needle in ["($href", "$leaf.md#$id", "$leaf#$id", "(#$id", "#$id", "/$leaf.md", "$leaf.md", "/$leaf", leaf.clone()] {
         if needle.len() < 2 || (id.len() == 0 && needle.contains("#")) || (leaf.len() == 0 && !needle.contains("#")) { continue }
         let at = find_whole(text, needle)
         if at < text.len() { return line_at(text, at) }

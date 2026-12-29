@@ -134,7 +134,7 @@ test "a build removes what the last one wrote and nothing else" {
 test "broken links stop the build, with where they are and what was meant" {
     provide { std.sys.MemFs } {
         let site = site_with([
-            File { path: "index.md", text: "---\ntitle: Home\n---\n\nSee [install](./instal.md).\n\n[There](/docs/install#setpu) and [here](#nope).\n\n![x](/missing.png)\n" },
+            File { path: "index.md", text: "---\ntitle: Home\n---\n\nSee [install](./instal.md).\n\n[There](/docs/install#setpu) and [here](#nope).\n\n![x](/missing.png)\n\nIn content/docs.\n\n[Below](./index.md#gone)\n" },
             File { path: "install.md", text: "# Install\n\n## Setup\n\nGo [home](./index.md), to [setup](#setup), [out](https://example.com) or [mail](mailto:a@example.com).\n" },
         ])?
         let why = build_error(site)
@@ -142,6 +142,8 @@ test "broken links stop the build, with where they are and what was meant" {
         assert why.contains("did you mean `/docs/install`?")
         assert why.contains("index.md:7: links to `/docs/install#setpu`") && why.contains("did you mean `#setup`?")
         assert why.contains("no heading `#nope`")
+        // The name of the folder in the text above it is not the link.
+        assert why.contains("index.md:13: links to `/docs#gone`")
         assert why.contains("/missing.png")
         assert !why.contains("install.md:")
         assert !std.sys.Fs.exists("/work/out/docs/index.html")?
