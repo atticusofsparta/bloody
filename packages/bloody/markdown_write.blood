@@ -171,6 +171,30 @@ priv fn free_id(mut taken: Map<str, u64>, base: str) -> str {
     id
 }
 
+/// The `id` that something of the page has which asks for `wanted`: that, unless something before it
+/// has it. Two components can make the same one, as two lists of the fields of one type do.
+priv fn own_id(mut w: Page, mut st: Pre, move wanted: str) -> str {
+    let id = wanted.clone()
+    if w.placed.contains(id) {
+        if !st.ids.contains(id) { st.ids.insert(id.clone(), 1) }
+        id = free_id(mut st.ids, wanted)
+        while w.placed.contains(id) { id = free_id(mut st.ids, wanted) }
+    }
+    w.placed.insert(id.clone())
+    w.anchors.push(id.clone())
+    id
+}
+
+/// The `name` for rows that close one another, in the block `around`, that ask for `wanted`: that,
+/// unless rows in another block have it.
+priv fn own_group(mut w: Page, around: u64, move wanted: str) -> str {
+    let key = "$around $wanted"
+    if w.groups.lookup(key) is .Some(given) { return given }
+    let given = free_id(mut w.group_names, wanted)
+    w.groups.insert(key, given.clone())
+    given
+}
+
 /// What a heading's markers ask for: `[#id]`, `[!toc]`, `[toc]` and `[step]` at its end.
 priv struct Markers {
     /// Where the heading's own text ends.
@@ -208,9 +232,8 @@ priv fn read_markers(inner: str) -> Markers {
 /// Gives every heading the parser wrote its `id`, and takes its markers out of its text. What
 /// they ask for is left in a `data-bd` attribute for `write` to read, and with it the line of a
 /// heading whose anchor is taken, from `named`.
-priv fn name_headings(html: str, named: Vec<Named>) -> str {
+priv fn name_headings(html: str, named: Vec<Named>, mut taken: Map<str, u64>) -> str {
     let out = std.bytes.Bytes.with_capacity(html.len() + html.len() / 8)
-    let taken: Map<str, u64> = Map.new()
     let guard = std.bytes.Bytes.new()
     push_private(mut guard, GUARD)
     let guarded = guard.to_str() ?? ""
@@ -517,6 +540,15 @@ priv struct Page {
     links: Vec<str>
     linked: Set<str>
     anchors: Vec<str>
+    /// The `anchors`, to look one up.
+    placed: Set<str>
+    /// The names for rows that close one another: the one given to those in a block that ask for
+    /// it, and all of them.
+    groups: Map<str, str>
+    group_names: Map<str, u64>
+    /// How many blocks have been opened, and which one is at each depth.
+    blocks: u64
+    around: Vec<u64>
     /// The section being gathered.
     id: str
     heading: str
@@ -555,6 +587,11 @@ priv fn write(move parsed: str, mut st: Pre, opts: Options) -> Rendered {
         links: [],
         linked: Set.new(),
         anchors: [],
+        placed: Set.new(),
+        groups: Map.new(),
+        group_names: Map.new(),
+        blocks: 0,
+        around: [0],
         id: "",
         heading: "",
         words: Words { out: std.bytes.Bytes.new(), gap: false },
@@ -763,15 +800,32 @@ priv fn walk(mut w: Page, html: str, from: u64, to: u64, mut st: Pre, opts: Opti
                 end_steps(mut w, 0, 0)
             }
             w.depth += 1
+            w.blocks += 1
+            if w.depth < w.around.len() { w.around[w.depth] = w.blocks } else { w.around.push(w.blocks) }
             if w.example == 0 && html[lt..gt].contains(" data-example") {
                 gather_to(mut w, html, lt)
                 w.words.gap = true
                 w.example = w.depth
             }
         }
-        if attr_at(html, lt, gt, "id") is .Some(id) { w.anchors.push(html[id.start..id.end].clone()) }
+        if attr_at(html, lt, gt, "id") is .Some(id) {
+            let given = own_id(mut w, mut st, html[id.start..id.end].clone())
+            put_value(mut w, html, id, given)
+        }
+        if name == "details" && attr_at(html, lt, gt, "name") is .Some(group) && bloody.html.starts_at(html, group.start, "bd-") {
+            let given = own_group(mut w, w.around[w.depth - 1], html[group.start..group.end].clone())
+            put_value(mut w, html, group, given)
+        }
         at = lt + 1
     }
+}
+
+/// Writes `value` in the place of the attribute at `at`, when it is another.
+priv fn put_value(mut w: Page, html: str, at: Span, value: str) {
+    if at.start < w.copied || html[at.start..at.end] == value { return }
+    copy_to(mut w, html, at.start)
+    w.out.push_str(value)
+    w.copied = at.end
 }
 
 /// Whether `html` holds `<hN id="` at `at`: a heading of the page, or one a component wrote that
@@ -789,7 +843,6 @@ priv fn write_heading(mut w: Page, html: str, lt: u64, mut st: Pre, opts: Option
     let gt = bloody.html.find_or_end(html, ">", id_end)
     let close = bloody.html.find_or_end(html, "</h", gt)
     if close + 5 > html.len() { return lt + 1 }
-    let id = html[lt + 8..id_end]
     let flags = ""
     let rest = id_end + 1
     if bloody.html.starts_at(html, rest, " data-bd=\"") {
@@ -799,6 +852,7 @@ priv fn write_heading(mut w: Page, html: str, lt: u64, mut st: Pre, opts: Option
     }
     let title = heading_text(html[gt + 1..close])
     let own = w.example == 0
+    let id = if own && !flags.contains("o") { own_id(mut w, mut st, html[lt + 8..id_end].clone()) } else { html[lt + 8..id_end].clone() }
     copy_to(mut w, html, lt)
     gather_to(mut w, html, lt)
     if own {
@@ -832,9 +886,12 @@ priv fn write_heading(mut w: Page, html: str, lt: u64, mut st: Pre, opts: Option
         end_steps(mut w, w.depth, level)
     }
 
-    if own { w.anchors.push(id.clone()) }
     if own && level >= 2 && level <= 4 && !flags.contains("h") { w.toc.push(Heading { depth: level, id: id.clone(), text: title, step }) }
-    w.out.push_str(html[lt..if own { id_end + 1 } else { lt + 3 }])
+    w.out.push_str(html[lt..if own { lt + 8 } else { lt + 3 }])
+    if own {
+        w.out.push_str(id)
+        w.out.push_byte('"')
+    }
     if step > 0 {
         w.out.push_str(" class=\"bd-step\" data-step=\"")
         w.out.push_u64(step)

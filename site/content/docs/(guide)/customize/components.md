@@ -66,7 +66,9 @@ Pages are parsed by :pkg[md], and code is colored by :pkg[syntax].
 `title` and `body` are HTML already.
 
 What a component answers is finished like the rest of the page: a `<pre><code class="language-blood">` block gets
-its colors, headings get addresses, and a link to a `.md` file becomes the page's address.
+its colors, headings get addresses, and a link to a `.md` file becomes the page's address. An `id` that something
+before it on the page has gets a number, and so does the `name` of a run of `<details>`, when it starts with `bd-`: a
+component can be called twice with the same content.
 
 ## Kinds of component
 

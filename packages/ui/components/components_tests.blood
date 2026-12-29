@@ -266,6 +266,32 @@ test "details and accordion read their braces" {
     assert problem_of(":::accordion\n::item\nx\n:::\n").contains("has no label")
 }
 
+test "two accordions of the same items do not close one another" {
+    let faq = ":::accordion{single}\n::item[One]\nA\n::item[Two]\nB\n:::\n\n"
+    let html = html_of("$faq$faq:::note\n$faq:::\n")
+    assert html.split(" name=\"bd-one-two\"").len() == 3
+    assert html.split(" name=\"bd-one-two-1\"").len() == 3 && html.split(" name=\"bd-one-two-2\"").len() == 3
+    // One inside the item of another, with the rest of the outer one after it.
+    let nested = html_of(":::accordion{single}\n::item[One]\n:::accordion{single}\n::item[One]\nA\n::item[Two]\nB\n:::\n::item[Two]\nC\n:::\n")
+    let names: Vec<str> = []
+    for piece in nested.split(" name=\"")[1..] { names.push(piece[..piece.find("\"") ?? 0].clone()) }
+    assert names == ["bd-one-two", "bd-one-two-1", "bd-one-two-1", "bd-one-two"]
+    // A name that the page gives is the page's to share.
+    let shared = ":::accordion{single name=faq}\n::item[One]\nA\n:::\n\n"
+    assert html_of("$shared$shared").split(" name=\"faq\"").len() == 3
+}
+
+test "two lists of the same fields have addresses of their own" {
+    let list = ":::fields[Site]\n/// Its name.\npub title: str\n:::\n\n"
+    let page = with_components("$list$list## Site title\n\n[To it](#site-title)\n")
+    assert page.problems.len() == 0
+    assert page.anchors == ["site-title", "site-title-1", "site-title-2"]
+    assert page.html.contains("<details class=\"bd-field\" id=\"site-title-1\"")
+    // The contents and search lead to the heading, not to the first thing with its words.
+    assert page.toc[0].id == "site-title-2" && page.html.contains("<h2 id=\"site-title-2\">")
+    assert page.sections[page.sections.len() - 1].id == "site-title-2"
+}
+
 test "toc lists the page's headings" {
     let html = html_of("::toc\n\n## One & two\n\n### Inner\n\n## Last\n")
     assert html.contains("<nav class=\"bd-contents\" aria-label=\"On this page\"><details class=\"bd-details\">")
