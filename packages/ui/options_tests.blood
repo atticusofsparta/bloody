@@ -114,6 +114,15 @@ test "pages are fetched early in a built site only, and reload in the dev server
     }
 }
 
+test "a page is on its way when the pointer has rested on its link for a moment" {
+    // Only where the rules in the head are, so that one option turns both off.
+    assert LAYOUT_SCRIPT.contains("var rules = doc.querySelector('script[type=\"speculationrules\"]');\n  if (rules) {")
+    assert LAYOUT_SCRIPT.contains("JSON.stringify({ prefetch: [{ urls: [a.href], eagerness: 'immediate' }] })")
+    // A browser without such rules gets a link instead, and a pointer that only passes fetches nothing.
+    assert LAYOUT_SCRIPT.contains("else { one.rel = 'prefetch'; one.href = a.href; }")
+    assert LAYOUT_SCRIPT.contains("clearTimeout(rest);\n      if (!a ||")
+}
+
 /// The class names in `css` that the components' own stylesheets style as well.
 priv fn styles(css: str, class: str) -> bool {
     for end in [" ", ":", ",", ">", ".", "["] {

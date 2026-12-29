@@ -308,21 +308,22 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     try { time.textContent = new Date(+day[0], day[1] - 1, +day[2]).toLocaleDateString(lang, { dateStyle: 'long' }); } catch (e) {}
   });
 
-  // Fetch a page when the pointer rests on a link to it, where the browser has no rules for that
+  // Fetch a page when the pointer rests on a link to it. The rules in the head do so too, before this
+  // script is there and without it, but the browser lets the pointer rest for longer first.
   var rules = doc.querySelector('script[type="speculationrules"]');
-  if (rules && !(window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules'))) {
-    var fetched = {}, wait;
+  if (rules) {
+    var fetched = {}, rest, knows = HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules');
     var early = function (e) {
       var a = e.target.closest && e.target.closest('a[href]');
+      clearTimeout(rest);
       if (!a || a.origin !== location.origin || a.target || a.pathname === location.pathname || /\./.test(a.pathname) || fetched[a.pathname]) return;
-      clearTimeout(wait);
-      wait = setTimeout(function () {
+      rest = setTimeout(function () {
         fetched[a.pathname] = true;
-        var link = doc.createElement('link');
-        link.rel = 'prefetch';
-        link.href = a.href;
-        doc.head.appendChild(link);
-      }, e.type === 'touchstart' ? 0 : 90);
+        var one = doc.createElement(knows ? 'script' : 'link');
+        if (knows) { one.type = 'speculationrules'; one.textContent = JSON.stringify({ prefetch: [{ urls: [a.href], eagerness: 'immediate' }] }); }
+        else { one.rel = 'prefetch'; one.href = a.href; }
+        doc.head.appendChild(one);
+      }, e.type === 'touchstart' ? 0 : 65);
     };
     doc.addEventListener('mouseover', early, { passive: true });
     doc.addEventListener('touchstart', early, { passive: true });
