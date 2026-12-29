@@ -183,6 +183,19 @@ test "links to markdown files become page addresses" {
     assert html.contains("<div class=\"bd-table\"><table>") && html.contains("</table></div>")
 }
 
+test "long code in a table may take more than one line" {
+    let html = html_of("| Setting | Values |\n|---|---|\n| `limit` | `{\"openTabs\": {\"hidePinned\": true, \"limit\": 5}}` |\n| `ARDIA_CONTENT_BOUNDARIES_ARE_SHOWN=0` | a |\n\n`{\"openTabs\": {\"hidePinned\": true, \"limit\": 5}}`\n")
+    assert html.contains("<td><code>limit</code></td>\n<td><code data-long>{&quot;openTabs&quot;: {&quot;hidePinned")
+    assert html.contains("<code data-long>ARDIA_<wbr>CONTENT_<wbr>BOUNDARIES_<wbr>ARE_<wbr>SHOWN=0</code>")
+    // Outside of a table, code wraps as text does.
+    assert html.contains("<p><code>{&quot;openTabs")
+}
+
+test "what an entity stands for counts, and not the entity" {
+    assert !is_long("&quot;a&quot;, &quot;b&quot;, &quot;c&quot;")
+    assert is_long("&quot;profile&quot; or &quot;neutral&quot; or none at all")
+}
+
 test "folders in parentheses are in no address" {
     assert resolve_link("../types.md", "(blood)/language/loops.md", "/docs") == "/docs/types"
     assert resolve_link("../../(blood)/libraries/index.md", "ui/intro/a.md", "/docs") == "/docs/libraries"
