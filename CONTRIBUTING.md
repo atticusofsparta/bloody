@@ -1,0 +1,68 @@
+# Working on Bloody
+
+This repository holds the framework, and [bloodydocs.com](https://bloodydocs.com), which is built with it. The site is the quickest
+way to see a change:
+
+```sh
+cd site
+blood run site.main -- dev
+```
+
+Every page that shows a live view asks for the compiled one. Compile them first, and again after a change in
+`site/ui`:
+
+```sh
+scripts/ui-views.sh site
+```
+
+That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages work without it.
+
+| Path | What it is |
+|---|---|
+| `packages/bloody` | The headless core: content, Markdown, search, the dev server, the build |
+| `packages/ui` | The docs UI: `layouts`, `components`, `styles` and `scripts`, and the options of the theme |
+| `packages/reference` | API pages from Blood code |
+| `packages/openapi` | API pages from an OpenAPI file |
+| `packages/cli` | `bloody new`, and the files it writes |
+| `site` | bloodydocs.com: `main.blood`, the home page, its own components |
+| `examples/own-ui` | A docs UI in one file, on the core alone |
+| `site/content/docs` | The pages: `(guide)`, `ui` and `headless`. The API pages are made from `site/reference` |
+| `site/ui` | The live views, one Blood file each |
+| `site/reference` | What `scripts/reference.sh` captured, and the plan for it |
+| `scripts` | What the tables below name |
+
+## On Windows
+
+Blood 0.0.19 has no Windows build, and its package cache cannot work on a Windows drive. `scripts/wsl.sh`
+copies the project into WSL, runs a command on the copy, and brings back `package.lock` and captured API
+files. It needs `rsync` and Blood inside WSL. From PowerShell, in this folder:
+
+```powershell
+wsl -d Ubuntu -- bash scripts/wsl.sh blood test
+wsl -d Ubuntu -- bash scripts/wsl.sh bash scripts/ui-views.sh site
+wsl -d Ubuntu -- env BLOODY_CD=site bash scripts/wsl.sh blood run site.main -- dev
+```
+
+The server shows the copy. After an edit on the Windows side, run the script again. A built site is in the copy too,
+at `~/.cache/bloody/<name of this folder>/site/out`.
+
+## Tests
+
+| Command | What it checks |
+|---|---|
+| `blood check`, `blood test`, `blood lint` | The packages and the site's own code |
+| `cd site && blood run site.main -- check` | Every page: links, pictures, components, settings. Compile the live views first |
+| `scripts/check-examples.sh` | That the Blood examples in the pages compile, pass their tests and print what the page says |
+| `scripts/new-test.sh` | That a site made by `bloody new` compiles and builds |
+| `scripts/reference.sh --check site` | That the captured API files match the code |
+| `node scripts/search-test.mjs` | The part of search that runs in the browser |
+| `node scripts/dev-test.mjs http://localhost:3000/docs` | How a running dev server treats slow and idle connections |
+
+Only the last two need Node.js. No test runs by itself on a server yet.
+
+## Before you open a pull request
+
+- `blood check`, `blood test` and the site's own `check` pass.
+- A feature or a fix has a test beside it, in the `_tests.blood` file of what it changes.
+- A change to a public name or its comment needs `scripts/reference.sh site`, which writes the API pages again.
+- A change that an author or a reader can see has a sentence in `site/content/docs`.

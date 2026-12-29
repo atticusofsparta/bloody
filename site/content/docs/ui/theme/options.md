@@ -31,10 +31,6 @@ let theme = bloody.ui.with(bloody.ui.Options { radius: .Small })
 
 ::type[bloody.ui.Neutral]
 
-## Contents
-
-::type[bloody.ui.Contents]
-
 ## Width
 
 ::type[bloody.ui.Width]

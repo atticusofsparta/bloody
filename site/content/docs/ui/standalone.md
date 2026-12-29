@@ -1,6 +1,6 @@
 ---
 title: One without the rest
-description: Take a component, or a few, into a page or a program that is not a Bloody site.
+description: Take a component, or a few, into a page or a program that is not made with Bloody.
 ---
 
 A component is a function that answers HTML. It needs a stylesheet, for some things a script, and nothing else: no

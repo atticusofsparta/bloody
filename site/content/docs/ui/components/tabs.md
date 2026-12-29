@@ -137,7 +137,7 @@ print, all panels stand under each other with their labels.
 .bd-tab-button { border-radius: 0; }
 .bd-tab-button.bd-on {
   background: none;
-  box-shadow: inset 0 -2px var(--bd-accent);
+  box-shadow: inset 0 -1px var(--bd-ink);
 }
 ```
 ::result
