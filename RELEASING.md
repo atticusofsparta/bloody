@@ -1,9 +1,12 @@
 # Releasing Bloody
 
-A release is a Git tag, `v0.1.0`, and nothing else. Blood has no registry: a site names this repository and
-a tag in its `package.blood`, and `blood pkg lock` fetches the packages at that tag. People start a site with
-`new.blood`, at an address that has the tag in it, and that file names the same tag. Nothing has to be built
-or uploaded.
+A release has two parts:
+
+- **The Git tag**, such as `v0.1.0`, for sites that are programs in Blood. Blood has no registry: a site names this
+  repository and a tag in its `package.blood`, and `blood pkg lock` fetches the packages at that tag. People start
+  such a site with `new.blood`, at an address that has the tag in it, and that file names the same tag.
+- **The program `bloody`**, for sites with a `bloody.json`. It is a file of the release on GitHub, which has to be
+  built and uploaded. `install.sh` downloads it.
 
 ## The steps
 
@@ -49,7 +52,17 @@ or uploaded.
    git push --atomic origin main v0.2.0
    ```
 
-5. Do what the quick start says, in an empty folder:
+5. Build the program on Linux on x86-64, and put what it wrote on the release. `out/release` has the packed
+   program and its checksum:
+
+   ```sh
+   scripts/release.sh
+   scripts/install-test.sh
+   scripts/changelog.sh 0.2.0 > out/notes.md
+   gh release create v0.2.0 out/release/bloody-0.2.0-* --verify-tag --title "Bloody 0.2.0" --notes-file out/notes.md
+   ```
+
+6. Do what the quick start says, and this in an empty folder:
 
    ```sh
    curl -fsSLO https://raw.githubusercontent.com/madster456/bloody/v0.2.0/new.blood
@@ -57,7 +70,8 @@ or uploaded.
    cd my-docs && blood run -- check
    ```
 
-6. Publish the site: `cd site && blood run site.main -- build`, and put `site/out` on its host.
+7. Publish the site: `cd site && blood run site.main -- build`, and put `site/out` on its host. This comes last, because its
+   `install.sh` installs the new release for everybody from then on.
 
 ## Rules
 

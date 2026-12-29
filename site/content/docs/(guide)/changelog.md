@@ -9,6 +9,9 @@ keywords: [releases, versions, what is new, breaking changes]
 
 ## Move to another release
 
+For a site with a `bloody.json`, [get the program](./quick-start.md#get-the-program) again. A site that is a program in Blood names its
+release:
+
 ::::steps
 ### Read what changed
 

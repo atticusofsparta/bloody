@@ -8,7 +8,7 @@ icon: arrow-right
 can take or replace. It follows the conventions of Fumadocs for files, `meta.json` and most of what authors write, so a folder of pages
 moves over with few changes. It shares no code with it, and the two projects are not connected.
 
-The difference is underneath. There is no Node, no React and no bundler. A site is a Blood program that reads
+The difference is underneath. There is no Node, no React and no bundler. One program reads
 Markdown and writes HTML files, and pages cannot run code.
 
 ## What is called what
@@ -19,7 +19,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | `fumadocs-ui` | [`bloody.ui`](../ui/index.md) |
 | `fumadocs-mdx` | Part of the core: [the content source](../headless/source.md) |
 | `fumadocs-openapi` | [`bloody.openapi`](./openapi/index.md) |
-| `create-fumadocs-app` | [`new.blood`](./reference/cli.md#newblood) |
+| `create-fumadocs-app` | [`bloody new`](./reference/cli.md#new) |
 | `defineDocs`, `loader()` | `Site.content` and `Site.base_url`, read by [`site.load()`](../headless/commands.md) |
 | `page.mdx` | [`page.md`](./writing/pages.md) |
 | Frontmatter `full: true` | `full: true` |
@@ -121,7 +121,7 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Resized and converted pictures | No. Pictures are copied as they are |
 | Pictures for link previews drawn from the title | No. A page or the site names a picture you made |
 | The Spacious layout | No |
-| Installing one component's source with a command | No. [A copy of the packages](./quick-start.md#change-the-framework-itself) has all of them, and [each component's page](../ui/components/index.md) says how to put your own in its place |
+| Installing one component's source with a command | No. [A copy of the packages](./site-in-blood.md#change-the-framework-itself) has all of them, and [each component's page](../ui/components/index.md) says how to put your own in its place |
 | Export as an e-book | No |
 
 ## What there is besides

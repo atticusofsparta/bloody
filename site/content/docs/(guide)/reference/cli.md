@@ -1,11 +1,41 @@
 ---
 title: Command line
-description: The commands of a site's program, and the one that starts a new site.
+description: The commands of the program bloody and of a site in Blood, and the one that starts a new site.
 icon: terminal
 ---
 
-A program that calls `bloody.run` takes these commands. Start it in the site's folder, the one that holds `main.blood` and `content`.
-What follows `--` goes to the program:
+`bloody` runs in the folder that holds `bloody.json`:
+
+```console
+$ bloody help
+usage: bloody <command> [options]
+
+commands:
+  new FOLDER  start a site in a new folder
+  dev         serve the site and reload its pages when something changes
+  build       write the site as static files
+  check       look for content errors, broken links and wrong components, and write nothing
+  preview     serve the files `build` wrote
+  eject       turn bloody.json into a program in Blood, for components of your own
+  schema      write the JSON Schema of bloody.json, for editors
+  help        show this text
+
+options:
+  --port N         the port `dev` and `preview` listen on
+                   (default 3000, or the next one that is free)
+  --host           let other machines on the network reach `dev` or `preview`;
+                   --host=ADDRESS listens on that address only
+  --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --version        show which release this is
+
+`new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
+Every command but `new` runs in the folder that holds bloody.json.
+```
+
+## In a site written in Blood [#in-blood]
+
+[A site in Blood](../site-in-blood.md) is a program that calls `bloody.run`, and takes `dev`, `build`, `check` and `preview` itself. Start
+it in the site's folder, the one that holds `main.blood` and `content`. What follows `--` goes to the program:
 
 ```console
 $ blood run -- help
@@ -28,13 +58,15 @@ options:
 An option's value can also follow `=`, as in --port=4000.
 ```
 
-`-p` is short for `--port`, and `-o` for `--out`.
+`-p` is short for `--port`, and `-o` for `--out`. These pages say `blood run -- check` in some places: with a `bloody.json`, that is
+`bloody check`.
 
 ## dev
 
 Reads the pages from the disk when they are asked for, and puts what you save into those that are open. The rest of such a page stays
 as you have it: where you are, the rows you opened, the tab you chose. The page loads again, at the same place, when more than its text
-changed: a title, which is in the sidebar too, a file in `public`, or a live view.
+changed: a title, which is in the sidebar too, a file in `public`, or a live view. A change to `bloody.json`, or to a file
+that it names, shows at once too.
 
 Linux tells the server when a file changes. On other systems, and in a Windows folder that you use from WSL, the server looks at the
 files itself while a page is open. A new page can take a second to show there.
@@ -44,7 +76,7 @@ fixed. Broken links are printed in the terminal a moment after a change.
 
 ### Change the port
 
-The server uses port 3000, or the next one that is free. To choose one yourself: `blood run -- dev --port 4000`.
+The server uses port 3000, or the next one that is free. To choose one yourself: `bloody dev --port 4000`.
 
 ### After a change to the program
 
@@ -78,6 +110,25 @@ Serves the folder that `build` wrote, with `404.html` for addresses that lead no
 | `0` | All went well |
 | `1` | Something is wrong with the site, or it could not be written or served |
 | `2` | The command or an option was not understood |
+
+## new
+
+Writes a site to a folder that is new or empty: `bloody.json`, three pages, a `README.md` and a `.gitignore`. It needs no network.
+
+| Option | What it does |
+|---|---|
+| `--title TEXT` | The site's title. Without it, one is made of the folder's name |
+| `--blood` | Writes a program in Blood in place of `bloody.json`, as [`new.blood`](#newblood) does. It takes the options `--repository` and `--from` of that one |
+
+## eject
+
+Turns `bloody.json` into the program in Blood that writes the same site: see [A site in Blood](../site-in-blood.md#from-a-site-you-have).
+It writes `main.blood` and `package.blood`, fetches the packages, and then deletes `bloody.json`. When there is a `main.blood` or a
+`package.blood` already, it writes nothing.
+
+## schema
+
+Prints the JSON Schema of `bloody.json`, the one at `https://bloodydocs.com/bloody.schema.json`, for an editor without a network.
 
 ## new.blood
 

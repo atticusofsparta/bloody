@@ -13,6 +13,17 @@ Two examples are part of this site:
 - [Shelter API](shelter/index.md) has a page for each operation.
 - [Files of this site](this-site/index.md) has one page for all of its operations, and a panel that sends the request.
 
+## With a `bloody.json`
+
+Name the file, seen from the folder with `bloody.json`:
+
+```json title="bloody.json"
+{ "openapi": "openapi/tidy.yaml" }
+```
+
+The pages are at `/docs/api`. [`openapi`](../reference/settings.md#openapi) takes an object with the options below too, or a list for several
+APIs. The steps after the first are for [a site in Blood](../site-in-blood.md).
+
 ## Add an API
 
 :::steps
@@ -48,7 +59,7 @@ blood pkg add github:madster456/bloody@v0.1.0 --path packages/openapi \
 ```
 
 `--caps` is the access it gets, and is that of the framework, which reads and serves files. If your site has
-[a copy of the packages](../quick-start.md#change-the-framework-itself), the package is in `packages/openapi` already. Add
+[a copy of the packages](../site-in-blood.md#change-the-framework-itself), the package is in `packages/openapi` already. Add
 `Dep { name: "bloody.openapi", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }` to `deps`, and run `blood pkg lock`.
 
 ### Call `add` before `run`

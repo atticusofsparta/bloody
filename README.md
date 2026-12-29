@@ -6,14 +6,28 @@
 </h1>
 
 Bloody is the docs framework built on [Blood](https://github.com/anomalyco/blood): a headless core, and a docs UI that you can take, change
-or replace. You write Markdown and state what your site is in a few lines of Blood, and it builds a folder of static files.
+or replace. You write Markdown and say what your site is in a settings file, and it builds a folder of static files.
 
 [bloodydocs.com](https://bloodydocs.com) has the documentation, and is made with it. If you know Fumadocs, it is that idea without React or
 Node.
 
 ## Start a site
 
-You need Blood 0.0.26, Git, and Clang 16 or newer, on Linux or macOS. On Windows, use WSL.
+On Linux on x86-64, and in WSL, `bloody` is one file that needs nothing else:
+
+```sh
+curl -fsSL https://bloodydocs.com/install.sh | sh
+bloody new my-docs
+cd my-docs
+bloody dev
+```
+
+The [quick start](https://bloodydocs.com/docs/quick-start) goes on from there.
+
+## A site in Blood
+
+For components, pages and a theme of your own, a site is a small program. `bloody eject` makes one of a site you have, and this starts one
+from nothing. You need Blood 0.0.26, Git, and Clang 16 or newer, on Linux or macOS. On Windows, use WSL.
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/madster456/bloody/v0.1.0/new.blood
@@ -25,11 +39,20 @@ blood run -- dev
 The first line downloads [one file](new.blood), which writes the site to `my-docs` and fetches the packages with Git. In a clone of this
 repository, `blood run bloody.cli.main -- new --blood ../my-docs` does the same.
 
-The [quick start](https://bloodydocs.com/docs/quick-start) goes on from there, and shows how to add Bloody to a project you have.
+[A site in Blood](https://bloodydocs.com/docs/site-in-blood) goes on from there.
 
 ## What a site is
 
-A small Blood program that describes the site and hands it to `bloody.run`:
+Markdown, and a `bloody.json` that says what the site is:
+
+```json
+{
+  "title": "My project",
+  "theme": { "palette": "teal" }
+}
+```
+
+Or, in place of that file, a small Blood program that describes the site and hands it to `bloody.run`:
 
 ```blood
 namespace docs
@@ -42,7 +65,7 @@ pub fn main() -> u8 needs { bloody.System } {
 }
 ```
 
-The program serves the pages while you write them, checks them, and builds the files to publish. The pages are Markdown, with components
+Either way, `dev` serves the pages while you write them, `check` checks them, and `build` makes the files to publish. The pages are Markdown, with components
 that you call by name:
 
 ```md
