@@ -58,7 +58,7 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/check-examples.sh` | That the Blood examples in the pages compile, pass their tests and print what the page says |
 | `scripts/otel-test.sh` | What `bloody.otel` sends, against a collector that is strict about the protocol. Needs Python 3 |
 | `scripts/settings-test.sh` | The program `bloody` from `new` to `build`, and that `eject` changes no file of a site. Needs Python 3 and curl |
-| `scripts/release.sh` | That the ready-made program builds and runs in a system with nothing else in it. Leaves it in `out/release` |
+| `scripts/release.sh` | That the ready-made program builds, makes and serves a new site, and on Linux runs in a system with nothing else in it. Leaves it in `out/release`. Needs curl |
 | `scripts/install-test.sh` | That `site/public/install.sh` installs what `release.sh` left, and nothing that was changed on the way |
 | `scripts/new-test.sh` | That a stranger can start a site: from a tagged copy of this folder, with empty caches |
 | `scripts/changelog.sh` | That `CHANGELOG.md` is in order. Lists the commits to the packages that came after its last change |
@@ -67,7 +67,8 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `node scripts/search-test.mjs` | The part of search that runs in the browser |
 | `node scripts/dev-test.mjs http://localhost:3000/docs [<its file>]` | How a running dev server treats slow and idle connections and, with the file of the page, how it tells an open page of edits |
 
-Only the last two need Node.js. No test runs by itself on a server yet.
+Only the last two need Node.js. One workflow runs on a server: `.github/workflows/program-mac.yml` builds and tries the program for the
+Mac, at a tag or when somebody starts it. The rest runs where you do.
 
 ## Before you open a pull request
 

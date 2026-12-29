@@ -8,7 +8,8 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 script="$root/site/public/install.sh"
 release="$(sed -nE 's/^priv const RELEASE: str = "v([0-9.]+)"/\1/p' "$root/packages/cli/new.blood")"
-packed="$(cd "${1:-$root/out/release}" && pwd)/bloody-$release-linux-x64.tar.gz"
+case "$(uname -s) $(uname -m)" in "Darwin arm64") kind=macos-arm64 ;; *) kind=linux-x64 ;; esac
+packed="$(cd "${1:-$root/out/release}" && pwd)/bloody-$release-$kind.tar.gz"
 [[ -f "$packed" && -f "$packed.sha256" ]] || { echo "install-test: there is no $packed; run scripts/release.sh first" >&2; exit 1; }
 
 work="$(mktemp -d)"
@@ -58,10 +59,10 @@ refuses "Is there a release 8.8.8" --to "$work/bin" --version 8.8.8
 refuses "a version is a number" --to "$work/bin" --version ../../x
 refuses "unknown option" --to "$work/bin" --force
 refuses "--to needs a folder" --to
-refuses "cannot write to /proc/bloody" --to /proc/bloody
+refuses "cannot write to /dev/null/bloody" --to /dev/null/bloody
 
 # A download that somebody changed, one that was cut off, and one without a checksum.
-bad="$work/www/v9.9.9/bloody-9.9.9-linux-x64.tar.gz"
+bad="$work/www/v9.9.9/bloody-9.9.9-$kind.tar.gz"
 cp "$packed" "$bad"; echo x >> "$bad"; cp "$packed.sha256" "$bad.sha256"
 refuses "not what was released" --to "$work/bin" --version 9.9.9
 head -c 100000 "$packed" > "$bad"
@@ -75,12 +76,22 @@ for part in 40 70 95; do
     [[ -z "$(ls -A "$work/bin")" ]] || fail "installed from $part % of the script"
 done
 
-# Other systems get a word about what to do.
+# Other systems get a word about what to do. A Mac is told apart by its macOS and by its processor,
+# which a terminal under Rosetta gets wrong.
 mkdir "$work/fake"
-for system in "Darwin arm64" "Linux aarch64" "MINGW64_NT-10.0 x86_64"; do
-    printf '#!/bin/sh\ncase "$1" in -s) echo "%s" ;; -m) echo "%s" ;; esac\n' ${system} > "$work/fake/uname"
-    chmod +x "$work/fake/uname"
-    case "$system" in MINGW*) words="inside WSL" ;; *) words="build it yourself" ;; esac
-    PATH="$work/fake:$PATH" refuses "$words" --to "$work/bin"
-done
+says() { printf '#!/bin/sh\n%s\n' "$2" > "$work/fake/$1"; chmod +x "$work/fake/$1"; }
+while IFS='|' read -r system chip mac arm words; do
+    says uname "case \"\$1\" in -s) echo '$system' ;; -m) echo '$chip' ;; esac"
+    says sw_vers "echo '$mac'"
+    says sysctl "[ -n '$arm' ] && echo '$arm'"
+    PATH="$work/fake:$PATH" refuses "$words" --to "$work/bin" --version 7.7.7
+done <<'SYSTEMS'
+Linux|aarch64|||build it yourself
+MINGW64_NT-10.0|x86_64|||inside WSL
+Darwin|x86_64|15.1||has an Intel processor
+Darwin|arm64|14.7.2|1|needs macOS 15 or newer, and this is macOS 14.7.2
+Darwin|arm64||1|cannot tell which macOS this is
+Darwin|arm64|15.0|1|could not download bloody-7.7.7-macos-arm64.tar.gz
+Darwin|x86_64|26.1|1|could not download bloody-7.7.7-macos-arm64.tar.gz
+SYSTEMS
 echo "install-test: installs bloody $release, and nothing that it should not"

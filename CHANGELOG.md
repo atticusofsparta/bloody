@@ -13,6 +13,8 @@ its release until you move it to another one.
 - Eleven icons: `apple`, `monitor`, `smartphone`, `panel-left`, `palette`, `puzzle`, `plug`, `life-buoy`, `settings`,
   `history` and `import`.
 - Colors for AppleScript.
+- `install.sh` knows Macs with Apple silicon and macOS 15 or newer, for releases that have a program for them. On another Mac it says
+  what is missing.
 
 ### Changed
 

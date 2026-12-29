@@ -1,0 +1,35 @@
+# Builds the program `bloody` for the Mac and tries it there. It publishes nothing: what it made is a
+# file of the run, for whoever makes the release. See RELEASING.md.
+name: Program for the Mac
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Reads the version of Blood from workspace.blood. Without a cache, nothing that another run left
+      # behind gets into a program that people download.
+      - uses: anomalyco/blood/.github/actions/setup-blood@5e39bf1df33b6f948a10ad29dc8060682bf0233d # v0.0.26
+        with:
+          cache: "false"
+      - run: blood check
+      # Builds and packs it, then starts a new site with it, checks, builds and serves that.
+      - run: scripts/release.sh
+      - run: scripts/install-test.sh
+      - run: cat out/release/*.sha256 >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bloody-macos-arm64
+          path: out/release/bloody-*-macos-arm64.tar.gz*
+          if-no-files-found: error
