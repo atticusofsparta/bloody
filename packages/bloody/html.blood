@@ -3,20 +3,16 @@ namespace bloody.html
 
 /// Appends `s` to `out`, escaped for HTML text and double-quoted attribute values.
 pub fn push_escaped(mut out: std.bytes.Bytes, s: str) {
-    for i in 0..s.len() {
-        let c = s.byte(i)
-        if c == '&' {
-            out.push_str("&amp;")
-        } else if c == '<' {
-            out.push_str("&lt;")
-        } else if c == '>' {
-            out.push_str("&gt;")
-        } else if c == '"' {
-            out.push_str("&quot;")
-        } else {
-            out.push_byte(c)
-        }
+    let b: [u8] = s
+    let copied: u64 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        if c != '&' && c != '<' && c != '>' && c != '"' { continue }
+        if i > copied { out.push_bytes(b[copied..i]) }
+        out.push_str(if c == '&' { "&amp;" } else if c == '<' { "&lt;" } else if c == '>' { "&gt;" } else { "&quot;" })
+        copied = i + 1
     }
+    if copied < b.len() { out.push_bytes(b[copied..]) }
 }
 
 /// `s` escaped for HTML text and double-quoted attribute values.
@@ -33,8 +29,9 @@ pub fn unescape(s: str) -> str {
     while i < s.len() {
         let c = s.byte(i)
         if c != '&' {
-            out.push_byte(c)
-            i += 1
+            let next = find_or_end(s, "&", i)
+            out.push_str(s[i..next])
+            i = next
         } else if starts_at(s, i, "&amp;") {
             out.push_byte('&')
             i += 5
@@ -121,8 +118,13 @@ pub fn squash(s: str) -> str {
 /// Appends `s` to `out` as a JSON string literal, quotes included.
 pub fn push_json(mut out: std.bytes.Bytes, s: str) {
     out.push_byte('"')
-    for i in 0..s.len() {
-        let c = s.byte(i)
+    let b: [u8] = s
+    let copied: u64 = 0
+    for i in 0..b.len() {
+        let c = b[i]
+        if c >= 32 && c != '"' && c != '\\' && c != '<' { continue }
+        if i > copied { out.push_bytes(b[copied..i]) }
+        copied = i + 1
         if c == '"' {
             out.push_str("\\\"")
         } else if c == '\\' {
@@ -133,14 +135,13 @@ pub fn push_json(mut out: std.bytes.Bytes, s: str) {
             out.push_str("\\r")
         } else if c == '\t' {
             out.push_str("\\t")
-        } else if c < 32 {
-            out.push_byte(' ')
         } else if c == '<' {
             out.push_str("\\u003c")
         } else {
-            out.push_byte(c)
+            out.push_byte(' ')
         }
     }
+    if copied < b.len() { out.push_bytes(b[copied..]) }
     out.push_byte('"')
 }
 
