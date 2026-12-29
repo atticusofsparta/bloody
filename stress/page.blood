@@ -1,0 +1,65 @@
+/// What a browser calls: makes a section, renders it, and hands over the result.
+namespace stress
+
+/// One section, and what it is rendered to. The components are functions, which Blood does not keep
+/// behind a handle, so they are listed anew for each section.
+priv struct Shown {
+    text: str = ""
+    html: str = ""
+}
+
+@export("stress_open")
+pub fn stress_open() -> u64 {
+    std.hot.box_new<Shown>(Shown {})
+}
+
+/// Makes the text of section `number`. Answers how long it is.
+@export("stress_text")
+pub fn stress_text(handle: u64, seed: u64, number: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Shown>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Shown>(handle, move s) }
+    s.text = section(seed, number)
+    s.text.len().to_u32()
+}
+
+/// Renders the text that `stress_text` made. Answers how long the HTML is.
+@export("stress_render")
+pub fn stress_render(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Shown>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Shown>(handle, move s) }
+    let opts = bloody.markdown.Options { base_url: "/docs", components: bloody.ui.components() }
+    s.html = bloody.markdown.render(s.text, opts).html
+    s.html.len().to_u32()
+}
+
+/// Copies the HTML, or the Markdown when `markdown`.
+@export("stress_read")
+pub fn stress_read(handle: u64, markdown: bool, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<Shown>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Shown>(handle, move s) }
+    let from: [u8] = if markdown { s.text } else { s.html }
+    let n = if from.len() < out.len() { from.len() } else { out.len() }
+    for i in 0..n { out[i] = from[i] }
+    n.to_u32()
+}
+
+/// What `stress_count` counts, in this order. The first is every element.
+priv const COUNTED: [str; 6] = ["", "figure class=\"bd-code", "details", "figure class=\"bd-diagram", "math", "table"]
+
+/// Counts what is in the HTML. Apart from the rendering, so that it is not timed with it.
+@export("stress_count")
+pub fn stress_count(handle: u64, mut out: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Shown>(handle) else { return false }
+    defer { std.hot.box_put<Shown>(handle, move s) }
+    if out.len() < COUNTED.len() { return false }
+    for i in 0..COUNTED.len() { out[i] = 0 }
+    let html: [u8] = s.html
+    for at in 0..html.len() {
+        if html[at] != '<' || at + 1 >= html.len() || html[at + 1] < 'a' || html[at + 1] > 'z' { continue }
+        out[0] += 1
+        for i in 1..COUNTED.len() {
+            if bloody.html.starts_at(s.html, at + 1, COUNTED[i]) { out[i] += 1 }
+        }
+    }
+    true
+}

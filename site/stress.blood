@@ -1,0 +1,92 @@
+/// `:::stress`: a page of as much text as the reader asks for, made up and rendered in the browser by the engine
+/// that builds this site. `scripts/stress.sh` compiles it, and `stress/` has the text. What is written in the
+/// component goes between the numbers and the text, which has no end to put it after.
+namespace site
+
+/// The compiled engine. Without it the page says how to get it.
+priv const ENGINE: str = "public/stress/engine.wasm"
+
+/// Tells the component whether the engine is there.
+pub fn add_stress(mut whole: bloody.Site) needs { std.sys.Fs } {
+    let there = if std.sys.Fs.exists(ENGINE) ?? false { "yes" } else { "" }
+    whole.components.push(bloody.Component { name: "stress", render: site.stress, markdown: .Some(site.stress_text), data: [bloody.Attr { name: "engine", value: there }] })
+}
+
+/// What is counted: its name in the script, and what the page calls it.
+priv const FACTS: [(str, str); 10] = [
+    ("text", "Markdown"), ("html", "HTML"), ("time", "Time"), ("speed", "Speed"), ("elements", "Elements"),
+    ("code", "Blocks of code"), ("folds", "Rows that fold"), ("tables", "Tables"), ("diagrams", "Diagrams"), ("math", "Formulas"),
+]
+
+pub fn stress(p: bloody.Props) -> str {
+    if p.source.len() == 0 {
+        return "<p>The engine is not compiled in this copy of the site. <code>scripts/stress.sh</code> does it, and needs Clang.</p>\n"
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("<div class=\"stress\" data-files=\"/stress/\">\n<div class=\"stress-panel\">\n<div class=\"stress-row\">")
+    out.push_str("<span class=\"bd-segments\" role=\"group\" aria-label=\"How much Markdown\">")
+    for size in [("1", "1 MB"), ("10", "10 MB"), ("100", "100 MB"), ("1000", "1 GB")] {
+        let on = if size.0 == "100" { "true" } else { "false" }
+        out.push_str("<button type=\"button\" data-size=\"${size.0}\" aria-pressed=\"$on\">${size.1}</button>")
+    }
+    out.push_str("</span><button type=\"button\" class=\"stress-go\">Render it</button></div>\n")
+    out.push_str("<p class=\"stress-said\" role=\"status\">Nothing is made yet.</p>\n<div class=\"stress-meter\" aria-hidden=\"true\"><i></i></div>\n<dl class=\"stress-facts\">")
+    for fact in FACTS { out.push_str("<div><dt>${fact.1}</dt><dd data-fact=\"${fact.0}\">&ndash;</dd></div>") }
+    out.push_str("</dl>\n<div class=\"stress-row stress-choices\">")
+    out.push_str("<label><input type=\"checkbox\" name=\"stress-open\"> Open all rows that fold</label>")
+    out.push_str("<label><input type=\"checkbox\" name=\"stress-keep\"> Keep all of it on the page, up to 10 MB</label>")
+    out.push_str("<button type=\"button\" class=\"stress-trace\" disabled>Save the trace</button></div>\n</div>\n")
+    out.push_str("<noscript><p>This page needs JavaScript: it is your browser that does the work.</p></noscript>\n")
+    out.push_str(p.body)
+    out.push_str("<div class=\"stress-strip\" hidden><span><span data-now=\"place\"></span><span class=\"stress-more\" data-now=\"total\"></span></span><span><span data-now=\"frames\"></span><span class=\"stress-more\" data-now=\"worst\"></span></span><span class=\"stress-more\" data-now=\"elements\"></span>")
+    out.push_str("<button type=\"button\" class=\"stress-run\" aria-pressed=\"false\">Scroll</button><button type=\"button\" class=\"stress-top\">Top</button></div>\n")
+    out.push_str("<div class=\"stress-text\" hidden><div class=\"stress-above\"></div><div class=\"stress-in\"></div><div class=\"stress-below\"></div></div>\n</div>\n")
+    out.to_str() ?? ""
+}
+
+/// In plain Markdown there is nothing to run.
+pub fn stress_text(p: bloody.Props) -> str { "The test itself runs in a browser, at https://bloodydocs.com/docs/stress-test.\n\n${p.body}" }
+
+pub const STRESS_STYLE: str = r#".stress { margin-block: 1.5rem; }
+.stress-panel { display: grid; gap: 1rem; padding: 1rem; border: 1px solid var(--bd-line); border-radius: var(--bd-radius-card); background: var(--bd-raised); }
+.stress-panel + * { margin-block-start: 1rem; }
+.stress-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.stress .bd-segments { margin: 0; }
+.stress .stress-panel .bd-segments button { height: 1.75rem; padding-inline: 0.75rem; font-size: 0.8125rem; }
+.stress-go, .stress-trace, .stress-strip button { height: 2rem; padding: 0 0.875rem; border: 1px solid var(--bd-line); border-radius: var(--bd-radius-control); background: var(--bd-row); color: var(--bd-ink); font: 500 0.8125rem/1 var(--bd-font-sans); cursor: pointer; }
+.stress-go { margin-inline-start: auto; border-color: transparent; background: var(--bd-ink); color: var(--bd-ground); }
+.stress-go:hover { background: color-mix(in srgb, var(--bd-ink) 86%, var(--bd-ground)); }
+.stress-trace:hover:enabled, .stress-strip button:hover, .stress-strip button[aria-pressed="true"] { background: var(--bd-active); }
+.stress-trace { margin-inline-start: auto; }
+.stress-trace:disabled { color: var(--bd-faint); cursor: default; }
+.bd-prose .stress-said { margin: 0; color: var(--bd-muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; }
+.stress-meter { height: 2px; border-radius: 1px; background: var(--bd-line); overflow: hidden; }
+.stress-meter i { display: block; height: 100%; width: 100%; background: var(--bd-ink); transform: scaleX(0); transform-origin: 0 50%; }
+.stress-meter i:dir(rtl) { transform-origin: 100% 50%; }
+.stress .stress-panel .stress-facts { display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.875rem 1rem; margin: 0; }
+.stress .stress-panel .stress-facts dt { margin: 0; color: var(--bd-muted); font-weight: 400; font-size: 0.75rem; line-height: 1.4; }
+.stress .stress-panel .stress-facts dd { margin: 0; color: var(--bd-ink); font-size: 0.9375rem; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stress-choices { gap: 0.75rem 1.25rem; padding-block-start: 0.875rem; border-block-start: 1px solid var(--bd-line); font-size: 0.8125rem; }
+.stress-choices label { display: flex; align-items: center; gap: 0.5rem; color: var(--bd-ink); cursor: pointer; }
+.stress .stress-choices input { margin: 0; }
+.stress-choices label:has(:disabled) { color: var(--bd-faint); cursor: default; }
+.stress-strip { position: sticky; z-index: 3; inset-block-start: calc(var(--bd-top) + var(--bd-bar)); display: flex; align-items: center; gap: 0.25rem 1rem; margin-block-start: 1.5rem; padding: 0.5rem 0.5rem 0.5rem 0.875rem; border: 1px solid var(--bd-line); border-radius: var(--bd-radius-card); background: var(--bd-raised); box-shadow: 0 0.5rem 1.5rem -0.75rem rgb(0 0 0 / 0.5); color: var(--bd-muted); font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+.stress-strip[hidden], .stress-text[hidden] { display: none; }
+.stress-strip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stress-strip > span:first-child { color: var(--bd-ink); }
+.stress-strip button { flex: none; height: 1.75rem; padding-inline: 0.625rem; font-size: 0.75rem; }
+.stress-strip .stress-run { margin-inline-start: auto; }
+.stress-text { overflow-anchor: none; }
+.stress-part { display: flow-root; contain: layout style; }
+.stress-part[data-late] { content-visibility: auto; contain-intrinsic-size: auto 3400px; }
+@media (max-width: 640px) {
+  .stress .stress-panel .stress-facts { grid-template-columns: repeat(2, 1fr); }
+  .stress-go { width: 100%; height: 2.5rem; margin: 0; }
+  .stress .stress-panel .bd-segments { width: 100%; }
+  .stress .stress-panel .bd-segments button { flex: 1; height: 2.25rem; padding-inline: 0; }
+  .stress-trace { width: 100%; height: 2.5rem; margin: 0; }
+  .stress-strip { gap: 0.5rem; }
+  .stress-strip .stress-more { display: none; }
+}
+@media print { .stress { display: none; } }
+"#

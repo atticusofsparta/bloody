@@ -10,6 +10,10 @@ pub const CODE_SCRIPT: str = r##"(function () {
   var words = doc.getElementById('bd-words');
   try { words = words ? JSON.parse(words.textContent) : {}; } catch (e) { words = {}; }
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  // As in the script of the components
+  var kinds = [];
+  function each(sel, f) { kinds.push([sel, f]); all(sel).forEach(f); }
+  doc.addEventListener('bd-arrive', function (e) { kinds.forEach(function (one) { all(one[0], e.target).forEach(one[1]); }); });
 
   // Copy buttons
   var draw = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
@@ -57,7 +61,7 @@ pub const CODE_SCRIPT: str = r##"(function () {
     });
     holder.appendChild(button);
   }
-  all('.bd-code:not([data-nocopy])').forEach(function (block) {
+  each('.bd-code:not([data-nocopy])', function (block) {
     if (block.classList.contains('bd-console')) {
       all('.bd-run', block).forEach(function (run) {
         var command = run.querySelector('.bd-cmd code');
@@ -96,8 +100,7 @@ pub const CODE_SCRIPT: str = r##"(function () {
     var moved = button.getBoundingClientRect().top - before;
     if (moved) window.scrollBy({ top: moved, behavior: 'instant' });
   }
-  var sets = all('.bd-code-tabs');
-  sets.forEach(function (tabs) {
+  each('.bd-code-tabs', function (tabs) {
     var bar = tabs.querySelector('.bd-code-bar');
     var buttons = all('[role="tab"]', bar);
     tabs.setAttribute('data-live', '');
@@ -121,7 +124,7 @@ pub const CODE_SCRIPT: str = r##"(function () {
     }
   });
   doc.addEventListener('bd-tab', function (e) {
-    sets.forEach(function (tabs) {
+    all('.bd-code-tabs').forEach(function (tabs) {
       if (e.detail && tabs.dataset.group === e.detail.group) choose(tabs, e.detail.label);
     });
   });
