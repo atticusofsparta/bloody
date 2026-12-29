@@ -241,12 +241,15 @@ test "the page does not wait for the layout of a closed drawer" {
 test "a phone paints an article before what is far below has a layout" {
     // Only while `data-late` is there, and only on a page that starts at its top.
     assert ARTICLE_STYLE.contains(":root[data-late] .bd-prose > :nth-child(n + 9) { content-visibility: auto;")
+    // Not a block whose margins would be others by itself, where one can be in view.
+    assert in_order(ARTICLE_STYLE, ["@media (min-width: 880px) {", ":not(p, h2, h3, h4, h5, h6, ul, ol, figure, [class^=\"bd-\"])", "content-visibility: visible;"])
     assert THEME_SCRIPT.contains("matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late=''")
     // The same blocks get their layout in steps, and then nothing is left of it.
     assert LAYOUT_SCRIPT.contains("all('.bd-prose > :nth-child(n + 9)')") && LAYOUT_SCRIPT.contains("delete root.dataset.late;")
     // So it is after a change of page, but not on the way back or to a heading.
-    assert LAYOUT_SCRIPT.contains("doc.addEventListener('bd-page', later);")
-    assert PAGES_SCRIPT.contains("if (back || location.hash || !narrow.matches) delete root.dataset.late; else root.dataset.late = '';")
+    assert LAYOUT_SCRIPT.contains("doc.addEventListener('bd-page', function () { setTimeout(later, 100); });")
+    assert LAYOUT_SCRIPT.contains("addEventListener('click', whole, true);") && LAYOUT_SCRIPT.contains("addEventListener('beforeprint', whole);")
+    assert PAGES_SCRIPT.contains("if (back || location.hash) delete root.dataset.late; else root.dataset.late = '';")
     // A link to a heading and a printout need the real heights, with and without the script.
     for end in ["addEventListener('click',o,true)", "addEventListener('beforeprint',o)", "addEventListener('load',function(){if(!r.bdLate)o()})"] {
         assert THEME_SCRIPT.contains(end)

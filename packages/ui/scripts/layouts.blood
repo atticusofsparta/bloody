@@ -33,8 +33,9 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   requestAnimationFrame(function () { requestAnimationFrame(function () { root.dataset.ready = ''; }); });
   function idle(f) { if (window.requestIdleCallback) requestIdleCallback(f); else setTimeout(f, 300); }
 
-  // On a phone the article paints before what is far below it has a layout. That gets one now, a few
-  // blocks in each frame, and from then on the page is like any other.
+  // The article of a page that changed in place, and on a phone that of every page, paints before what is
+  // far below the window has a layout. That gets one now, a few blocks in each frame, and from then on the
+  // page is like any other. A click or a printer may need every block in its place, so they end it.
   var turn = 0;
   function later() {
     var mine = ++turn;
@@ -53,7 +54,10 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     requestAnimationFrame(some);
   }
   later();
-  doc.addEventListener('bd-page', later);
+  doc.addEventListener('bd-page', function () { setTimeout(later, 100); });
+  function whole() { delete root.dataset.late; }
+  addEventListener('click', whole, true);
+  addEventListener('beforeprint', whole);
 
   // The theme: light, dark, or whatever the system says
   var system = matchMedia('(prefers-color-scheme: dark)');
