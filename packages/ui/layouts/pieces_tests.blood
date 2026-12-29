@@ -223,3 +223,17 @@ test "the contents of another page are not followed" {
         assert CONTENTS_SCRIPT.contains(own)
     }
 }
+
+test "the page does not wait for the layout of a closed drawer" {
+    // On small screens in every layout, and at every width in the dock's.
+    for style in [SIDEBAR_STYLE, DOCK_STYLE] {
+        assert style.contains("visibility: hidden; content-visibility: hidden;")
+        assert style.contains("visibility: visible; content-visibility: visible;")
+    }
+    // The folders and the place in the tree wait too, until the browser is idle or the drawer opens.
+    // Until then there is no place to keep.
+    assert SIDEBAR_SCRIPT.contains("if(k||m.matches){") && SIDEBAR_SCRIPT.contains("else b.bdPlace()")
+    assert LAYOUT_SCRIPT.contains("if (!tree.bdPlaced) idle(function () { tree.bdPlace(); });")
+    assert LAYOUT_SCRIPT.contains("if (open) { if (tree) tree.bdPlace();")
+    assert LAYOUT_SCRIPT.contains("if (tree.bdPlaced) save('sessionStorage', 'bd-scroll'")
+}
