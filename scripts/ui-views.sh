@@ -3,6 +3,9 @@
 #
 #   scripts/ui-views.sh [site folder]        the folder defaults to site
 #
+# The project is the folder this is run in, so the script can stay in a checkout of Bloody:
+# `../bloody/scripts/ui-views.sh docs`.
+#
 # A view is one Blood file: a `Model`, a `Msg`, and the functions `draw` and `on`, in
 # `namespace preview`. A file in <site>/ui is compiled to a WebAssembly module of its own. The
 # files of a folder in <site>/ui, such as <site>/ui/kit, are compiled together into one module
@@ -19,6 +22,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
+if [[ -f workspace.blood || -f package.blood ]]; then root="$PWD"; fi
 site="$root/${1:-site}"
 views="$site/ui"
 out="$site/.bloody/ui"
@@ -58,12 +62,12 @@ if [[ -n "$twice" ]]; then
     exit 1
 fi
 if [[ ! -f "$views/package.blood" ]]; then
-    echo "ui-views: $views/package.blood is missing; copy it from site/ui/package.blood" >&2
+    echo "ui-views: $views/package.blood is missing; copy the one in Bloody's site/ui" >&2
     exit 1
 fi
 
 mkdir -p "$stage/preview" "$out/host"
-toolchain="$(grep -oE 'toolchain: "[^"]+"' "$root/workspace.blood" || true)"
+toolchain="$(cat "$root/workspace.blood" "$site/package.blood" 2>/dev/null | grep -m1 -oE 'toolchain: "[^"]+"' || true)"
 printf 'Workspace {\n    members: ["preview"]\n    %s\n}\n' "$toolchain" > "$stage/workspace.new"
 # Another version of Blood brings its own packages, and compiles every view anew.
 if cmp -s "$stage/workspace.new" "$stage/workspace.blood"; then

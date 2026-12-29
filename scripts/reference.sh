@@ -4,6 +4,9 @@
 #   scripts/reference.sh [site folder]            after a change to this project's own API
 #   scripts/reference.sh --check [site folder]    fails when the saved files no longer match the code
 #
+# The project is the folder this is run in, so the script can stay in a checkout of Bloody:
+# `../bloody/scripts/reference.sh docs`.
+#
 # <site>/reference/plan.json states which pages there are and what goes on each. This writes one
 # JSON file for each of them beside it, from what `blood map` lists and what the source says. The
 # files are checked in, so building the site needs neither the compiler nor the source.
@@ -21,6 +24,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f workspace.blood || -f package.blood ]]; then root="$PWD"; fi
 blood="${BLOOD:-blood}"
 site=site
 check=
@@ -56,7 +60,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 CAPTURE
     echo "reference: wrote $site/capture.blood, the program that reads the code; commit it" >&2
 fi
-(cd "$root" && "$blood" build "$site_package.capture.main" -o "$work/tool" >/dev/null)
+(cd "$root/$site" && "$blood" build "$site_package.capture.main" -o "$work/tool" >/dev/null)
 
 "$work/tool" origins "$plan" > "$work/origins"
 for one in ${given[@]+"${given[@]}"}; do
