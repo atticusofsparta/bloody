@@ -3,7 +3,7 @@
 #
 # A Git repository made of this folder, tagged as the release, stands in for the one on GitHub, and
 # Blood starts with empty caches. The site that `blood new.blood` writes is checked and built. It has
-# to be the same as the one `blood run bloody.cli.main -- new` writes, and a site with a copy of the
+# to be the same as the one `blood run bloody.cli.main -- new --blood` writes, and a site with a copy of the
 # packages has to compile too. Also checks that the days pages changed come from Git.
 #
 #   scripts/new-test.sh
@@ -45,7 +45,7 @@ if blood new.blood lost --repository "file://$work/nothing.git" 2>"$work/lost.tx
 grep -q "blood pkg lock" "$work/lost.txt" || fail "did not say how to go on"
 
 echo "new-test: the same site from a checkout"
-(cd "$work/bloody" && blood run bloody.cli.main -- new "$work/empty/again" --title "My project" --repository "$repository")
+(cd "$work/bloody" && blood run bloody.cli.main -- new --blood "$work/empty/again" --title "My project" --repository "$repository")
 diff -r my-docs again || fail "new.blood and bloody.cli.main write different sites"
 
 echo "new-test: a site with a copy of the packages"

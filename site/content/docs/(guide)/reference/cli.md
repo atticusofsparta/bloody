@@ -99,7 +99,7 @@ options:
 The address names a release, and the site gets the packages of that release. In a checkout of Bloody, this is the same program:
 
 ```sh
-blood run bloody.cli.main -- new ../my-docs
+blood run bloody.cli.main -- new --blood ../my-docs
 ```
 
 :::note[In a folder with Blood code]
