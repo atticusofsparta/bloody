@@ -278,15 +278,18 @@ export framework root
 
 # Makes this folder a workspace with the packages of this repository in it, which its package may use.
 add_framework() {
-    local d file lines=""
-    for d in bloody openapi reference ui; do
+    local d file more lines="" members='members: [".", "framework/*"]' folders="bloody openapi reference ui"
+    # Only an example about it gets the one that is made with packages of Blood's own.
+    grep -rqsF --include='*.blood' 'bloody.otel' . && folders="$folders otel"
+    for d in $folders; do
         (cd "$root/packages" && find "$d" -name '*.blood' -not -name '*_tests.blood') | while read -r file; do
             mkdir -p "framework/$(dirname "$file")"; cp "$root/packages/$file" "framework/$file"
         done
+        more=""; [ "$d" != otel ] || { more=" .Random, .Scheduler,"; members="$members"$'\n'"$(sed -n '/^    grants: \[/,/^    \]/p' "$root/workspace.blood")"; }
         [ "$d" = bloody ] || d="bloody.$d"
-        lines="$lines        Dep { name: \"$d\", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }"$'\n'
+        lines="$lines        Dep { name: \"$d\", caps: [.Clock, .Env, .Fs, .Net, .Process,$more .Stdio] }"$'\n'
     done
-    [ -f workspace.blood ] || echo 'Workspace { members: [".", "framework/*"] }' > workspace.blood
+    [ -f workspace.blood ] || printf 'Workspace {\n    %s\n}\n' "$members" > workspace.blood
     if ! grep -q '"bloody"' package.blood; then awk -v deps="$lines" '
         /^}/ && !done { print "    deps: ["; printf "%s", deps; print "    ]"; done = 1 }
         { print }' package.blood > package.next && mv package.next package.blood; fi
