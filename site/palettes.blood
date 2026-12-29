@@ -108,7 +108,7 @@ pub const PALETTES_STYLE: str = r#".try-choices { display: grid; gap: 1rem; padd
 
 pub const PALETTES_SCRIPT: str = r#"(function () {
   'use strict';
-  document.querySelectorAll('.try').forEach(function (box) {
+  function each(box) {
     var style = document.createElement('style'), line = box.querySelector('.bd-line'), usual = line.innerHTML;
     document.head.appendChild(style);
     function apply() {
@@ -117,8 +117,12 @@ pub const PALETTES_SCRIPT: str = r#"(function () {
       line.innerHTML = chosen.length ? usual.replace('{}', '{ ' + chosen.map(function (i) { return i.dataset.code; }).join(', ') + ' }') : usual;
     }
     box.addEventListener('change', apply);
+    // The colors are those of this page
+    document.addEventListener('bd-page', function () { if (box.isConnected) document.head.appendChild(style); else style.remove(); });
     // A browser may bring back what was chosen before the page was loaded again.
     apply();
-  });
+  }
+  document.querySelectorAll('.try').forEach(each);
+  document.addEventListener('bd-arrive', function (e) { e.target.querySelectorAll('.try').forEach(each); });
 })();
 "#
