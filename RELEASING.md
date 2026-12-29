@@ -53,7 +53,7 @@ or uploaded.
 - **Never move or delete a tag.** The `package.lock` of each site holds the commit that the tag was on, so
   sites that name the same release would run different code. Put a mistake right in the next release.
 - **The repository has to stay public**, or people need Git credentials to start a site.
-- **A new Blood needs a release.** A site gets the version of Blood that its release was tested with. When
+- **A new Blood needs a release.** The pages name its version too, and `git grep` finds the old one. A site gets the version of Blood that its release was tested with. When
   someone has another one, Blood asks whether to download it.
 - **The number is `0.MINOR.PATCH`.** A release that asks for a change in people's sites raises `MINOR`.
 
