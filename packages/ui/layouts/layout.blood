@@ -477,17 +477,21 @@ priv struct Fold {
 /// About how much text, in bytes, fills a window that `PHONE` is about.
 priv const FIRST_TEXT: u64 = 1500
 
+/// The blocks whose text is all in sight. A component may hide some, as closed rows and tabs do.
+priv const PLAIN: str = " p h1 h2 h3 h4 h5 h6 ul ol blockquote "
+
 /// The end of the first block of `html` that has `FIRST_TEXT` before it. Nothing for an article that is
-/// shorter, or whose tags do not match.
+/// shorter, or whose tags do not match. What is not `PLAIN` counts as little, and code by its lines.
 priv fn fold_of(html: str) -> Option<Fold> {
     let open: Vec<str> = []
     let text: u64 = 0
     let blocks: u64 = 0
+    let from: u64 = 0
+    let plain = false
     let i: u64 = 0
     while i < html.len() {
         let tag = bloody.html.find_or_end(html, "<", i)
-        // A block has some height whatever is in it.
-        text += tag - i
+        if plain { text += tag - i }
         let end = bloody.html.find_or_end(html, ">", tag)
         if end >= html.len() { return .None }
         let name_from = if html.byte(tag + 1) == '/' { tag + 2 } else { tag + 1 }
@@ -495,6 +499,10 @@ priv fn fold_of(html: str) -> Option<Fold> {
         while name_to < end && html.byte(name_to) != ' ' && html.byte(name_to) != '/' && html.byte(name_to) != '\n' { name_to += 1 }
         let name = html[name_from..name_to].clone()
         i = end + 1
+        if open.len() == 0 {
+            from = tag
+            plain = PLAIN.contains(" $name ")
+        }
         if html.byte(tag + 1) == '!' { continue }
         if html.byte(tag + 1) == '/' {
             // An end tag also ends what was left open inside.
@@ -511,12 +519,15 @@ priv fn fold_of(html: str) -> Option<Fold> {
         } else if !(html.byte(end - 1) == '/' || VOID.contains(" $name ")) {
             open.push(name)
             continue
-        } else if name == "img" {
-            text += 400
         }
         if open.len() > 0 { continue }
         blocks += 1
+        // A block has some height whatever is in it.
         text += 40
+        if html[from..i].starts_with("<figure class=\"bd-code\"") {
+            let code = html[from..i].clone()
+            text += std.num.min(code.split("<span class=\"bd-line").len() * 30, 400)
+        }
         if text >= FIRST_TEXT && i < html.len() { return .Some(Fold { at: i, blocks }) }
     }
     .None

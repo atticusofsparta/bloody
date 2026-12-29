@@ -18,6 +18,18 @@ test "the first screen of an article ends after a whole block" {
     assert other.blocks > 5 && inside[..other.at].ends_with("</p>")
 }
 
+test "text that a component may hide is no height" {
+    let hidden = "<div class=\"bd-ui\"><pre hidden>${"word ".repeat(1000)}</pre></div>"
+    let .Some(fold) = fold_of("$hidden${paragraphs(40)}") else { fail std.NotFound {} }
+    let .Some(alone) = fold_of(paragraphs(40)) else { fail std.NotFound {} }
+    assert fold.blocks >= alone.blocks && fold.at > hidden.len() + paragraphs(5).len()
+    // Code of many lines is as high as it looks, up to a point.
+    let code = "<figure class=\"bd-code\"><pre>${"<span class=\"bd-line\">let a = 1</span>".repeat(200)}</pre></figure>"
+    assert fold_of("$code<p>Then.</p>") is .None
+    let .Some(after) = fold_of("$code$code$code$code<p>Then.</p>") else { fail std.NotFound {} }
+    assert after.blocks == 4
+}
+
 test "an article that is short or not well formed has no fold" {
     assert fold_of("") is .None
     assert fold_of(paragraphs(3)) is .None
