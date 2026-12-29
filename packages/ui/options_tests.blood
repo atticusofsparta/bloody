@@ -124,12 +124,21 @@ test "a page is on its way when the pointer has rested on its link for a moment"
 }
 
 test "what a script adds to the page works like what was there" {
-    for script in [CODE_SCRIPT, COMPONENT_SCRIPT] {
+    for script in [CODE_SCRIPT, COMPONENT_SCRIPT, LAYOUT_SCRIPT] {
         assert script.contains("doc.addEventListener('bd-arrive', function (e) { kinds.forEach(function (one) { all(one[0], e.target).forEach(one[1]); }); });")
     }
     assert CODE_SCRIPT.contains("each('.bd-code:not([data-nocopy])', ")
     assert CODE_SCRIPT.contains("each('.bd-code-tabs', ")
     assert COMPONENT_SCRIPT.contains("each('.bd-tabs', ")
+}
+
+test "the contents are followed anew when the article is another one" {
+    // `bd-page` says so: from the dev server after a page is saved, and after a change of page.
+    assert CONTENTS_SCRIPT.contains("doc.addEventListener('bd-page', start);\n  start();")
+    assert CONTENTS_SCRIPT.contains("watch.disconnect();") && CONTENTS_SCRIPT.contains("usual = named && named.textContent;")
+    assert LAYOUT_SCRIPT.contains("doc.addEventListener('bd-page', places);")
+    // What listens to the whole page is there once, whatever is on it.
+    assert !CONTENTS_SCRIPT.contains("menu.addEventListener")
 }
 
 /// The class names in `css` that the components' own stylesheets style as well.

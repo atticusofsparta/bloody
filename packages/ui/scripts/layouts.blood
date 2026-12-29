@@ -23,6 +23,10 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   'use strict';
   var doc = document, root = doc.documentElement;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  // Does `f` with what is on the page now, and with what arrives later: see the script of the components
+  var kinds = [];
+  function each(sel, f) { kinds.push([sel, f]); all(sel).forEach(f); }
+  doc.addEventListener('bd-arrive', function (e) { kinds.forEach(function (one) { all(one[0], e.target).forEach(one[1]); }); });
   function save(store, key, value) { try { window[store].setItem(key, value); } catch (e) {} }
   function typing(e) { var t = e.target; return t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !/^(radio|checkbox|button)$/.test(t.type)); }
   requestAnimationFrame(function () { requestAnimationFrame(function () { root.dataset.ready = ''; }); });
@@ -65,9 +69,8 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   applyTheme(root.dataset.themeChoice || 'system');
 
   // Menus: one open at a time, closed by a click elsewhere, Escape, or leaving with the keyboard
-  var menus = all('details.bd-menu');
-  function closeMenus(but) { menus.forEach(function (m) { if (m !== but) m.open = false; }); }
-  menus.forEach(function (menu) {
+  function closeMenus(but) { all('details.bd-menu[open]').forEach(function (m) { if (m !== but) m.open = false; }); }
+  each('details.bd-menu', function (menu) {
     var summary = menu.querySelector('summary');
     menu.addEventListener('toggle', function () { if (menu.open) closeMenus(menu); });
     menu.addEventListener('focusout', function (e) { if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false; });
@@ -124,7 +127,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   }
 
   // The sidebar on wide screens: hidden and shown, its folders and its place kept between pages
-  var toggle = doc.querySelector('.bd-side-toggle'), dock = doc.querySelector('.bd-dock');
+  var toggle, dock = doc.querySelector('.bd-dock');
   function setSidebar(open) {
     if (!open && sidebar && sidebar.contains(doc.activeElement)) toggle.focus({ preventScroll: true });
     slide(function () { if (open) delete root.dataset.sidebar; else root.dataset.sidebar = 'closed'; });
@@ -135,7 +138,10 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   // Opening and closing lays the page out once, at its new width. Then every part of it moves from
   // where it was to where it is with a transform, which is work for the compositor alone. A click
   // halfway starts from where the parts are at that moment.
-  var shell = doc.querySelector('.bd-shell'), panel = doc.querySelector('.bd-panel'), article = doc.querySelector('.bd-article');
+  var shell, panel, article;
+  function places() { shell = doc.querySelector('.bd-shell'); panel = doc.querySelector('.bd-panel'); article = doc.querySelector('.bd-article'); }
+  places();
+  doc.addEventListener('bd-page', places);
   var calm = matchMedia('(prefers-reduced-motion: reduce)'), moves = [], edge = null;
   function slide(change) {
     var moving = sidebar && shell && panel && panel.animate && !calm.matches;
@@ -217,10 +223,11 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
       if (box.top >= line) return el;
     }
   }
-  if (toggle) {
+  each('.bd-side-toggle', function (button) {
+    toggle = button;
     toggle.setAttribute('aria-expanded', String(root.dataset.sidebar !== 'closed'));
     toggle.addEventListener('click', function () { setSidebar(root.dataset.sidebar === 'closed'); });
-  }
+  });
   if (toggle || dock) {
     doc.addEventListener('keydown', function (e) {
       if (e.key.toLowerCase() === 'b' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !typing(e) && (dock || !narrow.matches)) {
@@ -248,7 +255,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   if (banner) banner.addEventListener('click', function () { save('localStorage', 'bd-banner', root.dataset.banner); delete root.dataset.banner; window.dispatchEvent(new Event('resize')); });
 
   // Copy the page as Markdown
-  all('.bd-copy-page').forEach(function (button) {
+  each('.bd-copy-page', function (button) {
     var text = button.querySelector('span'), usual = text.textContent, timer;
     function say(state, words) {
       button.dataset.state = state;
@@ -267,7 +274,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   });
 
   // "Was this page helpful?": an answer opens the rest of the form, and only its button sends it
-  all('.bd-feedback').forEach(function (form) {
+  each('.bd-feedback', function (form) {
     var data = form.dataset, more = form.querySelector('.bd-feedback-more'), status = form.querySelector('[role="status"]');
     var send = form.querySelector('[type="submit"]'), answers = all('fieldset button', form), helpful = null;
     answers.forEach(function (button) {
@@ -302,7 +309,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   });
 
   // Dates in the language of the page
-  all('.bd-updated time').forEach(function (time) {
+  each('.bd-updated time', function (time) {
     var lang = root.lang, day = time.dateTime.split('-');
     if (/^en\b/.test(lang) || day.length !== 3) return;
     try { time.textContent = new Date(+day[0], day[1] - 1, +day[2]).toLocaleDateString(lang, { dateStyle: 'long' }); } catch (e) {}
@@ -341,16 +348,29 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   'use strict';
   var doc = document, root = doc.documentElement;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
-  var bar = doc.querySelector('.bd-strip'), title = doc.querySelector('.bd-title h1'), article = doc.querySelector('.bd-article'), dock = doc.querySelector('.bd-dock');
-  var menu = doc.querySelector('.bd-toc-menu'), now = doc.querySelector('.bd-toc-now'), usual = now && now.textContent;
-  // Contents whose links lead to another page are a picture of that page: this one is not followed in them
-  var pictures = all('.bd-toc, .bd-toc-menu').filter(function (el) { var a = el.querySelector('li a'); return a && a.pathname !== location.pathname; });
-  function ours(el) { return !pictures.some(function (one) { return one.contains(el); }); }
-  // The list beside the article, and the one in the bar
-  var lists = all('.bd-toc-list').filter(ours).map(function (box) { return { box: box, links: all('a', box), thumb: box.querySelector('.bd-toc-thumb'), rows: [] }; });
-  var heads = lists.length ? lists[0].links.map(function (a) { return doc.getElementById(decodeURIComponent(a.hash.slice(1))); }) : [];
-  var rings = all('.bd-ring circle + circle').filter(ours), amounts = all('.bd-read-amount').filter(ours), percent;
+  var bar, title, article, dock, menu, now, usual, lists, heads, rings, amounts, percent;
   try { percent = new Intl.NumberFormat(root.lang, { style: 'percent' }); } catch (e) {}
+  function find() {
+    var named = doc.querySelector('.bd-toc-now');
+    bar = doc.querySelector('.bd-strip');
+    title = doc.querySelector('.bd-title h1');
+    article = doc.querySelector('.bd-article');
+    dock = doc.querySelector('.bd-dock');
+    menu = doc.querySelector('.bd-toc-menu');
+    // It may hold the name of a heading by now, if it is the one from before
+    if (named !== now) usual = named && named.textContent;
+    now = named;
+    // Contents whose links lead to another page are a picture of that page: this one is not followed in them
+    var pictures = all('.bd-toc, .bd-toc-menu').filter(function (el) { var a = el.querySelector('li a'); return a && a.pathname !== location.pathname; });
+    function ours(el) { return !pictures.some(function (one) { return one.contains(el); }); }
+    // The list beside the article, and the one in the bar
+    lists = all('.bd-toc-list').filter(ours).map(function (box) { return { box: box, links: all('a', box), thumb: box.querySelector('.bd-toc-thumb'), rows: [] }; });
+    heads = lists.length ? lists[0].links.map(function (a) { return doc.getElementById(decodeURIComponent(a.hash.slice(1))); }) : [];
+    rings = all('.bd-ring circle + circle').filter(ours);
+    amounts = all('.bd-read-amount').filter(ours);
+    shown = -1;
+    said = null;
+  }
   function flag(name, on) { if (on !== (name in root.dataset)) { if (on) root.dataset[name] = ''; else delete root.dataset[name]; } }
 
   var at = {}, first = -2, last = -2, shown = -1, said;
@@ -418,22 +438,29 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   function queue() { if (!queued) { queued = true; requestAnimationFrame(function () { queued = false; follow(); }); } }
   function again() { measure(); queue(); }
   // The menu opens at the heading being read
-  if (menu) menu.addEventListener('toggle', function () {
-    if (!menu.open) return;
+  doc.addEventListener('toggle', function (e) {
+    if (e.target !== menu || !menu.open) return;
     measure();
     follow();
     var a = menu.querySelector('a[aria-current]'), sheet = menu.querySelector('.bd-sheet');
     if (a) sheet.scrollTop = a.offsetTop - sheet.clientHeight / 2;
-  });
+  }, true);
   window.addEventListener('scroll', queue, { passive: true });
   window.addEventListener('resize', again);
   window.addEventListener('load', again);
-  if (window.ResizeObserver) {
-    var watch = new ResizeObserver(again);
-    if (article) watch.observe(article);
-    lists.forEach(function (list) { watch.observe(list.box.querySelector('ol')); });
+  // Again on `bd-page`: the article, its headings or the contents are other elements than before
+  var watch = window.ResizeObserver && new ResizeObserver(again);
+  function start() {
+    find();
+    if (watch) {
+      watch.disconnect();
+      if (article) watch.observe(article);
+      lists.forEach(function (list) { watch.observe(list.box.querySelector('ol')); });
+    }
+    measure();
+    follow();
   }
-  measure();
-  follow();
+  doc.addEventListener('bd-page', start);
+  start();
 })();
 "#
