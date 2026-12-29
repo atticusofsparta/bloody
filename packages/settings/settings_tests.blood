@@ -106,3 +106,90 @@ test "a problem of the site is said in the words of the file" {
     assert in_json("`Site.edit_url` and `Feedback.Issue` need `Site.github`") == "`editUrl` and `\"to\": \"issue\"` need `github`"
     assert in_json("write `root: \"/x\"`, not `base_url: \"/x\"`") == "write `\"root\": \"/x\"`, not `\"baseUrl\": \"/x\"`"
 }
+
+/// What the options of a theme come to.
+priv fn look_of(theme: bloody.Theme) -> str {
+    let out = theme.style.clone()
+    for one in theme.settings { out.push("\n${one.name}=${one.value}") }
+    out
+}
+
+/// What the theme of a settings file comes to.
+priv fn look(theme: str) -> str { look_of(site_from("{ \"theme\": $theme }").theme) }
+
+priv fn options(o: bloody.ui.Options) -> str { look_of(bloody.ui.with(o)) }
+
+test "every choice of the theme is the one of that name" {
+    let same = [
+        (r#"{ "layout": "window" }"#, options(bloody.ui.Options { layout: .Window })),
+        (r#"{ "layout": "notebook" }"#, options(bloody.ui.Options { layout: .Notebook })),
+        (r#"{ "layout": "floating" }"#, options(bloody.ui.Options { layout: .Floating })),
+        (r#"{ "layout": "dock" }"#, options(bloody.ui.Options { layout: .Dock })),
+        (r#"{ "palette": "blood" }"#, options(bloody.ui.Options { palette: .Blood })),
+        (r#"{ "palette": "ink" }"#, options(bloody.ui.Options { palette: .Ink })),
+        (r#"{ "palette": "blue" }"#, options(bloody.ui.Options { palette: .Blue })),
+        (r#"{ "palette": "teal" }"#, options(bloody.ui.Options { palette: .Teal })),
+        (r#"{ "palette": "green" }"#, options(bloody.ui.Options { palette: .Green })),
+        (r#"{ "palette": "amber" }"#, options(bloody.ui.Options { palette: .Amber })),
+        (r#"{ "palette": "violet" }"#, options(bloody.ui.Options { palette: .Violet })),
+        (r#"{ "palette": "pink" }"#, options(bloody.ui.Options { palette: .Pink })),
+        (r#"{ "neutral": "gray" }"#, options(bloody.ui.Options { neutral: .Gray })),
+        (r#"{ "neutral": "cool" }"#, options(bloody.ui.Options { neutral: .Cool })),
+        (r#"{ "neutral": "warm" }"#, options(bloody.ui.Options { neutral: .Warm })),
+        (r#"{ "radius": "round" }"#, options(bloody.ui.Options { radius: .Round })),
+        (r#"{ "radius": "small" }"#, options(bloody.ui.Options { radius: .Small })),
+        (r#"{ "radius": "square" }"#, options(bloody.ui.Options { radius: .Square })),
+        (r#"{ "width": "text" }"#, options(bloody.ui.Options { width: .Text })),
+        (r#"{ "width": "wide" }"#, options(bloody.ui.Options { width: .Wide })),
+        (r#"{ "banner": "plain" }"#, options(bloody.ui.Options { banner: .Plain })),
+        (r#"{ "banner": "dithered" }"#, options(bloody.ui.Options { banner: .Dithered })),
+    ]
+    let usual = options(bloody.ui.Options {})
+    let changed: u64 = 0
+    for one in same {
+        assert look(one.0) == one.1
+        if one.1 != usual { changed += 1 }
+    }
+    // All but the six that are the usual ones.
+    assert changed == 16
+    // The list has no choice that is not tried here.
+    let choices: u64 = 0
+    for one in settings(.Theme) {
+        if one.kind is Kind.Choice { words } { choices += words.split(" ").len() }
+    }
+    assert choices == same.len
+}
+
+test "what is usual is what the framework has" {
+    let site = bloody.Site { theme: bloody.ui.theme() }
+    let own = site_from("{}")
+    assert look_of(own.theme) == look_of(site.theme)
+    for one in settings(.Site) {
+        let given = match one.name {
+            "title" => site.title.clone()
+            "lang" => site.lang.clone()
+            "content" => site.content.clone()
+            "baseUrl" => site.base_url.clone()
+            "publicDir" => site.public_dir.clone()
+            "out" => site.out.clone()
+            _ => continue
+        }
+        assert one.usual == "\"$given\""
+    }
+    assert std.json.encode<bloody.Labels>(own.labels) == std.json.encode<bloody.Labels>(site.labels)
+}
+
+test "the code for a site says what its settings say" {
+    let small = code("bloody.json", r#"{ "title": "A", "links": [{ "text": "B", "url": "/docs" }] }"#)?
+    assert small.contains("    bloody.run(bloody.Site {\n        title: \"A\",\n        links: [\n            bloody.Link { text: \"B\", url: \"/docs\" },\n        ],\n        theme: bloody.ui.theme(),\n    })\n")
+    assert !small.contains("fails") && !uses_openapi("bloody.json", "{}")?
+    let read = code("bloody.json", r#"{ "logo": "mark.svg" }"#)?
+    assert read.contains("logo: bloody.inline_svg(bloody.read_text(\"mark.svg\")?),") && read.contains("bloody.Error { path, message } => {")
+    assert quoted("a \"b\" $$c") == "r#\"a \"b\" $$c\"#" && quoted("a $$c\n\\") == "\"a $$$$c\\n\\\\\""
+}
+
+test "names change between the file and Blood" {
+    for (name, field) in [("editUrl", "edit_url"), ("title", "title"), ("onThisPage", "on_this_page")] {
+        assert field_name(name) == field && setting_name(field) == name
+    }
+}
