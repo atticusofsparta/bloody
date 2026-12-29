@@ -5,7 +5,10 @@ its release until you move it to another one.
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- A table with long code in a cell stays inside the page. The code takes as many lines as it needs, and no longer
+  squeezes the columns beside it.
 
 ## 0.2.0 - 2026-12-29
 
