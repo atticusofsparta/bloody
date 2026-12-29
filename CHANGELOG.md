@@ -34,6 +34,11 @@ its release until you move it to another one.
 - The sitemap has the `date` of a page when neither Git nor `updated` tells when it changed, as in a container that
   builds the site.
 
+### Fixed
+
+- A table with long code in a cell stays inside the page. The code takes as many lines as it needs, and no longer
+  squeezes the columns beside it.
+
 ## 0.2.0 - 2026-12-29
 
 [All commits since 0.1.0](https://github.com/madster456/bloody/compare/v0.1.0...v0.2.0)
