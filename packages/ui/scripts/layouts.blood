@@ -12,8 +12,10 @@ namespace bloody.ui
 ///
 /// In a narrow window a page is painted with the styles it holds itself, those of `#bd-first`, and
 /// the stylesheet comes after. Where the reader arrives further down, or has the stylesheet already,
-/// the page waits for it as in a wide window.
-pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem('bd-'+k)}catch(e){return null}}var t=g('theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';var m=function(w){return matchMedia('(max-width: '+w+'.98px)').matches},c=document.getElementById('bd-first'),i=document.referrer.indexOf(location.origin+'/')===0,f=false;try{f=!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'}catch(e){}if(i){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');document.head.appendChild(x);setTimeout(function(){x.remove()},1000)}if(c&&m(599)&&(i||!f))document.write('<link rel="stylesheet" href="'+c.dataset.css+'">');if(f&&m(879)){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}})()"#
+/// the page waits for it as in a wide window. What is below the first screen is hidden until the
+/// stylesheet is there, or for four seconds: a connection may break, and then the text is all the same
+/// to be read.
+pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem('bd-'+k)}catch(e){return null}}var t=g('theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';var m=function(w){return matchMedia('(max-width: '+w+'.98px)').matches},c=document.getElementById('bd-first'),i=document.referrer.indexOf(location.origin+'/')===0,f=false;try{f=!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'}catch(e){}if(i){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');document.head.appendChild(x);setTimeout(function(){x.remove()},1000)}if(c&&m(599)&&(i||!f))document.write('<link rel="stylesheet" href="'+c.dataset.css+'">');if(c){s.wait='';setTimeout(function(){var l=document.querySelector('body>link[media]');if(l&&!l.sheet)delete s.wait},4e3)}if(f&&m(879)){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}})()"#
 
 /// Runs where the sidebar ends, before it paints: turns the closed folders that are only a link into
 /// ones that open, opens and closes folders as the reader left them, and scrolls the tree to where it
@@ -143,8 +145,10 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     opener.setAttribute('aria-expanded', 'false');
     opener.setAttribute('aria-controls', 'bd-sidebar');
     sidebar.querySelector('.bd-drawer-close').setAttribute('role', 'button');
-    opener.addEventListener('click', function (e) { e.preventDefault(); drawer(true); });
-    sidebar.querySelector('.bd-drawer-close').addEventListener('click', function (e) { e.preventDefault(); drawer(false); });
+    // Without the stylesheet there is no drawer, and the two are links to the sidebar and back.
+    var press = function (open) { return function (e) { if (getComputedStyle(sidebar).position !== 'fixed') return; e.preventDefault(); drawer(open); }; };
+    opener.addEventListener('click', press(true));
+    sidebar.querySelector('.bd-drawer-close').addEventListener('click', press(false));
     [opener, sidebar.querySelector('.bd-drawer-close')].forEach(function (b) {
       b.addEventListener('keydown', function (e) { if (e.key === ' ') { e.preventDefault(); b.click(); } });
     });

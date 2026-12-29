@@ -50,14 +50,34 @@ test "a phone paints a page with the rules in it, and gets the stylesheet after 
         let page = std.sys.Fs.read_text("/work/out/docs/long/index.html")?
         // In the order that the look depends on: these rules, the theme, the stylesheet at the end.
         assert in_order(page, ["<style id=\"bd-first\" media=\"(max-width: 599.98px)\"", "</style>", "<script>(function(){var r=", "media=\"not all and (max-width: 599.98px),(forced-colors:active)\"", "</head>", "</main>", "media=\"(max-width: 599.98px)\" onerror=", "id=\"bd-end\""])
-        let first = page[bloody.html.find_or_end(page, "<style id=\"bd-first\"", 0)..bloody.html.find_or_end(page, "</style>", 0)]
-        assert first.contains(".bd-topbar{") && first.contains(".bd-title h1{") && first.contains(".bd-sidebar{display:none}")
+        let from = bloody.html.find_or_end(page, "<style id=\"bd-first\"", 0)
+        let first = page[from..bloody.html.find_or_end(page, "</style>", from)]
+        assert first.contains(".bd-topbar{") && first.contains(".bd-title h1{") && first.contains(".bd-sidebar:where(:not(:target)){display:none}")
         // What is further down has no rules yet, and is not shown without them.
         assert !first.contains(".bd-card") && !first.contains(".bd-toc-list") && !first.contains(":hover")
         assert first.contains(".bd-prose>:nth-child(n+") && first.ends_with("{visibility:hidden;content-visibility:hidden}")
         let css = std.sys.Fs.read_text("/work/out/assets/bloody.css")?
         assert css.contains(".bd-prose>:nth-child(n),.bd-prose ~ *,.bd-article ~ *{visibility:inherit;content-visibility:visible}")
         assert css.contains(".bd-card") && !page.contains("<!--bloody:")
+    }
+}
+
+test "a page can be read when the stylesheet or the script never comes" {
+    provide { std.sys.MemFs } {
+        let _ = bloody.build(long_site()?)?
+        let page = std.sys.Fs.read_text("/work/out/docs/long/index.html")?
+        // Only a script hides what is below the first screen, for as long as the stylesheet may still come.
+        assert page.contains(":where([data-wait]) .bd-prose>:nth-child(n+") && !page.contains("<html lang=\"en\" data-wait")
+        assert THEME_SCRIPT.contains("if(c){s.wait='';setTimeout(function(){var l=document.querySelector('body>link[media]');if(l&&!l.sheet)delete s.wait},4e3)}")
+        // When the browser refuses it, at once. A wide window shows the plain page then, with the icons in their size.
+        assert page.contains(" onerror=\"delete document.documentElement.dataset.wait\">")
+        for file in ["docs/long/index.html", "docs/index.html", "404.html"] {
+            assert in_order(std.sys.Fs.read_text("/work/out/$file")?, ["<style>$ICON_STYLE</style>", "</head>"])
+        }
+        // The menu is a link to the sidebar as long as there is no drawer.
+        assert LAYOUT_SCRIPT.contains("if (getComputedStyle(sidebar).position !== 'fixed') return; e.preventDefault(); drawer(open);")
+        // Without the script the page has no buttons that need it.
+        assert page.contains("<script id=\"bd-end\" src=\"/assets/bloody.js?v=") && page.contains("\" defer onerror=\"delete document.documentElement.dataset.js\"></script>")
     }
 }
 

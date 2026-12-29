@@ -120,8 +120,13 @@ priv const PHONE: str = "(max-width: 599.98px)"
 /// At the end the stylesheet is behind everything else that says how the page looks, where it must not
 /// stay: `SHEET_SCRIPT` puts it in the place of the link here. A page that has styles of its own in its
 /// text could change its looks on the way, so it waits for the stylesheet too.
+///
+/// The stylesheet may never come: a connection breaks, or something in the browser refuses it. Without
+/// scripts nothing is hidden, and with them for a short time only: see `THEME_SCRIPT`. The icons have
+/// their size on every page, or each would be as wide as the window.
 priv fn push_styles(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     let css = bloody.html.escape(site.asset_url("bloody.css"))
+    out.push_str("<style>$ICON_STYLE</style>\n")
     if f.waits {
         out.push_str("<script>$THEME_SCRIPT</script>\n<link rel=\"stylesheet\" href=\"$css\">\n")
         return
@@ -129,7 +134,7 @@ priv fn push_styles(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     out.push_str("<style id=\"bd-first\" media=\"$PHONE\" data-css=\"$css\">${bloody.first_styles(600)}")
     if f.fold > 0 {
         let next = f.fold + 1
-        out.push_str(".bd-prose>:nth-child(n+$next),.bd-prose~*,.bd-article~*{visibility:hidden;content-visibility:hidden}")
+        out.push_str(":where([data-wait]) .bd-prose>:nth-child(n+$next),:where([data-wait]) .bd-prose~*,:where([data-wait]) .bd-article~*{visibility:hidden;content-visibility:hidden}")
     }
     out.push_str("</style>\n<script>$THEME_SCRIPT</script>\n<link id=\"bd-css\" rel=\"stylesheet\" href=\"$css\" media=\"not all and $PHONE,(forced-colors:active)\">\n")
 }
@@ -204,12 +209,13 @@ priv fn push_close(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
         out.push_str("<link rel=\"stylesheet\" href=\"")
         esc(mut out, site.asset_url("bloody.css"))
         // Without it the page has to show the rest all the same.
-        out.push_str("\" media=\"$PHONE\" onerror=\"document.getElementById('bd-first').remove()\">\n")
+        out.push_str("\" media=\"$PHONE\" onerror=\"delete document.documentElement.dataset.wait\">\n")
     }
     // The page is all there when this is: see `THEME_SCRIPT`.
     out.push_str("<script id=\"bd-end\" src=\"")
     esc(mut out, site.asset_url("bloody.js"))
-    out.push_str("\" defer></script>\n")
+    // Without it a page is what it is without scripts, so it does not show buttons that do nothing.
+    out.push_str("\" defer onerror=\"delete document.documentElement.dataset.js\"></script>\n")
     if !f.dev { out.push_str(bloody.PAGE_SCRIPTS) }
     if f.dev {
         out.push_str("<script>")
