@@ -3,7 +3,7 @@ title: Breadcrumb
 description: The way to the page, from the part of the site it is in.
 ---
 
-:::frame[Breadcrumb]{site=window page="/docs/guide/folders/downloads" part=".bd-crumbs" height=400}
+:::frame[Breadcrumb]{site=window page="/docs/guide/folders/downloads" part=".bd-crumbs" height=400 size=319x28 small=318x29}
 ```blood nocheck
 bloody.ui.breadcrumb(site, src, view.spot(src))
 ```

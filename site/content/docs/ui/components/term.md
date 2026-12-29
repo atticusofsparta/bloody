@@ -1,6 +1,7 @@
 ---
 title: Term
 description: A word that explains itself where it is used, on hover, on focus and on a tap.
+keywords: [tooltip, popover, glossary, definition]
 ---
 
 :::demo{center}

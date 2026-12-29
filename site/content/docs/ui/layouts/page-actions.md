@@ -3,7 +3,7 @@ title: Page actions
 description: Copies the page as Markdown, opens it as text, in an assistant or in the editor, and leads to the repository.
 ---
 
-:::frame[Page actions]{site=window page="/docs/guide/install" part=".bd-split" open=".bd-split .bd-menu" height=520}
+:::frame[Page actions]{site=window page="/docs/guide/install" part=".bd-split" open=".bd-split .bd-menu" height=520 size=272x213 small=272x244}
 ```blood nocheck
 bloody.ui.page_actions(site, src, view.spot(src))
 ```

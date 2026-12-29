@@ -3,7 +3,7 @@ title: Search dialog
 description: Finds pages, headings and lines of text as you type, without a server.
 ---
 
-:::frame[Search dialog]{site=window page="/docs/guide" part=".bd-search" search="undo" width=900 height=760 phone}
+:::frame[Search dialog]{site=window page="/docs/guide" part=".bd-search" search="undo" width=900 height=760 phone size=640x251 small=390x252}
 ```blood nocheck
 bloody.ui.search_dialog(site, src, view.spot(src))
 ```
@@ -15,7 +15,7 @@ The layouts hold the dialog already. A document of your own needs it once, howev
 
 ## The button
 
-:::frame[Search button]{site=window page="/docs/guide" part=".bd-sidebar .bd-search-open" height=700}
+:::frame[Search button]{site=window page="/docs/guide" part=".bd-sidebar .bd-search-open" height=700 size=244x34 small=244x40}
 ```blood nocheck
 bloody.ui.search_button(site, src, view.spot(src))
 ```

@@ -3,7 +3,7 @@ title: Language menu
 description: The same page in every language of the site.
 ---
 
-:::frame[Language menu]{site=window page="/docs/guide/install" part=".bd-sidebar .bd-languages" open=".bd-sidebar .bd-languages" height=500}
+:::frame[Language menu]{site=window page="/docs/guide/install" part=".bd-sidebar .bd-languages" open=".bd-sidebar .bd-languages" height=500 size=224x127 small=224x142}
 ```blood nocheck
 bloody.ui.language_menu(site, src, view.spot(src))
 ```
