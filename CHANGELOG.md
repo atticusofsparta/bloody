@@ -38,6 +38,7 @@ its release until you move it to another one.
 
 - A table with long code in a cell stays inside the page. The code takes as many lines as it needs, and no longer
   squeezes the columns beside it. On a phone, a table with long text in three columns or more scrolls sideways.
+- When a telemetry collector is too slow, the message names the limit that was set, and not a few milliseconds less.
 
 ## 0.2.0 - 2026-12-29
 
