@@ -170,24 +170,30 @@ priv fn take_notes(code: str) -> Noted {
 priv struct Sheet {
     lines: Vec<str>
     bits: Vec<u8>
-    notes: Vec<Note>
+    /// The notes that set off a word.
+    words: Vec<Note>
     /// Every bit some line has.
     all: u8
 }
 
 priv fn sheet_of(c: Code) -> Sheet {
-    let sheet = Sheet { lines: [], bits: [], notes: [], all: 0 }
+    let sheet = Sheet { lines: [], bits: [], words: [], all: 0 }
+    let notes: Vec<Note> = []
     if c.text.contains("!code ") {
         let noted = take_notes(c.text)
         sheet.lines = noted.lines
-        sheet.notes = noted.notes
+        notes = noted.notes
     } else {
         sheet.lines = c.text.split("\n")
     }
     let count = sheet.lines.len()
-    if sheet.notes.len() == 0 && c.marked.len() == 0 { return sheet }
+    if notes.len() == 0 && c.marked.len() == 0 { return sheet }
     for i in 0..count { sheet.bits.push(0) }
-    for note in sheet.notes {
+    for note in notes {
+        if note.word.len() > 0 {
+            sheet.words.push(note.clone())
+            continue
+        }
         let end = if note.end == 0 || note.end > count { count } else { note.end }
         for i in note.first..end {
             sheet.bits[i] = sheet.bits[i] | note.bit
@@ -222,16 +228,32 @@ pub fn plain(c: Code) -> (str, str) {
     (out.to_str() ?? "", if changed { "diff" } else { c.lang.clone() })
 }
 
+/// The words that are set off on the line being written, by their place in `Sheet.words`. The notes
+/// come in the order of their first lines, so each is taken up once and let go once.
+priv struct Live {
+    words: Vec<u64>
+    next: u64
+}
+
 /// Where the words set off on line `n` stand, in order and apart from each other.
-priv fn words_on(sheet: Sheet, n: u64) -> Vec<Stretch> {
+priv fn words_on(sheet: Sheet, n: u64, mut live: Live) -> Vec<Stretch> {
+    while live.next < sheet.words.len() && sheet.words[live.next].first <= n {
+        live.words.push(live.next)
+        live.next += 1
+    }
+    let kept: Vec<u64> = []
+    for w in live.words {
+        if sheet.words[w].end == 0 || n < sheet.words[w].end { kept.push(w) }
+    }
+    live.words = kept
     let found: Vec<Stretch> = []
     let line = sheet.lines[n]
     let at: u64 = 0
     while at < line.len() {
         let first = line.len()
         let last = line.len()
-        for note in sheet.notes {
-            if note.word.len() == 0 || n < note.first || (note.end > 0 && n >= note.end) { continue }
+        for w in live.words {
+            let note = sheet.words[w]
             let hit = bloody.html.find_or_end(line, note.word, at)
             if hit < first {
                 first = hit
@@ -260,6 +282,7 @@ priv fn push_line_open(mut out: std.bytes.Bytes, bits: u8) {
 /// Appends lines `from..to` of `sheet`, read by `reader`. The first `skip` bytes of each are left
 /// out.
 priv fn push_sheet(mut out: std.bytes.Bytes, sheet: Sheet, from: u64, to: u64, mut reader: Reader, skip: u64, extra: u8) {
+    let live = Live { words: [], next: 0 }
     for n in from..to {
         if n > from { out.push_byte('\n') }
         push_line_open(mut out, extra | if sheet.bits.len() > 0 { sheet.bits[n] } else { 0 })
@@ -270,7 +293,7 @@ priv fn push_sheet(mut out: std.bytes.Bytes, sheet: Sheet, from: u64, to: u64, m
             push_read(mut out, reader, shown, [])
         } else {
             read_line(mut reader, line)
-            push_read(mut out, reader, line, if sheet.notes.len() > 0 { words_on(sheet, n) } else { [] })
+            push_read(mut out, reader, line, if sheet.words.len() > 0 { words_on(sheet, n, mut live) } else { [] })
         }
         out.push_str("</span>")
     }
