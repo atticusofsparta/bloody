@@ -2,8 +2,7 @@
 /// route, and the one shown when an address matches nothing.
 namespace bloody.ui
 
-/// The way to the page, ending in the page itself, whose name shows once its heading has
-/// scrolled away.
+/// The way to the page: its section, the folders around it, and the page itself.
 priv fn push_crumbs(mut out: std.bytes.Bytes, trail: Vec<bloody.Crumb>, title: str, f: Frame, class: str) {
     if trail.len() == 0 && title.len() == 0 { return }
     out.push_str("<nav class=\"$class\" aria-label=\"")
@@ -38,7 +37,7 @@ priv fn push_crumbs(mut out: std.bytes.Bytes, trail: Vec<bloody.Crumb>, title: s
 }
 
 priv fn push_contents_list(mut out: std.bytes.Bytes, toc: Vec<bloody.markdown.Heading>) {
-    out.push_str("<ol>")
+    out.push_str("<div class=\"bd-toc-list\"><ol>")
     for h in toc {
         let depth = if h.depth < 2 { 2 } else if h.depth > 4 { 4 } else { h.depth }
         out.push_str("<li class=\"bd-d$depth\"><a href=\"#")
@@ -47,15 +46,24 @@ priv fn push_contents_list(mut out: std.bytes.Bytes, toc: Vec<bloody.markdown.He
         esc(mut out, h.text)
         out.push_str("</a></li>")
     }
-    out.push_str("</ol>")
+    out.push_str("</ol><i class=\"bd-toc-thumb\"></i></div>")
 }
 
-/// The contents beside the article. The script draws the line that follows the reader.
+/// How far down the page the reader is, as a ring that fills. The script turns it.
+priv const RING: str = r#"<svg class="bd-ring" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke-width="2" aria-hidden="true"><circle cx="7" cy="7" r="5.5"/><circle cx="7" cy="7" r="5.5" pathLength="1" stroke-dasharray="0 1"/></svg>"#
+
+/// The contents beside the article: the title with how far the reader is, and the headings along a
+/// line. The script moves the thumb over the headings in view.
 priv fn push_contents(mut out: std.bytes.Bytes, f: Frame) {
     if f.toc.len() == 0 { return }
-    out.push_str("<nav class=\"bd-toc\" aria-labelledby=\"bd-toc-title\"><p id=\"bd-toc-title\">")
+    out.push_str("<nav class=\"bd-toc\" aria-labelledby=\"bd-toc-title\"><div class=\"bd-toc-head\">")
+    out.push_str(glyph("contents"))
+    out.push_str("<span id=\"bd-toc-title\">")
     esc(mut out, f.words.on_this_page)
-    out.push_str("</p>")
+    out.push_str("</span><span class=\"bd-read bd-js\" aria-hidden=\"true\">")
+    out.push_str("<span class=\"bd-read-amount\"></span>")
+    out.push_str(RING)
+    out.push_str("</span></div>")
     push_contents_list(mut out, f.toc)
     out.push_str("</nav>\n")
 }
@@ -64,7 +72,9 @@ priv fn push_contents(mut out: std.bytes.Bytes, f: Frame) {
 /// names the heading being read.
 priv fn push_contents_menu(mut out: std.bytes.Bytes, f: Frame) {
     if f.toc.len() == 0 { return }
-    out.push_str("<details class=\"bd-menu bd-toc-menu\"><summary class=\"bd-pill\"><svg class=\"bd-ring\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke-width=\"2\" aria-hidden=\"true\"><circle cx=\"8\" cy=\"8\" r=\"6\"/><circle cx=\"8\" cy=\"8\" r=\"6\" pathLength=\"1\"/></svg><span class=\"bd-toc-now\">")
+    out.push_str("<details class=\"bd-menu bd-toc-menu\"><summary class=\"bd-pill\">")
+    out.push_str(RING)
+    out.push_str("<span class=\"bd-toc-now\">")
     esc(mut out, f.words.on_this_page)
     out.push_str("</span>")
     out.push_str(glyph("chevron-down"))
@@ -118,6 +128,17 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloody.Site, page: bloody.P
         out.push_str("</span></a>")
     }
     out.push_str("</div></details></div>")
+    push_repository(mut out, site)
+}
+
+/// The button beside the page's actions that leads to `Site.github`.
+priv fn push_repository(mut out: std.bytes.Bytes, site: bloody.Site) {
+    if site.github.len() == 0 { return }
+    out.push_str("<a class=\"bd-repo\" target=\"_blank\" rel=\"noreferrer noopener\" aria-label=\"GitHub\" title=\"GitHub\" href=\"")
+    esc(mut out, site.github)
+    out.push_str("\">")
+    out.push_str(glyph("github"))
+    out.push_str("</a>")
 }
 
 /// The button in the bar that hides the sidebar on wide screens.
@@ -150,7 +171,7 @@ priv fn push_neighbor(mut out: std.bytes.Bytes, page: bloody.Page, label: str, n
 priv fn push_article_top(mut out: std.bytes.Bytes, src: bloody.Source, page: bloody.Page, f: Frame) {
     out.push_str("<header class=\"bd-title\">")
     let trail = src.breadcrumb(f.url)
-    if trail.len() > 1 { push_crumbs(mut out, trail, "", f, "bd-crumbs-top") }
+    if trail.len() > 0 { push_crumbs(mut out, trail, page.title, f, "bd-crumbs-top") }
     out.push_str("<h1>")
     esc(mut out, page.title)
     out.push_str("</h1>")
@@ -303,8 +324,11 @@ priv fn own_layout(site: bloody.Site) -> str {
 
 /// A whole page of the docs, with `inside` in the place of the panel. `layout` is the name of one of
 /// `Layout`.
-priv fn docs_document(site: bloody.Site, src: bloody.Source, f: Frame, titles: Titles, layout: str, inside: str) -> str {
+priv fn docs_document(site: bloody.Site, src: bloody.Source, around: Frame, titles: Titles, layout: str, inside: str) -> str {
     let out = std.bytes.Bytes.with_capacity(inside.len() + 32768)
+    let f = around.clone()
+    // A panel of one's own may well come without the page's actions.
+    f.repo_shown = inside.contains("class=\"bd-repo\"")
     push_open(mut out, site, f, layout, titles.title, titles.description)
     if layout == "notebook" { push_own(mut out, site, src, f, .Header) }
     if layout == "dock" { push_dock(mut out, site, src, f) } else { push_topbar(mut out, site, f) }

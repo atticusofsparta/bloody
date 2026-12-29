@@ -84,16 +84,18 @@ stale() {
     local module="$1" file
     shift
     [[ -f "$module" ]] || return 0
-    for file in "$@" "$views/package.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood,runs.blood,frame.html,pack.awk}; do
+    for file in "$@" "$views/package.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood.txt,runs.blood.txt,frame.html,pack.awk}; do
         [[ "$module" -nt "$file" ]] || return 0
     done
     return 1
 }
 
-# Empties the staging package but for its manifest, and puts the exports in.
+# Empties the staging package but for its manifest, and puts the exports in. They are kept as
+# `.blood.txt`, so that a project with a copy of this folder does not compile them as its own.
 clear_stage() {
     find "$stage/preview" -name '*.blood' ! -name package.blood -delete
-    cp "$here/wasm/frame.blood" "$here/wasm/runs.blood" "$stage/preview/"
+    cp "$here/wasm/frame.blood.txt" "$stage/preview/frame.blood"
+    cp "$here/wasm/runs.blood.txt" "$stage/preview/runs.blood"
 }
 
 # Compiles what is staged for $1 to the module $2.
@@ -195,5 +197,7 @@ for js in abi.js trap.js host.js window.js render.js editor.js; do
     install -m 0644 "$(dirname "$host")/$js" "$out/host/$js"
 done
 install -m 0644 "$shader" "$out/host/ui.wgsl"
+# These files and the modules are Blood's code, so its license goes with them.
+install -m 0644 "$here/wasm/LICENSE.txt" "$out/host/LICENSE.txt"
 
 echo "ui-views: ${#names[@]} views in $out ($built modules rebuilt)"

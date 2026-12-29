@@ -123,7 +123,7 @@ packages again.
 
 ### From Git
 
-Blood can also fetch the packages from the repository, at a tag. Make a `docs` folder with a
+Blood can also fetch the packages from the repository. Make a `docs` folder with a
 `package.blood`:
 
 ```blood file=package.blood title="docs/package.blood"
@@ -133,13 +133,13 @@ Package {
 }
 ```
 
-Then add each package from inside that folder. `OWNER/REPO` stands for the repository on GitHub, whose address is not
-public yet, and `TAG` for one of its tags:
+Then add each package from inside that folder. `VERSION` stands for a tag of [the repository](https://github.com/madster456/bloody), or for the
+whole id of a commit:
 
 ```sh
-blood pkg add github:OWNER/REPO@TAG --path packages/bloody \
+blood pkg add github:madster456/bloody@VERSION --path packages/bloody \
   --name bloody --caps Clock,Env,Fs,Net,Process,Stdio
-blood pkg add github:OWNER/REPO@TAG --path packages/ui \
+blood pkg add github:madster456/bloody@VERSION --path packages/ui \
   --name bloody.ui --caps Clock,Env,Fs,Net,Process,Stdio
 ```
 

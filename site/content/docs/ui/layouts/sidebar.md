@@ -96,7 +96,7 @@ It draws nothing where the function answers an empty string. `.bd-notice` is its
 
 ### What a row says
 
-`Options.sidebar_row` draws what is in a row: a page, a folder or a link. The link around it, the arrow and the mark of the current page stay the
+`Options.sidebar_row` draws what is in a row: a page, a folder or a link. The link around it, the arrow and the ground of the page being read stay the
 theme's.
 
 ```blood deps=bloody title="docs/row.blood"

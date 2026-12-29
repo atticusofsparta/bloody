@@ -4,7 +4,7 @@ description: A word that explains itself where it is used, on hover, on focus an
 ---
 
 :::demo{center}
-A :term[draft]{def="A page that dev shows and build leaves out."}
+A :term[draft]{def="A page that is not on the site yet."}
 is not published, and its
 :term[slug](../index.md){def="The last part of an address."}
 is free to change.
@@ -12,7 +12,7 @@ is free to change.
 ```blood deps=bloody
 let html = bloody.ui.term(bloody.Props {
     label: "draft",
-    attrs: [bloody.Attr { name: "def", value: "A page that dev shows and build leaves out." }],
+    attrs: [bloody.Attr { name: "def", value: "A page that is not on the site yet." }],
 })
 ```
 :::
@@ -57,7 +57,7 @@ The definition is drawn at the end of the page and not in the text, so its rules
 .bd-term { text-decoration: none; color: var(--bd-accent); }
 ```
 ::result
-A :term[draft]{def="A page that dev shows and build leaves out."} in the color of the accent.
+A :term[draft]{def="A page that is not on the site yet."} in the color of the accent.
 :::
 
 | Class | What it is |

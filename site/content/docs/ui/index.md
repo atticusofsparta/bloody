@@ -1,6 +1,6 @@
 ---
 title: Overview
-description: The layouts and components that draw a Bloody site. Use them as they are, change them, or take only one.
+description: The layouts and components that draw the site. Use them as they are, change them, or take only one.
 ---
 
 The UI is a layer of its own over the [headless core](../headless/index.md), in one package, `bloody.ui`. Its layouts

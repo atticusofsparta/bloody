@@ -18,12 +18,16 @@ priv struct Frame {
     /// Off for pages the program draws, such as the home page.
     docs: bool = true
     dev: bool
+    /// Whether the button to `Site.github` is beside the page's actions, so that the rows of icons
+    /// leave it out.
+    repo_shown: bool = false
 }
 
 priv fn frame_for(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> Frame {
     Frame {
         url: at.url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tab_groups(at.url), links: site.links_on(at.docs),
         page: at.page, toc: at.toc.clone(), docs: at.docs, dev: at.dev,
+        repo_shown: at.page is .Some(_) && wants(site, "actions"),
     }
 }
 
@@ -54,8 +58,6 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame, layout:
     let kind = if f.docs { "docs" } else { layout }
     out.push_str(" data-kind=\"$kind\" data-layout=\"")
     esc(mut out, if f.docs { layout } else { setting(site, "layout") })
-    out.push_str("\" data-contents=\"")
-    esc(mut out, setting(site, "contents"))
     out.push_byte('"')
     if setting(site, "folded") == "yes" { out.push_str(" data-folded") }
     if site.banner.len() > 0 {
@@ -203,7 +205,7 @@ priv fn push_icon_links(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
         out.push_str(glyph(link.icon))
         out.push_str("</a>")
     }
-    if site.github.len() > 0 {
+    if site.github.len() > 0 && !f.repo_shown {
         out.push_str("<a class=\"bd-tap\" aria-label=\"GitHub\" title=\"GitHub\"")
         push_href(mut out, site.github, f.url)
         out.push_byte('>')

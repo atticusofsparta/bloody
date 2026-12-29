@@ -140,7 +140,7 @@ Files on any host.
 ::piece[Keys](./kbd.md){middle}
 :kbd[Mod+K] :kbd[Shift+?] :kbd[Esc]
 ::piece[Term](./term.md){middle}
-A :term[draft]{def="A page that build leaves out."} is not published.
+A :term[draft]{def="A page that is not on the site yet."} is not published.
 :::
 
 ## Your own
