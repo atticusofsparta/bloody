@@ -291,14 +291,15 @@ priv fn call(mut st: Pre, opts: Options, id: u64) -> str {
 }
 
 /// Whether `at` is inside a tag of `html`: in the address of a link or what stands for an image.
-priv fn in_tag(html: str, at: u64) -> bool {
+/// `before` is the answer for `from`, a place before it.
+priv fn in_tag(html: str, from: u64, at: u64, before: bool) -> bool {
     let i = at
-    while i > 0 {
+    while i > from {
         i -= 1
         if html.byte(i) == '>' { return false }
         if html.byte(i) == '<' { return true }
     }
-    false
+    before
 }
 
 /// Use `id` as text, for a place that can hold no element: as the page writes it, or the label
@@ -396,6 +397,7 @@ priv fn call_or_wait(mut st: Pre, opts: Options, id: u64) -> str {
 priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
     let out = std.bytes.Bytes.new()
     let open = inline_open()
+    let tagged = false
     while st.at < html.len() {
         if st.next_block < st.at { st.next_block = bloody.html.find_or_end(html, BLOCK_MARK, st.at) }
         if st.next_inline < st.at { st.next_inline = bloody.html.find_or_end(html, open, st.at) }
@@ -406,6 +408,7 @@ priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
             break
         }
         if m == st.next_inline {
+            tagged = in_tag(html, st.at, m, tagged)
             let p = m + 3
             let id: u64 = 0
             while p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) >= 0x90 && html.byte(p + 2) <= 0x99 {
@@ -414,7 +417,7 @@ priv fn expand(html: str, mut st: Pre, opts: Options, depth: u64) -> str {
             }
             if p + 2 < html.len() && html.byte(p) == 0xEE && html.byte(p + 1) == 0x80 && html.byte(p + 2) == 0x81 { p += 3 }
             st.at = p
-            if in_tag(html, m) { bloody.html.push_escaped(mut out, written(st, id)) } else { out.push_str(call(mut st, opts, id)) }
+            if tagged { bloody.html.push_escaped(mut out, written(st, id)) } else { out.push_str(call(mut st, opts, id)) }
             continue
         }
         let end = bloody.html.find_or_end(html, "-->", m)
@@ -517,6 +520,7 @@ priv struct Page {
     example: u64
     /// Where headings that are only listed would have stood, with their anchors.
     listed: Vec<Listed>
+    warnings: Vec<Remark>
 }
 
 priv struct Listed {
@@ -546,6 +550,7 @@ priv fn write(parsed: str, mut st: Pre, opts: Options) -> Rendered {
         in_link: false,
         example: 0,
         listed: [],
+        warnings: st.warnings.clone(),
     }
     walk(mut w, html, 0, html.len(), st, opts)
     copy_to(mut w, html, html.len())
@@ -558,7 +563,7 @@ priv fn write(parsed: str, mut st: Pre, opts: Options) -> Rendered {
     let problems: Vec<str> = []
     let problem_lines: Vec<u64> = []
     let shown = take_problems(done, mut problems, mut problem_lines)
-    Rendered { html: shown, toc: w.toc, sections: w.sections, problems, problem_lines, warnings: st.warnings.clone(), links: w.links, anchors: w.anchors }
+    Rendered { html: shown, toc: w.toc, sections: w.sections, problems, problem_lines, warnings: w.warnings, links: w.links, anchors: w.anchors }
 }
 
 /// What stands in the page for a component that waits for the headings, before its number.
@@ -654,7 +659,7 @@ priv fn holds_blocks(name: str) -> bool {
 /// The value of the attribute `name` in the tag between `from` and `to`, as it is written.
 priv fn attr_at(html: str, from: u64, to: u64, name: str) -> Option<Span> {
     let needle = " $name=\""
-    let at = bloody.html.find_or_end(html, needle, from)
+    let at = bloody.html.find_or_end(html[0..to], needle, from)
     if at >= to { return .None }
     let start = at + needle.len()
     let end = bloody.html.find_or_end(html, "\"", start)
@@ -876,6 +881,12 @@ priv fn write_code(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -> u
             w.out.push_str(on_line(formula_html(text, true), st.fences[index].line))
         } else if st.fences[index].code.lang == "add" {
             bloody.highlight.push_tabs(mut w.out, bloody.highlight.add_versions(text), "bd-code-$index")
+        } else if is_npm(st.fences[index].code) {
+            let untold: Vec<bloody.highlight.Untold> = []
+            bloody.highlight.push_tabs(mut w.out, bloody.highlight.npm_versions(code_of(st.fences[index], text), mut untold), "bd-code-$index")
+            for one in untold {
+                w.warnings.push(Remark { line: st.fences[index].line + 1 + one.line, text: "`${one.text}` is only known for npm, so the tabs of the other package managers show it as it is. Write it for each in a fence with a `tab` to say it another way." })
+            }
         } else if st.fences[index].code.tab.len() > 0 {
             let versions: Vec<bloody.highlight.Code> = [code_of(st.fences[index], text)]
             // The blocks right after this one that have a tab too are versions of it.
@@ -901,6 +912,9 @@ priv fn write_code(mut w: Page, html: str, lt: u64, st: Pre, opts: Options) -> u
     }
     lt + 1
 }
+
+/// Whether `code` holds commands of npm, which are shown for every package manager.
+priv fn is_npm(code: bloody.highlight.Code) -> bool { code.lang == "npm" || code.lang == "package-install" }
 
 priv fn code_of(fence: Fence, text: str) -> bloody.highlight.Code {
     let code = fence.code.clone()

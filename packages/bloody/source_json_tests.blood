@@ -1,0 +1,45 @@
+namespace bloody
+
+/// What is said of `text` as a `meta.json`, or empty when it is read.
+priv fn meta_error(text: str) -> str {
+    try {
+        let _ = parse_meta("m", text)?
+        ""
+    } catch {
+        Error { path, message } => "$path: $message",
+    }
+}
+
+test "a mistake in meta.json is told with its place and what to write" {
+    for (text, wanted) in [
+        ("{\n  \"title\": \"A\"\n  \"icon\": \"x\"\n}", "m:2: is not valid JSON at column 15: a `,` should follow this value"),
+        ("{\n  \"title\": \"A\",\n}", "m:2: is not valid JSON at column 15: nothing follows this `,`: take it out"),
+        ("{ \"pages\": [\"a\", \"b\",] }", "m:1: is not valid JSON at column 21: nothing follows this `,`: take it out"),
+        ("{ \"pages\": [\"a\" \"b\"] }", "m:1: is not valid JSON at column 16: a `,` should follow this value"),
+        ("{ title: \"A\" }", "m:1: is not valid JSON at column 3: a name in double quotes should stand here, not `title`"),
+        ("{ 'title': \"A\" }", "m:1: is not valid JSON at column 3: text stands between straight double quotes, such as `\"title\"`"),
+        ("{ \"title\": \u{201C}A\u{201D} }", "m:1: is not valid JSON at column 12: text stands between straight double quotes, such as `\"title\"`"),
+        ("{ \"title\" \"A\" }", "m:1: is not valid JSON at column 10: a `:` and a value should follow the name `title`"),
+        ("{ \"title\": Guide }", "m:1: is not valid JSON at column 12: `Guide` should stand in double quotes: `\"Guide\"`"),
+        ("{ \"title\": \"\u{E9}\u{E9}\", root: true }", "m:1: is not valid JSON at column 18: a name in double quotes should stand here, not `root`"),
+        ("{\n  // The guide\n  \"title\": \"A\"\n}", "m:2: is not valid JSON at column 3: JSON has no comments: take this one out"),
+        ("{ \"title\": \"A }\n", "m:1: is not valid JSON at column 12: this `\"` is never closed on its line"),
+        ("{ \"title\": \"A\"\n", "m:1: is not valid JSON at column 1: this `{` is never closed with `}`"),
+        ("{ \"pages\": [\"a\"\n", "m:1: is not valid JSON at column 12: this `[` is never closed with `]`"),
+        ("{ \"title\": \"a\\d\" }", "m:1: is not valid JSON at column 14: a backslash is written twice: `\\\\`"),
+        ("{ \"title\": \"A\" } }", "m:1: is not valid JSON at column 18: nothing should stand here, not `}`"),
+        ("{ \"title\": }", "m:1: is not valid JSON at column 12: a value should stand here, not `}`"),
+        ("{ \"title\":", "m:1: is not valid JSON at column 1: this `{` is never closed with `}`"),
+        ("", "m:1: is not valid JSON at column 1: the file ends here, where a value should follow"),
+        ("{ \"open\": 01 }", "m:1: is not valid JSON at column 11: it cannot be read from here on"),
+    ] {
+        assert meta_error(text) == wanted
+    }
+}
+
+test "JSON that is right has no mistake" {
+    for text in ["{}", " { \"title\": \"A \\\"b\\\" \\u00e9\", \"pages\": [ ], \"root\": true }\n", "{\"pages\":[\"a\",\"...\"],\"defaultOpen\":false}"] {
+        assert meta_error(text) == "" && json_fault(text) is .None
+    }
+    assert json_fault("${"[".repeat(5000)}") is .Some(_)
+}

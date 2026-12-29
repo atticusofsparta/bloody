@@ -1,0 +1,85 @@
+namespace bloody
+
+/// What `check` says of a site with one page, a line for each problem.
+priv fn said_of(site: Site) -> str needs { std.sys.Fs } {
+    let files: Vec<File> = [File { path: "index.md", text: "# Start\n\n[Here](index.md)\n" }]
+    let server = Server.new(Site { files, content: "/none", ..site.clone() })
+    let _ = server.refresh()
+    while server.check_next() {}
+    let out = ""
+    for e in server.wrong() { out.push("${e.path}: ${e.message}\n") }
+    out
+}
+
+priv fn plain_site() -> Site { Site { theme: Theme.plain() } }
+
+test "an origin is a scheme and a host" {
+    provide { std.sys.MemFs } {
+        for (origin, wanted) in [
+            ("", ""),
+            ("https://a.example", ""),
+            ("http://localhost:3000", ""),
+            ("a.example", "Site.origin: `a.example` does not say `https://`: write `https://a.example`\n"),
+            ("//a.example/x", "Site.origin: `//a.example/x` does not say `https://`: write `https://a.example`\n"),
+            ("https://a.example/", "Site.origin: `https://a.example/` ends with a slash: write `https://a.example`\n"),
+            ("https://a.example/tidy/", "Site.origin: `https://a.example/tidy/` has a path in it: write `https://a.example`, and `root: \"/tidy\"` for a site in that folder\n"),
+        ] {
+            assert said_of(Site { origin: origin.clone(), ..plain_site() }) == wanted
+        }
+    }
+}
+
+test "a root and a base address start with a slash and end without one" {
+    provide { std.sys.MemFs } {
+        for (root, wanted) in [
+            ("", ""),
+            ("/tidy", ""),
+            ("/a/b", ""),
+            ("tidy/", "Site.root: `tidy/` should start with a slash and not end with one: write `/tidy`\n"),
+            ("/tidy/", "Site.root: `/tidy/` should start with a slash and not end with one: write `/tidy`\n"),
+            ("/", "Site.root: `/` is no folder: leave it out for a site at the top of its host\n"),
+            ("https://a.example/tidy", "Site.root: `https://a.example/tidy` names a host, which belongs in `Site.origin`: write `/tidy`\n"),
+        ] {
+            assert said_of(Site { root: root.clone(), ..plain_site() }) == wanted
+        }
+        assert said_of(Site { base_url: "guide", ..plain_site() }) == "Site.base_url: `guide` should start with a slash and not end with one: write `/guide`\n"
+        for base_url in ["/", "", "/guide"] { assert said_of(Site { base_url: base_url.clone(), ..plain_site() }) == "" }
+    }
+}
+
+test "a repository and the place pages are edited are whole addresses" {
+    provide { std.sys.MemFs } {
+        for repo in ["example/tideline", "github.com/example/tideline", "/example/tideline"] {
+            assert said_of(Site { github: repo.clone(), ..plain_site() }) == "Site.github: `$repo` is not a whole address: write `https://github.com/example/tideline`\n"
+        }
+        for repo in ["https://github.com/example/tideline", "https://git.example/a"] { assert said_of(Site { github: repo.clone(), ..plain_site() }) == "" }
+        assert said_of(Site { edit_url: "example/tideline", ..plain_site() }).starts_with("Site.edit_url: `example/tideline` is not a whole address")
+    }
+}
+
+test "a link says something and leads somewhere" {
+    provide { std.sys.MemFs } {
+        for (link, wanted) in [
+            (Link { text: "Docs", url: "/docs" }, ""),
+            (Link { text: "More", items: [Link { text: "Docs", url: "/docs" }] }, ""),
+            (Link { text: "", url: "" }, "Site.links: link 1 has no text: write what it says, such as `text: \"Guide\"`\n"),
+            (Link { text: "Docs" }, "Site.links: `Docs` leads nowhere: write its address, such as `url: \"/docs\"`\n"),
+            (Link { text: "", url: "/docs", icon_only: true }, "Site.links: the link to `/docs` has no text: write what it says, such as `text: \"Guide\"`, which is read aloud in place of the icon\n"),
+            (Link { text: "Docs", url: "docs" }, ""),
+            (Link { text: "More", items: [Link { text: "Docs" }] }, "Site.links, the menu `More`: `Docs` leads nowhere: write its address, such as `url: \"/docs\"`\n"),
+        ] {
+            assert said_of(Site { links: [link.clone()], ..plain_site() }).starts_with(wanted)
+            if wanted.len() == 0 { assert said_of(Site { links: [link.clone()], ..plain_site() }) == "" }
+        }
+        assert said_of(Site { tabs: [Tab { title: "Docs", url: "docs" }], ..plain_site() }).starts_with("Site.tabs: `Docs` leads to `docs`: write `/docs`, from the top of the site\n")
+        assert said_of(Site { tabs: [Tab { title: "", url: "/docs" }], ..plain_site() }) == "Site.tabs: tab 1 has no title: write one, such as `title: \"Guides\"`\n"
+    }
+}
+
+priv fn nothing_drawn(_site: Site, _src: Source) -> str { "" }
+
+test "a route starts with a slash" {
+    provide { std.sys.MemFs } {
+        assert said_of(Site { routes: [Route { url: "about", render: nothing_drawn }], ..plain_site() }) == "Site.routes: `about` should start with a slash: write `/about`\n"
+    }
+}

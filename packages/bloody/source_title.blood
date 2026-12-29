@@ -1,0 +1,23 @@
+/// The titles and descriptions of pages and folders. They are plain text wherever they show, in the
+/// sidebar, the browser's tab and link previews, so variables work in them and other components do
+/// not.
+namespace bloody
+
+/// `text`, a title or a description on line `line` of `file`, with its variables filled in. Fails
+/// for one that does not exist, and for a component that would show as it is written.
+priv fn plain_title(site: Site, text: str, file: str, line: u64) -> str fails { Error } {
+    if !text.contains(":") || !text.contains("[") { return text.clone() }
+    let reports: Vec<str> = []
+    let filled = bloody.markdown.fill_text(text, bloody.markdown.Options { vars: site.vars.clone(), components: site.all_components() }, mut reports)
+    if reports.len() > 0 { fail Error { path: "$file:$line", message: reports[0].clone() } }
+    filled
+}
+
+/// The first line of `text` that starts with `start`, spaces aside.
+priv fn line_with(text: str, start: str) -> u64 {
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        if lines[i].trim_start().starts_with(start) { return i + 1 }
+    }
+    1
+}
