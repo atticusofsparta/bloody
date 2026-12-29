@@ -74,6 +74,45 @@ test "the dev server answers pages, assets and missing addresses" {
     }
 }
 
+/// What a browser that shows the page `was` of `/docs` is told after `text` became its file.
+priv fn told_after(mut server: bloody.Server, was: str, text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let from = bloody.html.find_or_end(was, "rev = '", 0) + 7
+    let rev = was[from..from + 16].clone()
+    std.sys.write_text("/work/content/docs/index.md", text)?
+    let _ = server.refresh()
+    text_of(server.respond("/__bloody/events?rev=$rev&page=/docs"))
+}
+
+test "an edit changes the open page in place, whatever kind of block it brings" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let server = bloody.Server.new(test_site())
+        let _ = server.refresh()
+        let was = text_of(server.respond("/docs"))
+        // The page had neither tabs nor a diagram. In `dev` every page has all styles and scripts, so they
+        // look and work as they should.
+        let page = "---\ntitle: Welcome\ndescription: Start here, now\n---\n\n## First steps\n\n:::tabs\n::tab[A]\nOne.\n::tab[B]\nTwo.\n:::\n\n```mermaid\ngraph LR\n  A --> B\n```\n\n## Second\n"
+        let update = told_after(mut server, was, page)?
+        assert update.contains("bd-tablist") && update.contains("bd-diagram") && update.contains("Start here, now")
+        assert update.contains("#second") && !update.contains("reload")
+        let now = text_of(server.respond("/docs"))
+        assert assets_in(now) == assets_in(was)
+        assert text_of(server.respond("/assets/bloody.css")).contains(".bd-tablist") && text_of(server.respond("/assets/bloody.css")).contains(".bd-diagram")
+        // The sidebar has the title, and a page without headings has no room for them.
+        assert told_after(mut server, now, "---\ntitle: Hello\n---\n\n## First steps\n")?.contains("reload")
+        assert told_after(mut server, now, "---\ntitle: Welcome\n---\n\nNo headings.\n")?.contains("reload")
+    }
+}
+
+/// The addresses of the stylesheets and scripts that `html` loads.
+priv fn assets_in(html: str) -> str {
+    let out = ""
+    for part in html.split("\"") {
+        if part.starts_with("/assets/") { out.push("$part ") }
+    }
+    out
+}
+
 test "a change to the content changes the revision" {
     provide { std.sys.MemFs } {
         seed_site()?
