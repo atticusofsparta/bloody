@@ -164,18 +164,18 @@ test "what is usual is what the framework has" {
     let site = bloody.Site { theme: bloody.ui.theme() }
     let own = site_from("{}")
     assert look_of(own.theme) == look_of(site.theme)
+    let usual = [
+        ("title", site.title), ("lang", site.lang), ("content", site.content), ("baseUrl", site.base_url), ("publicDir", site.public_dir), ("out", site.out),
+    ]
+    let seen: u64 = 0
     for one in settings(.Site) {
-        let given = match one.name {
-            "title" => site.title.clone()
-            "lang" => site.lang.clone()
-            "content" => site.content.clone()
-            "baseUrl" => site.base_url.clone()
-            "publicDir" => site.public_dir.clone()
-            "out" => site.out.clone()
-            _ => continue
+        for (name, value) in usual {
+            if one.name != name { continue }
+            assert one.usual == "\"$value\""
+            seen += 1
         }
-        assert one.usual == "\"$given\""
     }
+    assert seen == usual.len
     assert std.json.encode<bloody.Labels>(own.labels) == std.json.encode<bloody.Labels>(site.labels)
 }
 

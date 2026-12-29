@@ -136,7 +136,7 @@ priv fn check_kind(mut c: Checker, s: Setting, node: Node, name: str) {
             if !(node.held is Held.Flag { .. }) { c.say(node.at, "`$name` should be `true` or `false`, not ${kind_name(node)}${unquoted(node)}") }
         }
         Kind.Number => {
-            let right = node.held is Held.Number { raw } && (try { std.num.parse_u64(raw)?; true } catch { _ => false })
+            let right = node.held is Held.Number { raw } && is_whole(raw)
             if !right { c.say(node.at, "`$name` should be a whole number of 0 or more${if node.held is Held.Number { raw } { ", not `$raw`" } else { ", not ${kind_name(node)}" }}") }
         }
         Kind.Choice { words } => check_word(mut c, node, name, words.split(" "))
@@ -163,6 +163,17 @@ priv fn check_kind(mut c: Checker, s: Setting, node: Node, name: str) {
                 }
             }
         }
+    }
+}
+
+/// Whether `raw` is a whole number of 0 or more that is not too large to count with.
+priv fn is_whole(raw: str) -> bool {
+    try {
+        let _ = std.num.parse_u64(raw)?
+        true
+    } catch {
+        std.Malformed { .. } => false,
+        std.Overflow { .. } => false,
     }
 }
 
@@ -246,7 +257,7 @@ priv fn check_words_in(mut c: Checker, node: Node, name: str, all: std.json.Valu
         let own = field.name
         if seen.contains(own) { c.say(field.at, "sets `$name.$own` a second time") }
         seen.push(own.clone())
-        let i = names.index_of(own) catch { _ => names.len() }
+        let i = names.index_of(own) catch { std.NotFound { .. } => names.len() }
         if i == names.len() {
             let meant = bloody.nearest(own, names)
             let hint = if names.contains(setting_name(own)) { "; it is written `${setting_name(own)}`" } else if meant.len() > 0 { "; did you mean `$meant`?" } else { "; the page about languages has all of them" }
