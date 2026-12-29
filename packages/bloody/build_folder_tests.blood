@@ -1,0 +1,52 @@
+namespace bloody
+
+test "a build writes only where nothing else can be lost" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }])?
+        std.sys.Fs.make_dir_all("/work/public")?
+        std.sys.write_text("/work/package.blood", "Package {}\n")?
+        for (out, wanted) in [
+            ("/work", "Site.out: `/work` has the content folder, `/work/content/docs`, in it, and a build would write among what it is made from. Name a folder of its own, such as `--out out`"),
+            ("/work/content/docs", "Site.out: `/work/content/docs` is in the content folder, `/work/content/docs`, which the next build would read again. Name a folder of its own, such as `--out out`"),
+            ("/work/content/docs/site/", "Site.out: `/work/content/docs/site/` is in the content folder,"),
+            ("/work/content", "Site.out: `/work/content` has the content folder,"),
+            ("/work/public", "Site.out: `/work/public` is in the public folder,"),
+            ("/work/public/../public/a", "Site.out: `/work/public/../public/a` is in the public folder,"),
+            ("", "Site.out: is empty."),
+        ] {
+            assert build_error(Site { out: out.clone(), ..site.clone() }).starts_with(wanted)
+        }
+        assert std.sys.Fs.list("/work")?.len() == 3 && std.sys.Fs.list("/work/content/docs")?.len() == 1
+
+        // Another folder, with something of the reader's own in it.
+        std.sys.Fs.make_dir_all("/work/notes")?
+        std.sys.write_text("/work/notes/a.txt", "Mine.\n")?
+        assert build_error(Site { out: "/work/notes", ..site.clone() }).starts_with("Site.out: `/work/notes` has `a.txt` in it, which no build wrote")
+        assert std.sys.Fs.list("/work/notes")?.len() == 1
+        assert build_error(Site { out: "/work/package.blood", ..site.clone() }).len() > 0
+    }
+}
+
+test "a build writes to a new folder, an empty one, a branch, and one it wrote before" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }])?
+        std.sys.Fs.make_dir_all("/work/empty")?
+        std.sys.Fs.make_dir_all("/work/branch/.git")?
+        for out in ["/work/out", "/work/out", "/work/empty", "/work/branch", "/work/contents"] { assert build_error(Site { out: out.clone(), ..site.clone() }) == "" }
+        // What a reader adds to a built folder later stays, and does not stop the next build.
+        std.sys.write_text("/work/out/CNAME", "a.example\n")?
+        assert build_error(site) == "" && std.sys.Fs.exists("/work/out/CNAME")?
+    }
+}
+
+test "a build that is cut short does not stop the next one" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }])?
+        // Something stands where the search index goes.
+        std.sys.Fs.make_dir_all("/work/public")?
+        std.sys.write_text("/work/public/docs", "In the way.\n")?
+        assert build_error(site).contains("could not write the file")
+        std.sys.Fs.remove("/work/public/docs")?
+        assert build_error(site) == ""
+    }
+}
