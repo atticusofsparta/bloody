@@ -4,7 +4,7 @@ namespace bloody
 
 /// What `run` needs: the files, the network for `dev` and a way to wait for it, and Git for the days
 /// pages changed. Nobody is told what it does, unless the program provides a `bloody.Watch`.
-pub bundle System = { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Process, bloody.Watch }
+pub bundle System = { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Signals, bloody.Watch }
 
 priv const USAGE: str = "usage: <program> <command> [options]
 
@@ -13,13 +13,15 @@ commands:
   build     write the site as static files
   check     look for content errors, broken links and wrong components, and write nothing
   preview   serve the files `build` wrote
+  serve [FOLDER]
+            serve a built site in production, with search and an MCP server
   help      show this text
 
 options:
-  --port N         the port `dev` and `preview` listen on
-                   (default 3000, or the next one that is free)
-  --host           let other machines on the network reach `dev` or `preview`;
-                   --host=ADDRESS listens on that address only
+  --port N         the port to listen on (default 3000; `dev` and `preview` take
+                   the next one that is free, and `serve` minds $$PORT)
+  --host ADDRESS   listen on that address and not only for this machine;
+                   without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
 
 An option's value can also follow `=`, as in --port=4000."
@@ -35,7 +37,7 @@ priv struct Args {
     bad: str = ""
 }
 
-priv const COMMANDS: str = "dev build check preview help"
+priv const COMMANDS: str = "dev build check preview serve help"
 
 priv fn parse_args(args: Vec<str>) -> Args {
     let parsed = Args {}
@@ -44,6 +46,10 @@ priv fn parse_args(args: Vec<str>) -> Args {
         let arg = args[i].clone()
         i += 1
         if !arg.starts_with("-") {
+            if parsed.command == "serve" && parsed.out.len() == 0 {
+                parsed.out = arg
+                continue
+            }
             if parsed.command.len() > 0 {
                 let command = parsed.command
                 parsed.bad = "unexpected `$arg` after `$command`"
@@ -81,6 +87,11 @@ priv fn parse_args(args: Vec<str>) -> Args {
             parsed.port = port.to_u16()
             parsed.port_given = true
         } else if name == "--host" {
+            // An address can also follow, as with the other options.
+            if !has_value && i < args.len() && is_host(args[i]) {
+                value = args[i].clone()
+                i += 1
+            }
             parsed.host = if value.len() == 0 { "0.0.0.0" } else if value == "localhost" { "127.0.0.1" } else { value }
         } else if arg == "-h" || arg == "--help" {
             parsed.command = "help"
@@ -97,6 +108,12 @@ priv fn parse_args(args: Vec<str>) -> Args {
         parsed.bad = if meant.len() > 0 { "unknown command `$command`; did you mean `$meant`?" } else { "unknown command `$command`" }
     }
     parsed
+}
+
+/// Whether `text` is an address to listen on, rather than something else after `--host`.
+priv fn is_host(text: str) -> bool {
+    if text == "localhost" { return true }
+    (try std.sys.Ipv4Addr.parse(text)) is .Ok(_)
 }
 
 /// Runs the command the program was started with, for `site`. Answers the exit status, so a
@@ -125,6 +142,8 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
         return 0
     }
 
+    if args.command == "serve" { return serve_command(own.out, args) }
+
     if args.command == "dev" {
         add_history(mut own)
         try { serve_watched(own, at)? } catch { e => return report([e]) }
@@ -135,6 +154,32 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
     let status = check_or_build(own, args.command)
     Watch.ended(whole)
     status
+}
+
+/// Does what `serve` says, for the site built to `dir`. Answers the exit status, which is 0 when the
+/// program was told to stop. `args` is what follows the program's name on the command line.
+pub fn serve_folder(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, bloody.Watch } {
+    let parsed = parse_args(args)
+    if parsed.bad.len() > 0 {
+        std.sys.Stdio.eprintln("bloody: ${parsed.bad}\n\nRun it with `help` to see the commands and options.")
+        return 2
+    }
+    serve_command(if parsed.out.len() > 0 { parsed.out.clone() } else { Site { theme: Theme.plain() }.out }, parsed)
+}
+
+priv fn serve_command(dir: str, args: Args) -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, bloody.Watch } {
+    let port = args.port
+    if !args.port_given && std.sys.Env.var("PORT") is .Some(text) {
+        // Where programs are given their port, it is given this way.
+        let n = std.num.parse_u64(text) ?? 0
+        if n == 0 || n > 65535 {
+            std.sys.Stdio.eprintln("bloody: the variable PORT is `$text`, which is not a number from 1 to 65535")
+            return 2
+        }
+        port = n.to_u16()
+    }
+    try { serve_built(dir, Listen { port, host: args.host.clone() })? } catch { e => return report([e]) }
+    0
 }
 
 /// Asks Git for the days the site's pages changed.

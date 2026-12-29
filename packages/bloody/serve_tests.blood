@@ -1,0 +1,290 @@
+/// A site in memory is built and then asked over what `serve` answers with, without a network. The
+/// network is `scripts/serve-test.mjs`.
+namespace bloody
+
+priv fn tidy(root: str) -> Site {
+    Site {
+        title: "Tidy", description: "Keeps folders in order.", theme: Theme.plain(),
+        origin: "https://tidy.example", root: root.clone(),
+        content: "/w/docs", public_dir: "/w/public", out: "/w/out", ui: "",
+        base_url: if root.len() > 0 { "" } else { "/docs" },
+    }
+}
+
+/// Writes and builds a small site, and opens it for `serve`.
+priv fn hosted(site: Site) -> Hosted needs { std.sys.Fs } fails { Error } {
+    try {
+        std.sys.Fs.make_dir_all("/w/docs/guide")?
+        std.sys.Fs.make_dir_all("/w/docs/_drafts")?
+        std.sys.Fs.make_dir_all("/w/public/.well-known")?
+        std.sys.Fs.make_dir_all("/w/public/.git")?
+        std.sys.write_text("/w/docs/index.md", "---\ntitle: Tidy\ndescription: What it does.\n---\nIt moves files into folders.\n")?
+        std.sys.write_text("/w/docs/guide/install.md", "---\ntitle: Install\ndescription: Get the program.\n---\nDownload it.\n\n## On Linux\n\nRun the script.\n\n```sh\n## not a heading\n```\n\n### With a package\n\nUse the one of your system.\n\n## On a Mac\n\nOpen the disk image.\n")?
+        std.sys.write_text("/w/docs/guide/rules.md", "---\ntitle: Rules & order\ndescription: Say what goes where.\n---\nEach rule has a pattern and a folder.\n")?
+        std.sys.write_text("/w/docs/secret.md", "---\ntitle: Secret\nindex: false\n---\nNot for lists.\n")?
+        std.sys.write_text("/w/public/.well-known/mcp.json", "{}")?
+        std.sys.write_text("/w/public/.git/config", "secret")?
+        std.sys.write_text("/w/public/photo-0123abcd.png", "not really a picture")?
+    } catch { std.sys.IoError { .. } => fail Error { path: "", message: "test" } }
+    let _ = build(site)?
+    open_hosted("/w/out")?
+}
+
+priv fn asking(method: str, target: str, headers: Vec<(str, str)> = [], body: str = "") -> Request {
+    let r = Request { method: method.clone(), target: target.clone(), headers: [Attr { name: one.0.clone(), value: one.1.clone() } for one in headers] }
+    r.body = std.bytes.of_str(body)
+    r
+}
+
+/// The answer to a `GET`: its status and head in a line each, and its body.
+priv fn had(mut h: Hosted, target: str, headers: Vec<(str, str)> = []) -> (u64, str, str) needs { std.sys.Fs } {
+    let a = answer_request(mut h, asking("GET", target, headers))
+    (a.status, a.head, std.text.from_utf8_lossy(a.body))
+}
+
+/// The result of calling a tool: whether it is an error, and its text.
+priv fn used(mut h: Hosted, name: str, arguments: str) -> (bool, str) needs { std.sys.Fs } {
+    let a = answer_request(mut h, asking("POST", h.record.mcp[0], [], "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$name\",\"arguments\":$arguments}}"))
+    let doc = std.json.Doc.parse_bytes(a.body) ?? return (true, "no JSON")
+    let .Some(result) = doc.root().get("result") else { return (true, std.text.from_utf8_lossy(a.body)) }
+    let bad = false
+    if result.get("isError") is .Some(node) { bad = node.as_bool() ?? false }
+    if result.get("content") is .Some(content) {
+        if content.at(0) is .Some(first) { return (bad, argument(first, "text")) }
+    }
+    (bad, "")
+}
+
+test "a page, its Markdown and what leads to them" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        let (status, head, body) = had(mut h, "/docs/guide/install")
+        assert status == 200 && head.contains("text/html") && body.contains("<h1") && head.contains("must-revalidate")
+        assert head.contains("</docs/guide/install.md>; rel=\"alternate\"") && head.contains("</llms.txt>; rel=\"describedby\"")
+        let (status2, head2, body2) = had(mut h, "/docs/guide/install", [("accept", "text/markdown, text/html, */*")])
+        assert status2 == 200 && head2.contains("text/markdown") && head2.contains("Content-Location: /docs/guide/install.md") && body2.starts_with("# Install\n")
+        let (_, head3, body3) = had(mut h, "/docs/guide/install.md")
+        assert body3 == body2 && head3.contains("text/markdown") && head3.contains("Link: <https://tidy.example/docs/guide/install>; rel=\"canonical\"")
+        // One address for each page.
+        assert had(mut h, "/docs/guide/install/?a=b").1.starts_with("Location: /docs/guide/install?a=b\r\n") && had(mut h, "/docs/guide/install/").0 == 308
+        assert had(mut h, "/docs/guide/install/index.html").0 == 308
+        let (moved, to, _) = had(mut h, "/docs/guide?a=b")
+        assert moved == 307 && to.starts_with("Location: /docs/guide/install?a=b\r\n")
+        // The home of a site without one leads to the docs.
+        assert had(mut h, "/").0 == 307
+    }
+}
+
+test "a site in a folder of its host answers there" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy("/docs"))?
+        assert had(mut h, "/docs").0 == 200 && had(mut h, "/docs/").0 == 200 && had(mut h, "/docs?x").0 == 200
+        assert had(mut h, "/docs/guide/install").0 == 200 && had(mut h, "/docs/guide/install/").1.starts_with("Location: /docs/guide/install\r\n")
+        assert had(mut h, "/").1.starts_with("Location: /docs\r\n")
+        assert had(mut h, "/guide/install").0 == 404 && had(mut h, "/docsy").0 == 404
+        assert had(mut h, "/docs/llms.txt").2.contains("https://tidy.example/docs/mcp")
+        assert had(mut h, "/docs/.well-known/mcp.json").0 == 200
+        assert had(mut h, "/docs/api/mcp").2.contains("search_docs") && had(mut h, "/docs/mcp").0 == 200
+        assert had(mut h, "/docs/api/search?q=install").2.contains("\"slug\":\"guide/install\"")
+        let (_, text) = used(mut h, "get_doc", "{\"path\":\"guide/install\"}")
+        assert text.starts_with("# Install\n")
+    }
+}
+
+test "nothing but the built site can be had" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        for path in ["/../docs/index.md", "/docs/../../docs/index.md", "/%2e%2e/docs/index.md", "/..%2f..%2fetc%2fpasswd", "//etc/passwd", "/w/docs/index.md", "/.bloody-files", "/.bloody-site.json", "/.git/config", "/%00", "/docs/guide/install%00.md", "/\\..\\..\\etc", "/assets", "/docs/%"] {
+            assert had(mut h, path).0 == 404
+        }
+        // Nobody is sent off the site.
+        for path in ["//evil.example/docs/guide", "//evil.example/", "/docs//guide/", "/%0d%0aSet-Cookie:a/"] {
+            let (status, head, _) = had(mut h, path)
+            assert status == 404 && !head.contains("Location")
+        }
+        assert answer_request(mut h, asking("DELETE", "/docs")).status == 405
+    }
+}
+
+test "who is lost is told where to go on" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        let (status, head, body) = had(mut h, "/docs/instal.md")
+        assert status == 404 && head.contains("text/markdown") && body.len() < 500
+        assert body.contains("[Install](https://tidy.example/docs/guide/install.md)") && body.contains("https://tidy.example/llms.txt")
+        assert had(mut h, "/docs/instal", [("accept", "text/markdown")]).2 == had(mut h, "/docs/instal").2 == false
+        let (_, html, _) = had(mut h, "/docs/instal")
+        assert html.contains("text/html")
+        // What was asked for is repeated only as an address.
+        assert !had(mut h, "/<script>`x`\u{1b}.md").2.contains("<script>")
+    }
+}
+
+test "a file is sent once, compressed, or in part" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        let a = answer_request(mut h, asking("GET", "/docs/guide/install", [("accept-encoding", "gzip, br")]))
+        assert a.head.contains("Content-Encoding: gzip") && a.vary == "Accept, Accept-Encoding" && a.body[0] == 0x1f
+        let at = bloody.html.find_or_end(a.head, "ETag: ", 0) + 6
+        let tag = a.head[at..bloody.html.find_or_end(a.head, "\r\n", at)].clone()
+        assert tag.ends_with("-gz\"")
+        let again = answer_request(mut h, asking("GET", "/docs/guide/install", [("if-none-match", "W/$tag")]))
+        assert again.status == 304 && again.body.len() == 0 && again.head.contains("ETag: ")
+        assert answer_request(mut h, asking("GET", "/docs/guide/install", [("accept-encoding", "gzip;q=0, br")])).body[0] == '<'
+        assert had(mut h, "/photo-0123abcd.png", [("range", "bytes=4-9")]).2 == "really"
+        assert had(mut h, "/photo-0123abcd.png", [("range", "bytes=-7")]).2 == "picture"
+        assert had(mut h, "/photo-0123abcd.png", [("range", "bytes=13-")]).2 == "picture"
+        assert had(mut h, "/photo-0123abcd.png", [("range", "bytes=99-")]).0 == 416
+        assert had(mut h, "/photo-0123abcd.png", [("range", "bytes=9-4")]).0 == 200
+        assert had(mut h, "/photo-0123abcd.png", [("range", "lines=1")]).0 == 200
+        assert had(mut h, "/photo-0123abcd.png").1.contains("immutable") && !had(mut h, "/llms.txt").1.contains("immutable")
+    }
+}
+
+test "what an Accept header asks for" {
+    assert wants_markdown("text/markdown") && wants_markdown("text/markdown, text/html, */*") && wants_markdown("text/html;q=0.8, Text/Markdown;q=0.9")
+    assert !wants_markdown("") && !wants_markdown("*/*") && !wants_markdown("text/*") && !wants_markdown("text/html,application/xhtml+xml,*/*;q=0.8")
+    assert !wants_markdown("text/html, text/markdown;q=0.5") && !wants_markdown("text/markdown;q=0") && !wants_markdown("text/markdown;q=what")
+}
+
+test "a name with a hash can be kept for good" {
+    assert has_hash("inter-3f9a1c07.woff2") && has_hash("app.0123456789abcdef.js")
+    assert !has_hash("feedface.png") && !has_hash("photo-facade.png") && !has_hash("release-20.png") && !has_hash("a") && !has_hash("")
+}
+
+test "the tools find, read and list pages" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        let (bad, found) = used(mut h, "search_docs", "{\"query\":\"how do I install it with a package?\",\"limit\":2}")
+        assert !bad && found.starts_with("1. Install > With a package\n   https://tidy.example/docs/guide/install#with-a-package\n") && !found.contains("\n3. ")
+        assert used(mut h, "search_docs", "{\"query\":\"zebra\"}").1.starts_with("Nothing was found")
+        assert !used(mut h, "search_docs", "{\"query\":\"not for lists\"}").1.contains("secret")
+        assert used(mut h, "search_docs", "{}").0 && used(mut h, "search_docs", "{\"query\":\"  \"}").0 && used(mut h, "search_docs", "{\"query\":\"a\",\"language\":\"tlh\"}").0
+        assert !used(mut h, "search_docs", "{\"query\":\"install\",\"limit\":\"100\",\"language\":\"en-US\",\"version\":\"v9\",\"more\":[]}").0
+        assert used(mut h, "search_docs", "{\"query\":\"${std.text.join(Vec.filled(QUESTION_MOST + 1, "a"), "")}\"}").0
+
+        for path in ["/docs/guide/install", "guide/install", "/guide/install.md", "docs/guide/install/", "https://tidy.example/docs/guide/install?a", "docs://guide/install", "/docs/guide"] {
+            let (bad, text) = used(mut h, "get_doc", "{\"path\":\"$path\"}")
+            assert !bad && text.starts_with("# Install\n")
+        }
+        assert used(mut h, "get_doc", "{\"path\":\"/\"}").1.starts_with("# Tidy\n") && used(mut h, "get_doc", "{\"path\":\"index\"}").1.starts_with("# Tidy\n")
+        let (_, part) = used(mut h, "get_doc", "{\"path\":\"/docs/guide/install#on-linux\"}")
+        assert part.contains("## On Linux") && part.contains("### With a package") && part.contains("## not a heading") && !part.contains("On a Mac")
+        let (gone, sections) = used(mut h, "get_doc", "{\"path\":\"guide/install#windows\"}")
+        assert gone && sections.contains("- /docs/guide/install#on-a-mac\n")
+        let (missing, near) = used(mut h, "get_doc", "{\"path\":\"/docs/install\"}")
+        assert missing && near.contains("- /docs/guide/install (Install)")
+        assert used(mut h, "get_doc", "{\"path\":\"../../etc/passwd\"}").0 && used(mut h, "get_doc", "{\"path\":7}").0
+
+        let (_, all) = used(mut h, "list_docs", "{}")
+        assert all.contains("- /docs: Tidy. What it does.\n") && all.contains("- /docs/guide/rules: Rules & order. Say what goes where.\n") && !all.contains("Secret")
+        assert !used(mut h, "list_docs", "{\"directory\":\"guide\"}").1.contains("- /docs: ")
+        assert used(mut h, "list_docs", "{\"directory\":\"nowhere\"}").1.starts_with("No page is under")
+    }
+}
+
+/// The status and the body of the answer to a message.
+priv fn spoken(mut h: Hosted, message: str, headers: Vec<(str, str)> = []) -> (u64, str) needs { std.sys.Fs } {
+    let a = answer_request(mut h, asking("POST", "/api/mcp", headers, message))
+    (a.status, std.text.from_utf8_lossy(a.body))
+}
+
+test "the MCP server speaks with clients of old" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        for (asked, agreed) in [("2025-06-18", "2025-06-18"), ("2025-11-25", "2025-11-25"), ("2025-03-26", "2025-11-25"), ("1999-01-01", "2025-11-25")] {
+            let (status, text) = spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"$asked\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}")
+            assert status == 200 && text.contains("\"protocolVersion\":\"$agreed\"") && text.contains("\"name\":\"Tidy\"")
+        }
+        assert spoken(mut h, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}") == (202, "")
+        assert spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{}}") == (202, "")
+        for version in ["", "2025-03-26", "2025-06-18", "2025-11-25"] {
+            let (status, text) = spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":\"x\",\"method\":\"tools/list\"}", if version.len() > 0 { [("mcp-protocol-version", version.clone()), ("mcp-session-id", "abc")] } else { [] })
+            assert status == 200 && text.contains("\"id\":\"x\"") && text.contains("get_doc") && text.contains("\"readOnlyHint\":true")
+        }
+        assert spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", [("mcp-protocol-version", "2020-01-01")]).0 == 400
+        assert spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}") == (200, "{\"jsonrpc\":\"2.0\",\"result\":{},\"id\":1}")
+        assert spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"nope\"}").1.contains("-32601")
+        assert spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"rm\",\"arguments\":{}}}").1.contains("error")
+    }
+}
+
+test "the MCP server speaks with clients of 2026-07-28" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        let meta = "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"t\",\"version\":\"1\"},\"io.modelcontextprotocol/clientCapabilities\":{}}"
+        let version = ("mcp-protocol-version", "2026-07-28")
+        let (status, text) = spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{$meta}}", [version.clone(), ("mcp-method", "server/discover")])
+        assert status == 200 && text.contains("2026-07-28")
+        let call = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_doc\",\"arguments\":{\"path\":\"guide/rules\"},$meta}}"
+        assert spoken(mut h, call, [version.clone(), ("mcp-method", "tools/call"), ("mcp-name", "get_doc")]).1.contains("# Rules & order")
+        assert spoken(mut h, call, [version.clone(), ("mcp-method", "tools/call"), ("mcp-name", "=?base64?Z2V0X2RvYw==?=")]).0 == 200
+        // The headers have to say what the message says.
+        let wrong: Vec<Vec<(str, str)>> = [
+            [version.clone(), ("mcp-method", "tools/call"), ("mcp-name", "list_docs")],
+            [version.clone(), ("mcp-method", "tools/list"), ("mcp-name", "get_doc")],
+            [version.clone(), ("mcp-method", "tools/call")],
+            [version.clone()],
+            [("mcp-method", "tools/call"), ("mcp-name", "get_doc")],
+            [("mcp-protocol-version", "2025-11-25"), ("mcp-method", "tools/call"), ("mcp-name", "get_doc")],
+        ]
+        for headers in wrong {
+            let (status, text) = spoken(mut h, call, headers.clone())
+            assert status == 400 && text.contains("-32020") && text.contains("\"id\":1")
+        }
+        let (old, why) = spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2030-01-01\"}}}", [("mcp-protocol-version", "2030-01-01"), ("mcp-method", "tools/list")])
+        assert old == 400 && why.contains("-32022") && why.contains("\"supported\":[\"2026-07-28\"")
+        assert spoken(mut h, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"nope\",\"params\":{$meta}}", [version.clone(), ("mcp-method", "nope")]).0 == 404
+    }
+}
+
+test "the MCP server refuses what is no message, and pages of others" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        for text in ["", "hello", "{", "[]", "7", "null", "[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\""] {
+            let (status, said) = spoken(mut h, text)
+            assert status == 400 && said.contains("-32700")
+        }
+        assert spoken(mut h, "{}", [("content-type", "text/plain")]).0 == 415
+        let ping = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}"
+        for origin in ["https://tidy.example", "http://localhost:6274", "http://127.0.0.1", "HTTP://LOCALHOST:1"] { assert spoken(mut h, ping, [("origin", origin.clone())]).0 == 200 }
+        for origin in ["https://evil.example", "http://localhost.evil.example", "http://localhost:80.evil.example", "null", "https://tidy.example.evil"] { assert spoken(mut h, ping, [("origin", origin.clone())]).0 == 403 }
+        h.record.origins = ["https://chat.example"]
+        assert spoken(mut h, ping, [("origin", "https://chat.example")]).0 == 200
+        let asked = answer_request(mut h, asking("OPTIONS", "/mcp", [("origin", "https://chat.example")]))
+        assert asked.status == 204 && asked.head.contains("Access-Control-Allow-Origin: https://chat.example\r\n") && asked.head.contains("Mcp-Method")
+        assert had(mut h, "/mcp", [("accept", "text/event-stream")]).0 == 405 && answer_request(mut h, asking("DELETE", "/mcp")).status == 405
+    }
+}
+
+test "search answers JSON" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        let (status, head, body) = had(mut h, "/api/search?q=what+goes%20where&limit=1")
+        assert status == 200 && head.contains("application/json")
+        assert body.contains("{\"title\":\"Rules & order\",\"heading\":\"\",\"url\":\"https://tidy.example/docs/guide/rules\",\"slug\":\"guide/rules\",\"snippet\":\"")
+        assert had(mut h, "/api/search?q=zebra").2 == "{\"results\":[\n]}\n"
+        for target in ["/api/search", "/api/search?q=", "/api/search?q=%20", "/api/search?q=${std.text.join(Vec.filled(QUESTION_MOST + 1, "a"), "")}", "/api/search?q=a&language=xx"] {
+            let (status, _, body) = had(mut h, target)
+            assert status == 400 && body.starts_with("{\"error\":\"")
+        }
+        assert limit_in("0") == 1 && limit_in("-3") == 1 && limit_in("7") == 7 && limit_in("1e9") == RESULTS_MOST && limit_in("x") == RESULTS && limit_in("nan") == 1
+    }
+}
+
+test "a site can have these elsewhere, or not at all" {
+    provide { std.sys.MemFs } {
+        let site = tidy("")
+        site.serve = Serve { mcp: [], search: "" }
+        let h = hosted(site)?
+        assert had(mut h, "/mcp").0 == 404 && had(mut h, "/api/search?q=a").0 == 404 && !had(mut h, "/llms.txt").2.contains("MCP")
+        site.serve = Serve { mcp: ["/ask"], search: "/find" }
+        h = hosted(site)?
+        assert had(mut h, "/ask").0 == 200 && had(mut h, "/mcp").0 == 404 && had(mut h, "/find?q=install").0 == 200
+        site.serve = Serve { mcp: ["mcp", "/a", "/a", "/b/"], search: "/" }
+        assert serve_problems(site).len() == 4
+        std.sys.Fs.make_dir_all("/w/other") ?? ()
+        let bad = try { let _ = open_hosted("/w/other")?; "" } catch { Error { message, .. } => message }
+        assert bad.contains("run `build` first")
+    }
+}
