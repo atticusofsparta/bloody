@@ -446,9 +446,9 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
     let fm = doc.frontmatter
     let title = plain_title(site, fm.title, file, line_with(f.text, "title:"))?
     let description = plain_title(site, fm.description, file, line_with(f.text, "description:"))?
-    let body = doc.body.clone()
+    let body = doc.body
     if title.len() == 0 {
-        let (heading, rest) = split_heading(doc.body)
+        let (heading, rest) = split_heading(body)
         if heading.len() > 0 {
             title = plain_title(site, heading, file, line_with(f.text, "# "))?
             body = rest
@@ -630,7 +630,10 @@ priv fn hex_digit(c: u8) -> u64 {
 priv fn add_page(mut ld: Loader, path: str, place: Place) -> Option<u64> fails { Error } {
     let .Some(at) = ld.parsed_at.lookup(path) else { return .None }
     if ld.parsed[at].draft { return .None }
+    // A page is added once, so its text is moved and not copied.
+    let body = std.mem.take(mut ld.parsed[at].page.body)
     let page = ld.parsed[at].page.clone()
+    page.body = body
     page.url = address_of(ld.base_url, path)
     page.root = place.root.clone()
     page.trail = place.trail.clone()

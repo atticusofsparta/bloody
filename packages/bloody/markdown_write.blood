@@ -573,7 +573,10 @@ priv fn write(move parsed: str, mut st: Pre, opts: Options) -> Rendered {
     end_steps(mut w, 0, 0)
     end_section(mut w)
     html = ""
-    let done = std.mem.replace(mut w.out, std.bytes.Bytes.new()).into_str() ?? ""
+    // Every page of a site is kept until all are rendered, so what it needs no more is given back. The
+    // copy that takes would be the most a large page ever needs, and such a page has few beside it.
+    let whole = std.mem.replace(mut w.out, std.bytes.Bytes.new())
+    let done = if whole.len() < 4194304 { whole.to_str() ?? "" } else { whole.into_str() ?? "" }
     if w.listed.len() > 0 { done = with_listed(done, w.listed, mut w.anchors) }
     if done.contains(CONTENTS_MARK) { done = with_contents(done, w.toc, mut st, opts) }
     let problems: Vec<str> = []
