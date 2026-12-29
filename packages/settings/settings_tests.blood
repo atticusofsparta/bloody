@@ -1,0 +1,195 @@
+namespace bloody.settings
+
+/// What is wrong with `text` as a settings file, a problem a line.
+priv fn wrong(text: str) -> str {
+    let out = ""
+    for e in make([bloody.File { path: "bloody.json", text: text.clone() }]).problems { out.push("${e.path}: ${e.message}\n") }
+    out.trim_end().clone()
+}
+
+priv fn site_from(text: str) -> bloody.Site { make([bloody.File { path: "bloody.json", text: text.clone() }]).site.clone() }
+
+test "a mistake is said with its line and what is right" {
+    let cases = [
+        (r#"{ "titel": "A" }"#, "bloody.json:1: sets `titel`, which is not a setting; did you mean `title`?"),
+        (r#"{ "edit_url": "https://a.b" }"#, "bloody.json:1: sets `edit_url`, which is not a setting; it is written `editUrl`"),
+        (r#"{ "navbar": {} }"#, "bloody.json:1: sets `navbar`, which is not a setting; the links of the header are `links`"),
+        (r#"{ "palette": "ink" }"#, "bloody.json:1: sets `palette`, which is not a setting; it belongs in `theme`: `\"theme\": { \"palette\": ... }`"),
+        (r#"{ "theme": { "github": "x" } }"#, "bloody.json:1: sets `github` in `theme`, which is not a setting there; it belongs at the top of the file, outside `theme`"),
+        (r#"{ "theme": { "sans": { "name": "Inter", "url": "x" } } }"#, "bloody.json:1: sets `url` in `theme.sans`, which is not a setting there; there are `name`, `file` and `standIn`\nbloody.json:1: `theme.sans` needs a `file`: `{ \"name\": \"Inter\", \"file\": \"/fonts/Inter.woff2\" }`"),
+        ("{\n  \"title\": 7\n}", "bloody.json:2: `title` should be text, not a number: put quotation marks around it, `\"7\"`"),
+        ("{\n  \"title\": \"A\",\n  \"title\": \"B\"\n}", "bloody.json:3: sets `title` a second time"),
+        (r#"{ "title": null }"#, "bloody.json:1: `title` is `null`; leave it out for the usual value"),
+        (r#"{ "math": "true" }"#, "bloody.json:1: `math` should be `true` or `false`, not a text: take the quotation marks away"),
+        (r#"{ "theme": { "openLevel": -1 } }"#, "bloody.json:1: `theme.openLevel` should be a whole number of 0 or more, not `-1`"),
+        (r#"{ "theme": { "openLevel": true } }"#, "bloody.json:1: `theme.openLevel` should be a whole number of 0 or more, not `true`"),
+        (r#"{ "theme": { "layout": "Notebok" } }"#, "bloody.json:1: `theme.layout` is `Notebok`; it can be `window`, `notebook`, `floating` or `dock`. Did you mean `notebook`?"),
+        (r#"{ "theme": { "layout": 1 } }"#, "bloody.json:1: `theme.layout` should be `window`, `notebook`, `floating` or `dock`, not a number"),
+        (r#"{ "logo": "logo.png" }"#, "bloody.json:1: `logo` is `logo.png`, which is neither the name of a `.svg` file nor SVG"),
+        (r#"{ "logo": { "light": "a.svg" } }"#, "bloody.json:1: `logo` should be the name of a `.svg` file or the SVG itself, not an object"),
+        (r#"{ "favicon": [1] }"#, "bloody.json:1: `favicon` should be text, or a list of texts, not a number: put quotation marks around it, `\"1\"`"),
+        (r#"{ "links": ["/docs"] }"#, "bloody.json:1: `links` should hold objects, not a text: `{ \"text\": \"Blog\", \"url\": \"/blog\" }`"),
+        (r#"{ "links": [{ "url": "/docs" }] }"#, "bloody.json:1: `links` needs a `text`: `{ \"text\": \"Blog\", \"url\": \"/blog\" }`"),
+        (r#"{ "links": [{ "text": "A", "items": [{ "txt": "B", "text": "C" }] }] }"#, "bloody.json:1: sets `txt` in `links.items`, which is not a setting there; did you mean `text`?"),
+        (r#"{ "vars": { "version": 2 } }"#, "bloody.json:1: `vars.version` should be text, not a number: put quotation marks around it, `\"2\"`"),
+        (r#"{ "vars": [] }"#, "bloody.json:1: `vars` should be an object with a text for each name, not a list: `{ \"version\": \"2.1\" }`"),
+        (r#"{ "labels": { "serch": "Find" } }"#, "bloody.json:1: sets `serch` in `labels`, which is not one of the words of the interface; did you mean `search`?"),
+        (r#"{ "labels": { "diagram": { "diagram": 1 } } }"#, "bloody.json:1: `labels.diagram.diagram` should be text, not a number: put quotation marks around it, `\"1\"`"),
+        (r#"{ "feedback": { "to": "discussion" } }"#, "bloody.json:1: `feedback` needs a `category` when `to` is `discussion`"),
+        (r#"{ "feedback": { "to": "issue", "url": "/x" } }"#, "bloody.json:1: sets `url` in `feedback`, which is for `\"to\": \"post\"`"),
+        (r#"{ "feedback": "issue" }"#, "bloody.json:1: `feedback` should be an object, not a text, with `to`, `label`, `category` and `url` in it"),
+        (r#"{ "openapi": 3 }"#, "bloody.json:1: `openapi` should be a text, which is its `file`, or an object with `file`, `folder`, `per`, `title`, `icon`, `root`, `playground`, `samples`, `server`, `tags` and `labels` in it, not a number: put quotation marks around it, `\"3\"`"),
+        (r#"{ "openapi": { "file": "a.yaml", "samples": ["perl"] } }"#, "bloody.json:1: `openapi.samples` is `perl`; it can be `curl`, `javascript`, `python`, `go` or `blood`"),
+        (r#"{ "lang": "de", "locales": ["en", "de"] }"#, "bloody.json:1: sets `lang` beside `locales`; it is for a site in one language, and each of `locales` has a `code` and `labels` of its own"),
+        ("[]", "bloody.json:1: should hold an object, not a list: `{ \"title\": \"My project\" }`"),
+        ("", "bloody.json: is empty; `{ \"title\": \"My project\" }` is a whole site"),
+    ]
+    let differs = ""
+    for one in cases {
+        let got = wrong(one.0)
+        if got != one.1 { differs.push("\n$got\n  and not ${one.1}") }
+    }
+    assert differs == ""
+    let comma = wrong("{\n  \"title\": \"A\",\n}")
+    assert comma.contains("is not valid JSON at column") && comma.starts_with("bloody.json:2: ")
+}
+
+test "every problem is said at once" {
+    let said = wrong("{\n  \"titel\": \"A\",\n  \"math\": 1,\n  \"theme\": { \"radius\": \"big\" }\n}")
+    assert said.split("\n").len() == 3
+    assert said.contains("bloody.json:2: ") && said.contains("bloody.json:3: ") && said.contains("bloody.json:4: ")
+}
+
+test "an unknown setting without a likely meaning names all there are" {
+    let said = wrong("{ \"xyzzy\": 1 }")
+    for one in settings(.Site) { assert said.contains("`${one.name}`") }
+}
+
+test "a short form stands for a whole one" {
+    let site = site_from(r#"{ "favicon": "/a.svg", "locales": ["en", "de"], "feeds": "/news", "links": { "text": "A", "url": "/a" } }"#)
+    assert site.favicon == ["/a.svg"] && site.feeds.len() == 1 && site.feeds[0].path == "/news" && site.feeds[0].limit == 50
+    assert site.locales.len() == 2 && site.locales[1].name == "Deutsch" && site.locales[1].labels.search == bloody.Labels.of("de").search
+    assert site.links.len() == 1 && site.links[0].on == .Everywhere
+    assert site_from("{}").title == "Docs" && site_from("{}").base_url == "/docs"
+    assert site_from(r#"{ "$schema": "x", "lang": "de", "labels": { "search": "Finden" } }"#).labels.search == "Finden"
+    assert site_from(r#"{ "lang": "de", "labels": { "search": "Finden" } }"#).labels.on_this_page == bloody.Labels.of("de").on_this_page
+}
+
+test "the files that it names are read" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/w")?
+        std.sys.write_text("/w/bloody.json", "{\n  \"logo\": \"/w/logo.svg\",\n  \"style\": \"/w/style.css\",\n  \"banner\": \"<b>New</b>\"\n}")?
+        std.sys.write_text("/w/logo.svg", "<?xml version=\"1.0\"?>\n<!-- drawn -->\n<svg></svg>\n")?
+        let lost = load("/w/bloody.json")
+        assert lost.problems.len() == 1 && lost.problems[0].path == "/w/bloody.json:3" && lost.problems[0].message == "names the file `/w/style.css`: not found"
+        std.sys.write_text("/w/style.css", "a { color: red }\n")?
+        let made = load("/w/bloody.json")
+        assert made.problems.len() == 0 && made.site.logo == "<svg></svg>" && made.site.style == "a { color: red }\n" && made.site.banner == "<b>New</b>"
+        assert made.site.described.files.len() == 3
+        assert load("/w/none.json").problems[0].message == "not found"
+    }
+}
+
+/// What `explain` makes of a problem at `path`.
+priv fn told(path: str, message: str) -> str {
+    let text = "{\n  \"origin\": \"example.com\",\n  \"links\": [\n    { \"text\": \"More\" }\n  ],\n  \"locales\": [\n    \"en\",\n    {\n      \"code\": \"de\",\n      \"links\": [{ \"text\": \"Mehr\" }]\n    }\n  ]\n}\n"
+    let e = explain([bloody.File { path: "bloody.json", text }], bloody.Error { path: path.clone(), message: message.clone() })
+    "${e.path}: ${e.message}"
+}
+
+test "a problem of the site is said in the words of the file" {
+    assert told("Site.origin", "`example.com` does not say `https://`: write `https://example.com`") == "bloody.json:2: in `origin`, `example.com` does not say `https://`: write `https://example.com`"
+    assert told("Site.links, the menu `More`", "`X` leads nowhere: write its address, such as `url: \"/docs\"`") == "bloody.json:3: in `links`, the menu `More`, `X` leads nowhere: write its address, such as `\"url\": \"/docs\"`"
+    assert told("Site.locales, `de`: links", "`Mehr` leads nowhere") == "bloody.json:10: in `locales`, `de`: links, `Mehr` leads nowhere"
+    assert told("Site.root", "`https://a.b/c` names a host, which belongs in `Site.origin`: write `/c`") == "bloody.json: in `root`, `https://a.b/c` names a host, which belongs in `origin`: write `/c`"
+    assert told("content/docs/a.md:3", "there is no icon `x`; `bloody.ICONS` names them all") == "content/docs/a.md:3: there is no icon `x`; the page about icons shows them all"
+    assert in_json("`Site.edit_url` and `Feedback.Issue` need `Site.github`") == "`editUrl` and `\"to\": \"issue\"` need `github`"
+    assert in_json("write `root: \"/x\"`, not `base_url: \"/x\"`") == "write `\"root\": \"/x\"`, not `\"baseUrl\": \"/x\"`"
+}
+
+/// What the options of a theme come to.
+priv fn look_of(theme: bloody.Theme) -> str {
+    let out = theme.style.clone()
+    for one in theme.settings { out.push("\n${one.name}=${one.value}") }
+    out
+}
+
+/// What the theme of a settings file comes to.
+priv fn look(theme: str) -> str { look_of(site_from("{ \"theme\": $theme }").theme) }
+
+priv fn options(o: bloody.ui.Options) -> str { look_of(bloody.ui.with(o)) }
+
+test "every choice of the theme is the one of that name" {
+    let same = [
+        (r#"{ "layout": "window" }"#, options(bloody.ui.Options { layout: .Window })),
+        (r#"{ "layout": "notebook" }"#, options(bloody.ui.Options { layout: .Notebook })),
+        (r#"{ "layout": "floating" }"#, options(bloody.ui.Options { layout: .Floating })),
+        (r#"{ "layout": "dock" }"#, options(bloody.ui.Options { layout: .Dock })),
+        (r#"{ "palette": "blood" }"#, options(bloody.ui.Options { palette: .Blood })),
+        (r#"{ "palette": "ink" }"#, options(bloody.ui.Options { palette: .Ink })),
+        (r#"{ "palette": "blue" }"#, options(bloody.ui.Options { palette: .Blue })),
+        (r#"{ "palette": "teal" }"#, options(bloody.ui.Options { palette: .Teal })),
+        (r#"{ "palette": "green" }"#, options(bloody.ui.Options { palette: .Green })),
+        (r#"{ "palette": "amber" }"#, options(bloody.ui.Options { palette: .Amber })),
+        (r#"{ "palette": "violet" }"#, options(bloody.ui.Options { palette: .Violet })),
+        (r#"{ "palette": "pink" }"#, options(bloody.ui.Options { palette: .Pink })),
+        (r#"{ "neutral": "gray" }"#, options(bloody.ui.Options { neutral: .Gray })),
+        (r#"{ "neutral": "cool" }"#, options(bloody.ui.Options { neutral: .Cool })),
+        (r#"{ "neutral": "warm" }"#, options(bloody.ui.Options { neutral: .Warm })),
+        (r#"{ "radius": "round" }"#, options(bloody.ui.Options { radius: .Round })),
+        (r#"{ "radius": "small" }"#, options(bloody.ui.Options { radius: .Small })),
+        (r#"{ "radius": "square" }"#, options(bloody.ui.Options { radius: .Square })),
+        (r#"{ "width": "text" }"#, options(bloody.ui.Options { width: .Text })),
+        (r#"{ "width": "wide" }"#, options(bloody.ui.Options { width: .Wide })),
+        (r#"{ "banner": "plain" }"#, options(bloody.ui.Options { banner: .Plain })),
+        (r#"{ "banner": "dithered" }"#, options(bloody.ui.Options { banner: .Dithered })),
+    ]
+    let usual = options(bloody.ui.Options {})
+    let changed: u64 = 0
+    for one in same {
+        assert look(one.0) == one.1
+        if one.1 != usual { changed += 1 }
+    }
+    // All but the six that are the usual ones.
+    assert changed == 16
+    // The list has no choice that is not tried here.
+    let choices: u64 = 0
+    for one in settings(.Theme) {
+        if one.kind is Kind.Choice { words } { choices += words.split(" ").len() }
+    }
+    assert choices == same.len
+}
+
+test "what is usual is what the framework has" {
+    let site = bloody.Site { theme: bloody.ui.theme() }
+    let own = site_from("{}")
+    assert look_of(own.theme) == look_of(site.theme)
+    let usual = [
+        ("title", site.title), ("lang", site.lang), ("content", site.content), ("baseUrl", site.base_url), ("publicDir", site.public_dir), ("out", site.out),
+    ]
+    let seen: u64 = 0
+    for one in settings(.Site) {
+        for (name, value) in usual {
+            if one.name != name { continue }
+            assert one.usual == "\"$value\""
+            seen += 1
+        }
+    }
+    assert seen == usual.len
+    assert std.json.encode<bloody.Labels>(own.labels) == std.json.encode<bloody.Labels>(site.labels)
+}
+
+test "the code for a site says what its settings say" {
+    let small = code("bloody.json", r#"{ "title": "A", "links": [{ "text": "B", "url": "/docs" }] }"#)?
+    assert small.contains("    bloody.run(bloody.Site {\n        title: \"A\",\n        links: [\n            bloody.Link { text: \"B\", url: \"/docs\" },\n        ],\n        theme: bloody.ui.theme(),\n    })\n")
+    assert !small.contains("fails") && !uses_openapi("bloody.json", "{}")?
+    let read = code("bloody.json", r#"{ "logo": "mark.svg" }"#)?
+    assert read.contains("logo: bloody.inline_svg(bloody.read_text(\"mark.svg\")?),") && read.contains("bloody.Error { path, message } => {")
+    assert quoted("a \"b\" $$c") == "r#\"a \"b\" $$c\"#" && quoted("a $$c\n\\") == "\"a $$$$c\\n\\\\\""
+}
+
+test "names change between the file and Blood" {
+    for (name, field) in [("editUrl", "edit_url"), ("title", "title"), ("onThisPage", "on_this_page")] {
+        assert field_name(name) == field && setting_name(field) == name
+    }
+}

@@ -1,0 +1,44 @@
+namespace bloody.cli
+
+/// What `write_site` says for `args`, or nothing when it wrote a site.
+priv fn refused(args: bloody.cli.starter.Args) -> str needs { std.sys.Fs } {
+    try {
+        write_site(args)?
+        ""
+    } catch {
+        bloody.cli.starter.Trouble { path, why } => "$path: $why",
+    }
+}
+
+test "a command that is not one has a likely meaning" {
+    assert has_command(["build"]) && has_command(["--port", "4000", "dev"]) && !has_command(["biuld"])
+    assert no_command(["biuld"]) == "unknown command `biuld`; did you mean `build`?"
+    assert no_command(["ejct"]).contains("did you mean `eject`?")
+    assert no_command(["--port=3"]).contains("bloody dev")
+}
+
+test "a new site is settings and pages" {
+    provide { std.sys.MemFs } {
+        assert refused(bloody.cli.starter.Args { folder: "/work/my-docs" }) == ""
+        let text = std.sys.Fs.read_text("/work/my-docs/bloody.json")?
+        let made = bloody.settings.make([bloody.File { path: "bloody.json", text: text.clone() }])
+        assert made.problems.len() == 0 && made.site.title == "My docs" && made.site.links.len() == 1
+        assert text.contains(bloody.settings.SCHEMA_URL)
+        assert std.sys.Fs.read_text("/work/my-docs/content/docs/writing.md")?.contains("Before you publish, `bloody check` looks")
+        assert !std.sys.Fs.exists("/work/my-docs/main.blood")?
+        assert refused(bloody.cli.starter.Args { folder: "/work/my-docs" }).contains("not empty")
+        assert refused(bloody.cli.starter.Args { folder: "/work/new", title: "\"quoted\"" }).contains("plain words")
+        assert !std.sys.Fs.exists("/work/new")?
+    }
+}
+
+test "a folder without settings gets advice" {
+    provide { std.sys.MemFs } {
+        assert no_settings().contains("`bloody new my-docs` starts a site")
+        std.sys.Fs.make_dir_all("site")?
+        std.sys.write_text("site/main.blood", "namespace site\n")?
+        assert no_settings().contains("In the folder `site`, run it with `blood run -- dev`")
+        std.sys.write_text("main.blood", "namespace docs\n")?
+        assert no_settings().contains("Run it with `blood run -- dev`")
+    }
+}

@@ -1,0 +1,280 @@
+/// What is wrong with a settings file: every problem in it, each with the number of its line and with
+/// what would be right there.
+namespace bloody.settings
+
+/// What the check of a file goes along with.
+priv struct Checker {
+    file: str
+    text: str
+    problems: Vec<bloody.Error> = []
+}
+
+priv fn Checker.say(mut c: Checker, at: u64, message: str) {
+    let file = c.file
+    let line = bloody.line_at(c.text, at)
+    c.problems.push(bloody.Error { path: "$file:$line", message: message.clone() })
+}
+
+/// Every problem in the file `file`, whose text `text` holds `root`.
+priv fn problems_of(file: str, text: str, root: Node) -> Vec<bloody.Error> {
+    let c = Checker { file: file.clone(), text: text.clone() }
+    if !(root.held is Held.Object { .. }) {
+        c.say(root.at, "should hold an object, not ${kind_name(root)}: `{ \"title\": \"My project\" }`")
+        return c.problems
+    }
+    check_group(mut c, .Site, root, "")
+    // A site in several languages has the words of each in it.
+    if list_at(root, "locales").len() > 0 {
+        for name in ["lang", "labels"] {
+            if place_of(root, name) is .Some(at) { c.say(at, "sets `$name` beside `locales`; it is for a site in one language, and each of `locales` has a `code` and `labels` of its own") }
+        }
+    }
+    c.problems
+}
+
+/// Where the name `name` stands in the object `node`.
+priv fn place_of(node: Node, name: str) -> Option<u64> {
+    if node.held is Held.Object { fields } {
+        for field in fields {
+            if field.name == name { return .Some(field.at) }
+        }
+    }
+    .None
+}
+
+/// The full name of the setting `name` inside `around`: `theme.layout`.
+priv fn inside(around: str, name: str) -> str {
+    if around.len() == 0 { name.clone() } else { "$around.$name" }
+}
+
+/// The words of `words`, for a sentence: "`a`, `b` or `c`".
+priv fn choices(words: Vec<str>, last: str = "or") -> str {
+    let out = ""
+    for i in 0..words.len() {
+        let word = words[i]
+        out.push(if i == 0 { "`$word`" } else if i + 1 == words.len() { " $last `$word`" } else { ", `$word`" })
+    }
+    out
+}
+
+/// Checks the object `node` against the settings of `group`. `around` is its own name.
+priv fn check_group(mut c: Checker, group: Group, node: Node, around: str) {
+    let .Object { fields } = node.held else { return }
+    let known = settings(group)
+    let names = known.map { one => one.name.clone() }
+    let seen: Vec<str> = []
+    for field in fields {
+        let name = field.name
+        if seen.contains(name) {
+            c.say(field.at, "sets `${inside(around, name)}` a second time")
+            continue
+        }
+        seen.push(name.clone())
+        // Editors look there for the schema.
+        if around.len() == 0 && name == "$$schema" { continue }
+        let found = false
+        for one in known {
+            if one.name == name {
+                found = true
+                check_kind(mut c, one, field.node, inside(around, name))
+            }
+        }
+        if !found { c.say(field.at, unknown(name, names, group, around)) }
+    }
+    for one in known {
+        let name = one.name
+        if one.needed && !seen.contains(name) { c.say(node.at, "`$around` needs a `$name`${needs_example(group)}") }
+    }
+    if group == .Feedback { check_feedback(mut c, node) }
+}
+
+/// The smallest object that is right where one of `group` lacks something, for a sentence.
+priv fn needs_example(group: Group) -> str {
+    match group {
+        .Link => ": `{ \"text\": \"Blog\", \"url\": \"/blog\" }`"
+        .Tab => ": `{ \"title\": \"Guides\", \"url\": \"/docs/guides\" }`"
+        .Face => ": `{ \"name\": \"Inter\", \"file\": \"/fonts/Inter.woff2\" }`"
+        .Feedback => ": `{ \"to\": \"issue\" }`"
+        .Locale => ": `{ \"code\": \"de\" }`"
+        .Openapi => ": `{ \"file\": \"openapi.yaml\" }`"
+        _ => ""
+    }
+}
+
+/// What to say about `name`, which is not one of the settings `names` of `group`.
+priv fn unknown(name: str, names: Vec<str>, group: Group, around: str) -> str {
+    let what = if around.len() == 0 { "sets `$name`, which is not a setting" } else { "sets `$name` in `$around`, which is not a setting there" }
+    // The name of the field in Blood.
+    if names.contains(setting_name(name)) { return "$what; it is written `${setting_name(name)}`" }
+    if group == .Site {
+        let hint = elsewhere(name)
+        if hint.len() > 0 { return "$what; $hint" }
+        for one in settings(.Theme) {
+            if one.name == name { return "$what; it belongs in `theme`: `\"theme\": { \"$name\": ... }`" }
+        }
+    }
+    let meant = bloody.nearest(name, names)
+    if meant.len() > 0 { return "$what; did you mean `$meant`?" }
+    if group != .Site {
+        for one in settings(.Site) {
+            if one.name == name { return "$what; it belongs at the top of the file, outside `$around`" }
+        }
+    }
+    "$what; there are ${choices(names, "and")}"
+}
+
+/// Checks the value `node` of the setting `s`, whose full name is `name`.
+priv fn check_kind(mut c: Checker, s: Setting, node: Node, name: str) {
+    if node.held is Held.Nothing {
+        c.say(node.at, "`$name` is `null`; leave it out for the usual value")
+        return
+    }
+    match s.kind {
+        Kind.Text => check_text(mut c, node, name, "text")
+        Kind.Content { ending, sign } => check_content(mut c, node, name, ending, sign)
+        Kind.Flag => {
+            if !(node.held is Held.Flag { .. }) { c.say(node.at, "`$name` should be `true` or `false`, not ${kind_name(node)}${unquoted(node)}") }
+        }
+        Kind.Number => {
+            let right = node.held is Held.Number { raw } && is_whole(raw)
+            if !right { c.say(node.at, "`$name` should be a whole number of 0 or more${if node.held is Held.Number { raw } { ", not `$raw`" } else { ", not ${kind_name(node)}" }}") }
+        }
+        Kind.Choice { words } => check_word(mut c, node, name, words.split(" "))
+        Kind.Texts { words } => {
+            for one in items_of(node) {
+                if words.len() > 0 { check_word(mut c, one, name, words.split(" ")) } else { check_text(mut c, one, name, "text, or a list of texts") }
+            }
+        }
+        Kind.Values => check_values(mut c, node, name)
+        Kind.Words { api } => check_words(mut c, node, name, if api { std.json.encode<bloody.openapi.Labels>(bloody.openapi.Labels {}) } else { std.json.encode<bloody.Labels>(bloody.Labels {}) })
+        Kind.Part { group } => {
+            if node.held is Held.Object { .. } { check_group(mut c, group, node, name) } else {
+                c.say(node.at, "`$name` should be an object, not ${kind_name(node)}, with ${choices(names_of(group), "and")} in it")
+            }
+        }
+        Kind.Parts { group, short } => {
+            for one in items_of(node) {
+                if one.held is Held.Object { .. } {
+                    check_group(mut c, group, one, name)
+                } else if short.len() > 0 {
+                    check_text(mut c, one, name, "a text, which is its `$short`, or an object with ${choices(names_of(group), "and")} in it,")
+                } else {
+                    c.say(one.at, "`$name` should hold objects, not ${kind_name(one)}${needs_example(group)}")
+                }
+            }
+        }
+    }
+}
+
+/// Whether `raw` is a whole number of 0 or more that is not too large to count with.
+priv fn is_whole(raw: str) -> bool {
+    try {
+        let _ = std.num.parse_u64(raw)?
+        true
+    } catch {
+        std.Malformed { .. } => false,
+        std.Overflow { .. } => false,
+    }
+}
+
+/// The names of the settings of `group`.
+priv fn names_of(group: Group) -> Vec<str> { settings(group).map { one => one.name.clone() } }
+
+/// The values in a list, or the one value that stands in the place of a list.
+priv fn items_of(node: Node) -> Vec<Node> {
+    if node.held is Held.List { items } { return items.clone() }
+    [node.clone()]
+}
+
+/// What to add when `node` is `"true"` or `"false"`, in quotation marks.
+priv fn unquoted(node: Node) -> str {
+    if node.held is Held.Text { value } {
+        if value == "true" || value == "false" { return ": take the quotation marks away" }
+    }
+    ""
+}
+
+priv fn check_text(mut c: Checker, node: Node, name: str, wanted: str) {
+    if node.held is Held.Text { .. } { return }
+    let quote = if node.held is Held.Number { raw } { ": put quotation marks around it, `\"$raw\"`" } else { "" }
+    c.say(node.at, "`$name` should be $wanted, not ${kind_name(node)}$quote".replace(",, not", ", not"))
+}
+
+priv fn check_content(mut c: Checker, node: Node, name: str, ending: str, sign: str) {
+    let what = ending[1..].upper()
+    let .Text { value } = node.held else {
+        c.say(node.at, "`$name` should be the name of a `$ending` file or the $what itself, not ${kind_name(node)}")
+        return
+    }
+    if value.len() == 0 || is_file_name(value, ending) || value.contains(sign) { return }
+    c.say(node.at, "`$name` is `$value`, which is neither the name of a `$ending` file nor $what")
+}
+
+/// Whether `value` is the name of a file with the ending `ending`, and not what such a file holds.
+priv fn is_file_name(value: str, ending: str) -> bool {
+    value.ends_with(ending) && !value.contains("\n") && !value.contains("<") && !value.contains("{")
+}
+
+priv fn check_word(mut c: Checker, node: Node, name: str, words: Vec<str>) {
+    let .Text { value } = node.held else {
+        c.say(node.at, "`$name` should be ${choices(words)}, not ${kind_name(node)}")
+        return
+    }
+    if words.contains(value) { return }
+    let meant = bloody.nearest(value.lower(), words)
+    c.say(node.at, "`$name` is `$value`; it can be ${choices(words)}${if meant.len() > 0 { ". Did you mean `$meant`?" } else { "" }}")
+}
+
+priv fn check_values(mut c: Checker, node: Node, name: str) {
+    let .Object { fields } = node.held else {
+        c.say(node.at, "`$name` should be an object with a text for each name, not ${kind_name(node)}: `{ \"version\": \"2.1\" }`")
+        return
+    }
+    let seen: Vec<str> = []
+    for field in fields {
+        if seen.contains(field.name) { c.say(field.at, "sets `${inside(name, field.name)}` a second time") }
+        seen.push(field.name.clone())
+        check_text(mut c, field.node, inside(name, field.name), "text")
+    }
+}
+
+/// Checks the words of the interface in `node`. `usual` is the JSON of all of them.
+priv fn check_words(mut c: Checker, node: Node, name: str, usual: str) {
+    let all = std.json.Value.parse(usual) ?? std.json.Value.Null
+    check_words_in(mut c, node, name, all)
+}
+
+priv fn check_words_in(mut c: Checker, node: Node, name: str, all: std.json.Value) {
+    let .Object { fields } = node.held else {
+        c.say(node.at, "`$name` should be an object with the words to change, not ${kind_name(node)}: `{ \"search\": \"Find\" }`")
+        return
+    }
+    let std.json.Value.Object { keys, values } = all else { return }
+    let names: Vec<str> = []
+    for i in 0..keys.len() { names.push(setting_name(keys[i])) }
+    let seen: Vec<str> = []
+    for field in fields {
+        let own = field.name
+        if seen.contains(own) { c.say(field.at, "sets `$name.$own` a second time") }
+        seen.push(own.clone())
+        let i = names.index_of(own) catch { std.NotFound { .. } => names.len() }
+        if i == names.len() {
+            let meant = bloody.nearest(own, names)
+            let hint = if names.contains(setting_name(own)) { "; it is written `${setting_name(own)}`" } else if meant.len() > 0 { "; did you mean `$meant`?" } else { "; the page about languages has all of them" }
+            c.say(field.at, "sets `$own` in `$name`, which is not one of the words of the interface$hint")
+            continue
+        }
+        if values[i] is std.json.Value.Object { .. } { check_words_in(mut c, field.node, inside(name, own), values[i]) } else { check_text(mut c, field.node, inside(name, own), "text") }
+    }
+}
+
+/// Each place that answers can go to has a setting of its own.
+priv fn check_feedback(mut c: Checker, node: Node) {
+    let to = text_at(node, "to")
+    for one in [("issue", "label", false), ("discussion", "category", true), ("post", "url", true)] {
+        let name = one.1
+        let place = place_of(node, name)
+        if to == one.0 && one.2 && text_at(node, name).len() == 0 { c.say(node.at, "`feedback` needs a `$name` when `to` is `$to`") }
+        if place is .Some(at) && to != one.0 && "issue discussion post".split(" ").contains(to) { c.say(at, "sets `$name` in `feedback`, which is for `\"to\": \"${one.0}\"`") }
+    }
+}

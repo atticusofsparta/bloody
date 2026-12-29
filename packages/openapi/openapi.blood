@@ -71,15 +71,17 @@ pub struct Api {
 /// of the content, such as `reference/pets`. A file that cannot be read makes an API with a problem
 /// and without operations.
 pub fn load(file: str, folder: str, options: Options) -> Api needs { std.sys.Fs } {
-    let problems: Vec<str> = []
-    let text = try { bloody.read_text(file)? } catch {
-        bloody.Error { message, .. } => {
-            problems.push("$file $message")
-            ""
-        }
+    try {
+        parse_file(file, bloody.read_text(file)?, folder, options)
+    } catch {
+        bloody.Error { message, .. } => Api { tree: new_tree(), folder: folder.clone(), options: options.clone(), problems: ["$file $message"] },
     }
-    if problems.len() > 0 { return Api { tree: new_tree(), folder: folder.clone(), options: options.clone(), problems } }
+}
+
+/// The API that `text` describes, which was read from `file`: the API's problems name it.
+pub fn parse_file(file: str, text: str, folder: str, options: Options) -> Api {
     let api = parse(text, folder, options)
+    let problems: Vec<str> = []
     for problem in api.problems { problems.push("$file: $problem") }
     api.problems = problems
     api
@@ -117,9 +119,22 @@ pub fn parse(text: str, folder: str, options: Options) -> Api {
 /// Reads the OpenAPI file at `file` and adds its pages to `site`, in `folder` of the content, with the
 /// components, the styles and the script they need. It can be called again for another API.
 pub fn add(mut site: bloody.Site, file: str, folder: str, options: Options) needs { std.sys.Fs } {
+    add_api(mut site, load(file, folder, for_site(site, options)))
+}
+
+/// Does what `add` does with the text `text` of the file, for a program that has read it already.
+pub fn add_text(mut site: bloody.Site, file: str, text: str, folder: str, options: Options) {
+    add_api(mut site, parse_file(file, text, folder, for_site(site, options)))
+}
+
+/// `options` with the address of `site`, unless they have another.
+priv fn for_site(site: bloody.Site, options: Options) -> Options {
     let set = options.clone()
     if set.origin.len() == 0 { set.origin = site.origin.clone() }
-    let api = load(file, folder, set)
+    set
+}
+
+priv fn add_api(mut site: bloody.Site, api: Api) {
     for page in api.files() { site.files.push(page.clone()) }
     for one in site.components {
         if one.name == "api-operation" { return }

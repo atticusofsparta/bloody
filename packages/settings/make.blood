@@ -1,0 +1,245 @@
+/// Makes a `bloody.Site` of a settings file that has nothing wrong with it.
+namespace bloody.settings
+
+/// The site that `root` describes. `files` are the files it names, with their texts.
+priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
+    let lang = text_at(root, "lang", "en")
+    let site = bloody.Site {
+        title: text_at(root, "title", "Docs"),
+        theme: bloody.ui.with(theme_of(value_at(root, "theme"))),
+        description: text_at(root, "description"),
+        origin: text_at(root, "origin"),
+        root: text_at(root, "root"),
+        github: text_at(root, "github"),
+        logo: content_at(root, "logo", ".svg", files),
+        favicon: texts_at(root, "favicon"),
+        image: text_at(root, "image"),
+        links: links_of(root, "links"),
+        tabs: tabs_of(root, "tabs"),
+        banner: content_at(root, "banner", ".html", files),
+        footer: text_at(root, "footer"),
+        edit_url: text_at(root, "editUrl"),
+        feedback: feedback_of(value_at(root, "feedback")),
+        lang: lang.clone(),
+        labels: labels_of(bloody.Labels.of(lang), value_at(root, "labels")),
+        vars: match value_at(root, "vars") { .Some(vars) => pairs_of(vars), .None => [] },
+        math: flag_at(root, "math", false),
+        style: content_at(root, "style", ".css", files),
+        head: content_at(root, "head", ".html", files),
+        content: text_at(root, "content", "content/docs"),
+        base_url: text_at(root, "baseUrl", "/docs"),
+        public_dir: text_at(root, "publicDir", "public"),
+        out: text_at(root, "out", "out"),
+    }
+    for one in list_at(root, "locales") { site.locales.push(locale_of(one, files)) }
+    for one in list_at(root, "feeds") { site.feeds.push(feed_of(one)) }
+    for one in list_at(root, "openapi") {
+        let file = short_at(one, "file")
+        bloody.openapi.add_text(mut site, file, file_text(files, file), text_at(one, "folder", "api"), openapi_of(one))
+    }
+    site
+}
+
+/// The text of `node`, or the text `name` in it when it is an object.
+priv fn short_at(node: Node, name: str) -> str {
+    if node.held is Held.Text { value } { return value.clone() }
+    text_at(node, name)
+}
+
+/// The text of the file `name`, which is one of `files`.
+priv fn file_text(files: Vec<bloody.File>, name: str) -> str {
+    for file in files {
+        if file.path == name { return file.text.clone() }
+    }
+    ""
+}
+
+/// The text `name` in `node`, or what is in the file that it names.
+priv fn content_at(node: Node, name: str, ending: str, files: Vec<bloody.File>) -> str {
+    let value = text_at(node, name)
+    let text = if is_file_name(value, ending) { file_text(files, value) } else { value }
+    if ending == ".svg" && text.len() > 0 { bloody.inline_svg(text) } else { text }
+}
+
+/// The files that `root` names, whose texts the site is made with. Each is there once.
+priv fn files_named(root: Node) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    add_named(mut out, .Site, root)
+    out
+}
+
+priv fn add_named(mut out: Vec<(str, u64)>, group: Group, node: Node) {
+    if group == .Openapi { return add_file(mut out, short_at(node, "file"), node.at) }
+    for one in settings(group) {
+        let .Some(value) = value_at(node, one.name) else { continue }
+        match one.kind {
+            Kind.Content { ending, .. } => {
+                if value.held is Held.Text { value: name } {
+                    if is_file_name(name, ending) { add_file(mut out, name, value.at) }
+                }
+            }
+            Kind.Parts { group: inner, .. } => {
+                for item in items_of(value) { add_named(mut out, inner, item) }
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn add_file(mut out: Vec<(str, u64)>, name: str, at: u64) {
+    if name.len() == 0 { return }
+    for one in out {
+        if one.0 == name { return }
+    }
+    out.push((name.clone(), at))
+}
+
+priv fn links_of(node: Node, name: str) -> Vec<bloody.Link> {
+    let out: Vec<bloody.Link> = []
+    for one in list_at(node, name) {
+        out.push(bloody.Link {
+            text: text_at(one, "text"),
+            url: text_at(one, "url"),
+            icon: text_at(one, "icon"),
+            description: text_at(one, "description"),
+            icon_only: flag_at(one, "iconOnly", false),
+            button: flag_at(one, "button", false),
+            items: links_of(one, "items"),
+            on: match text_at(one, "on") { "home" => .Home, "docs" => .Docs, _ => .Everywhere },
+        })
+    }
+    out
+}
+
+priv fn tabs_of(node: Node, name: str) -> Vec<bloody.Tab> {
+    let out: Vec<bloody.Tab> = []
+    for one in list_at(node, name) {
+        out.push(bloody.Tab { title: text_at(one, "title"), url: text_at(one, "url"), description: text_at(one, "description"), icon: text_at(one, "icon") })
+    }
+    out
+}
+
+priv fn theme_of(given: Option<Node>) -> bloody.ui.Options {
+    let .Some(node) = given else { return bloody.ui.Options {} }
+    bloody.ui.Options {
+        layout: match text_at(node, "layout") { "notebook" => .Notebook, "floating" => .Floating, "dock" => .Dock, _ => .Window },
+        palette: match text_at(node, "palette") {
+            "ink" => .Ink, "blue" => .Blue, "teal" => .Teal, "green" => .Green, "amber" => .Amber, "violet" => .Violet, "pink" => .Pink, _ => .Blood
+        },
+        neutral: match text_at(node, "neutral") { "cool" => .Cool, "warm" => .Warm, _ => .Gray },
+        accent: text_at(node, "accent"),
+        accent_fill: text_at(node, "accentFill"),
+        radius: match text_at(node, "radius") { "small" => .Small, "square" => .Square, _ => .Round },
+        width: match text_at(node, "width") { "wide" => .Wide, _ => .Text },
+        sans: face_of(value_at(node, "sans")),
+        mono: face_of(value_at(node, "mono")),
+        banner: match text_at(node, "banner") { "dithered" => .Dithered, _ => .Plain },
+        open_level: number_at(node, "openLevel", 0),
+        collapsible: flag_at(node, "collapsible", true),
+        folded: flag_at(node, "folded", false),
+        search: flag_at(node, "search", true),
+        actions: flag_at(node, "actions", true),
+        assistants: flag_at(node, "assistants", true),
+        prefetch: flag_at(node, "prefetch", true),
+    }
+}
+
+priv fn face_of(given: Option<Node>) -> bloody.ui.Face {
+    let .Some(node) = given else { return bloody.ui.Face {} }
+    let name = text_at(node, "name")
+    let file = text_at(node, "file")
+    let own = text_at(node, "standIn")
+    if own.len() == 0 && name == "Geist" { return bloody.ui.Face.geist(file) }
+    if own.len() == 0 && name == "Geist Mono" { return bloody.ui.Face.geist_mono(file) }
+    bloody.ui.Face { name, file, stand_in: own }
+}
+
+priv fn feed_of(node: Node) -> bloody.Feed {
+    let path = short_at(node, "path")
+    bloody.Feed {
+        path: if path.len() > 0 { path } else { "/feed" },
+        title: text_at(node, "title"),
+        description: text_at(node, "description"),
+        folder: text_at(node, "folder"),
+        limit: number_at(node, "limit", 50),
+    }
+}
+
+priv fn feedback_of(given: Option<Node>) -> bloody.Feedback {
+    let .Some(node) = given else { return bloody.Feedback.Off }
+    match text_at(node, "to") {
+        "issue" => bloody.Feedback.Issue { label: text_at(node, "label") }
+        "discussion" => bloody.Feedback.Discussion { category: text_at(node, "category") }
+        "post" => bloody.Feedback.Post { url: text_at(node, "url") }
+        _ => bloody.Feedback.Off
+    }
+}
+
+priv fn locale_of(node: Node, files: Vec<bloody.File>) -> bloody.Locale {
+    let code = short_at(node, "code")
+    let known = bloody.Locale.of(code)
+    bloody.Locale {
+        name: text_at(node, "name", known.name),
+        labels: labels_of(known.labels, value_at(node, "labels")),
+        title: text_at(node, "title"),
+        description: text_at(node, "description"),
+        links: links_of(node, "links"),
+        tabs: tabs_of(node, "tabs"),
+        banner: content_at(node, "banner", ".html", files),
+        footer: text_at(node, "footer"),
+        code,
+    }
+}
+
+priv fn openapi_of(node: Node) -> bloody.openapi.Options {
+    let usual = bloody.openapi.Options {}
+    bloody.openapi.Options {
+        per: match text_at(node, "per") { "tag" => .Tag, _ => .Operation },
+        title: text_at(node, "title"),
+        icon: text_at(node, "icon", usual.icon),
+        root: flag_at(node, "root", false),
+        playground: flag_at(node, "playground", false),
+        samples: if value_at(node, "samples") is .Some(_) { texts_at(node, "samples") } else { usual.samples.clone() },
+        server: text_at(node, "server"),
+        tags: texts_at(node, "tags"),
+        labels: match value_at(node, "labels") {
+            .Some(words) => std.json.decode<bloody.openapi.Labels>(with_words(std.json.encode<bloody.openapi.Labels>(usual.labels), words)) ?? bloody.openapi.Labels {}
+            .None => bloody.openapi.Labels {}
+        },
+    }
+}
+
+/// `usual` with the words in `given`.
+priv fn labels_of(usual: bloody.Labels, given: Option<Node>) -> bloody.Labels {
+    let .Some(words) = given else { return usual.clone() }
+    std.json.decode<bloody.Labels>(with_words(std.json.encode<bloody.Labels>(usual), words)) ?? usual.clone()
+}
+
+/// `json`, an object with words of the interface, with those of `words` in the place of its own.
+priv fn with_words(json: str, words: Node) -> str {
+    let out = std.bytes.Bytes.with_capacity(json.len() + 256)
+    push_words(mut out, std.json.Value.parse(json) ?? std.json.Value.Null, words)
+    out.to_str() ?? json.clone()
+}
+
+priv fn push_words(mut out: std.bytes.Bytes, all: std.json.Value, words: Node) {
+    let std.json.Value.Object { keys, values } = all else {
+        out.push_str("{}")
+        return
+    }
+    for i in 0..keys.len() {
+        out.push_byte(if i == 0 { '{' } else { ',' })
+        bloody.html.push_json(mut out, keys[i])
+        out.push_byte(':')
+        let own = value_at(words, setting_name(keys[i]))
+        if own is .Some(node) {
+            match node.held {
+                Held.Text { value } => bloody.html.push_json(mut out, value)
+                _ => push_words(mut out, values[i], node)
+            }
+        } else {
+            out.push_str(std.json.encode<std.json.Value>(values[i]))
+        }
+    }
+    out.push_byte('}')
+}

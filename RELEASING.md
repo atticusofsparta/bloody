@@ -26,6 +26,7 @@ or uploaded.
    scripts/reference.sh --check site
    scripts/check-examples.sh
    scripts/otel-test.sh
+   scripts/settings-test.sh
    scripts/new-test.sh
    ```
 
