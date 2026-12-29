@@ -17,7 +17,7 @@ installer=site/public/install.sh
 # An address or a dependency that names a release, up to its number.
 named='(madster456/bloody(\.git", tag: "|/|/blob/|/releases/download/|@)|git clone --branch )v'
 # A sentence that says which release this is.
-stated='(Bloody is at version )'
+stated='(Bloody is at version |^bloody )'
 # The files of a release have its number in their names.
 files='(bloody-)'
 number='[0-9]+\.[0-9]+\.[0-9]+'
