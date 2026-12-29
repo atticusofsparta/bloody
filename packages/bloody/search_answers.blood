@@ -17,6 +17,7 @@ priv struct Term {
 }
 
 /// A word that the beginning can stand for, and how much it counts.
+@derive(Copy)
 priv struct Candidate {
     id: u64
     weight: f64
@@ -42,7 +43,6 @@ priv struct FoundPage {
 }
 
 /// Where in a title or a heading a candidate is.
-@derive(Copy)
 priv struct Named {
     doc: u64
     candidate: u64
@@ -111,6 +111,11 @@ priv fn answer_of(ix: Index, terms: Vec<Term>, mut room: Room, word: str) -> std
     out
 }
 
+/// The number after that of the last document of `page`.
+priv fn end_of(ix: Index, page: u64) -> u64 {
+    if page + 1 < ix.first.len() { ix.first[page + 1] } else { ix.lengths.len() }
+}
+
 /// The higher score first, and of two alike the lower number.
 priv fn by_score(a: f64, b: f64, one: u64, two: u64) -> std.Ordering {
     if a > b { return std.Ordering.Less }
@@ -134,8 +139,6 @@ priv fn find_in(ix: Index, terms: Vec<Term>, mut room: Room, word: str, from: u6
     let known = std.f64.min(count.to_f64(), docs / 2.0)
     let rare = std.f64.ln(1.0 + (docs - known + 0.5) / (known + 0.5))
 
-    let touched: Vec<u64> = []
-    let pages: Vec<u64> = []
     let names: Vec<Named> = []
     for k in 0..candidates.len() {
         let value = candidates[k].weight * rare
@@ -149,52 +152,55 @@ priv fn find_in(ix: Index, terms: Vec<Term>, mut room: Room, word: str, from: u6
             let page = room.page_of[place.doc]
             if place.named { names.push(Named { doc: place.doc, candidate: k, place }) }
             if place.title {
-                if room.titles[page] == 0.0 { pages.push(page) }
                 room.titles[page] = std.f64.max(room.titles[page], value * 5.0)
             }
             if place.heading { room.headings[place.doc] = true }
             let uses: f64 = if place.count_at > 0 { digit(posting[place.count_at]).to_f64() * 2.2 / 63.0 } else { 0.0 }
             let score = value * (uses + (if place.heading { 3.0 } else { 0.0 }))
-            if score > room.docs[place.doc] {
-                if room.docs[place.doc] == 0.0 { touched.push(place.doc) }
-                room.docs[place.doc] = score
-            }
+            room.docs[place.doc] = std.f64.max(room.docs[place.doc], score)
         }
     }
 
-    touched.sort()
-    for doc in touched {
-        let page = room.page_of[doc]
-        if room.titles[page] == 0.0 { pages.push(page) }
-    }
-    pages.sort()
-    let list: Vec<FoundPage> = []
-    let next: u64 = 0
-    for i in 0..pages.len() {
-        let page = pages[i]
-        if i > 0 && pages[i - 1] == page { continue }
-        let made = FoundPage { page, score: 0.0, docs: [] }
+    // The best pages, the best first. There are few places, so each is put right into its own.
+    let best: Vec<Scored> = []
+    let first_page = room.page_of[from]
+    let end_page = if to < ix.lengths.len() { room.page_of[to] } else { ix.first.len() }
+    for page in first_page..end_page {
         let top: f64 = 0.0
         let rest: f64 = 0.0
-        while next < touched.len() && room.page_of[touched[next]] == page {
-            let doc = touched[next]
-            let said = room.titles[page] > 0.0 || room.headings[doc]
-            let score = room.docs[doc] * (if said { 1.0 + 0.6 } else { 1.0 })
-            rest += score
-            top = std.f64.max(top, score)
-            made.docs.push(Scored { at: doc, score })
-            next += 1
+        for doc in ix.first[page]..end_of(ix, page) {
+            if room.docs[doc] == 0.0 { continue }
+            // One word is asked for, so a title that has it says all of it.
+            if room.titles[page] > 0.0 || room.headings[doc] { room.docs[doc] = room.docs[doc] * 1.6 }
+            rest += room.docs[doc]
+            top = std.f64.max(top, room.docs[doc])
         }
-        made.score = room.titles[page] + top + 0.2 * std.f64.min(rest - top, 2.0 * top)
+        let score = room.titles[page] + top + 0.2 * std.f64.min(rest - top, 2.0 * top)
+        if score == 0.0 || (best.len() == CLOSER && score <= best[CLOSER - 1].score) { continue }
+        if best.len() == CLOSER { best.truncate(CLOSER - 1) }
+        let at = best.len()
+        let one = Scored { at: page, score }
+        best.push(one)
+        while at > 0 && best[at - 1].score < score {
+            best[at] = best[at - 1]
+            at -= 1
+        }
+        best[at] = one
+    }
+    let list: Vec<FoundPage> = []
+    for one in best {
+        let made = FoundPage { page: one.at, score: one.score, docs: [] }
+        for doc in ix.first[one.at]..end_of(ix, one.at) {
+            if room.docs[doc] > 0.0 { made.docs.push(Scored { at: doc, score: room.docs[doc] }) }
+        }
         list.push(made)
     }
-    for doc in touched { room.docs[doc] = 0.0 }
-    for one in names { room.headings[one.doc] = false }
-    for doc in touched { room.headings[doc] = false }
-    for page in pages { room.titles[page] = 0.0 }
+    for doc in from..to {
+        room.docs[doc] = 0.0
+        room.headings[doc] = false
+    }
+    for page in first_page..end_page { room.titles[page] = 0.0 }
 
-    list.sort_by { a, b => by_score(a.score, b.score, a.page, b.page) }
-    if list.len() > CLOSER { list.truncate(CLOSER) }
     for one in list { room.chosen[one.page] = true }
     names.retain { one => room.chosen[room.page_of[one.doc]] }
     names.sort_by { a, b => if a.doc == b.doc { a.candidate.cmp(b.candidate) } else { a.doc.cmp(b.doc) } }

@@ -11,7 +11,7 @@ icon: search
 
 - Titles, headings and the text under them. A match in a title or a heading counts for more than one in the text.
 - The beginning of a word: `inst` finds "install". When nothing fits, a word one letter off does too, so `isntall` still
-  gets there.
+  gets there, and so does `nistall`.
 - Pages that hold every word asked for. When none does, those that hold most of them.
 - Letters without their accents, and names in code style: `readText` and `read text` find each other.
 
@@ -28,7 +28,7 @@ is in.
 | `keywords: [setup, brew]` | Finds the page by words it does not say, as if they were in its title |
 | `tags: [setup, brew]` | The same, as if they were in a heading |
 | `index: false` | Leaves the page [out](#hide-a-page-from-search) |
-| `tags: [reference]` | Puts the page in a second index: see below |
+| `tags: [reference]` | Ranks the page below the others: see below |
 
 Clear headings help the most, since that is what readers look at in a list of results. Use the words a reader would type: "Hide a page"
 and not "Visibility".
@@ -40,15 +40,23 @@ alone. It stays in the sidebar, unless [you hide it there](./navigation.md#hide-
 
 ## Large sites
 
-A page with the tag `reference` is one that people look up and do not read, such as a page of an API. These have an
-index of their own, with their headings and the first sentence under each. The browser fetches it after the first search has
-answered, and their matches rank below the guides, unless someone types a whole name such as `std.vec.push`.
+The index is cut into small files, and a browser fetches only those that a question needs: at 100 pages and at 1,000, about 10 KB
+for a rare word and 30 KB for one that is on many pages. Opening the dialog fetches less than 2 KB. When the reader pauses, the browser gets the
+rest in the background, so that the next answers need no fetch. It leaves that out on a slow line or with data
+saving on, for a site of several hundred pages on a phone, and for one of much more than a thousand pages anywhere.
+
+### Pages that are looked up
+
+A page with the tag `reference` is one that people look up and do not read, such as a page of an API. The index has its headings and the
+first sentence under each. Its matches rank below the guides, unless someone types a whole name such as `std.vec.push`.
 
 The pages made [from Blood code](../blood-code.md) have the tag already. Those made [from an OpenAPI
 file](../openapi/index.md#keep-it-below-the-guides-in-search) get it when you ask.
 
-A build writes the index to `assets/search.json`, and the text for the excerpts to
-`assets/search-text.json`, which arrives after it. The browser fetches both when the reader first opens search, and keeps them.
+### The files
+
+A build writes `assets/search.json` and a folder `assets/search/`, with about 90 files at 100 pages and 900 at 1,000.
+[What is in them](../../headless/search.md#what-is-in-the-files) matters only to those who write a search box of their own.
 
 ## Search of your own
 
@@ -56,14 +64,13 @@ A build writes the index to `assets/search.json`, and the text for the excerpts 
 
 ```js
 const search = bloodySearch('/assets/search.json')
-await search.load()
-for (const hit of search.query('install', { limit: 5 })) {
+for (const hit of await search.query('install', { limit: 5 })) {
   console.log(hit.page, hit.url)
 }
 ```
 
 A hit has the `url`, the `page`, the `heading`, the `kind` (`page`, `heading` or `text`), and `html`, the text with what
-matched in `<mark>`. The text arrives a little after the rest: `await search.full` waits for it.
+matched in `<mark>`.
 
 To leave out the dialog and its button, set `search: false` in [the theme's options](../../ui/theme/index.md).
 

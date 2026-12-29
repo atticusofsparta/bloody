@@ -84,7 +84,7 @@ pub struct Index {
     priv page_tags: Vec<u64>
     /// The number of every page's first document.
     priv first: Vec<u64>
-    /// What results show of the pages, a file each.
+    /// What results show of the pages, a file each, but for the bracket that closes it.
     priv shown: Vec<std.bytes.Bytes>
     /// The number of the first document in every one of those.
     priv shown_from: Vec<u64>
@@ -93,6 +93,11 @@ pub struct Index {
     priv terms: Map<str, u64>
     priv uses: Vec<Uses>
     priv postings: Vec<Posting>
+    /// Where in the postings a count is written: the number of the word times 2^32, and the place in
+    /// its posting. In the order of the documents.
+    priv counts: Vec<u64>
+    /// The number of the first of those for every document.
+    priv counts_from: Vec<u64>
     /// The words of the document being added.
     priv touched: Vec<u64>
     priv length: u64
@@ -102,6 +107,8 @@ pub struct Index {
     priv waiting: Vec<Waiting>
     /// How many of the pages are read rather than looked up, once `waiting` is empty.
     priv guides: u64
+    /// Whether pages are being added that are looked up.
+    priv aside: bool
     priv common: Map<str, bool>
     /// How long the longest of those is.
     priv common_most: u64
@@ -131,12 +138,15 @@ pub fn Index.new() -> Index {
         terms: Map.new(),
         uses: [],
         postings: [],
+        counts: [],
+        counts_from: [],
         touched: [],
         length: 0,
         place: 0,
         name: Name { size: 0, common: 0, single: false, capital: false },
         waiting: [],
         guides: 0,
+        aside: false,
         common,
         common_most,
         word: std.bytes.Bytes.with_capacity(64),
@@ -234,6 +244,7 @@ pub fn Index.add(mut ix: Index, page: bloody.Page, body: bloody.markdown.Rendere
 /// Adds the pages that waited for the others.
 priv fn add_waiting(mut ix: Index) {
     ix.guides = ix.first.len()
+    ix.aside = true
     let pages = std.mem.replace(mut ix.waiting, [])
     for page in pages {
         show_page(mut ix, page.url, page.title, page.trail, page.tag, page.lead)
@@ -296,6 +307,7 @@ priv fn show(mut ix: Index, entry: std.bytes.Bytes, most: u64) {
     let last = ix.shown.len()
     if last == 0 || ix.shown[last - 1].len() + entry.len() + 4 > most {
         ix.shown.push(std.bytes.Bytes.with_capacity(SHOWN))
+        ix.shown[last].push_byte('[')
         ix.shown_from.push(ix.lengths.len())
         last += 1
     } else {
@@ -350,6 +362,7 @@ priv fn open_uses(mut ix: Index, id: u64, in_text: bool) {
     let named = uses.title || uses.heading
     push_number(mut ix.postings[id].out, (uses.doc - ix.postings[id].next) * 2 + (if named { 1 } else { 0 }))
     ix.postings[id].next = uses.doc + 1
+    if ix.aside { ix.postings[id].others += 1 } else { ix.postings[id].guides += 1 }
     if !named { return }
     let opens = ix.first[ix.first.len() - 1] == uses.doc
     let placed = uses.place != NOWHERE && (if opens { uses.title } else { uses.heading })
@@ -363,6 +376,7 @@ priv fn open_uses(mut ix: Index, id: u64, in_text: bool) {
 
 /// Writes what was counted for the document that ends here.
 priv fn finish_document(mut ix: Index) {
+    ix.counts_from.push(ix.counts.len())
     for i in 0..ix.touched.len() {
         let id = ix.touched[i]
         let uses = ix.uses[id]
@@ -371,6 +385,7 @@ priv fn finish_document(mut ix: Index) {
         } else {
             push_number(mut ix.postings[id].out, uses.step * 2)
             ix.postings[id].out.set(uses.count_at, DIGITS.byte(std.num.min(uses.text, MOST)))
+            ix.counts.push((id << 32) | uses.count_at)
         }
     }
     ix.touched.clear()

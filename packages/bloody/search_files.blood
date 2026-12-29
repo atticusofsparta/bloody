@@ -47,8 +47,8 @@ priv struct Part {
 pub fn Index.files(move ix: Index) -> Vec<bloody.File> { cut(move ix, PART) }
 
 /// The files of the index, with `most` bytes of words in each.
-priv fn cut(move ix: Index, most: u64) -> Vec<bloody.File> {
-    let ix = ix
+priv fn cut(move index: Index, most: u64) -> Vec<bloody.File> {
+    let ix = index
     add_waiting(mut ix)
     weigh(mut ix)
     let words = ix.terms.keys()
@@ -101,13 +101,17 @@ priv fn cut(move ix: Index, most: u64) -> Vec<bloody.File> {
     }
     if starts.len() > 0 { put_word(mut rests, "/", rest, starts, most) }
 
+    // All of these are in the parts now.
+    ix.postings = []
+    ix.counts = []
+
     let parts = common
     parts.append_move(move names)
     parts.append_move(move answers)
     parts.append_move(move vocabulary)
     parts.append_move(move rests)
     parts.append_move(move plain)
-    write_files(ix, parts)
+    write_files(mut ix, move parts)
 }
 
 /// Adds `word` with its `places` to the last of `parts`, or to a new one when that would hold more
@@ -205,8 +209,8 @@ priv fn wide_beginnings(parts: Vec<Part>) -> Vec<str> {
     out
 }
 
-/// Writes the parts and what results show as files, with a directory that says what is where.
-priv fn write_files(ix: Index, parts: Vec<Part>) -> Vec<bloody.File> {
+/// What is in the file of each of the `parts`.
+priv fn write_words(move parts: Vec<Part>) -> Vec<str> {
     let texts: Vec<str> = []
     for part in parts {
         let out = std.bytes.Bytes.with_capacity(part.words.len() + part.places.len() + 32)
@@ -217,11 +221,17 @@ priv fn write_files(ix: Index, parts: Vec<Part>) -> Vec<bloody.File> {
         out.push_str("\"}")
         texts.push(out.into_str() ?? "{}")
     }
+    texts
+}
+
+/// Writes the parts and what results show as files, with a directory that says what is where.
+priv fn write_files(mut ix: Index, move parts: Vec<Part>) -> Vec<bloody.File> {
+    let keys: Vec<str> = []
+    for part in parts { keys.push(part.key.clone()) }
+    let texts = write_words(move parts)
     let word_files = texts.len()
-    for page in ix.shown {
-        let out = std.bytes.Bytes.with_capacity(page.len() + 2)
-        out.push_byte('[')
-        out.push_bytes(page.view_of())
+    for i in 0..ix.shown.len() {
+        let out = std.mem.replace(mut ix.shown[i], std.bytes.Bytes.new())
         out.push_byte(']')
         texts.push(out.into_str() ?? "[]")
     }
@@ -257,9 +267,9 @@ priv fn write_files(ix: Index, parts: Vec<Part>) -> Vec<bloody.File> {
     }
     out.push_str("\",\"words\":\"")
     let before = ""
-    for part in parts {
-        push_front(mut out, before, part.key)
-        before = part.key.clone()
+    for key in keys {
+        push_front(mut out, before, key)
+        before = key.clone()
     }
     out.push_str("\",\"texts\":\"")
     let last: u64 = 0
@@ -320,14 +330,20 @@ priv fn put_together(texts: Vec<str>, word_files: u64) -> Vec<str> {
     out
 }
 
+/// The value of each letter of `DIGITS`, by its code.
+priv const VALUES: [u8; 128] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 62, 0, 0,
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 0, 0, 0, 0, 0, 0,
+    0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 0, 0, 0, 0, 63,
+    0, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+    41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 0, 0, 0, 0, 0,
+]
+
 /// The value of a letter of `DIGITS`.
-priv fn digit(c: u8) -> u64 {
-    if c >= 'a' { return (c - 'a').to_u64() + 26 }
-    if c == '_' { return 63 }
-    if c >= 'A' { return (c - 'A').to_u64() }
-    if c == '-' { return 62 }
-    (c - '0').to_u64() + 52
-}
+priv fn digit(c: u8) -> u64 { VALUES[(c & 127).to_u64()].to_u64() }
 
 /// Reads the number at `at`, which `push_number` wrote.
 priv fn read_number(bytes: [u8], mut at: u64) -> u64 {
@@ -372,7 +388,17 @@ priv fn read_place(posting: [u8], mut at: u64, mut next: u64) -> Place {
     if flags & 4 > 0 {
         out.count_at = at
         at += 1
-        while read_number(posting, mut at) % 2 == 1 {}
+        // Past the places in the text. The first letter of a number says whether it is odd, and another follows.
+        while true {
+            let first = digit(posting[at])
+            at += 1
+            let value = first
+            while value >= 32 {
+                value = digit(posting[at])
+                at += 1
+            }
+            if first % 2 == 0 { break }
+        }
     }
     out
 }
@@ -388,16 +414,14 @@ priv fn weigh(mut ix: Index) {
         let mean = if total > 0 { total.to_f64() / (to - from).to_f64() } else { 1.0 }
         for doc in from..to { damps.push(1.2 * (0.3 + 0.7 * ix.lengths[doc].to_f64() / mean)) }
     }
-    for id in 0..ix.postings.len() {
-        let at: u64 = 0
-        let next: u64 = 0
-        while at < ix.postings[id].out.len() {
-            let place = read_place(ix.postings[id].out.view_of(), mut at, mut next)
-            if place.doc < half { ix.postings[id].guides += 1 } else { ix.postings[id].others += 1 }
-            if place.count_at == 0 { continue }
-            let count = digit(ix.postings[id].out.byte(place.count_at)).to_f64()
-            let value = std.f64.round(count * 2.2 / (count + damps[place.doc]) / 2.2 * 63.0).to_u64()
-            ix.postings[id].out.set(place.count_at, DIGITS.byte(std.num.max(value, 1)))
+    for doc in 0..ix.lengths.len() {
+        let end = if doc + 1 < ix.lengths.len() { ix.counts_from[doc + 1] } else { ix.counts.len() }
+        for i in ix.counts_from[doc]..end {
+            let id = ix.counts[i] >> 32
+            let at = ix.counts[i] & 0xffffffff
+            let count = digit(ix.postings[id].out.byte(at)).to_f64()
+            let value = std.f64.round(count / (count + damps[doc]) * 63.0).to_u64()
+            ix.postings[id].out.set(at, DIGITS.byte(std.num.max(value, 1)))
         }
     }
 }

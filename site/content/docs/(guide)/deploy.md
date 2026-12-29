@@ -127,7 +127,7 @@ Any host that serves files will do. Two things to look for:
   `try_files $uri $uri/index.html` do.
 - `404.html` should be shown for addresses that lead nowhere.
 
-The addresses of the stylesheet, the script and the search index end with a hash of their contents, so a host may let browsers keep
+The addresses of the stylesheet, the script and the search index have a hash of their contents in them, so a host may let browsers keep
 `/assets` for good.
 
 ### GitHub Pages
