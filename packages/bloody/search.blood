@@ -63,6 +63,8 @@ pub struct Index {
     priv touched: Vec<u64>
     priv length: u64
     priv common: Map<str, bool>
+    /// How long the longest of those is.
+    priv common_most: u64
     /// A word being folded.
     priv word: std.bytes.Bytes
     priv whole: std.bytes.Bytes
@@ -72,7 +74,11 @@ pub struct Index {
 /// files the browser loads.
 pub fn Index.new() -> Index {
     let common: Map<str, bool> = Map.new()
-    for word in COMMON.split(" ") { common.insert(word.clone(), true) }
+    let common_most: u64 = 0
+    for word in COMMON.split(" ") {
+        common.insert(word.clone(), true)
+        common_most = std.num.max(common_most, word.len())
+    }
     Index {
         brief: false,
         tags: std.bytes.Bytes.new(),
@@ -92,6 +98,7 @@ pub fn Index.new() -> Index {
         touched: [],
         length: 0,
         common,
+        common_most,
         word: std.bytes.Bytes.with_capacity(64),
         whole: std.bytes.Bytes.with_capacity(64),
     }
@@ -199,9 +206,12 @@ pub fn Index.add(mut ix: Index, page: bloody.Page, body: bloody.markdown.Rendere
         ix.heads.push_byte(',')
         bloody.html.push_json(mut ix.heads, section.heading)
         add_words(mut ix, section.heading, Field.Heading)
-        let text = if ix.brief { first_sentence(section.text) } else { section.text.clone() }
-        add_words(mut ix, text, Field.Text)
-        finish_document(mut ix, text)
+        if ix.brief {
+            finish_document(mut ix, first_sentence(section.text))
+        } else {
+            add_words(mut ix, section.text, Field.Text)
+            finish_document(mut ix, section.text)
+        }
     }
 }
 
@@ -290,17 +300,24 @@ priv fn push_number(mut out: std.bytes.Bytes, n: u64) {
 
 /// Counts the word in `ix.word` as used in `field`.
 priv fn use_word(mut ix: Index, field: Field) {
-    let n = ix.word.len()
+    let word = std.mem.replace(mut ix.word, std.bytes.Bytes.new())
+    count_word(mut ix, word.view_of(), field)
+    ix.word = word
+}
+
+/// Counts `word`, which is folded, as used in `field`.
+priv fn count_word(mut ix: Index, word: [u8], field: Field) {
+    let n = word.len()
     if n == 0 || n > 64 { return }
     if field is Field.Text || field is Field.Lead {
         ix.length += 1
-        if n == 1 || ix.common.contains_bytes(ix.word.view_of()) { return }
+        if n == 1 || (n <= ix.common_most && ix.common.contains_bytes(word)) { return }
     }
     let id = ix.uses.len()
-    if ix.terms.lookup_bytes(ix.word.view_of()) is .Some(found) {
+    if ix.terms.lookup_bytes(word) is .Some(found) {
         id = found
     } else {
-        ix.terms.insert(ix.word.to_str() ?? "", id)
+        ix.terms.insert(std.bytes.to_str(word) ?? "", id)
         ix.uses.push(Uses { doc: std.u64.MAX, text: 0, title: false, heading: false })
         ix.postings.push(Posting { out: std.bytes.Bytes.new(), next: 0 })
     }
@@ -396,6 +413,20 @@ priv fn lower_code(c: u32) -> u32 {
     c
 }
 
+/// Where the word at `from` ends when it is as most are: letters of ASCII and digits, with no capital
+/// after the first, and joined to no other. Otherwise `from`.
+priv fn simple_end(bytes: [u8], from: u64) -> u64 {
+    let first = bytes[from]
+    if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= '0' && first <= '9')) { return from }
+    let at = from + 1
+    while at < bytes.len() && ((bytes[at] >= 'a' && bytes[at] <= 'z') || (bytes[at] >= '0' && bytes[at] <= '9')) { at += 1 }
+    if at >= bytes.len() { return at }
+    let next = bytes[at]
+    if next >= 0x80 || next == '_' || (next >= 'A' && next <= 'Z') { return from }
+    if (next == '.' || next == ':') && at + 1 < bytes.len() && bytes[at + 1] != ' ' && bytes[at + 1] != '\n' { return from }
+    at
+}
+
 /// Counts the words of `text`. An identifier such as `std.vec.push_all` counts whole, and so does
 /// each of its words (`std`, `vec`, `push_all`) and each part of those (`push`, `all`).
 priv fn add_words(mut ix: Index, text: str, field: Field) {
@@ -403,6 +434,23 @@ priv fn add_words(mut ix: Index, text: str, field: Field) {
     let bytes: [u8] = text
     let at: u64 = 0
     while at < bytes.len() {
+        if bytes[at] == ' ' {
+            at += 1
+            continue
+        }
+        let end = simple_end(bytes, at)
+        if end > at {
+            if bytes[at] >= 'A' && bytes[at] <= 'Z' {
+                ix.word.clear()
+                ix.word.push_byte(bytes[at] + 32)
+                ix.word.push_bytes(bytes[at + 1..end])
+                use_word(mut ix, field)
+            } else {
+                count_word(mut ix, bytes[at..end], field)
+            }
+            at = end
+            continue
+        }
         let first = char_at(bytes, at)
         if first.kind == Kind.Gap {
             at += first.size
@@ -511,7 +559,7 @@ pub fn Index.text(ix: Index) -> str {
     out.push_byte('[')
     out.push_bytes(ix.texts.view_of())
     out.push_str("]\n")
-    out.to_str() ?? "[]"
+    out.into_str() ?? "[]"
 }
 
 /// The index as JSON. `text_url` is where the script finds the text, and `more_url` the index to
@@ -553,22 +601,22 @@ pub fn Index.finish(ix: Index, text_url: str, more_url: str = "") -> str {
     // nothing to Z for 25 characters, and the rest of it. Words have no capital letters of their
     // own.
     out.push_str("\",\n\"words\":\"")
-    let before = ""
     let words = ix.terms.keys()
     words.sort()
-    for word in words {
+    for i in 0..words.len() {
+        let word = words[i]
+        let before = if i > 0 { words[i - 1] } else { "" }
         let shared: u64 = 0
         let most = std.num.min(std.num.min(word.len(), before.len()), 25)
         while shared < most && word.byte(shared) == before.byte(shared) { shared += 1 }
         while !word.is_char_boundary(shared) { shared -= 1 }
         let letters: u8 = 0
-        for i in 0..shared {
+        for k in 0..shared {
             // The bytes of a character after its first are 10xxxxxx.
-            if word.byte(i) & 0xC0 != 0x80 { letters += 1 }
+            if word.byte(k) & 0xC0 != 0x80 { letters += 1 }
         }
         out.push_byte('A' + letters)
         out.push_str(word[shared..])
-        before = word.clone()
     }
     out.push_str("\",\n\"places\":\"")
     for i in 0..words.len() {
@@ -576,5 +624,5 @@ pub fn Index.finish(ix: Index, text_url: str, more_url: str = "") -> str {
         if ix.terms.lookup(words[i]) is .Some(id) { out.push_bytes(ix.postings[id].out.view_of()) }
     }
     out.push_str("\"}\n")
-    out.to_str() ?? "{}"
+    out.into_str() ?? "{}"
 }
