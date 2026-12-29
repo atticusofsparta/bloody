@@ -92,6 +92,7 @@ async function sample() {
   test('one letter wrong', await top('compilar'), 'install')
   test('two letters swapped', await top('comipler'), 'install')
   test('the first letter wrong, missing, one too many or swapped with the next', [await top('xompiler'), await top('ompiler'), await top('ccompiler'), await top('ocmpiler')], ['install', 'install', 'install', 'install'])
+  test('also when a word with the same first letter is as close', (await pages('cast')).split(' ').sort(), ['errors', 'std/vec'])
   test('a short word is not guessed at', await pages('vce'), '')
   test('every word has to be there', await pages('compiler errors'), 'errors')
   test('unless no page has them all', await pages('install unicorns'), 'install')
