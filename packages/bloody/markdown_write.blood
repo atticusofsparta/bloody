@@ -674,13 +674,20 @@ priv fn holds_blocks(name: str) -> bool {
 
 /// The value of the attribute `name` in the tag between `from` and `to`, as it is written.
 priv fn attr_at(html: str, from: u64, to: u64, name: str) -> Option<Span> {
-    let needle = " $name=\""
-    let at = bloody.html.find_or_end(html[0..to], needle, from)
-    if at >= to { return .None }
-    let start = at + needle.len()
-    let end = bloody.html.find_or_end(html, "\"", start)
-    if end > to { return .None }
-    .Some(Span { start, end })
+    let s: [u8] = html
+    let n = name.len()
+    let at = from
+    // A space, the name, `="` and the closing quote.
+    while at + n + 3 < to {
+        if s[at] == ' ' && s[at + n + 1] == '=' && s[at + n + 2] == '"' && bloody.html.starts_at(html, at + 1, name) {
+            let start = at + n + 3
+            let end = start
+            while end < to && s[end] != '"' { end += 1 }
+            return if end < to { .Some(Span { start, end }) } else { .None }
+        }
+        at += 1
+    }
+    .None
 }
 
 @derive(Copy)
