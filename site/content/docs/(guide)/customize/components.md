@@ -244,6 +244,19 @@ let theme = bloody.ui.theme()
 theme.script.push("\ndocument.querySelectorAll('.frame').forEach(function (el) { el.tabIndex = 0; });\n")
 ```
 
+With a script like this one, every page is loaded anew. Without any, a click on a link to another page of the docs only
+changes the article, which is faster. A script can say that it follows such a change. It then does its work again on `bd-arrive`, whose
+target is the new article:
+
+```blood deps=bloody
+let theme = bloody.ui.theme()
+theme.script.push(bloody.ui.in_place(r#"(function () {
+  function start(el) { el.querySelectorAll('.frame').forEach(function (one) { one.tabIndex = 0; }); }
+  document.addEventListener('bd-arrive', function (e) { start(e.target); });
+  start(document);
+})();"#))
+```
+
 ## Test it
 
 A component is a function, so a test can call it:

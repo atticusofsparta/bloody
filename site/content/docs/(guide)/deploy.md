@@ -53,6 +53,13 @@ let site = bloody.Site {
 }
 ```
 
+A click on a link to another page of the docs changes the page without loading it, unless there is a script here. Most services that
+count visits notice such a change of the address by themselves. If yours does, say so with `data-bd-page`, and pages change fast again:
+
+```html
+<script defer src="https://example.com/count.js" data-bd-page></script>
+```
+
 It is written as it is, on every page. `check` reports a file of this site that it names and that is not there.
 Bloody itself loads nothing from other sites and counts nobody.
 

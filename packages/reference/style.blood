@@ -142,11 +142,9 @@ pub const STYLE: str = r#"
 /// lists the names of a part under its link in the contents. Without it every row still opens and
 /// closes.
 pub const SCRIPT: str = r#"
-(function () {
+/* bd-page */(function () {
   'use strict';
   var doc = document;
-  if (!doc.querySelector('.bd-api-rows')) return;
-  doc.documentElement.classList.add('bd-api-js');
 
   function reveal() {
     var id = '';
@@ -159,7 +157,6 @@ pub const SCRIPT: str = r#"
     row.scrollIntoView({ block: 'start' });
   }
   window.addEventListener('hashchange', reveal);
-  reveal();
 
   doc.addEventListener('input', function (e) {
     var field = e.target.closest && e.target.closest('.bd-api-filter input');
@@ -254,7 +251,7 @@ pub const SCRIPT: str = r#"
       var list = now.list;
       if (a.offsetTop < list.scrollTop || a.offsetTop + a.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = a.offsetTop - list.clientHeight / 2;
     }
-    if (parts.length) followers.push(follow);
+    return parts.length ? follow : function () {};
   }
 
   var followers = [], queued = false;
@@ -268,10 +265,16 @@ pub const SCRIPT: str = r#"
     // After the theme has marked the part being read, which it does in a frame of its own
     requestAnimationFrame(function () { requestAnimationFrame(function () { queued = false; followers.forEach(function (f) { f(); }); }); });
   }
-  all('.bd-toc, .bd-toc-menu').forEach(contents);
-  if (followers.length) {
-    window.addEventListener('scroll', queue, { passive: true });
-    queue();
+  // Again on `bd-page`, which says that the page is another one. It may have been here before
+  function start() {
+    var rows = !!doc.querySelector('.bd-api-rows');
+    doc.documentElement.classList.toggle('bd-api-js', rows);
+    followers = rows ? all('.bd-toc, .bd-toc-menu').map(function (nav) { return nav.bdFollow = nav.bdFollow || contents(nav); }) : [];
+    if (followers.length) queue();
   }
-})();
+  window.addEventListener('scroll', function () { if (followers.length) queue(); }, { passive: true });
+  doc.addEventListener('bd-page', start);
+  start();
+  reveal();
+})();/* bd-page ends */
 "#

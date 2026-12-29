@@ -49,6 +49,27 @@ test "the static build writes every page and asset" {
     }
 }
 
+test "in a site with many pages a page has the folders around it, and a file has the rest" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        std.sys.Fs.make_dir_all("/work/content/docs/deep/down")?
+        for i in 0..45 { std.sys.write_text("/work/content/docs/deep/page-$i.md", "---\ntitle: Page $i\n---\n\nText.\n")? }
+        std.sys.write_text("/work/content/docs/deep/down/last.md", "---\ntitle: Last\n---\n\nText.\n")?
+        let _ = bloody.build(test_site())?
+        let home = std.sys.Fs.read_text("/work/out/docs/index.html")?
+        assert home.contains("data-rest=\"/assets/tree.json?v=")
+        assert home.contains("<li data-in><a href=\"/docs/deep/page-0\">Deep</a>")
+        assert !home.contains("Page 7<")
+        // Every page is in the tree of those beside it, and in the file.
+        assert std.sys.Fs.read_text("/work/out/docs/deep/page-7/index.html")?.contains("aria-current=\"page\">Page 7</a>")
+        let rest = std.sys.Fs.read_text("/work/out/assets/tree.json")?
+        assert rest.contains("Page 7") && rest.contains("Last") && rest.contains("Setup")
+        // Without a build there is no such file, and the page has the whole tree.
+        let live = text_of(test_site().respond("/docs"))
+        assert !live.contains("data-rest") && live.contains("Page 7<") && live.contains("Last<")
+    }
+}
+
 test "the dev server answers pages, assets and missing addresses" {
     provide { std.sys.MemFs } {
         seed_site()?
