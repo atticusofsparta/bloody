@@ -4,7 +4,7 @@ namespace bloody.markdown
 
 /// A container being read, or the page itself, which is the first.
 priv struct Frame {
-    props: bloody.Props
+    props: Call
     /// The component's place in the list, or the list's length when none has that name.
     component: u64
     /// The name of the lines that part it.
@@ -50,6 +50,8 @@ priv struct Plain {
     notes: Vec<Note>
     in_note: bool
     noted: bool
+    /// What the component being asked for its Markdown is given, with the words of the page's language.
+    given: bloody.Props
 }
 
 /// The page `src` as plain Markdown, for language models and other programs. Callouts become
@@ -63,7 +65,7 @@ pub fn to_markdown(src: str, opts: Options) -> str {
 /// `to_markdown` of a page, or of a note, which holds no notes of its own.
 priv fn plain_page(src: str, opts: Options, noted: bool) -> str {
     let st = Plain {
-        frames: [new_frame(bloody.Props {}, opts.components.len())],
+        frames: [new_frame(Call {}, opts.components.len())],
         place: new_place(),
         skipped: 0,
         level: 1,
@@ -79,11 +81,13 @@ priv fn plain_page(src: str, opts: Options, noted: bool) -> str {
         notes: [],
         in_note: false,
         noted,
+        given: bloody.Props { labels: opts.labels.clone() },
     }
-    let lines = src.split("\n")
-    for i in 0..lines.len() {
-        if i + 1 == lines.len() && lines[i].len() == 0 { break }
-        let line = lines[i].trim_end()
+    let at: u64 = 0
+    while at < src.len() {
+        let nl = bloody.html.find_or_end(src, "\n", at)
+        let line = src[at..nl].trim_end()
+        at = nl + 1
         if starts_with_tab(st.place, line) {
             read_plain(mut st, opts, without_tabs(st.place, line))
         } else {
@@ -113,7 +117,7 @@ priv fn push_note(mut page: str, note: Note, opts: Options) {
     }
 }
 
-priv fn new_frame(move props: bloody.Props, component: u64) -> Frame {
+priv fn new_frame(move props: Call, component: u64) -> Frame {
     Frame { props, component, part: "", raw: false, nested: 0, show: false, steps: [], level: 1, depth: 0, first: "", lead: "" }
 }
 
@@ -158,20 +162,37 @@ priv fn add_block(mut st: Plain, text: str) {
 /// with `lead`: what the quotes and list items around it write.
 priv fn add_led(mut st: Plain, text: str, first: str, lead: str) {
     if text.trim().len() == 0 && first == lead { return }
+    let apart = first != lead || is_apart(st)
+    let at = filled(st)
+    let parts = st.frames[at].props.parts.len()
+    if parts > 0 {
+        push_led(mut st.frames[at].props.parts[parts - 1].body, text, first, lead, apart)
+    } else {
+        push_led(mut st.frames[at].props.body, text, first, lead, apart)
+    }
+}
+
+/// Appends `text` to `to` as `add_led` says, after a blank line unless `to` is `apart` from it already.
+priv fn push_led(mut to: str, text: str, first: str, lead: str, apart: bool) {
     let blank = lead.trim_end()
-    if first == lead && !is_apart(st) {
-        add(mut st, blank)
-        add(mut st, "\n")
+    if !apart {
+        to.push(blank)
+        to.push("\n")
     }
-    let lines = without_blank_start(text).trim_end().split("\n")
-    for i in 0..lines.len() {
-        let start = if i == 0 { first } else { lead }
-        add(mut st, if lines[i].len() == 0 { start.trim_end() } else { start })
-        add(mut st, lines[i])
-        add(mut st, "\n")
+    let rest = without_blank_start(text).trim_end()
+    let at: u64 = 0
+    let start = first
+    while true {
+        let nl = bloody.html.find_or_end(rest, "\n", at)
+        to.push(if nl == at { start.trim_end() } else { start })
+        to.push(rest[at..nl])
+        to.push("\n")
+        start = lead
+        if nl >= rest.len() { break }
+        at = nl + 1
     }
-    add(mut st, blank)
-    add(mut st, "\n")
+    to.push(blank)
+    to.push("\n")
 }
 
 /// `text` from its first line that is not blank, with that line's indent.
@@ -276,8 +297,8 @@ priv fn read_words(mut st: Plain, opts: Options, line: str, known: u64) {
         return
     }
     if start.starts_with("::") && indent <= 3 {
-        let filled_line = if start.contains(":var[") { fill(start, opts, false) } else { start.clone() }
-        if read_directive(mut st, opts, filled_line, line) {
+        let read = if start.contains(":var[") { read_directive(mut st, opts, fill(start, opts, false), line) } else { read_directive(mut st, opts, start, line) }
+        if read {
             st.place.prose = false
             return
         }
@@ -315,7 +336,13 @@ priv fn read_words(mut st: Plain, opts: Options, line: str, known: u64) {
         read_heading(mut st, opts, line, start, level)
         return
     }
-    keep_from(mut st, line, plain_line(line[st.place.at..].clone(), opts))
+    let text = line[st.place.at..]
+    if is_plain(text, opts) {
+        keep_from(mut st, line, text)
+        return
+    }
+    let said = text.clone()
+    keep_from(mut st, line, plain_line(said, mut st.given, opts))
 }
 
 /// What `line` says before `to`, for the container being read.
@@ -388,7 +415,8 @@ priv fn read_heading(mut st: Plain, opts: Options, line: str, start: str, level:
     let heading = start[0..level].clone()
     if number > 0 { heading.push(" $number.") }
     heading.push(" ")
-    heading.push(plain_line(text[0..m.end].clone(), opts))
+    let said = text[0..m.end].clone()
+    heading.push(plain_line(said, mut st.given, opts))
     let lead = lead_of(st)
     let first = if st.place.depth < st.place.holds.len() { line_start(st, line, st.place.at) } else { lead.clone() }
     add_led(mut st, heading, first, lead)
@@ -451,15 +479,15 @@ priv fn read_directive(mut st: Plain, opts: Options, text: str, line: str) -> bo
             st.skipped += 1
             return true
         }
-        let frame = placed(st, opts, d, found, line)
+        let frame = placed(mut st, opts, d, found, line)
         frame.level = st.level
-        if d.name == "show" {
+        if frame.props.name == "show" {
             let reports: Vec<str> = []
             frame.show = true
-            frame.raw = !is_shown(mut reports, d.attrs, opts.vars)
+            frame.raw = !is_shown(mut reports, frame.props.attrs, opts.vars)
         } else {
-            frame.raw = if known { opts.components[found].raw } else { d.name == "files" || d.name == "fields" }
-            frame.part = if known && opts.components[found].part.len() > 0 { opts.components[found].part.clone() } else { usual_part(d.name) }
+            frame.raw = if known { opts.components[found].raw } else { frame.props.name == "files" || frame.props.name == "fields" }
+            frame.part = if known && opts.components[found].part.len() > 0 { opts.components[found].part.clone() } else { usual_part(frame.props.name) }
         }
         st.frames.push(frame)
         st.place.boxes.push(st.place.holds.len())
@@ -467,22 +495,22 @@ priv fn read_directive(mut st: Plain, opts: Options, text: str, line: str) -> bo
     }
     let at = filled(st)
     if st.frames[at].part.len() > 0 && st.frames[at].part == d.name {
-        st.frames[at].props.parts.push(bloody.Part { label: plain_label(d.label, opts), target: d.target.clone(), attrs: d.attrs.clone() })
+        st.frames[at].props.parts.push(bloody.Part { label: plain_label(d.label, mut st.given, opts), target: d.target.clone(), attrs: d.attrs.clone() })
         // A tab becomes a heading, and what is in it goes below that.
         if d.name == "tab" { st.level = st.frames[at].level + 1 }
         return true
     }
     if !known || opts.components[found].inline { return false }
-    let leaf = placed(st, opts, d, found, line)
-    let form = form_of(leaf, opts)
-    add_led(mut st, form, leaf.first, leaf.lead)
+    let leaf = placed(mut st, opts, d, found, line)
+    add_form(mut st, opts, leaf)
     true
 }
 
 /// The container or the `::` line that `d` on `line` starts.
-priv fn placed(st: Plain, opts: Options, d: Directive, found: u64, line: str) -> Frame {
+priv fn placed(mut st: Plain, opts: Options, move d: Directive, found: u64, line: str) -> Frame {
+    let label = plain_label(d.label, mut st.given, opts)
     let frame = new_frame(props_of(d), found)
-    frame.props.label = plain_label(d.label, opts)
+    frame.props.label = label
     frame.depth = st.place.holds.len()
     frame.lead = lead_of(st)
     frame.first = if st.place.depth < frame.depth { line_start(st, line, st.place.at) } else { frame.lead.clone() }
@@ -490,8 +518,8 @@ priv fn placed(st: Plain, opts: Options, d: Directive, found: u64, line: str) ->
 }
 
 /// The label of a component without what only this renderer reads.
-priv fn plain_label(label: str, opts: Options) -> str {
-    if label.contains("[") || label.contains("{:") { plain_line(label, opts) } else { label.clone() }
+priv fn plain_label(label: str, mut given: bloody.Props, opts: Options) -> str {
+    if label.contains("[") || label.contains("{:") { plain_line(label, mut given, opts) } else { label.clone() }
 }
 
 /// `label` in bold, unless some of it is: Markdown has no bold in bold.
@@ -501,44 +529,51 @@ priv fn strong(label: str) -> str {
 
 priv fn close_frame(mut st: Plain, opts: Options) {
     let top = st.frames.len() - 1
-    let frame = st.frames[top].clone()
-    st.frames.truncate(top)
+    let frame = st.frames.pop() ?? return
     st.place.boxes.truncate(top - 1)
     if frame.show { return }
     st.place.holds.truncate(frame.depth)
     st.level = frame.level
-    add_led(mut st, form_of(frame, opts), frame.first, frame.lead)
+    add_form(mut st, opts, frame)
 }
 
-/// The Markdown that the component at `found` gives for itself, if it has a way to. Every call for
-/// a page's Markdown goes through here.
-priv fn ask_text(found: u64, props: bloody.Props, opts: Options) -> Option<str> {
-    if opts.components[found].markdown is .Some(render) {
-        let given = props.clone()
-        given.labels = opts.labels.clone()
-        let text = render(given)
-        return .Some(text.clone())
-    }
-    .None
+/// Adds what `frame` is in Markdown to the container it stands in.
+priv fn add_form(mut st: Plain, opts: Options, move frame: Frame) {
+    let first = std.mem.take(mut frame.first)
+    let lead = std.mem.take(mut frame.lead)
+    let form = form_of(frame, mut st.given, opts)
+    add_led(mut st, form, first, lead)
+}
+
+/// Whether the component at `found` has a way to give the Markdown for itself.
+priv fn has_text(found: u64, opts: Options) -> bool {
+    found < opts.components.len() && opts.components[found].markdown is .Some(_)
+}
+
+/// The Markdown that the component at `found`, which `has_text`, gives for `call`. Every call for a
+/// page's Markdown goes through here.
+priv fn ask_text(found: u64, move call: Call, mut given: bloody.Props, opts: Options) -> str {
+    let .Some(render) = opts.components[found].markdown else { return "" }
+    give(mut given, call)
+    let text = render(given)
+    text.clone()
 }
 
 /// A container or a `::` line as Markdown.
-priv fn form_of(frame: Frame, opts: Options) -> str {
+priv fn form_of(move frame: Frame, mut given: bloody.Props, opts: Options) -> str {
+    if has_text(frame.component, opts) { return ask_text(frame.component, frame.props, mut given, opts) }
     let p = frame.props
-    if frame.component < opts.components.len() {
-        if ask_text(frame.component, p, opts) is .Some(form) { return form }
-    }
     if is_tone(p.name) {
-        let title = if p.label.len() > 0 { p.label.clone() } else { tone_title(if p.name == "callout" { p.attr("tone") } else { p.name }) }
+        let title = if p.label.len() > 0 { p.label.clone() } else { tone_title(if p.name == "callout" { attr_value(p.attrs, "tone") ?? "" } else { p.name }) }
         return quote("${strong(title)}\n\n${p.body.trim()}")
     }
     match p.name {
         "tabs" => return headed_parts(p, frame.level)
         "cards" => return list_of_links(p, opts)
-        "files" if p.has("from") => {
+        "files" if attr_value(p.attrs, "from") is .Some(_) => {
             if frame.component >= opts.components.len() { return "" }
             for one in opts.components[frame.component].data {
-                if one.name == p.attr("from") { return "```txt\n${one.value.trim_end()}\n```" }
+                if one.name == (attr_value(p.attrs, "from") ?? "") { return "```txt\n${one.value.trim_end()}\n```" }
             }
             return ""
         }
@@ -598,7 +633,7 @@ priv fn quote(text: str) -> str {
 }
 
 /// Each part under a heading one level below the last one before it.
-priv fn headed_parts(p: bloody.Props, level: u64) -> str {
+priv fn headed_parts(p: Call, level: u64) -> str {
     let out = p.body.trim().clone()
     let marks = if level < 6 { "######"[0..level + 1] } else { "######" }
     for part in p.parts {
@@ -608,7 +643,7 @@ priv fn headed_parts(p: bloody.Props, level: u64) -> str {
     out
 }
 
-priv fn list_of_links(p: bloody.Props, opts: Options) -> str {
+priv fn list_of_links(p: Call, opts: Options) -> str {
     let out = p.body.trim().clone()
     if out.len() > 0 { out.push("\n\n") }
     for part in p.parts {
@@ -624,27 +659,26 @@ priv fn list_of_links(p: bloody.Props, opts: Options) -> str {
 priv fn end_fence(mut st: Plain, opts: Options) {
     let reports: Vec<str> = []
     let fence = read_info(mut reports, st.info, opts)
-    let code = st.code.to_str_range(0, if st.code.len() > 0 { st.code.len() - 1 } else { 0 }) ?? ""
+    fence.code.text = st.code.to_str_range(0, if st.code.len() > 0 { st.code.len() - 1 } else { 0 }) ?? ""
     let ticks = st.fence_len
     let first = st.fence_first.clone()
     let lead = st.fence_lead.clone()
     st.fence_len = 0
-    if fence.component < opts.components.len() {
-        if ask_text(fence.component, bloody.Props { name: fence.code.lang.clone(), attrs: fence.attrs.clone(), source: code.clone() }, opts) is .Some(form) {
-            add_led(mut st, form, first, lead)
-            return
-        }
+    if has_text(fence.component, opts) {
+        let form = ask_text(fence.component, Call { name: fence.code.lang.clone(), attrs: fence.attrs.clone(), source: fence.code.text.clone() }, mut st.given, opts)
+        add_led(mut st, form, first, lead)
+        return
     }
     if fence.code.tab.len() > 0 {
         add_led(mut st, "**${fence.code.tab}**", first, lead)
         first = lead.clone()
     }
     let (text, lang) = if fence.code.lang == "add" {
-        (bloody.highlight.add_versions(code)[0].text.clone(), "sh")
+        (bloody.highlight.add_versions(fence.code.text)[0].text.clone(), "sh")
     } else if is_npm(fence.code) {
-        (bloody.highlight.npm_commands(fence.code.lang, code), "sh")
+        (bloody.highlight.npm_commands(fence.code.lang, fence.code.text), "sh")
     } else {
-        bloody.highlight.plain(code_of(fence, code))
+        bloody.highlight.plain(fence.code)
     }
     let bar = ""
     for i in 0..ticks { bar.push(if st.fence_char == '~' { "~" } else { "`" }) }
@@ -659,16 +693,28 @@ priv fn plain_target(target: str, opts: Options) -> str {
     link_target(target, opts)
 }
 
-/// A line of text with its inline components, its links and its code made plain.
-priv fn plain_line(text: str, opts: Options) -> str {
-    let line = if text.contains(":var[") { fill(text, opts, true) } else { text.clone() }
-    if !line.contains("[") && !line.contains("{:") && !opts.math { return line.clone() }
+/// Whether `plain_line` would leave `text` as it is.
+priv fn is_plain(text: str, opts: Options) -> bool {
+    !opts.math && !text.contains("[") && !text.contains("{:")
+}
+
+/// A line of text with its inline components, its links and its code made plain. What components are
+/// given is put in `given`.
+priv fn plain_line(text: str, mut given: bloody.Props, opts: Options) -> str {
+    if text.contains(":var[") { return plain_words(fill(text, opts, true), mut given, opts) }
+    plain_words(text, mut given, opts)
+}
+
+/// `plain_line` for a line without variables.
+priv fn plain_words(line: str, mut given: bloody.Props, opts: Options) -> str {
+    if is_plain(line, opts) { return line.clone() }
+    let s: [u8] = line
     let out = std.bytes.Bytes.with_capacity(line.len() + 32)
     let copied: u64 = 0
     let i: u64 = 0
     let image = false
-    while i < line.len() {
-        let b = line.byte(i)
+    while i < s.len() {
+        let b = s[i]
         if b == '\\' {
             i += 2
             continue
@@ -692,8 +738,12 @@ priv fn plain_line(text: str, opts: Options) -> str {
             i = if end > i { end } else { i + 1 }
             continue
         }
-        if b == '!' && i + 1 < line.len() && line.byte(i + 1) == '[' { image = true }
-        if bloody.html.starts_at(line, i, "](") {
+        if b != '!' && b != ']' && b != ':' {
+            i += 1
+            continue
+        }
+        if b == '!' && i + 1 < s.len() && s[i + 1] == '[' { image = true }
+        if b == ']' && i + 1 < s.len() && s[i + 1] == '(' {
             let close = matching(line, i + 1, '(', ')')
             let end = i + 2
             while end < close && line.byte(end) != ' ' { end += 1 }
@@ -725,9 +775,8 @@ priv fn plain_line(text: str, opts: Options) -> str {
                     out.push_str(line[copied..i])
                     copied = d.end
                     i = d.end
-                    let form: Option<str> = if known { ask_text(found, props_of(d), opts) } else { .None }
-                    if form is .Some(drawn) {
-                        out.push_str(drawn)
+                    if known && has_text(found, opts) {
+                        out.push_str(ask_text(found, props_of(d), mut given, opts))
                     } else if d.name != "icon" {
                         out.push_str(d.label)
                     } else if attr_value(d.attrs, "label") is .Some(meaning) {

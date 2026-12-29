@@ -27,10 +27,23 @@ priv enum Kind {
     Equation
 }
 
+/// What a page wrote for one use of a component: a `bloody.Props` without what is the same for every
+/// use in the page. A big page has many of these.
+priv struct Call {
+    name: str = ""
+    label: str = ""
+    title: str = ""
+    target: str = ""
+    attrs: Vec<bloody.Attr> = []
+    body: str = ""
+    source: str = ""
+    parts: Vec<bloody.Part> = []
+}
+
 /// A use of a component found by the first step, filled in when the page is written.
 priv struct Use {
     kind: Kind = .Component
-    props: bloody.Props
+    props: Call
     /// The component's place in the list, or the list's length when none has that name.
     component: u64
     /// For a part: the use it belongs to. For a reference: the note's place in `notes`.
@@ -111,6 +124,9 @@ priv struct Pre {
     at: u64
     next_block: u64
     next_inline: u64
+    /// What the component being called is given. It holds the words of the page's language, which are
+    /// too many to copy for each.
+    given: bloody.Props
 }
 
 priv struct Directive {
@@ -181,6 +197,7 @@ priv fn read(src: str, opts: Options) -> Pre {
         at: 0,
         next_block: 0,
         next_inline: 0,
+        given: bloody.Props { labels: opts.labels.clone() },
     }
     let at: u64 = 0
     while at < src.len() {
@@ -825,14 +842,29 @@ priv fn find(components: Vec<bloody.Component>, name: str) -> u64 {
     components.len()
 }
 
-priv fn props_of(d: Directive) -> bloody.Props {
-    bloody.Props { name: d.name.clone(), label: d.label.clone(), target: d.target.clone(), attrs: d.attrs.clone() }
+priv fn props_of(move d: Directive) -> Call {
+    let Directive { name, label, target, attrs, .. } = d
+    Call { name, label, target, attrs }
+}
+
+/// Puts `call` in `given`, in place of what is there but the words.
+priv fn give(mut given: bloody.Props, move call: Call) {
+    let Call { name, label, title, target, attrs, body, source, parts } = call
+    given.name = name
+    given.label = label
+    given.title = title
+    given.target = target
+    given.attrs = attrs
+    given.body = body
+    given.source = source
+    given.parts = parts
 }
 
 /// Records a use of the component at `found` and answers its number.
-priv fn add_use(mut st: Pre, opts: Options, d: Directive, found: u64) -> u64 {
+priv fn add_use(mut st: Pre, opts: Options, move d: Directive, found: u64) -> u64 {
+    let title = title_of(mut st, opts, d.label)
     let props = props_of(d)
-    props.title = title_of(mut st, opts, d.label)
+    props.title = title
     let id = st.uses.len()
     st.uses.push(Use { props, component: found, owner: id, line: st.line })
     id
@@ -887,7 +919,7 @@ priv fn mark(mut st: Pre, kind: u8, id: u64, level: u64) {
 
 /// Opens a container for the component `d` names. One with no such component is opened all
 /// the same, so that its closing line is its own, and is reported when it is called.
-priv fn open_use(mut st: Pre, opts: Options, d: Directive, alert: bool) {
+priv fn open_use(mut st: Pre, opts: Options, move d: Directive, alert: bool) {
     let found = find(opts.components, d.name)
     let raw = found < opts.components.len() && opts.components[found].raw
     let id = add_use(mut st, opts, d, found)
@@ -898,7 +930,7 @@ priv fn open_use(mut st: Pre, opts: Options, d: Directive, alert: bool) {
 }
 
 /// Opens a `:::show`, whose content is read when the variable it names has the value it asks for.
-priv fn open_show(mut st: Pre, opts: Options, d: Directive) {
+priv fn open_show(mut st: Pre, opts: Options, move d: Directive) {
     let shown = is_shown(mut st.reports, d.attrs, opts.vars)
     let id = add_use(mut st, opts, d, opts.components.len())
     st.stack.push(Open { id, part: 0, has_part: false, raw: !shown, nested: 0, alert: false, show: true })
@@ -935,7 +967,7 @@ priv fn holder(st: Pre) -> u64 {
 }
 
 /// Starts the next part of the container at `at` in the stack.
-priv fn start_part(mut st: Pre, opts: Options, d: Directive, at: u64) {
+priv fn start_part(mut st: Pre, opts: Options, move d: Directive, at: u64) {
     let top = st.stack[at]
     let level = st.place.boxes[at]
     if top.has_part { mark(mut st, 'c', top.part, level) }
