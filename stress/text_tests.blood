@@ -1,0 +1,29 @@
+namespace stress
+
+test "a section is the same each time, and different from the next" {
+    assert section(1, 7) == section(1, 7)
+    assert section(1, 7) != section(1, 8)
+    assert section(2, 7) != section(1, 7)
+    assert section(1, 7).len() >= SECTION && section(1, 7).starts_with("## ")
+}
+
+/// Everything a page can have is in the text, and nothing of it is wrong.
+test "every section renders without a problem" {
+    let opts = bloody.markdown.Options { base_url: "/docs", components: bloody.ui.components() }
+    let whole: u64 = 0
+    for n in 0..60 {
+        let text = section(1, n)
+        let page = bloody.markdown.render(text, opts)
+        whole += text.len()
+        for i in 0..page.problems.len() {
+            let what = page.problems[i].clone()
+            assert "$n: $what" == ""
+        }
+        for note in page.warnings {
+            let what = note.text.clone()
+            assert "$n: $what" == ""
+        }
+        assert page.html.contains("bd-") && page.toc.len() > 0
+    }
+    assert whole > 60 * SECTION
+}
