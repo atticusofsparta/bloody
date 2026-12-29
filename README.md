@@ -13,7 +13,7 @@ Node.
 
 ## Start a site
 
-On Linux on x86-64, and in WSL, `bloody` is one file that needs nothing else:
+On Linux on x86-64, in WSL, and on a Mac with Apple silicon and macOS 15 or newer, `bloody` is one file that needs nothing else:
 
 ```sh
 curl -fsSL https://bloodydocs.com/install.sh | sh
