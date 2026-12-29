@@ -85,6 +85,15 @@ priv const PAGES_SCRIPT: str = r#"(function () {
   }
   // The folders around a row, and the one whose own page it is
   function around(a) { for (var out = [], d = a.parentNode.querySelector(':scope > details') || a.closest('details'); d; d = d.parentNode.closest('details')) out.unshift(d); return out; }
+  // Opens or closes a folder, without the motion that a reader's own click has
+  function fold(tree, box, open) {
+    if (box.open === open) return;
+    if (!('still' in tree.dataset)) {
+      tree.dataset.still = '';
+      requestAnimationFrame(function () { requestAnimationFrame(function () { delete tree.dataset.still; }); });
+    }
+    box.open = open;
+  }
   function mark(page) {
     var tree = side && side.querySelector('.bd-tree[data-part]'), next = page.tree;
     if (!tree || !next) return;
@@ -99,13 +108,12 @@ priv const PAGES_SCRIPT: str = r#"(function () {
     try { folders = JSON.parse(sessionStorage.getItem('bd-folders')) || {}; } catch (e) {}
     side.bdPlace();
     if (from) from.removeAttribute('aria-current');
-    tree.dataset.still = '';
     if (to) {
       around(to).forEach(function (folder) {
         var ours = row(tree, side.bdWay(folder)), box = ours && ours.querySelector('details');
         if (!box) return;
         if (box.dataset.to) side.bdFill(box, folder.querySelector('ul').outerHTML);
-        box.open = true;
+        fold(tree, box, true);
       });
       here = row(tree, side.bdWay(to));
       here = here && here.querySelector('a');
@@ -115,9 +123,8 @@ priv const PAGES_SCRIPT: str = r#"(function () {
     if (from) around(from).forEach(function (box) {
       if (here && box.contains(here) || folders[side.bdKey(box)] === 1) return;
       var theirs = row(next, side.bdWay(box));
-      if (theirs && !theirs.querySelector(':scope > details[open]')) box.open = false;
+      if (theirs && !theirs.querySelector(':scope > details[open]')) fold(tree, box, false);
     });
-    requestAnimationFrame(function () { requestAnimationFrame(function () { delete tree.dataset.still; }); });
     if (here && here.getClientRects().length) {
       var box = side.getBoundingClientRect(), at = here.getBoundingClientRect();
       if (at.top < box.top + 24 || at.bottom > box.bottom - 24) side.scrollTop += at.top - box.top - box.height / 2;
@@ -138,14 +145,13 @@ priv const PAGES_SCRIPT: str = r#"(function () {
     if (keys.length > 12) delete been[keys.shift()];
   }
 
-  var narrow = matchMedia('(max-width: 879.98px)');
   function show(page, e, back) {
     var old = main;
     if (window.getSelection) getSelection().removeAllRanges();
     all('dialog[open]').forEach(function (one) { one.close(); });
     main = doc.adoptNode(page.main);
-    // On a phone what is far below comes a little later, as on a page that loads
-    if (back || location.hash || !narrow.matches) delete root.dataset.late; else root.dataset.late = '';
+    // What is far below the window gets its layout a little later, unless that is where the reader goes
+    if (back || location.hash) delete root.dataset.late; else root.dataset.late = '';
     old.replaceWith(main);
     doc.title = page.title;
     now = page;
@@ -235,5 +241,16 @@ priv const PAGES_SCRIPT: str = r#"(function () {
   }
   doc.addEventListener('mouseover', early, { passive: true });
   doc.addEventListener('touchstart', early, { passive: true });
+
+  // Who sees the link to the next page has come to the end of this one
+  var seen = window.IntersectionObserver && !line.saveData && new IntersectionObserver(function (list) {
+    list.forEach(function (one) {
+      if (!one.isIntersecting) return;
+      seen.unobserve(one.target);
+      (window.requestIdleCallback || setTimeout)(function () { fetchFor(one.target); begun = null; });
+    });
+  });
+  function end() { seen.disconnect(); all('.bd-pager .bd-next[href]').forEach(function (a) { seen.observe(a); }); }
+  if (seen) { end(); doc.addEventListener('bd-page', end); }
 })();
 "#
