@@ -410,6 +410,12 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
     if path == "$base/llms.txt" { return text_reply(200, "text/plain; charset=utf-8", here.llms(s.sources[which], false)) }
     if path == "$base/llms-full.txt" { return text_reply(200, "text/plain; charset=utf-8", here.llms(s.sources[which], true)) }
 
+    if path.starts_with("$base/llms/") {
+        for file in here.llms_parts(s.sources[which]) {
+            if path == "$base/${file.path}" { return text_reply(200, "text/plain; charset=utf-8", file.text) }
+        }
+    }
+
     let url = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
     if s.sources[which].find(url) is .Some(index) {
         let body = page_body(mut s, which, index)
@@ -419,8 +425,14 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
         return document(mut s, 200, html.clone())
     }
     if url.ends_with(".md") {
-        let twin = if url == "$base/index.md" && s.sources[which].find(home) is .Some(_) { home.clone() } else { url[0..url.len() - 3].clone() }
-        if s.sources[which].find(twin) is .Some(index) { return text_reply(200, "text/markdown; charset=utf-8", here.page_markdown(s.sources[which], index)) }
+        // `/docs/guide.md` and `/docs/guide/index.md` are the same page or folder.
+        let twin = url[0..url.len() - 3].clone()
+        if twin.ends_with("/index") { twin = twin[0..twin.len() - 6].clone() }
+        if twin.len() == 0 { twin = "/" }
+        let src = s.sources[which]
+        if src.find(twin) is .Some(index) { return text_reply(200, "text/markdown; charset=utf-8", here.page_markdown(src, index)) }
+        if src.folders.contains(twin) { return text_reply(200, "text/markdown; charset=utf-8", folder_markdown(here, src, twin)) }
+        if twin == home { return text_reply(200, "text/markdown; charset=utf-8", here.llms(src, false)) }
     }
     if here.find_route(url) is .Some(index) {
         let html = here.draw_route(s.sources[which], index, true)
@@ -449,6 +461,7 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
     if path == "$base/robots.txt" { return text_reply(200, "text/plain; charset=utf-8", here.robots()) }
     if path == "$base/sitemap.xml" && here.origin.len() > 0 { return text_reply(200, "application/xml", here.sitemap(s.sources)) }
     if s.sources[which].folders.lookup(url) is .Some(first) { return sent_to(first) }
+    if url.ends_with(".md") { return text_reply(404, "text/markdown; charset=utf-8", missing_markdown(here)) }
     let missing = here.theme.not_found
     let html = missing(here, s.sources[which], true)
     document(mut s, 404, html.clone())

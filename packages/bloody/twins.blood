@@ -1,0 +1,231 @@
+/// The pages as Markdown: what a program reads instead of the HTML. Each says where it is from and
+/// where the list of all pages is, and its links lead on to Markdown. An address that is a folder's
+/// has a list of what is in the folder.
+namespace bloody
+
+/// The page at `index` as Markdown: its title, its address, where the list of all pages is, its
+/// description and its text, with components written out as plain Markdown. Links to pages lead to
+/// their Markdown, and with an `origin` every address is a whole one.
+pub fn Site.page_markdown(site: Site, src: Source, index: u64) -> str {
+    let opts = render_options(site, src)
+    let page = src.pages[index]
+    "${with_index(site, twin_top(site, page))}${twin_text(site, src, page, mut opts)}"
+}
+
+/// How the Markdown of `page` starts: its title, its address and its description.
+priv fn twin_top(site: Site, page: Page) -> str {
+    let out = "# ${page.title}\n\n"
+    if site.origin.len() > 0 { out.push("Source: ${site.full_url(page.url)}\n\n") }
+    if page.description.len() > 0 { out.push("> ${bloody.html.squash(page.description)}\n\n") }
+    out
+}
+
+/// `top`, the start of a page as Markdown, with a line that says where the list of all pages is. A
+/// program that was sent to one page finds the others by it, instead of guessing at addresses.
+priv fn with_index(site: Site, top: str) -> str {
+    let at = bloody.html.find_or_end(top, "\n\n", 0)
+    let mark = "\n\nSource: "
+    if top[at..].starts_with(mark) { at = bloody.html.find_or_end(top, "\n\n", at + mark.len()) }
+    let gap = if at < top.len() && top.contains(mark) { "\n" } else { "\n\n" }
+    "${top[0..at]}${gap}All pages: ${site.full_url(site.route_url("/llms.txt"))}${top[at..]}"
+}
+
+/// The text of `page` as Markdown. `opts` are the same for every page of its source.
+priv fn twin_text(site: Site, src: Source, page: Page, mut opts: bloody.markdown.Options) -> str {
+    opts.file = page.file.clone()
+    "${markdown_links(site, src, bloody.markdown.to_markdown(page.body, opts).trim())}\n"
+}
+
+/// `text`, which is Markdown, with links to pages of the site leading to their Markdown, and with
+/// every address on the site a whole one when the site has an `origin`. Code stays as it is.
+priv fn markdown_links(site: Site, src: Source, text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 512)
+    // What the block of code the line is in ends with, or empty outside of one.
+    let fence = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let end = std.num.min(bloody.html.find_or_end(text, "\n", at) + 1, text.len())
+        let line = text[at..end]
+        at = end
+        let mark = fence_of(line)
+        if fence.len() > 0 {
+            if mark.len() >= fence.len() && mark.starts_with(fence) && line.trim() == mark { fence = "" }
+            out.push_str(line)
+        } else if mark.len() > 0 {
+            fence = mark
+            out.push_str(line)
+        } else {
+            push_links(mut out, site, src, line)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The run of three or more backticks or tildes that `line` starts with, or empty.
+priv fn fence_of(line: str) -> str {
+    let from: u64 = 0
+    // A block of code can be in a list or a quote.
+    while from < line.len() && (line.byte(from) == ' ' || line.byte(from) == '>') { from += 1 }
+    if from == line.len() || (line.byte(from) != '`' && line.byte(from) != '~') { return "" }
+    let end = from
+    while end < line.len() && line.byte(end) == line.byte(from) { end += 1 }
+    if end - from < 3 { return "" }
+    line[from..end].clone()
+}
+
+/// Appends `line` with the addresses in its links made whole.
+priv fn push_links(mut out: std.bytes.Bytes, site: Site, src: Source, line: str) {
+    let done: u64 = 0
+    let at: u64 = 0
+    while at < line.len() {
+        if line.byte(at) == '`' {
+            // Code in the line: on to the run of as many backticks that ends it.
+            let end = at
+            while end < line.len() && line.byte(end) == '`' { end += 1 }
+            let close = bloody.html.find_or_end(line, line[at..end], end)
+            at = if close == line.len() { end } else { close + (end - at) }
+            continue
+        }
+        if !bloody.html.starts_at(line, at, "](/") {
+            at += 1
+            continue
+        }
+        let from = at + 2
+        let end = from
+        while end < line.len() && line.byte(end) != ')' && line.byte(end) > ' ' { end += 1 }
+        out.push_str(line[done..from])
+        out.push_str(markdown_address(site, src, line[from..end].clone()))
+        done = end
+        at = end
+    }
+    out.push_str(line[done..])
+}
+
+/// `url`, an address on the site: that of the Markdown when it is a page's or a folder's.
+priv fn markdown_address(site: Site, src: Source, url: str) -> str {
+    if url.starts_with("//") { return url.clone() }
+    let cut = std.num.min(bloody.html.find_or_end(url, "#", 0), bloody.html.find_or_end(url, "?", 0))
+    let page = url[0..cut].clone()
+    let known = src.find(page) is .Some(_) || src.folders.contains(page) || site.facts.contains(page)
+    if !known { return site.full_url(url) }
+    "${site.full_url(site.markdown_url(page))}${url[cut..]}"
+}
+
+/// The Markdown of the folder at `url`, which has no page of its own: a list of the pages and the
+/// folders directly in it.
+priv fn folder_markdown(site: Site, src: Source, url: str) -> str {
+    let out = with_index(site, "# ${folder_name(src, url)}\n\n")
+    out.push("These pages are in ${site.full_url(url)}.\n\n")
+    for page in src.pages {
+        if page.index && parent_of(page.url) == url { out.push(listed_page(site, page)) }
+    }
+    for inner in src.folders.keys_view() {
+        if parent_of(inner) != url { continue }
+        out.push("- [${folder_name(src, inner)}](${site.full_url(site.markdown_url(inner))}): a folder with more pages\n")
+    }
+    out
+}
+
+/// The line of a list that names `page`, with the address of its Markdown.
+priv fn listed_page(site: Site, page: Page) -> str {
+    let about = if page.description.len() > 0 { ": ${bloody.html.squash(page.description)}" } else { "" }
+    "- [${page.title}](${site.full_url(site.markdown_url(page.url))})$about\n"
+}
+
+/// The name of the folder at `url`, as the sidebar has it.
+priv fn folder_name(src: Source, url: str) -> str {
+    let plain = folder_title(leaf_of(url))
+    let names: Vec<str> = []
+    folder_names(src.tree, "$url/", mut names)
+    if names.len() == 0 || names.contains(plain) { return plain }
+    // A folder that holds nothing but another one has the same pages as that, and comes before it.
+    let at: u64 = 0
+    let above = parent_of(url)
+    while above.len() > src.base_url.len() && !src.pages.any(|p| p.url.starts_with("$above/") && !p.url.starts_with("$url/")) {
+        at += 1
+        above = parent_of(above)
+    }
+    names[std.num.min(at, names.len() - 1)].clone()
+}
+
+/// Appends the names of the folders of `nodes` that have no page and hold only pages under `start`,
+/// outermost first.
+priv fn folder_names(nodes: Vec<Node>, start: str, mut names: Vec<str>) {
+    for node in nodes {
+        if node is Node.Folder { name, url, children, .. } {
+            if url.len() == 0 && all_under(children, start) { names.push(name.clone()) }
+            folder_names(children, start, mut names)
+        }
+    }
+}
+
+/// Whether `nodes` lead to pages, and all of them have an address that starts with `start`.
+priv fn all_under(nodes: Vec<Node>, start: str) -> bool {
+    let some = false
+    for node in nodes {
+        match node {
+            .Page { url, external, .. } => {
+                if external { continue }
+                if !url.starts_with(start) { return false }
+                some = true
+            }
+            .Folder { url, children, .. } => {
+                if url.len() > 0 && !url.starts_with(start) { return false }
+                if children.len() > 0 && !all_under(children, start) { return false }
+                some = true
+            }
+            .Separator { .. } => {}
+        }
+    }
+    some
+}
+
+/// The Markdown that a build writes besides that of the pages: a list for each folder without a
+/// page, and every folder's as `index.md` in the folder too, where some programs look for it. The
+/// home page, when the program draws it, has `index`, the text of `llms.txt`.
+priv fn folder_twins(site: Site, src: Source, index: str) -> Vec<File> {
+    let out: Vec<File> = []
+    for url in src.folders.keys_view() {
+        if site.find_route(url) is .Some(_) { continue }
+        let text = folder_markdown(site, src, url)
+        let local = decode_address(site.local_path(url))
+        out.push(File { path: "$local.md", text: text.clone() })
+        out.push(File { path: "$local/index.md", text })
+    }
+    let home = site.route_url("/")
+    if src.find(if home.len() == 0 { "/" } else { home }) is .None {
+        out.push(File { path: "${lang_prefix(site)}/index.md", text: index.clone() })
+    }
+    out
+}
+
+/// The addresses that are the start of another page's.
+priv fn holders_of(src: Source) -> Map<str, bool> {
+    let out: Map<str, bool> = Map.new()
+    for page in src.pages {
+        let above = parent_of(page.url)
+        while above.len() > 0 && !out.contains(above) {
+            out.insert(above.clone(), true)
+            above = parent_of(above)
+        }
+    }
+    out
+}
+
+/// A line for programs at the top of the document at `url`: where its Markdown is, if it is a page,
+/// and where the list of all pages is. A program that was given the HTML has no other way to know,
+/// since what turns a document into text leaves out its head. Nobody sees it, and `inert` keeps it
+/// from the keyboard, from being found or copied, and from being read aloud. A theme puts it first
+/// in the `<body>`.
+pub fn Site.program_note(site: Site, url: str) -> str {
+    let all = bloody.html.escape(site.route_url("/llms.txt"))
+    let own = ""
+    if site.facts.contains(url) { own = "this page is at <a href=\"${bloody.html.escape(site.markdown_url(url))}\">${bloody.html.escape(site.markdown_url(url))}</a> and " }
+    "<p inert style=\"position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)\">As Markdown, ${own}a list of all pages at <a href=\"$all\">$all</a>.</p>\n"
+}
+
+/// `404.md`: what a host can answer when a program asks for Markdown that is not there, instead of
+/// the page for people.
+priv fn missing_markdown(site: Site) -> str {
+    "# Not found\n\nThere is no page at this address. This file lists all pages: ${site.full_url(site.route_url("/llms.txt"))}\n"
+}

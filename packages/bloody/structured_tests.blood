@@ -1,0 +1,79 @@
+/// The page as an article, the way to it, and the documents that lead on to a page.
+namespace bloody
+
+/// What the documents in `html` say about themselves as JSON-LD, one after another.
+priv fn said_in(html: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let mark = "<script type=\"application/ld+json\">"
+    let at = bloody.html.find_or_end(html, mark, 0)
+    while at < html.len() {
+        let end = bloody.html.find_or_end(html, "</script>", at)
+        out.push(html[at + mark.len()..end].clone())
+        at = bloody.html.find_or_end(html, mark, end)
+    }
+    out
+}
+
+test "a page is an article, with the days that are known and who publishes it" {
+    let site = Site { title: "Tidy", theme: Theme.plain(), origin: "https://tidy.example", root: "/x" }
+    let days = Facts { date: "2026-12-01", updated: "2026-12-28" }
+    site.facts.insert("/x/docs/a", days)
+    site.facts.insert("/x/docs/b", Facts { index: false })
+    let said = said_in(site.head_tags("Rules </script>", "What \"goes\" where.", "/x/docs/a"))
+    assert said.len() == 1 && !said[0].contains("<")
+    let doc = std.json.Doc.parse(said[0])?.root()
+    assert argument(doc, "@type") == "TechArticle" && argument(doc, "headline") == "Rules </script>"
+    assert argument(doc, "description") == "What \"goes\" where." && argument(doc, "url") == "https://tidy.example/x/docs/a"
+    assert argument(doc, "datePublished") == "2026-12-01" && argument(doc, "dateModified") == "2026-12-28"
+    assert doc.get("author") is .None && doc.get("publisher") is .None
+
+    site.publisher = Publisher { name: "Tidy & Co", url: "https://co.example", logo: "/logo.png" }
+    site.facts.insert("/x/docs/a", Facts {})
+    said = said_in(site.head_tags("Rules", "", "/x/docs/a"))
+    assert !said[0].contains("date") && !said[0].contains("description")
+    let who = "{\"@type\":\"Organization\",\"name\":\"Tidy & Co\",\"url\":\"https://co.example\",\"logo\":{\"@type\":\"ImageObject\",\"url\":\"https://tidy.example/x/logo.png\"}}"
+    assert said[0].contains("\"author\":$who,\"publisher\":$who")
+
+    // A page that search engines leave out, a route, and a site that does not know its address.
+    assert said_in(site.head_tags("B", "", "/x/docs/b")).len() == 0 && said_in(site.head_tags("Home", "", "/x/")).len() == 0
+    site.origin = ""
+    assert said_in(site.head_tags("Rules", "", "/x/docs/a")).len() == 0
+}
+
+test "the way to a page is a list of whole addresses" {
+    let site = Site { title: "Tidy", theme: Theme.plain(), origin: "https://tidy.example" }
+    let trail: Vec<Crumb> = [Crumb { title: "Guides", url: "/docs" }, Crumb { title: "A label" }, Crumb { title: "Rules", url: "/docs/rules" }]
+    let said = said_in(site.breadcrumb_data(trail, "Order", "/docs/rules/order"))
+    let list = std.json.Doc.parse(said[0])?.root()
+    let steps = list.get("itemListElement").get()?
+    assert steps.len() == 3 && argument(steps.at(1).get()?, "item") == "https://tidy.example/docs/rules" && argument(steps.at(2).get()?, "name") == "Order"
+    assert site.breadcrumb_data([Crumb { title: "A label" }], "Order", "/docs/order") == ""
+    site.origin = ""
+    assert site.breadcrumb_data(trail, "Order", "/docs/rules/order") == ""
+}
+
+test "an address that leads on has the preview of the page it leads to" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "guide/rules.md", text: "---\ntitle: Rules\ndescription: Say what goes where.\n---\n\nText.\n" }])?
+        site.origin = "https://tidy.example"
+        site.head = "<script>count()</script>"
+        let _ = build(site)?
+        for file in ["index.html", "docs/index.html", "docs/guide/index.html"] {
+            let html = std.sys.Fs.read_text("/work/out/$file")?
+            assert html.contains("content=\"0; url=/docs/guide/rules\"") && html.contains("<title>Rules - Plain</title>")
+            assert html.contains("<link rel=\"canonical\" href=\"https://tidy.example/docs/guide/rules\">")
+            assert html.contains("<meta property=\"og:title\" content=\"Rules\">") && html.contains("<meta property=\"og:description\" content=\"Say what goes where.\">")
+            // A visit that goes on by itself is not counted twice.
+            assert !html.contains("count()")
+        }
+    }
+}
+
+test "a publisher has a name, a whole address and a logo that is there" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hello.\n" }])?
+        site.publisher = Publisher { url: "co.example", logo: "/logo.png" }
+        let said = build_error(site)
+        assert said.contains("a publisher needs a `name`") && said.contains("`co.example` should be a whole address") && said.contains("/logo.png")
+    }
+}

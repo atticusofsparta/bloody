@@ -1,0 +1,95 @@
+/// The skills that a site hands to agents: found, checked, packed and listed.
+namespace bloody
+
+priv fn skilled(files: Vec<File>) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in files {
+        std.sys.Fs.make_dir_all(parent_of("/work/skills/${f.path}"))?
+        std.sys.write_text("/work/skills/${f.path}", f.text)?
+    }
+    let site = site_with([File { path: "index.md", text: "Hello.\n" }, File { path: "install.md", text: "Get it.\n" }])?
+    site.title = "Tidy"
+    site.description = "Keeps \"folders\" in order."
+    site.origin = "https://tidy.example"
+    site.root = "/x"
+    site.skills = "/work/skills"
+    site
+}
+
+test "a site has a skill that says how to read its docs" {
+    provide { std.sys.MemFs } {
+        let site = skilled([])?
+        site.skills = ""
+        let _ = build(site)?
+        let text = std.sys.Fs.read_text("/work/out/skill.md")?
+        let doc = split_frontmatter(text)?
+        assert doc.frontmatter.extra.any(|one| one.name == "name" && one.value == "tidy-docs")
+        assert doc.frontmatter.description == "Find and read the documentation of Tidy. Use it to answer a question about Tidy, or before doing something with it. Keeps \"folders\" in order."
+        assert text.contains("https://tidy.example/x/llms.txt") && text.contains("https://tidy.example/x/llms-full.txt") && text.contains("https://tidy.example/x/docs.md")
+        let own = "/work/out/.well-known/agent-skills"
+        assert std.sys.Fs.read_text("$own/tidy-docs/SKILL.md")? == text
+        let list = std.json.Doc.parse(std.sys.Fs.read_text("$own/index.json")?)?.root()
+        assert argument(list, "$$schema") == "https://schemas.agentskills.io/discovery/0.2.0/schema.json"
+        let skill = list.get("skills").get()?.at(0).get()?
+        assert argument(skill, "name") == "tidy-docs" && argument(skill, "type") == "skill-md"
+        assert argument(skill, "url") == "/x/.well-known/agent-skills/tidy-docs/SKILL.md"
+        assert argument(skill, "digest") == digest_of(std.bytes.of_str(text))
+        assert std.sys.Fs.read_text("/work/out/llms.txt")?.contains("\n## Skills for agents\n\n- [tidy-docs](https://tidy.example/x/skill.md): Find and read")
+
+        // It is made for who would use it, and only when it can say something.
+        site.docs_skill = false
+        assert docs_skill(site, site.load()?) is .None
+        site.docs_skill = true
+        site.origin = ""
+        assert build(site)?.removed == 4 && !std.sys.Fs.exists("/work/out/skill.md")?
+    }
+}
+
+test "the skills of a site are published with their files" {
+    provide { std.sys.MemFs } {
+        let site = skilled([
+            File { path: "sort-files/SKILL.md", text: "---\nname: sort-files\ndescription: Sorts files. Use it when a folder is a mess.\nlicense: MIT\nmetadata:\n  version: \"1.0\"\n---\n\nSee [the rules](references/rules.md).\n" },
+            File { path: "sort-files/references/rules.md", text: "First things first.\n" },
+            File { path: "sort-files/scripts/sort.sh", text: "#!/bin/sh\n" },
+            File { path: "sort-files/.draft", text: "secret" },
+            File { path: "notes.txt", text: "No skill." },
+        ])?
+        site.docs_skill = false
+        let _ = build(site)?
+        let own = "/work/out/.well-known/agent-skills"
+        assert std.sys.Fs.read_text("$own/sort-files/references/rules.md")? == "First things first.\n"
+        assert !std.sys.Fs.exists("$own/sort-files/.draft")? && !std.sys.Fs.exists("$own/notes.txt")?
+        let archive = std.sys.Fs.read("$own/sort-files.tar.gz")?
+        let list = std.sys.Fs.read_text("$own/index.json")?
+        assert list.contains("\"type\": \"archive\"") && list.contains("/x/.well-known/agent-skills/sort-files.tar.gz") && list.contains(digest_of(archive))
+        let tar = std.compress.gzip.decompress(archive, 100000)?
+        assert tar.len() % 512 == 0 && tar.len() == 512 * 8
+        let text = std.text.from_utf8_lossy(tar)
+        assert text.starts_with("SKILL.md\u{0}") && text.contains("references/rules.md\u{0}") && text.contains("scripts/sort.sh\u{0}")
+        assert text[257..265] == "ustar\u{0}00" && text[1024 + 100..1024 + 107] == "0000644"
+        // The only one is what `/skill.md` has, where its links lead elsewhere.
+        assert std.sys.Fs.read_text("/work/out/skill.md")?.contains("[the rules](https://tidy.example/x/.well-known/agent-skills/sort-files/references/rules.md)")
+    }
+}
+
+test "what an agent would leave out without a word stops the build" {
+    provide { std.sys.MemFs } {
+        let site = skilled([
+            File { path: "Sort/SKILL.md", text: "---\nname: Sort\ndescription: Sorts.\n---\n" },
+            File { path: "other/SKILL.md", text: "---\nname: another\n---\n" },
+            File { path: "bare/SKILL.md", text: "Words.\n" },
+        ])?
+        let said = build_error(site)
+        assert said.contains("/work/skills/Sort/SKILL.md: `Sort` should have at most 64 small letters")
+        assert said.contains("/work/skills/other/SKILL.md: its `name` is `another`, which has to be the name of its folder, `other`")
+        assert said.contains("/work/skills/bare/SKILL.md: a skill needs a `name` at its top: `name: bare`") && said.contains("needs a `description`")
+        site.skills = "/work/none"
+        assert build_error(site).contains("`/work/none`")
+    }
+}
+
+test "the name of the docs is one that a skill can have" {
+    assert docs_name("Tidy", "https://tidy.example") == "tidy-docs" && docs_name("Tidy & Co. Docs", "") == "tidy-co-docs" && docs_name("Docs", "") == "docs"
+    assert docs_name("整理", "https://tidy.example") == "tidy-example-docs"
+    assert is_skill_name(docs_name("A very long title that goes on and on and on and on, for more than anybody reads", ""))
+    for name in ["", "-a", "a-", "a--b", "A", "a_b"] { assert !is_skill_name(name) }
+}

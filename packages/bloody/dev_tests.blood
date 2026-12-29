@@ -67,7 +67,10 @@ test "the address of a folder sends the reader on, unless something is there" {
             let reply = server.respond(path)
             assert reply.status == 302 && reply.location == "/docs/guide/deep/first"
         }
-        assert server.respond("/docs/guide.md").status == 404
+        assert text_of(server.respond("/docs/guide.md")).contains("[Deep](/docs/guide/deep.md)")
+        assert text_of(server.respond("/docs/guide/deep/index.md")).contains("[First](/docs/guide/deep/first.md)")
+        let lost = server.respond("/docs/nothing.md")
+        assert lost.status == 404 && lost.kind == "text/markdown; charset=utf-8" && text_of(lost).contains("/llms.txt")
         std.sys.write_text("/dev/public/docs/guide/index.html", "<p>Mine</p>")?
         assert text_of(server.respond("/docs/guide")) == "<p>Mine</p>"
     }
