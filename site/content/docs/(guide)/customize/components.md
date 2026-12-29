@@ -244,6 +244,14 @@ let theme = bloody.ui.theme()
 theme.script.push("\ndocument.querySelectorAll('.frame').forEach(function (el) { el.tabIndex = 0; });\n")
 ```
 
+A script that puts rendered content on the page itself, such as an answer it fetched, says so with the event
+`bd-arrive`. Tabs, copy buttons and the other components in it then work like those that were there from the start:
+
+```js
+box.innerHTML = html;
+box.dispatchEvent(new Event('bd-arrive', { bubbles: true }));
+```
+
 ## Test it
 
 A component is a function, so a test can call it:
