@@ -172,12 +172,13 @@ pub fn Server.new(site: Site) -> Server {
     }
 }
 
-/// Reads the content again when a file changed. Answers whether one did.
+/// Does what `Server.refresh` says.
 @overflow(wrap)
-pub fn Server.refresh(mut s: Server) -> bool needs { std.sys.Fs } {
+priv fn refresh_watched(mut s: Server) -> bool needs { std.sys.Fs, bloody.Watch } {
     let stamp = stamp_site(s.site)
     let whole = stamp_files(stamp, s.included)
     if s.read && whole.all == s.stamp.all { return false }
+    let work = Watch.began(if s.read { "reload" } else { "load" })
     s.read = true
     s.stamp = whole
     s.made.clear()
@@ -185,9 +186,11 @@ pub fn Server.refresh(mut s: Server) -> bool needs { std.sys.Fs } {
     s.next = 0
     s.errors.clear()
     let sources = try {
-        s.site.load_all()?
+        load_watched(s.site)?
     } catch {
         e => {
+            Watch.failed(e.path, e.message)
+            Watch.ended(work)
             // The pages that last loaded are still served, under the error.
             s.errors.push(e)
             return true
@@ -209,11 +212,12 @@ pub fn Server.refresh(mut s: Server) -> bool needs { std.sys.Fs } {
         s.ready.push(Ready { site: here, opts })
     }
     s.sources = sources
+    Watch.ended(work)
     true
 }
 
 /// The rendered page at `index` of the source at `which`, rendered now if it changed.
-priv fn page_body(mut s: Server, which: u64, index: u64) -> bloody.markdown.Rendered {
+priv fn page_body(mut s: Server, which: u64, index: u64) -> bloody.markdown.Rendered needs { bloody.Watch } {
     let page = s.sources[which].pages[index].clone()
     let lang = page.lang
     let file = page.file
@@ -223,22 +227,22 @@ priv fn page_body(mut s: Server, which: u64, index: u64) -> bloody.markdown.Rend
         if kept.text == text && kept.shared == s.shared { return kept.body.clone() }
     }
     s.ready[which].opts.file = page.file.clone()
+    let work = Watch.page(page.url, file)
     let body = bloody.markdown.render(page.body, s.ready[which].opts)
+    Watch.ended(work)
     s.kept.insert(key, Kept { text, shared: s.shared, body: body.clone() })
     body
 }
 
 /// Every rendered page of the source at `which`.
-priv fn all_bodies(mut s: Server, which: u64) -> Vec<bloody.markdown.Rendered> {
+priv fn all_bodies(mut s: Server, which: u64) -> Vec<bloody.markdown.Rendered> needs { bloody.Watch } {
     let out: Vec<bloody.markdown.Rendered> = []
     for i in 0..s.sources[which].pages.len() { out.push(page_body(mut s, which, i)) }
     out
 }
 
-/// Renders one page that has not been looked at since the content changed and, after the last,
-/// checks every link. Answers whether anything was left to do; `problems` is complete when
-/// nothing is.
-pub fn Server.check_next(mut s: Server) -> bool needs { std.sys.Fs } {
+/// Does what `Server.check_next` says.
+priv fn check_watched(mut s: Server) -> bool needs { std.sys.Fs, bloody.Watch } {
     if s.checked || !s.read { return false }
     if s.errors.len() > 0 || s.sources.len() == 0 {
         s.checked = true
@@ -255,8 +259,10 @@ pub fn Server.check_next(mut s: Server) -> bool needs { std.sys.Fs } {
     }
     let bodies: Vec<Vec<bloody.markdown.Rendered>> = []
     for which in 0..s.sources.len() { bodies.push(all_bodies(mut s, which)) }
+    let work = Watch.began("links")
     s.problems = s.known.problems(s.sources, bodies)
     s.noted = s.known.notes(s.sources, bodies)
+    Watch.ended(work)
     s.checked = true
     true
 }
@@ -309,8 +315,8 @@ pub fn Site.respond(site: Site, target: str) -> Reply needs { std.sys.Fs } {
     server.respond(target)
 }
 
-/// Answers a `GET` for `target`, the path and query of a request, from what `refresh` last read.
-pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } {
+/// Does what `Server.respond` says.
+priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs, bloody.Watch } {
     let query = bloody.html.find_or_end(target, "?", 0)
     let path = target[0..query].clone()
     if path == "/__bloody/rev" { return text_reply(200, "application/json", state_json(s)) }
@@ -392,7 +398,7 @@ priv fn file_bytes(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
 }
 
 /// The file of search or the graph at `path`, made when one of them is first asked for.
-priv fn respond_made(mut s: Server, path: str) -> Option<str> {
+priv fn respond_made(mut s: Server, path: str) -> Option<str> needs { bloody.Watch } {
     let assets = s.known.asset_url("")
     if !path.starts_with(assets) { return .None }
     if s.made.lookup(path) is .Some(json) { return .Some(json) }

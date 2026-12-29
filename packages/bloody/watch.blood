@@ -50,3 +50,69 @@ pub shareable service Watch default Watch.Nobody {
 
 /// Tells nobody. It is what a program has that provides no other.
 pub layer Watch.Nobody: Watch {}
+
+/// The kind of address that `target` is on `site`, which was answered with `reply`: the address of a
+/// route, or one with a name in braces for what differs, such as `/docs/{page}`. Empty when it
+/// matched nothing.
+priv fn route_of(site: Site, target: str, reply: Reply) -> str {
+    if reply.status >= 400 { return "" }
+    let path = target[0..bloody.html.find_or_end(target, "?", 0)].clone()
+    let here = site.in_language(site.lang_of(path))
+    let url = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    if path.starts_with(here.asset_url("")) { return "${here.asset_url("")}{file}" }
+    if here.find_route(url) is .Some(_) { return url }
+    let docs = here.docs_url()
+    if url == docs { return docs }
+    let under = if docs == "/" { "/" } else { "$docs/" }
+    if path.starts_with(under) {
+        if reply.kind.starts_with("text/html") { return "$under{page}" }
+        if path.ends_with(".md") { return "$under{page}.md" }
+        return "$under{file}"
+    }
+    "${site.root}/{file}"
+}
+
+// What follows is for a program that does the framework's work itself, with nobody to tell.
+
+/// Builds the whole site into `site.out`. Nothing is written when a page or a link has a problem, or
+/// when the folder has files that no build wrote.
+pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
+    provide { Watch.Nobody } { build_watched(site)? }
+}
+
+/// Renders every page of `src`, in order.
+pub fn Site.render_all(site: Site, src: Source) -> Vec<bloody.markdown.Rendered> {
+    provide { Watch.Nobody } { render_watched(site, src) }
+}
+
+/// Loads every language of the site, in the order of `Site.locales`.
+pub fn Site.load_all(site: Site) -> Vec<Source> needs { std.sys.Fs } fails { Error } {
+    provide { Watch.Nobody } { load_watched(site)? }
+}
+
+/// Reads the content again when a file changed. Answers whether one did.
+pub fn Server.refresh(mut s: Server) -> bool needs { std.sys.Fs } {
+    provide { Watch.Nobody } { refresh_watched(mut s) }
+}
+
+/// Renders one page that has not been looked at since the content changed and, after the last,
+/// checks every link. Answers whether anything was left to do; `problems` is complete when
+/// nothing is.
+pub fn Server.check_next(mut s: Server) -> bool needs { std.sys.Fs } {
+    provide { Watch.Nobody } { check_watched(mut s) }
+}
+
+/// Answers a `GET` for `target`, the path and query of a request, from what `refresh` last read.
+pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } {
+    provide { Watch.Nobody } { respond_watched(mut s, target) }
+}
+
+/// Serves the site until the program is stopped.
+pub fn serve(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    provide { Watch.Nobody } { serve_watched(site, at)? }
+}
+
+/// Serves the built site in `site.out` until the program is stopped.
+pub fn preview(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio } fails { Error } {
+    provide { Watch.Nobody } { preview_watched(site, at)? }
+}

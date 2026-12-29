@@ -28,6 +28,7 @@ priv const MANIFEST_NOTE: str = "# The files `build` wrote here. The next build 
 priv struct Output {
     dir: str
     written: Vec<str> = []
+    bytes: u64 = 0
     /// Folders that are known to exist.
     dirs: Map<str, bool> = Map.new()
 }
@@ -49,6 +50,7 @@ priv fn put_bytes(mut out: Output, file: str, move bytes: Vec<u8>) needs { std.s
     let name = if file.starts_with("/") { file[1..].clone() } else { file.clone() }
     let path = join_path(out.dir, name)
     let dir = parent_of(path)
+    out.bytes += bytes.len()
     if dir.len() > 0 && !out.dirs.contains(dir) {
         try {
             std.sys.Fs.make_dir_all(dir)?
@@ -210,13 +212,15 @@ pub fn Site.render(site: Site, src: Source, index: u64) -> bloody.markdown.Rende
     bloody.markdown.render(src.pages[index].body, opts)
 }
 
-/// Renders every page of `src`, in order.
-pub fn Site.render_all(site: Site, src: Source) -> Vec<bloody.markdown.Rendered> {
+/// Does what `Site.render_all` says.
+priv fn render_watched(site: Site, src: Source) -> Vec<bloody.markdown.Rendered> needs { bloody.Watch } {
     let opts = render_options(site, src)
     let out: Vec<bloody.markdown.Rendered> = []
     for page in src.pages {
+        let work = Watch.page(page.url, page.file)
         opts.file = page.file.clone()
         out.push(bloody.markdown.render(page.body, opts))
+        Watch.ended(work)
     }
     out
 }
@@ -303,18 +307,22 @@ priv fn put_media(mut out: Output, site: Site, src: Source, bodies: Vec<bloody.m
     }
 }
 
-/// Builds the whole site into `site.out`. Nothing is written when a page or a link has a problem, or
-/// when the folder has files that no build wrote.
-pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
+/// Does what `build` says. Work that fails is left without an end, so that whoever is watching sees
+/// where it went wrong.
+priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fails { Error } {
     let taken = out_problem(site)
     if taken.len() > 0 { fail Error { path: "Site.out", message: taken } }
-    let sources = site.load_all()?
+    let sources = load_watched(site)?
     let known = site.in_language(site.default_lang()).knowing(sources)
     let rendered: Vec<Vec<bloody.markdown.Rendered>> = []
-    for src in sources { rendered.push(known.in_language(src.lang).render_all(src)) }
+    let rendering = Watch.began("render")
+    for src in sources { rendered.push(render_watched(known.in_language(src.lang), src)) }
+    Watch.ended(rendering)
+    let checking = Watch.began("links")
     let problems = known.problems(sources, rendered)
     if problems.len() > 0 { fail joined(problems) }
     let notes = known.notes(sources, rendered)
+    Watch.ended(checking)
 
     let out = Output { dir: site.out.clone() }
     // A build that is cut short leaves the next one a folder it knows.
@@ -326,6 +334,7 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
     known.versions.push(Attr { name: "bloody.js", value: content_hash(known.theme.script) })
     put(mut out, "assets/bloody.css", css)?
     put(mut out, "assets/bloody.js", known.theme.script)?
+    let indexing = Watch.began("search")
     for s in 0..sources.len() {
         let here = known.in_language(sources[s].lang)
         records += count_records(sources[s], rendered[s])
@@ -333,8 +342,10 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
         known.versions.push(Attr { name: files[0].path.clone(), value: content_hash(files[0].text) })
         for file in files { put(mut out, "assets/${file.path}", file.text)? }
     }
+    Watch.ended(indexing)
 
     let pages: u64 = 0
+    let writing = Watch.began("write")
     for s in 0..sources.len() {
         let src = sources[s]
         let here = known.in_language(src.lang)
@@ -351,7 +362,9 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
             let at = here.local_path(here.route_url(here.routes[i].url))
             put(mut out, if at == "/" || at.len() == 0 { "index.html" } else { "$at/index.html" }, here.draw_route(src, i, false))?
         }
+        let copying = Watch.began("media")
         put_media(mut out, here, src, rendered[s])?
+        Watch.ended(copying)
         let prefix = lang_prefix(here)
         put(mut out, "$prefix/llms.txt", here.llms(src, false))?
         put(mut out, "$prefix/llms-full.txt", here.llms(src, true))?
@@ -371,9 +384,19 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
     put(mut out, "404.html", missing(here, sources[0], false))?
     put(mut out, "robots.txt", here.robots())?
     if site.origin.len() > 0 { put(mut out, "sitemap.xml", here.sitemap(sources))? }
+    Watch.ended(writing)
+    let copying = Watch.began("public")
     if file_exists(site.ui_built) { copy_tree(mut out, site.ui_built, "assets/ui")? }
     if file_exists(site.public_dir) { copy_tree(mut out, site.public_dir, "")? }
+    Watch.ended(copying)
+    let sweeping = Watch.began("sweep")
     let removed = sweep(mut out)?
+    Watch.ended(sweeping)
+    Watch.counted("pages", pages)
+    Watch.counted("records", records)
+    Watch.counted("files", out.written.len())
+    Watch.counted("bytes", out.bytes)
+    Watch.counted("removed", removed)
     Built { pages, records, out: out.dir, removed, notes: notes }
 }
 
