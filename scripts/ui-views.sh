@@ -3,6 +3,9 @@
 #
 #   scripts/ui-views.sh [site folder]        the folder defaults to site
 #
+# The project is the folder this is run in, so the script can stay in a checkout of Bloody:
+# `../bloody/scripts/ui-views.sh docs`.
+#
 # A view is one Blood file: a `Model`, a `Msg`, and the functions `draw` and `on`, in
 # `namespace preview`. A file in <site>/ui is compiled to a WebAssembly module of its own. The
 # files of a folder in <site>/ui, such as <site>/ui/kit, are compiled together into one module
@@ -19,6 +22,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
+if [[ -f workspace.blood || -f package.blood ]]; then root="$PWD"; fi
 site="$root/${1:-site}"
 views="$site/ui"
 out="$site/.bloody/ui"
@@ -58,20 +62,20 @@ if [[ -n "$twice" ]]; then
     exit 1
 fi
 if [[ ! -f "$views/package.blood" ]]; then
-    echo "ui-views: $views/package.blood is missing; copy it from site/ui/package.blood" >&2
+    echo "ui-views: $views/package.blood is missing; copy the one in Bloody's site/ui" >&2
     exit 1
 fi
 
-# Blood 0.0.19 links WebAssembly with the newest wasm-ld it finds. Before LLVM 23 that link
-# lacks two routines, which scripts/wasm/wasm-ld adds.
-if [[ -z "${BLOOD_WASM_LD:-}" ]] && ! command -v wasm-ld-23 >/dev/null; then
-    chmod +x "$here/wasm/wasm-ld" 2>/dev/null || true
-    export BLOOD_WASM_LD="$here/wasm/wasm-ld"
-fi
-
 mkdir -p "$stage/preview" "$out/host"
-toolchain="$(grep -oE 'toolchain: "[^"]+"' "$root/workspace.blood" || true)"
-printf 'Workspace {\n    members: ["preview"]\n    %s\n}\n' "$toolchain" > "$stage/workspace.blood"
+toolchain="$(cat "$root/workspace.blood" "$site/package.blood" 2>/dev/null | grep -m1 -oE 'toolchain: "[^"]+"' || true)"
+printf 'Workspace {\n    members: ["preview"]\n    %s\n}\n' "$toolchain" > "$stage/workspace.new"
+# Another version of Blood brings its own packages, and compiles every view anew.
+if cmp -s "$stage/workspace.new" "$stage/workspace.blood"; then
+    rm "$stage/workspace.new"
+else
+    mv "$stage/workspace.new" "$stage/workspace.blood"
+    rm -f "$stage/package.lock"
+fi
 cmp -s "$views/package.blood" "$stage/preview/package.blood" || cp "$views/package.blood" "$stage/preview/package.blood"
 if [[ ! -f "$stage/package.lock" || "$stage/preview/package.blood" -nt "$stage/package.lock" ]]; then
     (cd "$stage" && "$blood" pkg lock)
@@ -84,7 +88,7 @@ stale() {
     local module="$1" file
     shift
     [[ -f "$module" ]] || return 0
-    for file in "$@" "$views/package.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood.txt,runs.blood.txt,frame.html,pack.awk}; do
+    for file in "$@" "$views/package.blood" "$stage/workspace.blood" "$here/ui-views.sh" "$here"/wasm/{frame.blood.txt,runs.blood.txt,frame.html,pack.awk}; do
         [[ "$module" -nt "$file" ]] || return 0
     done
     return 1
@@ -185,18 +189,19 @@ for dir in "$out"/host/*/; do
     [[ -d "$views/$(basename "$dir")" ]] || rm -rf "$dir"
 done
 
-# The browser host, from the copy of `ui.web` that Blood fetched for the build.
-host="$(find "$stage/.blood/pkgs" -path '*/js/host.js' -print -quit 2>/dev/null || true)"
-shader="$(find "$stage/.blood/pkgs" -path '*/linux/shaders.wgsl.inc' -print -quit 2>/dev/null || true)"
-if [[ -z "$host" || -z "$shader" ]]; then
-    echo "ui-views: could not find Blood's browser host under $stage/.blood/pkgs" >&2
+# The browser host, from the packages that Blood fetched for the build. Blood keeps those
+# read-only in a cache of its own, so the copies are given ordinary permissions.
+folder_of() { (cd "$stage" && "$blood" pkg info "$1") | sed -n 's/^ *cached: //p'; }
+web="$(folder_of ui.web)"
+native="$(folder_of ui)"
+if [[ ! -f "$web/js/host.js" || ! -f "$native/linux/shaders.wgsl.inc" ]]; then
+    echo "ui-views: Blood's browser host is not in its packages \`ui.web\` and \`ui\`" >&2
     exit 1
 fi
-# Blood keeps fetched packages read-only, so the copies are given ordinary permissions.
 for js in abi.js trap.js host.js window.js render.js editor.js; do
-    install -m 0644 "$(dirname "$host")/$js" "$out/host/$js"
+    install -m 0644 "$web/js/$js" "$out/host/$js"
 done
-install -m 0644 "$shader" "$out/host/ui.wgsl"
+install -m 0644 "$native/linux/shaders.wgsl.inc" "$out/host/ui.wgsl"
 # These files and the modules are Blood's code, so its license goes with them.
 install -m 0644 "$here/wasm/LICENSE.txt" "$out/host/LICENSE.txt"
 

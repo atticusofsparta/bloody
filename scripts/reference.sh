@@ -4,6 +4,9 @@
 #   scripts/reference.sh [site folder]            after a change to this project's own API
 #   scripts/reference.sh --check [site folder]    fails when the saved files no longer match the code
 #
+# The project is the folder this is run in, so the script can stay in a checkout of Bloody:
+# `../bloody/scripts/reference.sh docs`.
+#
 # <site>/reference/plan.json states which pages there are and what goes on each. This writes one
 # JSON file for each of them beside it, from what `blood map` lists and what the source says. The
 # files are checked in, so building the site needs neither the compiler nor the source.
@@ -21,6 +24,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [[ -f workspace.blood || -f package.blood ]]; then root="$PWD"; fi
 blood="${BLOOD:-blood}"
 site=site
 check=
@@ -42,7 +46,21 @@ work="$root/.bloody/reference"
 [[ -f "$plan" ]] || { echo "reference: there is no $plan" >&2; exit 1; }
 mkdir -p "$work"
 
-(cd "$root" && "$blood" build bloody.reference.main -o "$work/tool" >/dev/null)
+# The capture is a function of `bloody.reference`. Blood builds programs only from packages no other
+# one depends on, so the program is a small one in the site's package.
+site_package="$(sed -n 's/^ *name: *"\([^"]*\)".*/\1/p' "$root/$site/package.blood" | head -1)"
+if [[ ! -f "$root/$site/capture.blood" ]]; then
+    cat > "$root/$site/capture.blood" <<CAPTURE
+/// The program that \`scripts/reference.sh\` runs to capture code for the API pages.
+namespace $site_package.capture
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    bloody.reference.tool(std.os.args())
+}
+CAPTURE
+    echo "reference: wrote $site/capture.blood, the program that reads the code; commit it" >&2
+fi
+(cd "$root/$site" && "$blood" build "$site_package.capture.main" -o "$work/tool" >/dev/null)
 
 "$work/tool" origins "$plan" > "$work/origins"
 for one in ${given[@]+"${given[@]}"}; do
