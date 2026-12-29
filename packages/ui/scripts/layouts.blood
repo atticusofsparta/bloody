@@ -2,12 +2,14 @@
 /// menus and folders still open, and the drawer opens as the target of a link.
 namespace bloody.ui
 
-/// Runs in `<head>` before the page paints, so nothing the reader chose flashes in late: the
-/// theme, the hidden sidebar and the closed banner. On a phone it also lets the browser leave out
-/// the layout of what is far below the window, on a page that starts at its top. That ends within
-/// moments: see `LAYOUT_SCRIPT`. A click or a printout ends it at once, and so does a script that
-/// did not arrive.
-pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';try{if(matchMedia('(max-width: 879.98px)').matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}}catch(e){}})()"#
+/// Runs in `<head>` before the page paints, so nothing the reader chose flashes in late: the theme,
+/// the hidden sidebar and the closed banner. After a link inside the site it keeps the page before
+/// on the screen until the whole article is there, so that a slow connection shows no sidebar
+/// beside an empty panel. After a second it shows what has arrived. On a phone it also lets the
+/// browser leave out the layout of what is far below the window, on a page that starts at its top.
+/// That ends within moments: see `LAYOUT_SCRIPT`. A click or a printout ends it at once, and so
+/// does a script that did not arrive.
+pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';if(document.referrer.indexOf(location.origin+'/')===0){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');document.head.appendChild(x);setTimeout(function(){x.remove()},1000)}try{if(matchMedia('(max-width: 879.98px)').matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}}catch(e){}})()"#
 
 /// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
 /// left them, and scrolls the tree to where it was. A closed drawer has no layout at first, so that
@@ -306,21 +308,22 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     try { time.textContent = new Date(+day[0], day[1] - 1, +day[2]).toLocaleDateString(lang, { dateStyle: 'long' }); } catch (e) {}
   });
 
-  // Fetch a page when the pointer rests on a link to it, where the browser has no rules for that
+  // Fetch a page when the pointer rests on a link to it. The rules in the head do so too, before this
+  // script is there and without it, but the browser lets the pointer rest for longer first.
   var rules = doc.querySelector('script[type="speculationrules"]');
-  if (rules && !(window.HTMLScriptElement && HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules'))) {
-    var fetched = {}, wait;
+  if (rules) {
+    var fetched = {}, rest, knows = HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules');
     var early = function (e) {
       var a = e.target.closest && e.target.closest('a[href]');
+      clearTimeout(rest);
       if (!a || a.origin !== location.origin || a.target || a.pathname === location.pathname || /\./.test(a.pathname) || fetched[a.pathname]) return;
-      clearTimeout(wait);
-      wait = setTimeout(function () {
+      rest = setTimeout(function () {
         fetched[a.pathname] = true;
-        var link = doc.createElement('link');
-        link.rel = 'prefetch';
-        link.href = a.href;
-        doc.head.appendChild(link);
-      }, e.type === 'touchstart' ? 0 : 90);
+        var one = doc.createElement(knows ? 'script' : 'link');
+        if (knows) { one.type = 'speculationrules'; one.textContent = JSON.stringify({ prefetch: [{ urls: [a.href], eagerness: 'immediate' }] }); }
+        else { one.rel = 'prefetch'; one.href = a.href; }
+        doc.head.appendChild(one);
+      }, e.type === 'touchstart' ? 0 : 65);
     };
     doc.addEventListener('mouseover', early, { passive: true });
     doc.addEventListener('touchstart', early, { passive: true });

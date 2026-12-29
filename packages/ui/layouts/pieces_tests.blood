@@ -254,3 +254,25 @@ test "code in a line ends with the line on paper" {
     // On a screen every line of it has its own padding, for which a sheet has no room at its edge.
     assert ARTICLE_STYLE.contains("box-decoration-break: clone") && LAST_STYLE.contains(".bd-prose :not(pre) > code { -webkit-box-decoration-break: slice; box-decoration-break: slice; }")
 }
+
+test "a page takes the place of the one before in one piece" {
+    // Without a fade, so that a click shows the next page as soon as it is there.
+    for style in [LAST_STYLE, SHELL_STYLE, ARTICLE_STYLE] { assert !style.contains("view-transition") }
+    // The page before stays on the screen until the article has arrived, but only inside the site: a
+    // reader who comes from elsewhere sees the first lines at once.
+    assert THEME_SCRIPT.contains("if(document.referrer.indexOf(location.origin+'/')===0){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');")
+    assert THEME_SCRIPT.contains("setTimeout(function(){x.remove()},1000)")
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let page = text_of(test_site().respond("/docs"))
+        assert in_order(page, ["</main>", "<script id=\"bd-end\" src=\"/assets/bloody.js"])
+    }
+}
+
+test "the first picture of a page shows the chosen theme on the switch" {
+    // From what the script in the head writes on the page: the one that ticks the box comes later.
+    for choice in ["light", "system", "dark"] {
+        assert BASE_STYLE.contains("[data-theme-choice=\"$choice\"] .bd-theme label:has([value=\"$choice\"])")
+    }
+    assert THEME_SCRIPT.contains("s.themeChoice=t||'system'")
+}
