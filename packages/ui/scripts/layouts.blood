@@ -22,18 +22,27 @@ pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.
 /// this waits until the browser is idle, or until the drawer opens if that is sooner.
 priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),g=function(k){try{return JSON.parse(sessionStorage[k])}catch(e){return{}}};b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part;e;e=e.parentNode.closest('details'))k='/'+(e.previousSibling||e.firstChild).textContent+k;return p+k};b.bdWay=function(e){for(var w='',l=e.closest('li');l;l=l.parentNode.closest('li'))w='/'+[].indexOf.call(l.parentNode.children,l)+w;return w};b.bdUp=function(e){e.querySelectorAll('[data-in]>a:only-child').forEach(function(a){var f=d.createElement('details'),s=d.createElement('summary');f.append(s);f.dataset.to=a.href;a.after(f);if(a.parentNode.dataset.in){s.className='bd-toggle';s.setAttribute('aria-label',a.textContent)}else{s.append.apply(s,a.childNodes);a.remove()}})};b.bdFill=function(f,h){f.insertAdjacentHTML('beforeend',h);delete f.dataset.to;b.bdUp(f)};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';b.bdUp(b);var o=g('bd-folders'),t=g('bd-inside'),n=b.getElementsByTagName('details'),i=0,f,w,h,a;for(;f=n[i++];){w=o[b.bdKey(f)];if(w){if(f.dataset.to&&(h=t[f.closest('nav').dataset.rest+b.bdWay(f)]))b.bdFill(f,h);f.open=!(f.bdWant=f.dataset.to)}else if(w===0&&!f.querySelector('[aria-current]'))f.open=false}b.scrollTop=+g('bd-scroll')||0;if(a=b.querySelector('[data-part] [aria-current]')){n=b.getBoundingClientRect();w=a.getBoundingClientRect();if(w.top<n.top+24||w.bottom>n.bottom-24)b.scrollTop+=w.top-n.top-n.height/2}};if(matchMedia('(max-width: 879.98px)').matches||d.querySelector('.bd-dock'))addEventListener('hashchange',b.bdPlace);else b.bdPlace()}catch(e){}})()"#
 
-/// The first part of `assets/bloody.js`. A phone gets the stylesheet at the end of the page, where it
-/// would win over styles that come before it: those that a script adds to the head, say. This puts it in
-/// the place that it has in a wide window, in one step. See `push_styles`.
+/// A phone gets the stylesheet at the end of the page, where it wins over styles that come before it:
+/// those that a script adds to the head, or that an article brings which takes the place of another.
+/// When there are such, this puts it in the place that it has in a wide window. Until then that would
+/// only be work for the phone. See `push_styles`.
 priv const SHEET_SCRIPT: str = r#"(function () {
-  var doc = document, first = doc.getElementById('bd-first'), sheet = doc.getElementById('bd-css');
+  var doc = document, first = doc.getElementById('bd-first'), sheet = doc.getElementById('bd-css'), watch, done;
   if (!first || !sheet) return;
   function settle() {
     sheet.media = 'all';
     doc.querySelectorAll('link[href="' + first.dataset.css + '"]').forEach(function (link) { if (link !== sheet) link.remove(); });
     first.remove();
   }
-  if (sheet.sheet) settle(); else sheet.addEventListener('load', settle);
+  function look(nodes) {
+    if (done || !Array.prototype.some.call(nodes, function (one) { return one.nodeName === 'STYLE' || one.rel === 'stylesheet'; })) return;
+    done = true;
+    watch.disconnect();
+    if (sheet.sheet) settle(); else sheet.addEventListener('load', settle);
+  }
+  watch = new MutationObserver(function (all) { all.forEach(function (one) { look(one.addedNodes); }); });
+  watch.observe(doc.head, { childList: true });
+  doc.addEventListener('bd-arrive', function (e) { look(e.target.querySelectorAll('style, link')); });
 })();
 "#
 
