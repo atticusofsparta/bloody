@@ -54,7 +54,7 @@ paths:
 In the site's folder, the one with its `package.blood`:
 
 ```sh
-blood pkg add github:madster456/bloody@v0.1.0 --path packages/openapi \
+blood pkg add github:madster456/bloody@v0.2.0 --path packages/openapi \
   --name bloody.openapi --caps Clock,Env,Fs,Net,Process,Stdio
 ```
 

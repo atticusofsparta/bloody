@@ -5,6 +5,12 @@ its release until you move it to another one.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.2.0 - 2026-12-29
+
+[All commits since 0.1.0](https://github.com/madster456/bloody/compare/v0.1.0...v0.2.0)
+
 ### Added
 
 - **The program `bloody`.** It makes a site from Markdown and a settings file, `bloody.json`, with nothing to compile
