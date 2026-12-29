@@ -104,10 +104,12 @@ test "pages are fetched early in a built site only, and reload in the dev server
         let served = text_of(site.respond("/docs"))
         assert !served.contains("speculationrules")
         assert served.contains("__bloody/events")
+        // The dev server can put the head of the article, its text and both lists of headings in place.
+        assert times(served, "<!--bd:live-->") == 4 && times(served, "<!--bd:end-->") == 4
         let _ = bloody.build(site)?
         let built = std.sys.Fs.read_text("/work/out/docs/index.html")?
         assert built.contains("<script type=\"speculationrules\">{\"prefetch\":")
-        assert !built.contains("__bloody/events")
+        assert !built.contains("__bloody/events") && !built.contains("<!--bd:")
         site.theme = with(Options { prefetch: false })
         let _ = bloody.build(site)?
         assert !std.sys.Fs.read_text("/work/out/docs/index.html")?.contains("speculationrules")
