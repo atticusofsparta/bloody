@@ -23,8 +23,10 @@ pub struct Picture {
     /// Values for the scene's `Params`. One left out keeps the scene's default.
     pub settings: Vec<shader.Setting> = []
     /// Whether it is one of the homepage's fields, which a browser may animate: its scene and
-    /// `Params` are written out too. The others are files of their own in `public`.
+    /// `Params` are written out too.
     pub live: bool = true
+    /// The folder its file goes to, from the site's.
+    pub dir: str = "public/art"
 }
 
 /// What the social card says under its horizon: the headline of the homepage. A letter it needs has
@@ -65,8 +67,16 @@ pub fn pictures() -> Vec<Picture> {
             name: "field-theme", scene: "field", w: 220, h: 140,
             settings: [set("angle", "-2.3"), set("start", "-0.45"), set("reach", "1.25"), set("drift", "0.28"), set("strays", "0.012")],
         },
-        Picture { name: "card", scene: "card", w: 1200, h: 630, live: false },
-        Picture { name: "apple-touch-icon", scene: "mark", w: 180, h: 180, live: false, settings: [set("cell", "13"), set("ground", "true")] },
+        Picture {
+            name: "compare", scene: "field", w: 240, h: 110, live: false,
+            settings: [set("angle", "-2.3"), set("start", "-0.75"), set("reach", "1.0"), set("drift", "0.28"), set("strays", "0.006"), set("tail", "0.12"), set("embers", "0")],
+        },
+        Picture {
+            name: "compare-small", scene: "field", w: 88, h: 24, live: false,
+            settings: [set("angle", "-2.9"), set("start", "-0.45"), set("reach", "1.0"), set("drift", "0.4"), set("strays", "0"), set("embers", "0")],
+        },
+        Picture { name: "card", scene: "card", w: 1200, h: 630, live: false, dir: "public" },
+        Picture { name: "apple-touch-icon", scene: "mark", w: 180, h: 180, live: false, dir: "public", settings: [set("cell", "13"), set("ground", "true")] },
     ]
 }
 
@@ -151,7 +161,7 @@ priv fn run(only: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } f
         let png = image.png_encode(drawn)?
         let name = picture.name
         let size = png.len()
-        let dir = if picture.live { OUT } else { "public" }
+        let dir = picture.dir
         std.sys.Fs.write("$dir/$name.png", png)?
         let ms = (std.sys.Clock.now() - started) / 1_000_000
         std.sys.Stdio.eprintln("art: $name.png, $size bytes, $ms ms")
