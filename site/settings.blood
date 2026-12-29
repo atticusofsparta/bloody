@@ -1,0 +1,56 @@
+/// `::settings[theme]`: the settings of one object in a bloody.json, from the list that the program
+/// reads the file by.
+namespace site
+
+/// The objects by the name that a page calls them by, each with its name in the text.
+priv const SETTING_GROUPS: [(str, bloody.settings.Group); 9] = [
+    ("site", .Site), ("link", .Link), ("tab", .Tab), ("theme", .Theme), ("face", .Face), ("feed", .Feed), ("feedback", .Feedback), ("locale", .Locale), ("openapi", .Openapi),
+]
+
+/// The settings of the object that the page asks for, or none when there is no such object.
+priv fn settings_named(name: str) -> Vec<bloody.settings.Setting> {
+    for one in SETTING_GROUPS {
+        if one.0 == name { return bloody.settings.settings(one.1) }
+    }
+    []
+}
+
+/// What a setting takes, in a few words.
+priv fn takes(kind: bloody.settings.Kind) -> str {
+    match kind {
+        bloody.settings.Kind.Text => "text"
+        bloody.settings.Kind.Content { ending, .. } => "text or a $ending file"
+        bloody.settings.Kind.Flag => "true or false"
+        bloody.settings.Kind.Number => "number"
+        bloody.settings.Kind.Choice { words } => words.replace(" ", " | ")
+        bloody.settings.Kind.Texts { .. } => "text or a list"
+        bloody.settings.Kind.Values => "names with texts"
+        bloody.settings.Kind.Words { .. } => "words"
+        bloody.settings.Kind.Part { .. } => "object"
+        bloody.settings.Kind.Parts { short, .. } => if short.len() > 0 { "text, object or a list" } else { "object or a list" }
+    }
+}
+
+/// A row for each setting of the object, which opens in place.
+pub fn settings(p: bloody.Props) -> str {
+    let all = settings_named(p.label)
+    if all.len() == 0 { return bloody.problem("`::settings` knows no object `${p.label}`.") }
+    let fields = all.map { one => bloody.ui.Field { name: one.name.clone(), kind: takes(one.kind), default: one.usual.clone(), doc: if one.needed { "It has to be there. ${one.about}" } else { one.about.clone() } } }
+    bloody.ui.field_list("Setting", p.label, fields, false, p.labels)
+}
+
+/// The same as a list, for the page as Markdown.
+pub fn settings_text(p: bloody.Props) -> str {
+    let out = ""
+    for one in settings_named(p.label) {
+        out.push("- `${one.name}` (${takes(one.kind)}${if one.needed { ", has to be there" } else if one.usual.len() > 0 { ", usually `${one.usual}`" } else { "" }}): ${one.about}\n")
+    }
+    out.trim_end().clone()
+}
+
+test "the settings of a bloody.json are drawn from the list of them" {
+    let page = bloody.markdown.render("::settings[theme]\n\n::settings[nope]\n", bloody.markdown.Options { components: components() })
+    assert page.problems.len() == 1 && page.problems[0].contains("no object `nope`")
+    for one in bloody.settings.settings(.Theme) { assert page.html.contains("id=\"theme-${bloody.html.lower(one.name)}\"") }
+    assert settings_text(bloody.Props { label: "link" }).contains("- `text` (text, has to be there): What the link says.")
+}
