@@ -78,7 +78,7 @@ pub fn load(scene: str) -> shader.Shader needs { std.sys.Fs } fails { std.sys.Io
 
 /// `picture` at second `time`, as RGBA pixels.
 pub fn draw(sh: shader.Shader, picture: Picture, time: f32) -> image.Image fails { shader.Error } {
-    let vals = shader.bind_values(sh.schema, picture.settings, [])?
+    let vals = shader.bind_values(sh.schema(), picture.settings, [])?
     let pixels: Vec<u8> = []
     sh.render_cpu(vals, picture.w, picture.h, time, mut pixels)?
     image.Image { w: picture.w.to_u32(), h: picture.h.to_u32(), pixels: move pixels }
@@ -108,8 +108,8 @@ priv fn push_u32(mut out: Vec<u8>, n: u64) {
 /// The entry of `picture` in `pictures.json`: its scene, its size, its `Params` as the
 /// little-endian words a uniform buffer holds, and where each control lies in them.
 pub fn describe(sh: shader.Shader, picture: Picture) -> str fails { shader.Error } {
-    let vals = shader.bind_values(sh.schema, picture.settings, [])?
-    let bytes = shader.pack_params(sh.schema, vals)
+    let vals = shader.bind_values(sh.schema(), picture.settings, [])?
+    let bytes = shader.pack_params(sh.schema(), vals)
     let words = ""
     let at: u64 = 0
     while at + 4 <= bytes.len() {
@@ -140,7 +140,7 @@ priv fn run(only: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } f
             entries.push(describe(sh, picture)?)
             if !written.contains(picture.scene) {
                 let scene = picture.scene
-                std.sys.write_text("$OUT/$scene.wgsl", sh.wgsl)?
+                std.sys.write_text("$OUT/$scene.wgsl", sh.wgsl())?
                 written.push(scene.clone())
             }
         }

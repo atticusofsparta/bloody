@@ -46,7 +46,8 @@
 #                           once on this machine. A project takes one of them while it is checked.
 # BLOOD_PKG_OFFICIAL_REPO   a copy of Blood's repository to take packages from, instead of GitHub
 set -u
-export PATH="$HOME/.blood/bin:$PATH" LC_ALL=C
+# The Blood on the PATH, as for every other command. ~/.blood is only where to look without one.
+export PATH="$PATH:$HOME/.blood/bin" LC_ALL=C
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 work="${BLOODY_EXAMPLES:-$HOME/.cache/bloody/examples}"
@@ -298,9 +299,10 @@ check_unit() {
     unit="$1"
     where="$(cat "$unit/where")" expect="$(cat "$unit/expect")" code="$(cat "$unit/code")"
     # The folder of this job. Its build folder stays from example to example; the sources do not.
-    project="$work/jobs/${job:-0}"
+    project="$work/jobs/${job:-0}/project"
+    export BLOOD_DB="$work/jobs/${job:-0}/build"
     mkdir -p "$project" && cd "$project" || exit 1
-    find . -mindepth 1 -maxdepth 1 ! -name .blood -exec rm -rf {} +
+    find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     cp -R "$unit/project/." .
     say() { { echo "FAILED $1: $2"; [ -n "${3-}" ] && printf '%s\n' "$3" | sed 's/^/    /' | head -40; } > "$unit/result"; exit 0; }
     blood() { command blood --format=tty --no-color "$@"; }
@@ -317,7 +319,7 @@ check_unit() {
     fi
     [ "$deps" != bloody ] || echo "$framework" > framework.sum
     key="$({ echo "$code$expect$deps"; command blood --version; cat "$script"; cat "$unit/output" "$unit/output.lang" 2>/dev/null
-        find . -type f -not -path './.blood/*' | sort | while read -r f; do echo "$f"; cat "$f"; done; } | cksum | tr ' ' '-')"
+        find . -type f | sort | while read -r f; do echo "$f"; cat "$f"; done; } | cksum | tr ' ' '-')"
     if [ "$fresh" = 0 ] && [ -f "$work/passed/$key" ]; then echo "ok $where (remembered)" > "$unit/result"; exit 0; fi
     if [ -n "${BLOODY_SLOTS-}" ]; then
         slot=""
@@ -340,7 +342,6 @@ check_unit() {
         (cd "$store" && add_packages ${deps//,/ }) > "$unit/log" 2>&1 \
             || say "$where" "the packages $deps could not be added" "$(cat "$unit/log")"
         cp "$store/package.blood" "$store/package.lock" .
-        mkdir -p .blood; cp -a "$store/.blood/pkgs" .blood/ 2>/dev/null
         exec 7>&-
     elif grep -q 'Dep {' package.blood; then
         blood pkg lock > "$unit/log" 2>&1 || say "$where" "blood pkg lock refuses the manifest" "$(cat "$unit/log")"
@@ -366,7 +367,7 @@ check_unit() {
             [ $status -eq 0 ] || say "$where" "a test fails" "$(cat "$unit/log")"
             # `blood check` accepts a `main` whose return type a program cannot have.
             if grep -Eqs '^(pub )?fn main\(' -- *.blood; then
-                blood build --dev "$ns.main" -o .blood/program > "$unit/log" 2>&1 \
+                blood build --dev "$ns.main" -o "$unit/program" > "$unit/log" 2>&1 \
                     || say "$where" "main does not build" "$(cat "$unit/log")"
             fi
         fi
@@ -375,7 +376,7 @@ check_unit() {
     if [ -f "$unit/output" ]; then
         at="$(cat "$unit/output.where")"
         # Blood remembers results and failing inputs. A reader starts without them.
-        [ -d .blood ] && find .blood -mindepth 1 -maxdepth 1 ! -name pkgs -exec rm -rf {} +
+        rm -rf "${BLOOD_DB:?}"
         if [ "$(cat "$unit/output.lang")" = text ]; then
             printf '$ blood run\n' > "$unit/session"; cat "$unit/output" >> "$unit/session"
         else cp "$unit/output" "$unit/session"; fi

@@ -12,7 +12,7 @@ Node.
 
 <!-- The start: these commands, and nothing around them, change with `bloody new`. -->
 
-You need Blood 0.0.19 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL and keep your
+You need Blood 0.0.26 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL and keep your
 project in a folder under your Linux home. Run this in a copy of this repository:
 
 ```console
