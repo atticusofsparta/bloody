@@ -76,6 +76,7 @@ It is one file. To remove it, delete that file.
 | [`bloody.ui`](packages/ui) | The docs UI: layouts, components, and the theme that joins them |
 | [`bloody.reference`](packages/reference) | API pages from Blood code |
 | [`bloody.openapi`](packages/openapi) | API pages from an OpenAPI file |
+| [`bloody.otel`](packages/otel) | What builds and the dev server do, sent to an OpenTelemetry collector |
 | [`bloody.cli`](packages/cli) | The program that starts a new site |
 
 [`examples/own-ui`](examples/own-ui) is a docs UI in one file, on the core alone.
