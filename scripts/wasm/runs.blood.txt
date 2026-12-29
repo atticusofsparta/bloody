@@ -9,13 +9,15 @@ namespace preview
 /// text out with these, so lines are broken where layout counted on.
 const LINE: f32 = 16.0
 const ADVANCE: f32 = 7.0
+/// Text sizes count in these parts of a point.
+const PARTS: f32 = 64.0
 
 /// Corrects the runs of the frame that `h` announces.
 fn finish_runs(mut s: ui.web.Surface<Msg>, h: ui.web.FrameHeader) -> ui.web.FrameHeader {
     let out = Vec.with_capacity<ui.engine.TextRun>(s.runs.len() + s.shell.core.fb.icons.len())
     let spliced = s.shell.core.fb.text.len() > 0
     let text = if spliced { s.shell.core.fb.text.view_of() } else { s.win.slab.v.decl.bytes.view_of() }
-    // Sizes are made even in sixteenths of a point, because an odd one marks a symbol.
+    // Sizes are made even, because an odd one marks a symbol.
     for run in s.runs { push_lines(ui.engine.TextRun { size_milli: run.size_milli & 0xFFFEu16, ..run }, text, mut out) }
     for i in 0..s.shell.core.fb.icons.len() {
         let icon = s.shell.core.fb.icons[i]
@@ -29,7 +31,7 @@ fn finish_runs(mut s: ui.web.Surface<Msg>, h: ui.web.FrameHeader) -> ui.web.Fram
 /// Adds `run` to `out`, as one run for each line it takes up.
 fn push_lines(run: ui.engine.TextRun, text: [u8], mut out: Vec<ui.engine.TextRun>) {
     let at = std.simd.f32x4.to_array(run.rect)
-    let scale = run.size_milli.to_f32() / 16.0 / 13.0
+    let scale = run.size_milli.to_f32() / PARTS / 13.0 * zoom_of(run)
     let line = LINE * scale
     let from = run.byte_off.to_u64()
     let to = from + run.byte_len.to_u64()
@@ -79,11 +81,18 @@ fn push_lines(run: ui.engine.TextRun, text: [u8], mut out: Vec<ui.engine.TextRun
     }
 }
 
+/// How much larger than its size `run` is drawn: a layer that opens may grow into place.
+fn zoom_of(run: ui.engine.TextRun) -> f32 {
+    let both = ui.engine.RUN_CLIP_INDEX | ui.engine.RUN_BANDED
+    let zoom = std.simd.f32x4.to_array(run.clip)[2]
+    if (run.align & both) == both && zoom > 0.0 { zoom } else { 1.0 }
+}
+
 /// The run that stands for the symbol `icon`: its name, centered in its box. The odd
-/// size, in sixteenths of a point, tells `frame.html` that this is no text.
+/// size tells `frame.html` that this is no text.
 fn symbol_run(icon: ui.engine.IconRun, mut clips: Vec<ui.engine.ClipRect>) -> ui.engine.TextRun {
     let band = ((icon.kind & ui.engine.ICON_BAND_LO_MASK) >> 2) | (icon.weight & ui.engine.ICON_BAND_HI_MASK)
-    let size = if icon.size_milli > 0 { icon.size_milli } else { (std.simd.f32x4.to_array(icon.rect)[3] * 16.0).to_u16() }
+    let size = if icon.size_milli > 0 { icon.size_milli } else { (std.simd.f32x4.to_array(icon.rect)[3] * PARTS).to_u16() }
     let align = 1u8 | (icon.kind & (ui.engine.ICON_CLIP_INDEX | ui.engine.ICON_OVERLAY))
     let clip = icon.clip
     if band > 0 {
