@@ -29,7 +29,7 @@ pub fn main() -> u8 needs { bloody.System } {
 }
 ```
 
-`dev`, `build` and `check` work as they do with the standard theme. The pages that `bloody new` writes call components, such as
+`dev`, `build` and `check` work as they do with the standard theme. The pages that `new.blood` writes call components, such as
 `:::tip`, which this UI does not have. `check` names them: take them out, or [add ours](#only-the-components).
 
 ## What yours has to do
