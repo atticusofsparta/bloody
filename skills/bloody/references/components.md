@@ -112,14 +112,14 @@ tidy/
 :::
 
 :::fields[Options]
-/// The folder to sort.
-folder: string
+/// By what to sort: `kind`, `date` or `name`.
+--by: string = "kind"
 /// How many files at once.
-jobs?: number = 4
+--jobs: number = 4
 :::
 ```
 
-Fields are written as in Blood, Rust or TypeScript, with the explanation in comments above each.
+A field is `name: type`, or `name: type = default`, with what it does in lines with `///` above it. For short explanations a table is better.
 
 ## Comparison and pictures
 
