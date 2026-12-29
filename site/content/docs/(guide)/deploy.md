@@ -59,8 +59,8 @@ Bloody itself loads nothing from other sites and counts nobody.
 ## Check for broken links and mistakes [#check-it]
 
 ```console
-$ ./docs check
-bloody: 4 pages, and nothing wrong with them, in 0 ms
+$ blood run -- check
+bloody: 4 pages, and nothing wrong with them, in 1 ms
 ```
 
 `check` renders everything and writes nothing. It finds:
@@ -80,8 +80,8 @@ It also notes what may be meant and may be a mistake: a `.mdx` file, which is no
 ## Build it
 
 ```console
-$ ./docs build
-bloody: wrote 4 pages and 8 search records to out/ in 2 ms
+$ blood run -- build
+bloody: wrote 4 pages and 8 search records to out/ in 6 ms
 ```
 
 A build makes the same checks first. With a problem, it prints each with its file, writes nothing and answers with status 1.
@@ -105,8 +105,8 @@ out/
 Everything in `public` is copied to the top of `out`. A file there with the name of one above takes its place, such as your own
 `robots.txt`.
 
-A build removes the files of the one before that it no longer writes, and nothing else in the folder. `./docs preview` serves the
-result on your machine, as a host would.
+A build removes the files of the one before that it no longer writes, and nothing else in the folder. `blood run -- preview` serves
+the result on your machine, as a host would.
 
 ## Put it on a host
 
@@ -121,8 +121,8 @@ The addresses of the stylesheet, the script and the search index end with a hash
 
 ### GitHub Pages
 
-Blood's own action installs the version that `workspace.blood` names under `toolchain`, and the machine has
-Clang. Save this as `.github/workflows/docs.yml`, choose "GitHub Actions" under Settings, Pages, and push.
+Blood's own action installs the version of Blood that your `package.blood` names, and the machine has Clang. For a site in the folder `docs`
+of your project, save this as `.github/workflows/docs.yml`, choose "GitHub Actions" under Settings, Pages, and push.
 
 ```yaml title=".github/workflows/docs.yml"
 name: Docs
@@ -142,18 +142,20 @@ jobs:
         with:
           fetch-depth: 0 # for the days pages changed
       - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.26
+        with:
+          working-directory: docs
       - name: Build the site
-        run: |
-          blood build docs.main -o docs/docs
-          cd docs
-          ./docs build
+        working-directory: docs
+        run: blood run -- build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/out
       - uses: actions/deploy-pages@v4
 ```
 
-We have not run this workflow on GitHub yet. Its commands are those above, and the rest follows GitHub's documentation.
+If the site is all there is in the repository, leave out the lines with `working-directory` and the `with` over the first, and write `path: out`.
+
+We have not run this workflow on GitHub yet. Its commands are those above, and the rest follows GitHub's documentation and the action's own.
 
 ### A custom domain
 
@@ -162,7 +164,8 @@ Connecting the domain is done at the host. On GitHub Pages it is a field under S
 
 ### With live views
 
-A site with [live views](./writing/live-views.md) needs `scripts/ui-views.sh docs` before the build, and `wasm-ld` for that.
+A site with [live views](./writing/live-views.md) needs [their script](./writing/live-views.md#compile-the-views) before the build, and
+`wasm-ld` for that.
 
 ## In a folder of a host, under a base path [#in-a-folder-of-a-host]
 
@@ -194,4 +197,4 @@ let site = bloody.Site {
 ```
 
 `content/docs/install.md` is then at `/install`, and `index.md` is the home page. Take the link to `/docs`, which
-`bloody new` wrote, out of `Site.links`.
+`new.blood` wrote, out of `Site.links`.
