@@ -136,7 +136,7 @@ priv fn between(text: str, before: str, after: str) -> str {
 priv fn tell_of_server(mut h: Hosted) needs { std.sys.Fs } {
     let mcp = if h.record.mcp.len() > 0 { "${h.record.origin}${h.record.mcp[0]}" } else { "" }
     let said = ""
-    if mcp.len() > 0 { said.push("To search these docs and read single pages, there is an MCP server at $mcp (streamable HTTP, no sign-in).") }
+    if mcp.len() > 0 { said.push("To search these docs and read single pages, there is an MCP server at $mcp (streamable HTTP, no sign-in), with the tools `search_docs`, `get_doc` and `list_docs`.") }
     if h.record.search.len() > 0 {
         if said.len() > 0 { said.push(" ") }
         said.push("`GET ${h.record.origin}${h.record.search}?q=words` answers a search as JSON.")
@@ -173,7 +173,9 @@ priv fn tell_in_skill(mut h: Hosted, said: str) needs { std.sys.Fs } {
     let list = "/$SKILLS_AT/index.json"
     let text = text_of_file(h, own)
     if text.len() == 0 { return }
-    let more = "$text\n$said\n"
+    // Before the list of pages that it ends with.
+    let at = bloody.html.find_or_end(text, "\n## ", 0)
+    let more = "${text[0..at]}\n$said\n${text[at..]}"
     if text_of_file(h, "/skill.md") == text { h.changed.insert("/skill.md", more.clone()) }
     let skills = text_of_file(h, list)
     if skills.len() == 0 { return }
