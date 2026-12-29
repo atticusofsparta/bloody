@@ -69,6 +69,8 @@ bloody: 4 pages, and nothing wrong with them, in 1 ms
 - pictures that are not there, and files that `favicon` or `image` names
 - components that do not exist, or are used wrongly
 - settings in frontmatter and `meta.json` that are likely typos
+- settings of your `Site` that make no address, such as an `origin` without `https://`, and links without a text
+- blocks of code, HTML or a component that are never closed
 - two pages with one address
 - includes and variables that lead to nothing
 
@@ -105,7 +107,8 @@ out/
 Everything in `public` is copied to the top of `out`. A file there with the name of one above takes its place, such as your own
 `robots.txt`.
 
-A build removes the files of the one before that it no longer writes, and nothing else in the folder. `blood run -- preview` serves
+A build removes the files of the one before that it no longer writes. It does not write to a folder that has other files in it, but for
+names that start with a dot, such as `.git`. `blood run -- preview` serves
 the result on your machine, as a host would.
 
 ## Put it on a host
