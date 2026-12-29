@@ -83,8 +83,10 @@ What is called what, and what there is not.
 
 ## What you need
 
-Blood 0.0.26, Git, and Clang 16 or newer, on Linux or macOS. On Windows, use WSL. Node.js is not needed: the
-framework, the theme and the search index are Blood and plain browser code.
+Linux on x86-64, or Windows with WSL. The program `bloody` is one file and needs nothing else, not even Node.js.
+
+A site that is a program in Blood needs Blood 0.0.26, Git, and Clang 16 or newer, on Linux or macOS. With these you can also
+[build `bloody` yourself](./quick-start.md#build-the-program-yourself) where there is no ready-made one.
 
 Your readers need a browser. A built site is static files, and its pages can be read with JavaScript
 off.

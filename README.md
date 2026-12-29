@@ -6,7 +6,7 @@
 </h1>
 
 Bloody is the docs framework built on [Blood](https://github.com/anomalyco/blood): a headless core, and a docs UI that you can take, change
-or replace. You write Markdown and state what your site is in a few lines of Blood, and it builds a folder of static files.
+or replace. You write Markdown and say what your site is in a settings file, and it builds a folder of static files.
 
 [bloodydocs.com](https://bloodydocs.com) has the documentation, and is made with it. If you know Fumadocs, it is that idea without React or
 Node.
