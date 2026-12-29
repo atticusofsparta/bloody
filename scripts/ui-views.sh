@@ -196,5 +196,11 @@ for js in abi.js trap.js host.js window.js render.js editor.js; do
     install -m 0644 "$web/js/$js" "$out/host/$js"
 done
 install -m 0644 "$native/linux/shaders.wgsl.inc" "$out/host/ui.wgsl"
+# The compiler cannot see when this changes: symbols then show as cut-off words.
+if ! grep -qF '(sizeMilli / 64)' "$out/host/render.js"; then
+    echo "ui-views: Blood's browser host no longer counts text sizes in 64ths of a point." >&2
+    echo "ui-views: scripts/wasm/runs.blood and frame.html have to follow it" >&2
+    exit 1
+fi
 
 echo "ui-views: ${#names[@]} views in $out ($built modules rebuilt)"
