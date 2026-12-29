@@ -1,0 +1,25 @@
+/// The rules for hosts. What they do is tried by `scripts/hosting-test.mjs`.
+namespace bloody
+
+test "the rules know where the pages of a site are" {
+    let site = Site { title: "Tidy", theme: Theme.plain() }
+    assert page_pattern(site) == "((?:docs)(?:/(?:[^/]+/)*[^/.]+)?)"
+    site.base_url = "/a.b"
+    site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+    site.routes = [Route { url: "/", render: empty_page }, Route { url: "/a.b/map", render: empty_page }]
+    site.root = "/x"
+    assert page_pattern(site) == "(?!(?:a\\.b/map|de|de/a\\.b/map)$$)((?:a\\.b|de/a\\.b)(?:/(?:[^/]+/)*[^/.]+)?)"
+    let rules = std.json.Doc.parse(site.hosting("vercel"))?.root()
+    let routes = rules.get("routes").get()?
+    assert routes.len() == 3 && argument(routes.at(0).get()?, "src") == "^/$$" && argument(routes.at(1).get()?, "dest") == "/de/index.md"
+    site.base_url = ""
+    site.locales = []
+    assert page_pattern(site) == "(?!(?:a\\.b/map)$$)((?:[^/]+/)*[^/.]+)"
+}
+
+test "each host has its rules, and others have none" {
+    let site = Site { title: "Tidy", theme: Theme.plain(), origin: "https://tidy.example" }
+    for one in HOSTS { assert site.hosting(one.0).contains("markdown") }
+    assert site.hosting("nginx").contains("server_name tidy.example;") && site.hosting("nginx").contains("try_files $$uri$$docs_md")
+    assert site.hosting("ftp") == ""
+}

@@ -15,6 +15,9 @@ commands:
   preview   serve the files `build` wrote
   serve [FOLDER]
             serve a built site in production, with search and an MCP server
+  hosting HOST
+            write the rules with which a host sends Markdown to who asks for
+            it: vercel, cloudflare, netlify or nginx
   help      show this text
 
 options:
@@ -34,10 +37,12 @@ priv struct Args {
     port_given: bool = false
     host: str = "127.0.0.1"
     out: str = ""
+    /// What `hosting` is asked for.
+    target: str = ""
     bad: str = ""
 }
 
-priv const COMMANDS: str = "dev build check preview serve help"
+priv const COMMANDS: str = "dev build check preview serve hosting help"
 
 priv fn parse_args(args: Vec<str>) -> Args {
     let parsed = Args {}
@@ -48,6 +53,10 @@ priv fn parse_args(args: Vec<str>) -> Args {
         if !arg.starts_with("-") {
             if parsed.command == "serve" && parsed.out.len() == 0 {
                 parsed.out = arg
+                continue
+            }
+            if parsed.command == "hosting" && parsed.target.len() == 0 {
+                parsed.target = arg
                 continue
             }
             if parsed.command.len() > 0 {
@@ -144,6 +153,8 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
 
     if args.command == "serve" { return serve_command(own.out, args) }
 
+    if args.command == "hosting" { return hosting_command(own, args.target) }
+
     if args.command == "dev" {
         add_history(mut own)
         try { serve_watched(own, at)? } catch { e => return report([e]) }
@@ -154,6 +165,18 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
     let status = check_or_build(own, args.command)
     Watch.ended(whole)
     status
+}
+
+/// Prints the rules for `host`, and says on the side where they go.
+priv fn hosting_command(site: Site, host: str) -> u8 needs { std.sys.Stdio } {
+    for one in HOSTS {
+        if one.0 != host { continue }
+        std.sys.Stdio.write_out(site.hosting(host)) ?? ()
+        std.sys.Stdio.eprintln("bloody: keep this as ${one.1}, such as with `> ${one.1}`")
+        return 0
+    }
+    std.sys.Stdio.eprintln(if host.len() == 0 { "bloody: say for which host: ${host_names()}" } else { "bloody: there are no rules for `$host`, only for ${host_names()}" })
+    2
 }
 
 /// Does what `serve` says, for the site built to `dir`. Answers the exit status, which is 0 when the
@@ -273,4 +296,5 @@ test "the command line is parsed" {
     assert parse_args(["--port"]).bad.contains("needs a value")
     assert parse_args(["build", "--help"]).command == "help"
     assert parse_args([]).command == ""
+    assert parse_args(["hosting", "vercel"]).target == "vercel" && parse_args(["hosting", "a", "b"]).bad.contains("unexpected `b`")
 }
