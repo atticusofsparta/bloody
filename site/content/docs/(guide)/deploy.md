@@ -59,7 +59,7 @@ Bloody itself loads nothing from other sites and counts nobody.
 ## Check for broken links and mistakes [#check-it]
 
 ```console
-$ blood run -- check
+$ bloody check
 bloody: 4 pages, and nothing wrong with them, in 1 ms
 ```
 
@@ -82,7 +82,7 @@ It also notes what may be meant and may be a mistake: a `.mdx` file, which is no
 ## Build it
 
 ```console
-$ blood run -- build
+$ bloody build
 bloody: wrote 4 pages and 8 search records to out/ in 6 ms
 ```
 
@@ -108,7 +108,7 @@ Everything in `public` is copied to the top of `out`. A file there with the name
 `robots.txt`.
 
 A build removes the files of the one before that it no longer writes. It does not write to a folder that has other files in it, but for
-names that start with a dot, such as `.git`. `blood run -- preview` serves
+names that start with a dot, such as `.git`. `bloody preview` serves
 the result on your machine, as a host would.
 
 ## Put it on a host
@@ -156,6 +156,17 @@ jobs:
       - uses: actions/deploy-pages@v4
 ```
 
+That is for [a site in Blood](./site-in-blood.md). With a `bloody.json`, these two steps take the place of the one with `setup-blood` and the
+one that builds:
+
+```yaml
+      - name: Get Bloody
+        run: curl -fsSL https://github.com/madster456/bloody/releases/download/v0.1.0/bloody-0.1.0-linux-x64.tar.gz | tar -xz -C /tmp
+      - name: Build the site
+        working-directory: docs
+        run: /tmp/bloody-0.1.0-linux-x64/bloody build
+```
+
 If the site is all there is in the repository, leave out the lines with `working-directory` and the `with` over the first, and write `path: out`.
 
 We have not run this workflow on GitHub yet. Its commands are those above, and the rest follows GitHub's documentation and the action's own.
@@ -200,4 +211,4 @@ let site = bloody.Site {
 ```
 
 `content/docs/install.md` is then at `/install`, and `index.md` is the home page. Take the link to `/docs`, which
-`new.blood` wrote, out of `Site.links`.
+is there in a new site, out of `links`.

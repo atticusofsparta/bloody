@@ -1,9 +1,36 @@
 ---
 title: Bloody
-description: The docs framework built on Blood. Write Markdown, state what your site is in a few lines of Blood, and publish a folder of static files.
+description: The docs framework built on Blood. Write Markdown, state what your site is in a few settings, and publish a folder of static files.
 ---
 
-Your docs site is a small Blood program. It describes the site and hands it to `bloody.run`:
+Your docs site is a folder of Markdown and a file that says what the site is:
+
+```json title="docs/bloody.json"
+{
+  "title": "Tidy",
+  "github": "https://github.com/you/tidy"
+}
+```
+
+The pages are in a folder beside it:
+
+```md title="docs/content/docs/install.md"
+---
+title: Install
+description: Get Tidy onto your computer.
+---
+
+:::tip
+Tidy is one file. To remove it, delete that file.
+:::
+```
+
+That is a whole site, with a sidebar, search, light and dark, and highlighted code. The program `bloody` has three commands you will
+use: `dev` serves the pages while you write, `check` finds broken links and typos, and `build` writes static files for
+any host.
+
+When you want components, pages or a theme of your own, the settings become [a small program in Blood](./site-in-blood.md), which can do all
+of that:
 
 ```blood title="docs/main.blood" deps=bloody
 namespace docs
@@ -17,22 +44,7 @@ pub fn main() -> u8 needs { bloody.System } {
 }
 ```
 
-The pages are Markdown files in a folder beside it:
-
-```md title="docs/content/docs/install.md"
----
-title: Install
-description: Get Tidy onto your computer.
----
-
-:::tip
-Tidy is one file. To remove it, delete that file.
-:::
-```
-
-That is a whole site, with a sidebar, search, light and dark, and highlighted code. The program has three commands you will
-use: `dev` serves the pages while you write, `check` finds broken links and typos, and `build` writes static files for
-any host. This site is made the same way.
+This site is such a program.
 
 ## Two layers
 
@@ -41,7 +53,7 @@ any host. This site is made the same way.
 - **The docs UI** draws the pages. It has the layouts, the search dialog, and the components that pages call, such as tabs and
   callouts. [The UI](../ui/index.md) has a section of its own.
 
-`bloody.ui.theme()` is our UI. Take it as it is, change its options, or [bring your own](../headless/own-ui.md) in under ninety
+Our UI is there from the start. Take it as it is, change its options, or [bring your own](../headless/own-ui.md) in under ninety
 lines.
 
 ## Where to look
@@ -85,7 +97,8 @@ off.
 | `bloody.ui` | [The docs UI](../ui/index.md): layouts, the [components](./writing/components.md) that pages call, and the theme that joins them |
 | `bloody.reference` | [API pages](./blood-code.md) made from Blood code |
 | `bloody.openapi` | [API pages](./openapi/index.md) made from an OpenAPI file |
-| `bloody.cli` | The program that [starts a new site](./quick-start.md) |
+| `bloody.settings` | Sites that a [`bloody.json`](./reference/settings.md) describes |
+| `bloody.cli` | The program [`bloody`](./reference/cli.md), and the one that starts [a site in Blood](./site-in-blood.md) |
 
 ## Before you build on it
 
@@ -93,6 +106,6 @@ off.
 - Blood is pre-alpha, and a new version of it can break code. Each release of Bloody is written for one version of Blood, which your
   `package.blood` names.
 - Blood has no package registry. A site takes the framework from its Git repository, at a release that `package.blood` names too, or
-  [carries a copy](./quick-start.md#change-the-framework-itself).
+  [carries a copy](./site-in-blood.md#change-the-framework-itself).
 - It is under the [MIT License](https://github.com/madster456/bloody/blob/main/LICENSE). You may use it, change it and ship it, also in
   something you sell, as long as a copy keeps the license.

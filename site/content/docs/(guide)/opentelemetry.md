@@ -5,13 +5,23 @@ icon: layers
 keywords: [otel, observability, tracing, metrics, logs, monitoring]
 ---
 
-`bloody.otel` tells an OpenTelemetry collector what `build`, `check`, `dev` and `preview` do: as traces, metrics and logs. It sends nothing until
-you say where to, and a site without the package has none of its code.
+`bloody` tells an OpenTelemetry collector what `build`, `check`, `dev` and `preview` do: as traces, metrics and logs. It sends nothing until
+you say where to. [A site in Blood](site-in-blood.md) gets this from the package `bloody.otel`, and has none of its code without it.
 
 It is about making the site, not about its readers. A built site is files, so what readers do is in the logs of your host, or in
 [a script for counting visits](deploy.md#analytics-and-other-tags).
 
-## Set it up
+## With a `bloody.json`
+
+The program `bloody` has it built in. Say where to send it, and that is all:
+
+```sh
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 bloody build
+```
+
+[Start something that listens](#start-something-that-listens) has a collector to try it with.
+
+## In a site in Blood
 
 :::steps
 ### Add the package
@@ -78,7 +88,7 @@ For all three, Grafana has an image with a place for each, `grafana/otel-lgtm`. 
 
 To look without a collector, print it: `OTEL_TRACES_EXPORTER=console blood run -- build`.
 
-If your site has [a copy of the packages](quick-start.md#change-the-framework-itself), copy `packages/otel` out of the checkout too, since
+If your site has [a copy of the packages](site-in-blood.md#change-the-framework-itself), copy `packages/otel` out of the checkout too, since
 `--from` leaves it out. Then the line in `deps` has no `source`, and the grants are the ones in the checkout's `workspace.blood`.
 
 ## What is sent
@@ -154,7 +164,8 @@ They are OpenTelemetry's [standard variables](https://opentelemetry.io/docs/spec
 | `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BLRP_MAX_QUEUE_SIZE` | How many spans, and how many log records, can wait to be sent. 16384 |
 | `OTEL_SDK_DISABLED` | `true` turns all of it off |
 
-Those for the headers, the protocol, the compression and the timeout can be set for one of the three as well, as in `OTEL_EXPORTER_OTLP_TRACES_HEADERS`.
+Those for the headers, the protocol, the compression and the timeout can be set for one of the three as well, as in
+`OTEL_EXPORTER_OTLP_TRACES_HEADERS`.
 
 Three things differ from the standard. Without an address it does not try `localhost`, it waits 2 seconds and not 10, and it keeps up to
 16384 spans, so that every page of a big site has one.

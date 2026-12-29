@@ -4,13 +4,11 @@ description: What each file of a site is for, and which ones to commit.
 icon: folder
 ---
 
-This is what `new.blood` writes, with the files a site often adds later.
+This is what `bloody new` writes, with the files a site often adds later.
 
 :::files
 my-docs/
-  package.blood           The release of Bloody, and what it may touch
-  package.lock            The exact commit of every package
-  main.blood              Your site {highlight}
+  bloody.json             Your site {highlight}
   .gitignore
   README.md
   content/docs/
@@ -21,8 +19,17 @@ my-docs/
       meta.json
       first.md            Becomes /docs/guides/first
   public/                 Pictures and other files, copied as they are
-  ui/                     Live views
   out/                    What `build` wrote
+:::
+
+[A site in Blood](./site-in-blood.md) has these in place of `bloody.json`:
+
+:::files
+my-docs/
+  package.blood           The release of Bloody, and what it may touch
+  package.lock            The exact commit of every package
+  main.blood              Your site {highlight}
+  ui/                     Live views
 :::
 
 Where a page of these docs names a file such as `docs/main.blood`, the site is in the folder `docs` of a project, and yours may have
@@ -30,16 +37,17 @@ another name.
 
 ## Where the program runs
 
-The site's folder is the one with `main.blood`. Start `blood run` there, because the program looks for `content/docs`, `public`, `ui` and
-`out` in the folder it is started in. In another one it finds no pages and says so:
+The site's folder is the one with `bloody.json` or `main.blood`. Start `bloody` or `blood run` there, because the program looks for
+`content/docs`, `public`, `ui` and `out` in the folder it is started in. In another one it stops and says so:
 
 ```console
 $ cd content
-$ blood run -- check
-bloody: content/docs: is not there, so the site has no pages. Write the first one in `content/docs/index.md`: `# Welcome` on a line of its own, and some text under it
+$ bloody check
+bloody: there is no bloody.json here; it is in `..`. Run `cd ..` first
 ```
 
-Each of those folders is a field of [`Site`](./reference/site.md): `content`, `public_dir`, `ui` and `out`.
+Each of those folders is a field of [`Site`](./reference/site.md): `content`, `public_dir`, `ui` and `out`. In
+[`bloody.json`](./reference/settings.md) they are `content`, `publicDir` and `out`.
 
 ## What to commit
 
