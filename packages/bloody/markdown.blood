@@ -92,9 +92,13 @@ pub fn render(src: str, opts: Options) -> Rendered {
     let md_opts = md.Options.plain()
     md_opts.unsafe_html = true
     md_opts.heading_ids = false
-    let parsed = md.to_html_with(st.out.to_str() ?? "", md_opts)
-    if has_address(src) { parsed = link_addresses(parsed) }
-    write(name_headings(name_tasks(parsed, opts.labels), st.named), mut st, opts)
+    // A page can be large, so each step is done with the text of the one before it when it is made.
+    let text = std.mem.replace(mut st.out, std.bytes.Bytes.new()).into_str() ?? ""
+    let html = md.to_html_with(text, md_opts)
+    text = ""
+    if has_address(src) { html = link_addresses(html) }
+    html = name_headings(name_tasks(html, opts.labels), st.named)
+    write(html, mut st, opts)
 }
 
 /// Says in words whether each box in a list of tasks is ticked: it has no other name.
