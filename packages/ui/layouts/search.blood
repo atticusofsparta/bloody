@@ -98,10 +98,11 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
   var input = dialog.querySelector('input[type="search"]'), list = dialog.querySelector('[role="listbox"]');
   var busy = dialog.querySelector('.bd-search-busy'), notes = all('.bd-search-note', dialog), tags = all('.bd-search-tags input', dialog);
   var engine = window.bloodySearch(dialog.dataset.index), at = -1, turn = 0, stop = null, slow = 0, owed = null, waiting = false, icons = {}, RECENT = 'bd-recent';
-  // The first hits fill the dialog. The rest is asked for when the last of those comes into view.
-  var FEW = 14, MANY = 40, most = FEW, end = new IntersectionObserver(function (seen) {
-    if (most === FEW && seen.some(function (s) { return s.isIntersecting; })) { most = MANY; run(true); }
+  // The first hits fill the dialog. When there are `more`, they are asked for as the last of those comes into view.
+  var FEW = 14, MANY = 40, most = FEW, more = false, end = new IntersectionObserver(function (seen) {
+    if (seen.some(function (s) { return s.isIntersecting; })) rest();
   }, { root: list.parentNode });
+  function rest() { if (more && most === FEW) { most = MANY; run(true); } }
   function part(name) { return dialog.querySelector('template[data-part="' + name + '"]').content; }
   all('[data-icon]', part('icons')).forEach(function (el) { icons[el.dataset.icon] = el.innerHTML; });
   function text(s) { return s.replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
@@ -180,7 +181,7 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     stop = window.AbortController ? new AbortController() : { abort: function () {} };
     clearTimeout(slow);
     end.disconnect();
-    if (!stay) { most = FEW; owed = null; }
+    if (!stay) { most = FEW; more = false; owed = null; }
     waiting = !!q && !stay;
     if (!q) { start(); return; }
     // What was found last stays until there is something new, unless that takes long
@@ -193,9 +194,10 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
       draw(hits);
       show(hits.length ? '' : 'empty');
       pick(stay ? Math.max(0, at) : 0, stay);
+      more = most === FEW && hits.length === FEW;
       if (owed && options()[0]) follow(options()[0], owed.away);
-      else if (hits.length === FEW) end.observe(list.lastChild);
-    }).catch(function () { if (mine === turn) { clearTimeout(slow); waiting = false; list.textContent = ''; pick(-1); show('error'); } });
+      else if (more) end.observe(list.lastChild);
+    }).catch(function () { if (mine === turn && stay) more = false; else if (mine === turn) { clearTimeout(slow); waiting = false; list.textContent = ''; pick(-1); show('error'); } });
   }
 
   function follow(a, away) {
@@ -237,7 +239,7 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
   });
   dialog.addEventListener('keydown', function (e) {
     var items = options();
-    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { if (e.target.type === 'radio') input.focus(); e.preventDefault(); pick(at + 1); }
+    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { if (e.target.type === 'radio') input.focus(); e.preventDefault(); if (more && at === items.length - 1) rest(); else pick(at + 1); }
     else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { if (e.target.type === 'radio') input.focus(); e.preventDefault(); pick(at <= 0 ? items.length - 1 : at - 1); }
     else if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); pick(Math.max(0, Math.min(items.length - 1, at + (e.key === 'PageDown' ? 6 : -6)))); }
     else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); dialog.close(); }
