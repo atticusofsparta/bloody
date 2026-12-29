@@ -1,6 +1,6 @@
 ---
 title: Quick start
-description: Start a site on Linux or in WSL, change a page and build the files to publish.
+description: Start a site on Linux, on a Mac or in WSL, change a page and build the files to publish.
 icon: rocket
 ---
 
@@ -11,8 +11,8 @@ After this page you have a docs site running on your machine. It takes a minute.
 :::steps
 ### Get the program
 
-`bloody` is one file, for Linux on x86-64. It holds all it needs, so there is no Node.js, no compiler and no library to install. On
-Windows, use it inside WSL.
+`bloody` is one file, for Linux on x86-64 and for Macs with Apple silicon and macOS 15 or newer. It holds all it needs, so there is no
+Node.js, no compiler and no library to install. On Windows, use it inside WSL.
 
 ```sh
 curl -fsSL https://bloodydocs.com/install.sh | sh
