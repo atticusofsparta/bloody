@@ -70,6 +70,7 @@ grep -q "blood run -- dev" "$work/blood.txt" || fail "did not say how to run a s
 
 echo "settings-test: every setting is used"
 "$bloody" schema > "$work/schema.json"
+cmp -s "$work/schema.json" "$root/site/public/bloody.schema.json" || fail "site/public/bloody.schema.json is not what \`bloody schema\` prints; save that there"
 python3 - "$work/schema.json" "$sites"/*/bloody.json <<'PYTHON'
 import json, sys
 
