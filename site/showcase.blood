@@ -17,6 +17,9 @@ pub struct Shown {
     /// The file that gives the docs their look, and its first lines.
     file: str,
     look: str,
+    /// While a site is still moving to Bloody, the pull request that moves it. Its address shows the
+    /// old docs until then, and the page says so. Empty once it has moved.
+    moving: str,
     /// The ground its pictures stand on, for light and dark.
     ground: str,
 }
@@ -40,6 +43,7 @@ pub fn shown() -> Vec<Shown> {
   --bd-link: light-dark(#113d2e, #c9d79a);
   --bd-heading-weight: 600;
 }",
+        moving: "",
         ground: "light-dark(#d9d0bd, #070b16)",
     }]
 }
@@ -63,7 +67,13 @@ priv fn push_shown(mut out: std.bytes.Bytes, root: str, s: Shown) {
     bloody.html.push_escaped(mut out, s.about)
     out.push_str("</p>\n<p>")
     bloody.html.push_escaped(mut out, s.made)
-    out.push_str("</p>\n<p class=\"bd-s-links\"><a class=\"bd-button\" href=\"$url\">Open the docs</a> <a class=\"bd-s-link\" href=\"")
+    out.push_str("</p>\n")
+    if s.moving.len() > 0 {
+        out.push_str("<p>These docs are moving to Bloody. Until <a class=\"bd-s-link\" href=\"")
+        bloody.html.push_escaped(mut out, s.moving)
+        out.push_str("\">the pull request</a> is merged, the address shows the old ones.</p>\n")
+    }
+    out.push_str("<p class=\"bd-s-links\"><a class=\"bd-button\" href=\"$url\">Open the docs</a> <a class=\"bd-s-link\" href=\"")
     bloody.html.push_escaped(mut out, s.source)
     out.push_str("\">See how they are written</a></p>\n</div>\n<figure class=\"bd-s-look\"><figcaption>")
     bloody.html.push_escaped(mut out, s.file)
