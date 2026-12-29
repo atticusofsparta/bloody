@@ -11,6 +11,10 @@ priv fn split_page(site: Site, src: Source, view: View) -> str {
     "<html><head><style>${first_styles(600)}</style></head><body class=\"x-page\"><h1>${page.title}</h1>$FOLD${view.body.html}<link rel=\"stylesheet\" href=\"$css\"><script src=\"$js\"></script>\n$PAGE_SCRIPTS</body></html>"
 }
 
+/// Documents that link the script and have no place for another.
+priv fn lone_page(site: Site, _: Source, view: View) -> str { "<html><body>${view.body.html}<script src=\"${site.asset_url("bloody.js")}\"></script></body></html>" }
+priv fn lone_not_found(site: Site, _: Source, _: bool) -> str { "<html><body>Nothing here<script src=\"${site.asset_url("bloody.js")}\"></script></body></html>" }
+
 priv fn split_theme() -> Theme {
     let theme = Theme.plain()
     theme.page = split_page
@@ -108,11 +112,25 @@ test "addresses change with what is in the files" {
 
 test "documents without a place for more scripts have all of them in one" {
     provide { std.sys.MemFs } {
+        let all = "core('x-menu');\nbox();\npictures();"
         let site = split_site()?
+        // A page of the site's own, and the rest from a theme that has a place.
+        site.theme.page = lone_page
+        let _ = build(site)?
+        assert built("assets/bloody.js").ends_with(all) && built("assets/bloody-box.js") == ""
+        assert linked(built("docs/box/index.html")) == "bloody.js" && linked(built("404.html")) == "bloody.css bloody.js"
+        // The other way round.
+        site.theme = split_theme()
+        site.theme.not_found = lone_not_found
+        let _ = build(site)?
+        assert built("assets/bloody.js").ends_with(all)
+        assert linked(built("docs/box/index.html")) == "bloody.css bloody.js" && !built("docs/box/index.html").contains(PAGE_SCRIPTS)
+        // The plain theme has a place, so a site that starts from it gets each script where it is needed.
+        site.theme = split_theme()
         site.theme.page = Theme.plain().page
         let _ = build(site)?
-        assert built("assets/bloody.js").ends_with("core('x-menu');\nbox();\npictures();")
-        assert built("assets/bloody-box.js") == ""
+        assert linked(built("docs/box/index.html")) == "bloody.css bloody.js bloody-box.js"
+        assert !(text_of(site.respond("/docs/box")).contains(PAGE_SCRIPTS))
     }
 }
 
