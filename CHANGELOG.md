@@ -5,7 +5,22 @@ its release until you move it to another one.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- **`bloody serve`** serves a built site in production, on a server of your own or alone in an empty container. It needs the folder that
+  `build` wrote and nothing else. It answers with Markdown at a page's own address when a program asks for that, compresses, and ends in
+  order when it is told to.
+- **An MCP server** in it, at `/mcp` and `/api/mcp`, with which agents search, read and list the docs. `llms.txt` names it.
+- `/api/search?q=words` in it answers a search as JSON.
+- `serve` in `bloody.json`, and `Site.serve`, set or leave out these addresses.
+- `--host` takes its address after a space too: `--host 0.0.0.0`.
+- For programs of your own: `bloody.serve_built`, `bloody.serve_folder`, and `bloody.search.Library`, which answers whole questions.
+
+### Changed
+
+- A build writes `.bloody-site.json` to its folder, which `serve` reads. A static host does not need it.
+- A program that calls `bloody.run` from a function with its own list of services needs `std.sys.Signals` there too. With
+  `needs { bloody.System }`, as new sites have it, nothing changes.
 
 ## 0.2.0 - 2026-12-29
 
