@@ -37,7 +37,7 @@ programs you build. All are Copyright (c) 2026 Anomaly, under the [MIT License](
 
 | Used by | Packages |
 |---|---|
-| `bloody` | `md`, `syntax`, and through them `ansi` |
+| `bloody` | `md`, `syntax`, and through them `ansi` and `html` |
 | `bloody.ui` | `color`, `mermaid`, and through them `xml` |
 | `bloody.openapi` | `yaml` |
 | The program that draws our pictures, in `site/art` | `shader`, `image`, `color` |

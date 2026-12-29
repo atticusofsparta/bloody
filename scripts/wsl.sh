@@ -15,7 +15,7 @@
 # BLOODY_CD      a folder of the project to run the command in (default: its root)
 # BLOODY_MIRROR  where the copy is kept (default: ~/.cache/bloody/<project folder name>)
 set -u
-export PATH="$HOME/.blood/bin:$PATH"
+export PATH="$PATH:$HOME/.blood/bin"
 
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 dst="${BLOODY_MIRROR:-$HOME/.cache/bloody/$(basename "$src")}"
