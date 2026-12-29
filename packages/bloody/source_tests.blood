@@ -52,7 +52,7 @@ test "the tree follows meta.json" {
             _ => false
         }
         assert ok
-        assert std.text.join(src.trail("/docs/guide/deep/one"), " > ") == "Guide > Deep"
+        assert std.text.join(src.trail("/docs/guide/deep/one"), " > ") == "Guide > More > Deep"
         assert src.trail("/docs/apple").len() == 0
         assert src.find("/docs/guide/install") is .Some(_)
         assert src.find("/docs/nope") is .None
@@ -87,7 +87,8 @@ test "a folder named with ... is shown in place" {
             _ => false
         }
         assert flat
-        assert src.trail("/docs/api/a").len() == 0
+        // Its label is said in place of its name.
+        assert std.text.join(src.trail("/docs/api/a"), " > ") == "API" && src.trail("/docs/intro").len() == 0
     }
 }
 
@@ -216,6 +217,34 @@ test "a group folder adds nothing to addresses" {
         assert src.find("/docs/install") is .Some(_)
         assert src.find("/docs/api/vec") is .Some(_)
         assert std.text.join(src.trail("/docs/api/vec"), " > ") == "Api > Core"
+    }
+}
+
+/// Every folder's address and where it leads.
+priv fn folders_of(src: Source) -> str {
+    let all: Vec<str> = []
+    for url in src.folders.keys_view() { all.push("$url ${src.folders.lookup(url) ?? ""}") }
+    all.sort()
+    std.text.join(all, "; ")
+}
+
+test "the address of a folder without a page leads to the first page in it" {
+    provide { std.sys.MemFs } {
+        let site = made_of([
+            page_file("index.md"), page_file("api/index.md"), page_file("api/a.md"), page_file("(more)/writing/b.md"), page_file("(more)/writing/a.md"),
+            meta_file("(more)/writing/meta.json", "{\"pages\":[\"b\",\"!a\",\"in depth\"]}"), page_file("(more)/writing/in depth/deep/x.md"),
+        ])
+        let src = site.load()?
+        // A folder with a page, and one in parentheses, has nothing to add. The rest follow the sidebar's order.
+        assert folders_of(src) == "/docs/writing /docs/writing/b; /docs/writing/in%20depth /docs/writing/in%20depth/deep/x; /docs/writing/in%20depth/deep /docs/writing/in%20depth/deep/x"
+        site.files = [page_file("guide/a.md")]
+        // The docs' own address is `Source.start`'s to answer.
+        assert folders_of(site.load()?) == "/docs/guide /docs/guide/a"
+        site.base_url = "/"
+        assert folders_of(site.load()?) == "/guide /guide/a"
+        // A folder with only pages that no `meta.json` lists stays out of sight.
+        site.files.push(meta_file("meta.json", "{\"pages\":[\"!guide\"]}"))
+        assert folders_of(site.load()?) == ""
     }
 }
 

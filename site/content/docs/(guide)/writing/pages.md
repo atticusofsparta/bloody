@@ -19,6 +19,9 @@ Every `.md` file under `content/docs` is a page.
 A folder in parentheses groups files, and is in no address. Two files that would have the same address
 stop the build.
 
+A folder without an `index.md` is no page, but its address works: `/docs/guides` then leads to the first page of `guides`
+in the sidebar.
+
 Files and folders whose names start with `_` or `.` are left out: use them for notes, and for
 [pieces that other pages include](./includes.md).
 
@@ -42,6 +45,7 @@ Download it, then run it.
 |---|---|
 | `title` | The page's name: its heading, its row in the sidebar, the browser tab |
 | `description` | One sentence. It is shown under the title, to search engines and in `llms.txt` |
+| `summary` | The sentence for search engines alone, when `description` does not suit them |
 | `icon` | An [icon](../../ui/components/icon.md) beside the name in the sidebar and in menus |
 | `badge` | A word beside its name in the sidebar, such as `New`. The page of a folder does not show one |
 | `keywords` | What readers call the subject when they search and the page does not: `[setup, brew]`. They count like the title |
