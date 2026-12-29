@@ -97,7 +97,15 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame, layout:
 /// Whether every script in `html` says that it can follow when a page changes without a document being
 /// loaded, and nothing else says that the page has to be: see `in_place`.
 priv fn follows(html: str) -> bool {
-    if html.contains("data-bd-load") { return false }
+    let bytes: [u8] = html
+    let said = bloody.html.find_or_end(html, "data-bd-load", 0)
+    while said < html.len() {
+        // In a tag, and not in a text about it.
+        let from = said
+        while from > 0 && bytes[from - 1] != '<' && bytes[from - 1] != '>' { from -= 1 }
+        if from > 0 && bytes[from - 1] == '<' { return false }
+        said = bloody.html.find_or_end(html, "data-bd-load", said + 1)
+    }
     let at = bloody.html.find_or_end(html, "<script", 0)
     while at < html.len() {
         let end = bloody.html.find_or_end(html, ">", at)
