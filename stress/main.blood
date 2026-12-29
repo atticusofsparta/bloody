@@ -1,0 +1,37 @@
+/// Writes the text of the stress test to a content folder.
+///
+///   blood run stress.main -- <folder> <megabytes> [pages]
+///
+/// With one page, all of it is in `index.md`. With more, each page has the same number of sections.
+namespace stress
+
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("stress: $text") }
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+    let args = std.os.args()
+    let megabytes = if args.len() > 1 { std.num.parse_u64(args[1]) ?? 0 } else { 0 }
+    let pages = if args.len() > 2 { std.num.parse_u64(args[2]) ?? 0 } else { 1 }
+    if megabytes == 0 || pages == 0 {
+        say("usage: blood run stress.main -- <folder> <megabytes> [pages]")
+        return 2
+    }
+    let folder = args[0].clone()
+    let total = sections_in(megabytes)
+    let written: u64 = 0
+    let next: u64 = 0
+    try { std.sys.Fs.make_dir_all(folder)? } catch { _ => { say("cannot make $folder"); return 1 } }
+    for page in 0..pages {
+        let out = std.bytes.Bytes.new()
+        out.push_str("---\ntitle: Stress ${page + 1}\ndescription: Page ${page + 1} of $pages, made up to be hard to render.\n---\n\n")
+        let until = total * (page + 1) / pages
+        while next < until {
+            out.push_str(section(1, next))
+            next += 1
+        }
+        written += out.len()
+        let name = if page == 0 { "index" } else { "page-$page" }
+        try { std.sys.Fs.write_atomic("$folder/$name.md", out.view_of())? } catch { _ => { say("cannot write $folder/$name.md"); return 1 } }
+    }
+    say("$written bytes in $pages pages, $total sections")
+    0
+}
