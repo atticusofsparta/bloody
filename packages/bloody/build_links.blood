@@ -166,18 +166,25 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.
             // The page the text was taken from has the same problems.
             if page.fallback { continue }
             let file = join_path(site.content, page.file)
-            for n in 0..rendered[s][i].problems.len() {
-                out.push(Error { path: site.origin_of(page, rendered[s][i].problem_lines[n]), message: rendered[s][i].problems[n].clone() })
-            }
+            let origins = site.origins_of(page, rendered[s][i].problem_lines)
+            for n in 0..origins.len() { out.push(Error { path: origins[n].clone(), message: rendered[s][i].problems[n].clone() }) }
             out.append_cloned(jsx_left(site, page))
+            // What leads nowhere, and what is wrong with it.
+            let lost: Vec<Attr> = []
             for href in found[s][i].links {
                 let wrong = broken_link(here, known, page.url, href, mut files)
-                if wrong.len() > 0 { out.push(Error { path: place_of(file, page, href), message: wrong }) }
+                if wrong.len() > 0 { lost.push(Attr { name: href.clone(), value: wrong }) }
             }
             if page.image.len() > 0 { found[s][i].media.push(page.image.clone()) }
             for shown in found[s][i].media {
                 let wrong = broken_media(here, known, page.url, shown, mut files)
-                if wrong.len() > 0 { out.push(Error { path: place_of(file, page, shown), message: wrong }) }
+                if wrong.len() > 0 { lost.push(Attr { name: shown.clone(), value: wrong }) }
+            }
+            if lost.len() == 0 { continue }
+            let text = written_in(file, page)
+            for one in lost {
+                let line = line_of(text, one.name)
+                out.push(Error { path: if line == 0 { file.clone() } else { "$file:$line" }, message: one.value.clone() })
             }
         }
         for node in src.tree { check_node(here, known, node, mut files, mut out) }
@@ -262,14 +269,19 @@ pub fn Site.notes(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.mar
     for s in 0..sources.len() {
         for i in 0..sources[s].pages.len() {
             if sources[s].pages[i].fallback { continue }
-            for one in rendered[s][i].warnings { out.push(Error { path: site.origin_of(sources[s].pages[i], one.line), message: one.text.clone() }) }
+            let lines: Vec<u64> = []
+            for one in rendered[s][i].warnings { lines.push(one.line) }
+            let origins = site.origins_of(sources[s].pages[i], lines)
+            for n in 0..origins.len() { out.push(Error { path: origins[n].clone(), message: rendered[s][i].warnings[n].text.clone() }) }
         }
     }
     out
 }
 
-/// The file and line where line `line` of the text of `page` was written.
-priv fn Site.origin_of(site: Site, page: Page, line: u64) -> str needs { std.sys.Fs } {
+/// The file and line where each of `lines`, lines of the text of `page`, was written.
+priv fn Site.origins_of(site: Site, page: Page, lines: Vec<u64>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if lines.len() == 0 { return out }
     let file = join_path(site.content, page.file)
     let text = ""
     if page.generated {
@@ -277,10 +289,22 @@ priv fn Site.origin_of(site: Site, page: Page, line: u64) -> str needs { std.sys
             if f.path == page.file { text = f.text.clone() }
         }
     } else {
-        text = try { read_text(file)? } catch { Error { .. } => return file.clone() }
+        text = try { read_text(file)? } catch { Error { .. } => "" }
     }
-    let origin = bloody.markdown.trace_line(text, file, page.body, line)
-    if origin.line == 0 { origin.file } else { "${origin.file}:${origin.line}" }
+    // Without an include the page is the end of its file, and all its lines are as far from there.
+    let whole = page.body.len() > 0 && !text.contains("::include") && text.ends_with(page.body)
+    let above = if whole { line_at(text, text.len() - page.body.len()) - 1 } else { 0 }
+    for line in lines {
+        let origin = if text.len() == 0 {
+            bloody.markdown.Origin { file: file.clone(), line: 0 }
+        } else if whole {
+            bloody.markdown.Origin { file: file.clone(), line: if line > 0 { line + above } else { 0 } }
+        } else {
+            bloody.markdown.trace_line(text, file, page.body, line)
+        }
+        out.push(if origin.line == 0 { origin.file } else { "${origin.file}:${origin.line}" })
+    }
+    out
 }
 
 /// Checks the links a `meta.json` adds to the tree.
@@ -404,12 +428,11 @@ priv fn nearest_of(name: str, names: [str]) -> str {
     best
 }
 
-/// The file and line that link to `href`, for a page whose file is at `file`.
-priv fn place_of(file: str, page: Page, href: str) -> str needs { std.sys.Fs } {
-    // The page's text has what it includes in it, so the line is looked for in the file itself.
-    let text = if page.generated { page.body.clone() } else { try { read_text(file)? } catch { Error { .. } => page.body.clone() } }
-    let line = line_of(text, href)
-    if line == 0 { file.clone() } else { "$file:$line" }
+/// The text to look for the lines of `page` in, whose file is at `file`. The page's own has what it
+/// includes in it.
+priv fn written_in(file: str, page: Page) -> str needs { std.sys.Fs } {
+    if page.generated { return page.body.clone() }
+    try { read_text(file)? } catch { Error { .. } => page.body.clone() }
 }
 
 /// The line of `text` that links to `href`: the first that holds its last part. 0 when none does.

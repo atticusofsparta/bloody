@@ -52,13 +52,13 @@ priv fn jsx_left(site: Site, page: Page) -> Vec<Error> needs { std.sys.Fs } {
     }
     let written = try { split_frontmatter(text)? } catch { BadFrontmatter { .. } => Document { frontmatter: Frontmatter {}, body: "", line: 1 } }
     let here = jsx_in(written.body, written.line, site)
-    for one in here { out.push(Error { path: "$file:${one.line}", message: one.message.clone() }) }
+    let known: Set<str> = Set.new()
+    for one in here {
+        known.insert(one.text.clone())
+        out.push(Error { path: "$file:${one.line}", message: one.message.clone() })
+    }
     for one in found {
-        let known = false
-        for other in here {
-            if other.text == one.text { known = true }
-        }
-        if !known { out.push(Error { path: file.clone(), message: "in a file it includes, `${one.text}`: ${one.message}" }) }
+        if !known.contains(one.text) { out.push(Error { path: file.clone(), message: "in a file it includes, `${one.text}`: ${one.message}" }) }
     }
     out
 }
