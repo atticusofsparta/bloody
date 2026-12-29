@@ -83,7 +83,10 @@ while read -r place name <&3; do
     lists=""
     list() {
         local file="$work/$name-$1.json"
-        (cd "$where" && "$blood" map "$@" --sig --docs --json --limit 1000000) > "$file"
+        if ! (cd "$where" && "$blood" map "$@" --sig --docs --json --limit 1000000) > "$file"; then
+            echo "reference: the plan's origin $name, in $where: $(sed -n 's/.*"message":"\(.*\)".*/\1/p' "$file")" >&2
+            exit 1
+        fi
         lists+="${lists:+,}$file"
     }
     # Asked for several packages with dots in their names, `blood map` lists next to nothing. Those
