@@ -1,0 +1,136 @@
+namespace bloody.otel
+
+/// What the variables `pairs` ask for.
+priv fn asked_by(pairs: Vec<(str, str)>) -> Settings fails { std.Malformed } {
+    let vars = std.sys.EnvMap.from(pairs)?
+    provide { std.sys.Env.Fixed(move vars) } { Settings.from_env("Small docs") }
+}
+
+test "nothing goes anywhere unless an address is set" {
+    assert asked_by([])?.idle()
+    let asked = asked_by([("OTEL_TRACES_EXPORTER", "otlp"), ("OTEL_SERVICE_NAME", "docs")])?
+    assert asked.idle() && asked.doubts.len() == 1 && asked.doubts[0].contains("OTEL_EXPORTER_OTLP_ENDPOINT is not set")
+    // An empty variable is as good as none.
+    assert asked_by([("OTEL_EXPORTER_OTLP_ENDPOINT", " ")])?.idle()
+}
+
+test "one address is for every signal, and one signal can have its own" {
+    let all = asked_by([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")])?
+    assert all.traces.url == "http://localhost:4318/v1/traces"
+    assert all.metrics.url == "http://localhost:4318/v1/metrics"
+    assert all.logs.url == "http://localhost:4318/v1/logs"
+    assert !all.traces.json && !all.traces.gzip && all.traces.timeout_ms == 2_000 && all.doubts.len() == 0
+
+    let own = asked_by([
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "https://in.example.com/otlp/?key=1"),
+        ("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://logs.example.com/take"),
+        ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json"),
+        ("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/protobuf"),
+        ("OTEL_EXPORTER_OTLP_TIMEOUT", "500"),
+        ("OTEL_EXPORTER_OTLP_METRICS_TIMEOUT", "900"),
+        ("OTEL_EXPORTER_OTLP_COMPRESSION", "gzip"),
+    ])?
+    assert own.traces.url == "https://in.example.com/otlp/v1/traces?key=1" && own.traces.json && own.traces.gzip
+    assert own.logs.url == "http://logs.example.com/take" && !own.logs.json
+    assert own.traces.timeout_ms == 500 && own.metrics.timeout_ms == 900
+
+    let one = asked_by([("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4318/v1/traces")])?
+    assert one.traces.used() && !one.metrics.used() && !one.logs.used()
+}
+
+test "the headers are read, and never shown" {
+    let asked = asked_by([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://a:1"), ("OTEL_EXPORTER_OTLP_HEADERS", "api-key=s%20ecret, x = y")])?
+    assert asked.traces.headers.len() == 2 && asked.traces.headers[1].name == "x"
+    assert std.Redacted.expose<str>(asked.traces.headers[0].value) == "s ecret"
+    assert !std.text.show(asked).contains("ecret")
+    let odd = asked_by([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://a:1"), ("OTEL_EXPORTER_OTLP_HEADERS", "secret")])?
+    assert odd.idle() && odd.doubts.len() == 1 && !odd.doubts[0].contains("`secret`")
+}
+
+test "each signal can go to the console, or nowhere" {
+    let asked = asked_by([
+        ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"),
+        ("OTEL_TRACES_EXPORTER", "otlp,console"),
+        ("OTEL_METRICS_EXPORTER", "none"),
+        ("OTEL_LOGS_EXPORTER", "console"),
+    ])?
+    assert asked.traces.console && asked.traces.url.len() > 0
+    assert !asked.metrics.used()
+    assert asked.logs.console && asked.logs.url == ""
+    let other = asked_by([("OTEL_METRICS_EXPORTER", "prometheus"), ("OTEL_TRACES_EXPORTER", "console")])?
+    assert !other.metrics.used() && other.doubts.len() == 1 && other.doubts[0].contains("prometheus")
+}
+
+test "the kill switch turns everything off" {
+    for word in ["true", "TRUE", " True "] {
+        let asked = asked_by([("OTEL_SDK_DISABLED", word.clone()), ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318"), ("OTEL_LOGS_EXPORTER", "console")])?
+        assert asked.idle() && asked.doubts.len() == 0
+    }
+    assert !asked_by([("OTEL_SDK_DISABLED", "1"), ("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")])?.idle()
+}
+
+test "what is not supported is said, and nothing is sent the wrong way" {
+    let grpc = asked_by([("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4317"), ("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")])?
+    assert grpc.idle() && grpc.doubts.len() == 1 && grpc.doubts[0].contains("4318")
+    let bare = asked_by([("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "localhost:4318")])?
+    assert bare.idle() && bare.doubts.len() == 1
+    let odd = asked_by([("OTEL_LOGS_EXPORTER", "console"), ("OTEL_BSP_MAX_QUEUE_SIZE", "many"), ("OTEL_BSP_SCHEDULE_DELAY", "0"), ("OTEL_BLRP_MAX_QUEUE_SIZE", "9")])?
+    assert odd.doubts.len() == 1 && odd.span_queue == QUEUE && odd.log_queue == 9 && odd.delay_ms == 5_000
+}
+
+test "the service has the name of the site unless the environment gives one" {
+    assert named_by(asked_by([("OTEL_LOGS_EXPORTER", "console")])?) == "Small docs"
+    assert named_by(asked_by([("OTEL_LOGS_EXPORTER", "console"), ("OTEL_RESOURCE_ATTRIBUTES", "service.name=a,deployment.environment.name=ci")])?) == "a"
+    let both = asked_by([("OTEL_LOGS_EXPORTER", "console"), ("OTEL_RESOURCE_ATTRIBUTES", "service.name=a,x=b%2Cc"), ("OTEL_SERVICE_NAME", "z")])?
+    assert named_by(both) == "z"
+    let kept = false
+    for a in both.resource.attributes {
+        if a.key == "x" && a.value is .Str(v) && v == "b,c" { kept = true }
+    }
+    assert kept
+}
+
+priv fn named_by(s: Settings) -> str {
+    let out = ""
+    for a in s.resource.attributes {
+        if a.key == "service.name" && a.value is .Str(v) { out.push(v) }
+    }
+    out
+}
+
+test "the sampler is the one the environment names" {
+    let ids = otel.IdGenerator.seeded(7)
+    let id = ids.next_trace_id()
+    for (name, arg, kept, doubts) in [
+        ("", "", true, 0u64),
+        ("always_on", "", true, 0u64),
+        ("always_off", "", false, 0u64),
+        ("parentbased_always_off", "", false, 0u64),
+        ("traceidratio", "0", false, 0u64),
+        ("traceidratio", "1.0", true, 0u64),
+        ("parentbased_traceidratio", "0", false, 0u64),
+        ("traceidratio", "2", true, 1u64),
+        ("xray", "", true, 1u64),
+    ] {
+        let asked = asked_by([("OTEL_LOGS_EXPORTER", "console"), ("OTEL_TRACES_SAMPLER", name.clone()), ("OTEL_TRACES_SAMPLER_ARG", arg.clone())])?
+        assert asked.sampler.decide(Option.None, id).is_sampled() == kept && asked.doubts.len() == doubts
+    }
+}
+
+test "a build is a part of the trace that the environment names" {
+    let asked = asked_by([("OTEL_LOGS_EXPORTER", "console"), ("TRACEPARENT", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"), ("TRACESTATE", "vendor=1")])?
+    let .Some(parent) = asked.parent else { fail std.Malformed { at: 0 } }
+    assert parent.span.to_traceparent() == "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01" && parent.trace_state.to_header() == "vendor=1"
+    assert asked_by([("OTEL_LOGS_EXPORTER", "console"), ("TRACEPARENT", "nonsense")])?.parent is .None
+}
+
+test "only the host of an address is ever printed" {
+    assert origin_of("https://me:pass@in.example.com:4318/v1/traces?key=1") == "https://in.example.com:4318"
+    assert origin_of("http://localhost:4318") == "http://localhost:4318"
+}
+
+test "a password in an address is asked to go elsewhere, and is not repeated" {
+    let asked = asked_by([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://me:hunter2@in.example.com:4318")])?
+    assert asked.idle() && asked.doubts.len() == 1 && asked.doubts[0].contains("OTEL_EXPORTER_OTLP_HEADERS") && !asked.doubts[0].contains("hunter2")
+    assert asked_by([("OTEL_EXPORTER_OTLP_ENDPOINT", "http://in.example.com/@me")])?.traces.used()
+}
