@@ -1,0 +1,70 @@
+/// A site's mark from an SVG file, as drawing programs write them.
+namespace bloody
+
+/// How high a mark is drawn, in pixels.
+priv const MARK_HEIGHT: f64 = 20.0
+
+/// The SVG in `text`, for `Site.logo`: without what stands before it for programs that read XML, and
+/// small enough for the header. Its own size is kept when it is not higher than 32 pixels. Otherwise it
+/// is drawn 20 pixels high.
+pub fn inline_svg(text: str) -> str {
+    let svg = text[bloody.html.find_or_end(text, "<svg", 0)..].trim().clone()
+    let end = bloody.html.find_or_end(svg, ">", 0)
+    if end >= svg.len() { return svg }
+    let tag = svg[0..end].clone()
+    let wide = number_in(svg_attr(tag, "width"))
+    let high = number_in(svg_attr(tag, "height"))
+    if wide > 0.0 && high > 0.0 && high <= 32.0 { return svg }
+    let box = svg_attr(tag, "viewBox")
+    let sides = box.replace(",", " ").split(" ").filter { one => one.len() > 0 }
+    if sides.len() == 4 {
+        wide = number_in(sides[2])
+        high = number_in(sides[3])
+    }
+    if wide <= 0.0 || high <= 0.0 { return svg }
+    for name in ["width", "height"] { tag = without_attr(tag, name) }
+    let size = " width=\"${std.f64.round(wide / high * MARK_HEIGHT).to_u64()}\" height=\"${MARK_HEIGHT.to_u64()}\""
+    if box.len() == 0 { size.push(" viewBox=\"0 0 ${std.f64.round(wide).to_u64()} ${std.f64.round(high).to_u64()}\"") }
+    "<svg$size${tag[4..]}${svg[end..]}"
+}
+
+/// Where the attribute `name` begins in `tag`, the space before it included, and where its value
+/// begins and ends. Nothing when it is not there.
+priv fn find_attr(tag: str, name: str) -> Option<(u64, u64, u64)> {
+    let at: u64 = 0
+    while at < tag.len() {
+        let found = bloody.html.find_or_end(tag, name, at)
+        let quote = found + name.len() + 1
+        if quote >= tag.len() { return .None }
+        let mark = tag.byte(quote)
+        if found > 0 && tag.byte(found - 1) <= ' ' && tag.byte(quote - 1) == '=' && (mark == '"' || mark == '\'') {
+            let close = quote + 1
+            while close < tag.len() && tag.byte(close) != mark { close += 1 }
+            return .Some((found - 1, quote + 1, close))
+        }
+        at = found + name.len()
+    }
+    .None
+}
+
+priv fn svg_attr(tag: str, name: str) -> str {
+    if find_attr(tag, name) is .Some((_, from, to)) { tag[from..to].trim().clone() } else { "" }
+}
+
+priv fn without_attr(tag: str, name: str) -> str {
+    if find_attr(tag, name) is .Some((start, _, to)) { "${tag[0..start]}${tag[std.num.min(to + 1, tag.len())..]}" } else { tag.clone() }
+}
+
+/// The number in `text`, such as `24` or `24px`; 0 for a share such as `100%`, or for none.
+priv fn number_in(text: str) -> f64 {
+    let bare = if text.ends_with("px") { text[0..text.len() - 2].clone() } else { text.clone() }
+    std.num.parse_f64(bare) ?? 0.0
+}
+
+test "a mark from a file is as high as the header has room for" {
+    assert inline_svg("<?xml version=\"1.0\"?>\n<!-- drawn -->\n<svg width=\"512\" height='256' viewBox=\"0 0 512 256\"><path/></svg>\n") == "<svg width=\"40\" height=\"20\" viewBox=\"0 0 512 256\"><path/></svg>"
+    assert inline_svg("<svg xmlns=\"x\" viewBox=\"0,0,24,24\"/>") == "<svg width=\"20\" height=\"20\" xmlns=\"x\" viewBox=\"0,0,24,24\"/>"
+    assert inline_svg("<svg width=\"100%\" height=\"100%\" viewBox=\"0 0 30 10\" stroke-width=\"2\"></svg>") == "<svg width=\"60\" height=\"20\" viewBox=\"0 0 30 10\" stroke-width=\"2\"></svg>"
+    assert inline_svg("<svg width=\"64px\" height=\"64px\"></svg>") == "<svg width=\"20\" height=\"20\" viewBox=\"0 0 64 64\"></svg>"
+    for kept in ["<svg width=\"28\" height=\"24\" viewBox=\"0 0 7 6\"></svg>", "<svg><path/></svg>", ""] { assert inline_svg(kept) == kept }
+}

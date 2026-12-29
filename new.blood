@@ -5,16 +5,19 @@
 /// This file is a whole program, for Blood alone. It writes a site to a new folder, then runs
 /// `blood pkg lock` there, which fetches Bloody with Git. It writes nowhere else, and
 /// `blood new.blood --help` lists its options. In a copy of Bloody's repository,
-/// `blood run bloody.cli.main -- new ../my-docs` is the same program.
-namespace bloody.cli
+/// `blood run bloody.cli.main -- new --blood ../my-docs` is the same program.
+namespace bloody.cli.starter
 
 /// The release of Bloody that a new site takes from Git.
 priv const RELEASE: str = "v0.1.0"
 
+/// The release of Bloody that this program is of, such as `v0.1.0`.
+pub fn release() -> str { RELEASE.clone() }
+
 /// The version of Blood that release is written for.
 priv const TOOLCHAIN: str = "0.0.26"
 
-priv const REPOSITORY: str = "https://github.com/madster456/bloody.git"
+pub const REPOSITORY: str = "https://github.com/madster456/bloody.git"
 
 priv const USAGE: str = "usage: blood new.blood <folder> [options]
 
@@ -51,12 +54,12 @@ pub fn main() -> u8 needs { bloody.System } {
 }
 "#
 
-priv const META: str = r#"{
+pub const META: str = r#"{
   "pages": ["index", "writing", "---Guides---", "..."]
 }
 "#
 
-priv const INDEX: str = r#"---
+pub const INDEX: str = r#"---
 title: Introduction
 description: What @TITLE@ is, and where to start.
 icon: book
@@ -73,7 +76,7 @@ A page in a folder.
 :::
 "#
 
-priv const WRITING: str = r#"---
+pub const WRITING: str = r#"---
 title: Writing pages
 description: Markdown, code and components.
 icon: pencil
@@ -107,13 +110,13 @@ The dev server shows it as soon as it is saved.
 :::
 "#
 
-priv const GUIDE_META: str = r#"{
+pub const GUIDE_META: str = r#"{
   "title": "Guides",
   "defaultOpen": true
 }
 "#
 
-priv const GUIDE: str = r#"---
+pub const GUIDE: str = r#"---
 title: A first guide
 description: A page in a folder.
 ---
@@ -139,23 +142,24 @@ in `main.blood`.
 priv const IGNORE: str = "/.blood/\n/.bloody/\n/out/\n"
 
 /// What the command line asked for.
-priv struct Args {
-    folder: str = ""
-    title: str = ""
-    repository: str = ""
-    from: str = ""
-    help: bool = false
-    bad: str = ""
+pub struct Args {
+    pub folder: str = ""
+    pub title: str = ""
+    pub repository: str = ""
+    pub from: str = ""
+    pub help: bool = false
+    pub bad: str = ""
 }
 
 /// Why a site could not be written.
 @derive(Eq, Show)
-priv struct Trouble {
-    path: str
-    why: str
+pub struct Trouble {
+    pub path: str
+    pub why: str
 }
 
-priv fn parse_args(args: Vec<str>) -> Args {
+/// Reads the command line after the program's name.
+pub fn parse_args(args: Vec<str>) -> Args {
     let parsed = Args {}
     let words: Vec<str> = []
     let i: u64 = 0
@@ -207,7 +211,8 @@ priv fn trouble(path: str, kind: std.sys.IoKind) -> Trouble {
     Trouble { path: path.clone(), why }
 }
 
-priv fn exists(path: str) -> bool needs { std.sys.Fs } {
+/// Whether there is something at `path`.
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
 }
 
@@ -215,7 +220,8 @@ priv fn list(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { Tro
     try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { kind, path: _ } => fail trouble(dir, kind) }
 }
 
-priv fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+/// The text of the file at `path`.
+pub fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
     try {
         std.sys.Fs.read_text(path)?
     } catch {
@@ -224,7 +230,8 @@ priv fn read(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
     }
 }
 
-priv fn write(dir: str, name: str, text: str) needs { std.sys.Fs } fails { Trouble } {
+/// Writes `text` to the file `name` in `dir`, whose folders are made.
+pub fn write(dir: str, name: str, text: str) needs { std.sys.Fs } fails { Trouble } {
     let path = "$dir/$name"
     let folder = path[0..path.rfind("/") ?? 0].clone()
     try {
@@ -265,9 +272,11 @@ priv fn copy_package(from: str, to: str) needs { std.sys.Fs } fails { Trouble } 
 }
 
 /// The `package.blood` of a site. Without a `repository`, the framework is in the site's workspace.
-priv fn manifest(title: str, repository: str) -> str {
+/// `openapi` adds the package for pages from an OpenAPI file.
+pub fn manifest(title: str, repository: str, openapi: bool = false) -> str {
     let deps = ""
-    for (name, folder) in [("bloody", "bloody"), ("bloody.ui", "ui")] {
+    for (name, folder) in [("bloody", "bloody"), ("bloody.openapi", "openapi"), ("bloody.ui", "ui")] {
+        if folder == "openapi" && !openapi { continue }
         deps.push(if repository.len() == 0 {
             "        Dep { name: \"$name\", $ACCESS }\n"
         } else {
@@ -290,20 +299,35 @@ $deps    ]
 "
 }
 
-/// Writes the site that `args` ask for.
-priv fn start(args: Args) needs { std.sys.Fs } fails { Trouble } {
-    let folder = args.folder
-    let from = args.from
-    if from.len() > 0 && !exists("$from/packages/bloody/package.blood") {
-        fail Trouble { path: from.clone(), why: "has none of Bloody's packages; name a checkout of its repository" }
-    }
-    if exists(folder) && list(folder)?.len() > 0 { fail Trouble { path: folder.clone(), why: "is not empty; choose a new folder" } }
-
-    let title = if args.title.len() > 0 { args.title.clone() } else { title_of(folder) }
+/// The title that `args` ask for, or one made of the folder's name.
+pub fn title_for(args: Args) -> str fails { Trouble } {
+    let title = if args.title.len() > 0 { args.title.clone() } else { title_of(args.folder) }
     // The title goes into Blood text, YAML and JSON.
     for bad in ["\"", "\\", "$", "\n", "{", "}"] {
         if title.contains(bad) { fail Trouble { path: "--title", why: "should be plain words, without quotes, braces, `$$` or `\\`" } }
     }
+    title
+}
+
+/// Fails unless a site can be written to `folder`: it is new or empty.
+pub fn needs_room(folder: str) needs { std.sys.Fs } fails { Trouble } {
+    if exists(folder) && list(folder)?.len() > 0 { fail Trouble { path: folder.clone(), why: "is not empty; choose a new folder" } }
+}
+
+/// Fails unless `from` is a checkout of Bloody's repository.
+pub fn needs_checkout(from: str) needs { std.sys.Fs } fails { Trouble } {
+    if !exists("$from/packages/bloody/package.blood") {
+        fail Trouble { path: from.clone(), why: "has none of Bloody's packages; name a checkout of its repository" }
+    }
+}
+
+/// Writes the site that `args` ask for.
+priv fn start(args: Args) needs { std.sys.Fs } fails { Trouble } {
+    let folder = args.folder
+    let from = args.from
+    if from.len() > 0 { needs_checkout(from)? }
+    needs_room(folder)?
+    let title = title_for(args)?
     let repository = if from.len() > 0 { "" } else if args.repository.len() > 0 { args.repository.clone() } else { REPOSITORY.clone() }
     write(folder, "package.blood", manifest(title, repository))?
     write(folder, "main.blood", MAIN.replace("@TITLE@", title))?
@@ -315,13 +339,17 @@ priv fn start(args: Args) needs { std.sys.Fs } fails { Trouble } {
     write(folder, "content/docs/guides/meta.json", GUIDE_META)?
     write(folder, "content/docs/guides/first.md", GUIDE)?
     if from.len() == 0 { return }
+    copy_framework(folder, from, title)?
+}
 
+/// Puts a copy of the framework into the site in `folder`, from the checkout `from` of its repository.
+pub fn copy_framework(folder: str, from: str, title: str) needs { std.sys.Fs } fails { Trouble } {
     write(folder, "workspace.blood", "/// $title: its docs, and the framework that builds them.\nWorkspace {\n    members: [\".\", \"packages/*\"]\n    toolchain: \"$TOOLCHAIN\"\n}\n")?
     for entry in list("$from/packages")? {
         let package = entry.name
-        // The program that writes sites is not part of one.
+        // The programs that write sites and read their settings are not part of one.
         // `otel` is made with packages of Blood's own, which a site should not have to fetch.
-        if !(entry.kind is .Dir) || package == "cli" || package == "otel" || !exists("$from/packages/$package/package.blood") { continue }
+        if !(entry.kind is .Dir) || package == "cli" || package == "settings" || package == "otel" || !exists("$from/packages/$package/package.blood") { continue }
         copy_package("$from/packages/$package", "$folder/packages/$package")?
     }
     // Copies of the packages carry their license.
@@ -333,7 +361,7 @@ priv fn start(args: Args) needs { std.sys.Fs } fails { Trouble } {
 /// Runs `blood pkg lock` in `folder`, which fetches the packages and writes down their exact
 /// versions. It has the terminal, since Blood asks there before it downloads another version of
 /// itself.
-priv fn lock(folder: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
+pub fn lock(folder: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
     let cmd = std.sys.RawCommand { argv: [std.bytes.Bytes.from_vec(std.bytes.of_str(word)) for word in ["blood", "pkg", "lock"]], cwd: folder.clone() }
     let terminal = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: false }
     try { std.sys.run_raw_inherit(cmd, terminal)? is .Code(0) } catch {
@@ -344,10 +372,12 @@ priv fn lock(folder: str) -> bool needs { std.sys.Process, std.sys.Stdio } {
     }
 }
 
-/// Reads the command line, writes the site and fetches its packages. Answers the exit status: 0
-/// when the site is ready or help was asked for, 1 when it is not, 2 when the command is wrong.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let args = parse_args(std.os.args())
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } { run(std.os.args()) }
+
+/// Writes the site that `words`, the command line, ask for and fetches its packages. Answers the exit
+/// status: 0 when the site is ready or help was asked for, 1 when it is not, 2 when the command is wrong.
+pub fn run(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args = parse_args(words)
     if args.help {
         std.sys.Stdio.write_out("$USAGE\n") ?? ()
         return 0
