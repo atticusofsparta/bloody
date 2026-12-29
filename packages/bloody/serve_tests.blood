@@ -72,6 +72,11 @@ test "a page, its Markdown and what leads to them" {
         assert moved == 307 && to.starts_with("Location: /docs/guide/install?a=b\r\n")
         // The home of a site without one leads to the docs.
         assert had(mut h, "/").0 == 307
+        // Who asks for the Markdown of a folder gets the list of its pages, and of the home page that of all.
+        let (listed, about, list) = had(mut h, "/docs/guide", [("accept", "text/markdown")])
+        assert listed == 200 && about.contains("Content-Location: /docs/guide.md") && list.contains("[Install](https://tidy.example/docs/guide/install.md)")
+        let (_, home, all) = had(mut h, "/", [("accept", "text/markdown")])
+        assert home.contains("Content-Location: /index.md") && all == had(mut h, "/llms.txt").2 && all.contains("https://tidy.example/mcp")
     }
 }
 
@@ -88,6 +93,44 @@ test "a site in a folder of its host answers there" {
         assert had(mut h, "/docs/api/search?q=install").2.contains("\"slug\":\"guide/install\"")
         let (_, text) = used(mut h, "get_doc", "{\"path\":\"guide/install\"}")
         assert text.starts_with("# Install\n")
+    }
+}
+
+test "a page that is drawn has HTML, unless the site has Markdown for it" {
+    provide { std.sys.MemFs } {
+        let site = tidy("")
+        site.routes = [Route { url: "/", title: "Home", render: empty_page }, Route { url: "/speed", title: "Speed", render: empty_page }, Route { url: "/team", title: "Team", render: empty_page }]
+        std.sys.Fs.make_dir_all("/w/public")?
+        std.sys.write_text("/w/public/team.md", "# Team\n\nTwo people.\n")?
+        let h = hosted(site)?
+        let ask: Vec<(str, str)> = [("accept", "text/markdown, text/html, */*")]
+        assert had(mut h, "/speed", ask).1.contains("text/html") && had(mut h, "/team", ask).2 == "# Team\n\nTwo people.\n"
+        assert had(mut h, "/", ask).2 == had(mut h, "/llms.txt").2 && had(mut h, "/").1.contains("</index.md>; rel=\"alternate\"")
+    }
+}
+
+test "the MCP server is named where programs look for one" {
+    provide { std.sys.MemFs } {
+        let site = tidy("/docs")
+        site.serve.mcp = ["/api/mcp", "/mcp"]
+        let h = hosted(site)?
+        // The site has one of its own.
+        assert had(mut h, "/docs/.well-known/mcp.json").2 == "{}"
+        std.sys.Fs.remove("/w/public/.well-known/mcp.json")?
+        let _ = build(site)?
+        h = open_hosted("/w/out")?
+        let (status, head, text) = had(mut h, "/docs/.well-known/mcp.json")
+        let server = std.json.Doc.parse(text)?.root().get("mcpServers").get()?.get("tidy-docs").get()?
+        assert status == 200 && head.contains("application/json") && argument(server, "url") == "https://tidy.example/docs/api/mcp" && argument(server, "transport") == "streamable-http"
+        // The skill knows of it too, and its digest is still that of what is sent.
+        let skill = had(mut h, "/docs/skill.md").2
+        assert skill.starts_with("---\nname: tidy-docs\n") && skill.contains("https://tidy.example/docs/api/mcp")
+        assert skill == had(mut h, "/docs/.well-known/agent-skills/tidy-docs/SKILL.md").2
+        assert had(mut h, "/docs/.well-known/agent-skills/index.json").2.contains(digest_of(std.bytes.of_str(skill)))
+        site.origin = ""
+        let _ = build(site)?
+        h = open_hosted("/w/out")?
+        assert had(mut h, "/docs/.well-known/mcp.json").0 == 404 && had(mut h, "/docs/skill.md").0 == 404
     }
 }
 

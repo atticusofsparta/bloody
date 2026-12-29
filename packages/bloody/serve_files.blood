@@ -131,24 +131,60 @@ priv fn between(text: str, before: str, after: str) -> str {
     text[from..bloody.html.find_or_end(text, after, from)].clone()
 }
 
-/// Names the MCP server and search in `llms.txt`. The build does not, since a static host has neither.
+/// Names the MCP server and search in the files that say how to read the docs. The build does not, since a
+/// static host has neither.
 priv fn tell_of_server(mut h: Hosted) needs { std.sys.Fs } {
-    if h.record.mcp.len() == 0 && h.record.search.len() == 0 { return }
+    let mcp = if h.record.mcp.len() > 0 { "${h.record.origin}${h.record.mcp[0]}" } else { "" }
     let said = ""
-    if h.record.mcp.len() > 0 { said.push("To search these docs and read single pages, there is an MCP server at ${h.record.origin}${h.record.mcp[0]} (streamable HTTP, no sign-in).") }
+    if mcp.len() > 0 { said.push("To search these docs and read single pages, there is an MCP server at $mcp (streamable HTTP, no sign-in).") }
     if h.record.search.len() > 0 {
         if said.len() > 0 { said.push(" ") }
         said.push("`GET ${h.record.origin}${h.record.search}?q=words` answers a search as JSON.")
     }
+    if said.len() == 0 { return }
     for url in h.record.told.clone() {
         let local = local_to(h, url)
-        let .Some(file) = h.files.lookup(local) else { continue }
-        let text = read_text(file.path) ?? continue
+        let text = text_of_file(h, local)
         // After what the site is, and before the first list.
         let at = bloody.html.find_or_end(text, "\n## ", 0)
         if at == text.len() { continue }
-        h.changed.insert(local, "${text[0..at]}\n$said\n${text[at..]}")
+        let more = "${text[0..at]}\n$said\n${text[at..]}"
+        // The home page as Markdown is the same, unless there is a page with a text of its own.
+        let home = "${local[0..local.len() - 8]}index.md"
+        if text_of_file(h, home) == text { h.changed.insert(home, more.clone()) }
+        h.changed.insert(local, more)
     }
+    tell_in_skill(mut h, said)
+    if mcp.len() == 0 || h.record.origin.len() == 0 || h.files.contains(MCP_FILE) { return }
+    // The form that programs with an `mcp.json` of their own read.
+    let name = docs_name(h.record.title, h.record.origin)
+    let text = "{\n  \"mcpServers\": {\n    \"$name\": {\n      \"type\": \"http\",\n      \"url\": ${json_text(mcp)},\n      \"transport\": \"streamable-http\"\n    }\n  }\n}\n"
+    h.files.insert(MCP_FILE.clone(), Shelved { path: "", size: text.len(), modified: 0 })
+    h.changed.insert(MCP_FILE.clone(), text)
+}
+
+/// Where a program can look up the site's MCP server. A file of the site at this address comes first.
+priv const MCP_FILE: str = "/.well-known/mcp.json"
+
+/// Adds `said` to the skill that the build made, and its new digest to the list of skills.
+priv fn tell_in_skill(mut h: Hosted, said: str) needs { std.sys.Fs } {
+    if h.record.skill.len() == 0 { return }
+    let own = "/$SKILLS_AT/${h.record.skill}/SKILL.md"
+    let list = "/$SKILLS_AT/index.json"
+    let text = text_of_file(h, own)
+    if text.len() == 0 { return }
+    let more = "$text\n$said\n"
+    if text_of_file(h, "/skill.md") == text { h.changed.insert("/skill.md", more.clone()) }
+    let skills = text_of_file(h, list)
+    if skills.len() == 0 { return }
+    h.changed.insert(list, skills.replace(digest_of(std.bytes.of_str(text)), digest_of(std.bytes.of_str(more))))
+    h.changed.insert(own, more)
+}
+
+/// The text of the file at `local`, or empty when there is none.
+priv fn text_of_file(h: Hosted, local: str) -> str needs { std.sys.Fs } {
+    let .Some(file) = h.files.lookup(local) else { return "" }
+    read_text(file.path) ?? ""
 }
 
 /// `path` without the site's `root`.
@@ -175,11 +211,12 @@ priv fn answer_file(mut h: Hosted, request: Request) -> Answer needs { std.sys.F
 
     let url = if path.len() > root.len() + 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else if path.len() == 0 { "/" } else { path.clone() }
     let at = if local.ends_with("/") { local[0..local.len() - 1].clone() } else { local.clone() }
+    if markdown && twin_of(h, top_of(h, url), at) is .Some(twin) { return page_answer(mut h, request, twin, at, true) }
     if h.moves.lookup(top_of(h, url)) is .Some(to) { return sent_on(307, "$to$asked") }
     // The top of the site answers with and without its slash, since some proxies add one.
     if h.files.contains("$at/index.html") {
         if path != url && at.len() > 0 { return sent_on(308, "${encoded(url)}$asked") }
-        return page_answer(mut h, request, top_of(h, url), "$at/index.html", markdown)
+        return page_answer(mut h, request, twin_of(h, top_of(h, url), at) ?? "", at, false)
     }
     nothing_at(h, path, markdown)
 }
@@ -215,26 +252,27 @@ priv fn file_or_page(mut h: Hosted, request: Request, local: str, asked: str) ->
     give(mut h, request, local, Manner { kind, keep, more })
 }
 
-/// Answers with the page at `url`, whose HTML is the file at `local`: as Markdown for who asks for that.
-priv fn page_answer(mut h: Hosted, request: Request, url: str, local: str, markdown: bool) -> Answer needs { std.sys.Fs } {
-    let llms = "/llms.txt"
-    let twin = ""
-    if h.pages.lookup(url) is .Some(i) { twin = "/${h.record.pages[i].file}" }
+/// The file with the Markdown of what is at `url`, whose files are under `at`: of a page, of a folder or of
+/// the home page, or one that the site has beside a page that is drawn.
+priv fn twin_of(h: Hosted, url: str, at: str) -> Option<str> {
+    if h.pages.lookup(url) is .Some(i) { return .Some("/${h.record.pages[i].file}") }
+    for file in ["$at.md", "$at/index.md"] {
+        if h.files.contains(file) { return .Some(file.clone()) }
+    }
+    .None
+}
+
+/// Answers with the page whose files are under `at`: with its Markdown, the file `twin`, or with its HTML.
+priv fn page_answer(mut h: Hosted, request: Request, twin: str, at: str, markdown: bool) -> Answer needs { std.sys.Fs } {
     let more = ""
-    if h.files.contains(llms) {
-        more.push("Link: <${h.record.root}$llms>; rel=\"describedby\"; type=\"text/markdown\"")
+    if h.files.contains("/llms.txt") {
+        more.push("Link: <${h.record.root}/llms.txt>; rel=\"describedby\"; type=\"text/markdown\"")
         if twin.len() > 0 { more.push(", <${h.record.root}${encoded(twin)}>; rel=\"alternate\"; type=\"text/markdown\"") }
         more.push("\r\n")
     }
-    if markdown {
-        // A page that is drawn has no Markdown. What it says to an agent is what the site is.
-        let instead = if twin.len() > 0 { twin } else if h.files.contains(llms) { llms.clone() } else { "" }
-        if h.files.contains(instead) {
-            more.push("Content-Location: ${h.record.root}${encoded(instead)}\r\n")
-            return by_kind(give(mut h, request, instead, Manner { kind: MARKDOWN.clone(), keep: ASK_AGAIN.clone(), more }))
-        }
-    }
-    by_kind(give(mut h, request, local, Manner { kind: HTML.clone(), keep: ASK_AGAIN.clone(), more }))
+    if !markdown { return by_kind(give(mut h, request, "$at/index.html", Manner { kind: HTML.clone(), keep: ASK_AGAIN.clone(), more })) }
+    more.push("Content-Location: ${h.record.root}${encoded(twin)}\r\n")
+    by_kind(give(mut h, request, twin, Manner { kind: MARKDOWN.clone(), keep: ASK_AGAIN.clone(), more }))
 }
 
 /// `answer`, which another `Accept` would have got something else instead of.
