@@ -10,21 +10,17 @@ Node.
 
 ## Start a site
 
-<!-- The start: these commands, and nothing around them, change with `bloody new`. -->
+You need Blood 0.0.26, Git, and Clang 16 or newer, on Linux or macOS. On Windows, use WSL.
 
-You need Blood 0.0.26 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL and keep your
-project in a folder under your Linux home. Run this in a copy of this repository:
-
-```console
-$ blood build bloody.cli.main -o bloody
-$ ./bloody new ../my-docs --title "My project"
-$ cd ../my-docs
-$ blood build docs.main -o docs/docs
-$ cd docs
-$ ./docs dev
+```sh
+curl -fsSLO https://raw.githubusercontent.com/madster456/bloody/v0.1.0/new.blood
+blood new.blood my-docs
+cd my-docs
+blood run -- dev
 ```
 
-<!-- End of the start. -->
+The first line downloads [one file](new.blood), which writes the site to `my-docs` and fetches the packages with Git. In a clone of this
+repository, `blood run bloody.cli.main -- new ../my-docs` does the same.
 
 The [quick start](https://bloodydocs.com/docs/quick-start) goes on from there, and shows how to add Bloody to a project you have.
 
