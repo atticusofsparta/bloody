@@ -14,6 +14,7 @@
 /// - `#` names with a `.` or a `_` in them.
 /// - `*` what the beginning of a word finds, when the words that start with it are in many files.
 /// - `-` the plain words alone, for typing errors.
+/// - `/` the same without their first letter, each with the letters it goes with.
 namespace bloody.search
 
 /// How big a file of words is at most, in bytes, unless one word fills more.
@@ -56,6 +57,7 @@ priv fn cut(move ix: Index, most: u64) -> Vec<bloody.File> {
     let names: Vec<Part> = []
     let plain: Vec<Part> = []
     let vocabulary: Vec<Part> = []
+    let ends: Vec<str> = []
     for word in words {
         let .Some(id) = ix.terms.lookup(word) else { continue }
         let places = ix.postings[id].out.view_of()
@@ -68,6 +70,10 @@ priv fn cut(move ix: Index, most: u64) -> Vec<bloody.File> {
             let first = char_at(word, 0)
             if first.code >= 0x2c00 || letters(word) < 3 { continue }
             put_word(mut vocabulary, "-", word, "", most)
+            let rest: view str = word[first.size..]
+            let start: view str = word[0..first.size]
+            // Sorted, words with the same rest stand together.
+            ends.push("$rest $start")
         }
     }
     let answers: Vec<Part> = []
@@ -80,10 +86,26 @@ priv fn cut(move ix: Index, most: u64) -> Vec<bloody.File> {
             put_word(mut answers, "*", beginning, answer.view_of(), most)
         }
     }
+    let rests: Vec<Part> = []
+    ends.sort()
+    let rest = ""
+    let starts = ""
+    for end in ends {
+        let at = end.find(" ") ?? 0
+        if end[0..at] != rest {
+            if starts.len() > 0 { put_word(mut rests, "/", rest, starts, most) }
+            rest = end[0..at].clone()
+            starts = ""
+        }
+        starts.push(end[at + 1..])
+    }
+    if starts.len() > 0 { put_word(mut rests, "/", rest, starts, most) }
+
     let parts = common
     parts.append_move(move names)
     parts.append_move(move answers)
     parts.append_move(move vocabulary)
+    parts.append_move(move rests)
     parts.append_move(move plain)
     write_files(ix, parts)
 }

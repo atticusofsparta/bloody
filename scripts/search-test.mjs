@@ -91,6 +91,7 @@ async function sample() {
   test('one letter missing', await pages('instalation'), 'install')
   test('one letter wrong', await top('compilar'), 'install')
   test('two letters swapped', await top('comipler'), 'install')
+  test('the first letter wrong, missing, one too many or swapped with the next', [await top('xompiler'), await top('ompiler'), await top('ccompiler'), await top('ocmpiler')], ['install', 'install', 'install', 'install'])
   test('a short word is not guessed at', await pages('vce'), '')
   test('every word has to be there', await pages('compiler errors'), 'errors')
   test('unless no page has them all', await pages('install unicorns'), 'install')
@@ -133,7 +134,7 @@ async function sample() {
   test('what only reference pages have in full comes alone', await order('sort order'), ['api/sort'])
   test('an excerpt of one', (await wide.query('order less gives')).some((h) => h.html.includes('<mark>less</mark> <mark>gives</mark>')), true)
   test('they go by parts of the site too', [(await wide.query('sort', { tag: 'std' })).length > 0, await wide.query('sort', { tag: 'none' })], [true, []])
-  test('a typing error is found in any file', [(await order('instal'))[0], (await order('conpiler'))[0], (await order('versoin'))[0]], ['install', 'install', 'install'])
+  test('a typing error is found in any file', [(await order('instal'))[0], (await order('nistall'))[0], (await order('conpiler'))[0], (await order('versoin'))[0]], ['install', 'install', 'install', 'install'])
   test('a small index is fetched whole after an answer', await later(() => asked.includes('all0.json')), true)
   const before = asked.length
   await later(() => false, 20)
