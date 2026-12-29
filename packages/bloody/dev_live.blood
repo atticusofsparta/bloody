@@ -1,0 +1,244 @@
+/// How the dev server puts an edit into a page that is open: it keeps the pages it served, finds the
+/// parts in which the new one differs, and sends those. When anything outside them is different, the
+/// page has to load again.
+namespace bloody
+
+/// Around each part of a page that can be put in place by itself.
+priv const LIVE: str = "<!--bd:live-->"
+priv const LIVE_END: str = "<!--bd:end-->"
+
+/// What `RELOAD_SCRIPT` holds in the place of the number of the page it is in.
+priv const REV: str = "@bloody-rev@"
+
+/// Marks `html` as a part that `dev` can put into an open page without loading the page again.
+/// The text of a page is marked already. A theme marks what else changes with the text, such as the
+/// list of its headings, with `View.dev` as `dev`: where it is not set, nothing is added.
+pub fn live_part(html: str, dev: bool) -> str {
+    if dev { "$LIVE$html$LIVE_END" } else { html.clone() }
+}
+
+/// A page as the dev server last served it.
+priv struct Shown {
+    rev: str
+    /// `Server.dress` at the time, and how many names were in `Server.pictures`.
+    dress: u64
+    pictures: u64 = 0
+    html: str
+}
+
+/// The pages kept: enough for the tabs that somebody has open, and for a while of undoing.
+priv const SHOWN: u64 = 48
+
+/// `html` cut at its marks: what is outside the parts, one more than there are parts, and the parts.
+priv struct Cut {
+    outside: Vec<str> = []
+    parts: Vec<str> = []
+}
+
+priv fn cut_parts(html: str) -> Cut {
+    let out = Cut {}
+    let done: u64 = 0
+    while true {
+        let from = bloody.html.find_or_end(html, LIVE, done)
+        out.outside.push(html[done..from].clone())
+        if from >= html.len() { return out }
+        let start = from + LIVE.len()
+        // A part inside another one belongs to it.
+        let depth: u64 = 1
+        let at = start
+        let end = start
+        while depth > 0 {
+            end = bloody.html.find_or_end(html, LIVE_END, at)
+            let inner = bloody.html.find_or_end(html[0..end], LIVE, at)
+            if inner < end {
+                depth += 1
+                at = inner + LIVE.len()
+            } else {
+                depth -= 1
+                at = std.num.min(end + LIVE_END.len(), html.len())
+            }
+        }
+        out.parts.push(html[start..end].clone())
+        done = at
+    }
+    out
+}
+
+/// `html` without what its head says about the page to others: the title, which can be set, and what
+/// search engines and link previews read, which nobody does here.
+priv fn without_words(html: str) -> str {
+    let end = bloody.html.find_or_end(html, "</head>", 0)
+    let out = std.bytes.Bytes.with_capacity(html.len())
+    let done: u64 = 0
+    while true {
+        let from = end
+        let to = end
+        for (open, close) in [("<title>", "</title>"), ("<meta ", ">"), ("<script type=\"application/ld+json\">", "</script>")] {
+            let at = bloody.html.find_or_end(html[0..end], open, done)
+            if at < from {
+                from = at
+                to = std.num.min(bloody.html.find_or_end(html, close, at) + close.len(), html.len())
+            }
+        }
+        if from >= end { break }
+        out.push_str(html[done..from])
+        done = std.num.max(to, from + 1)
+        // With the end of its line: a page that has none of it has no empty line there.
+        if bloody.html.starts_at(html, done, "\n") { done += 1 }
+    }
+    if done < html.len() { out.push_str(html[done..]) }
+    out.into_str() ?? ""
+}
+
+/// What is between `<title>` and its end.
+priv fn title_in(html: str) -> str {
+    let from = bloody.html.find_or_end(html, "<title>", 0) + 7
+    let to = bloody.html.find_or_end(html, "</title>", 0)
+    if from < to && to < html.len() { html[from..to].clone() } else { "" }
+}
+
+/// What turns the open page `old` into `new`, as JSON for `RELOAD_SCRIPT`: the title, for each part
+/// nothing or its old and its new HTML, and the names of the pictures that are others now, which are the
+/// last of `pictures`. Nothing when the page has to load again.
+priv fn difference(old: Shown, new: Shown, pictures: Vec<str>) -> Option<str> {
+    if old.dress != new.dress { return .None }
+    let before = cut_parts(old.html)
+    let after = cut_parts(new.html)
+    if before.parts.len() == 0 || before.parts.len() != after.parts.len() { return .None }
+    for i in 0..before.outside.len() {
+        if before.outside[i] == after.outside[i] { continue }
+        if i > 0 || without_words(before.outside[0]) != without_words(after.outside[0]) { return .None }
+    }
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("{\"rev\":\"${new.rev}\",\"title\":")
+    bloody.html.push_json(mut out, title_in(new.html))
+    out.push_str(",\"parts\":[")
+    for i in 0..before.parts.len() {
+        if i > 0 { out.push_byte(',') }
+        if before.parts[i] == after.parts[i] {
+            out.push_str("0")
+            continue
+        }
+        out.push_byte('[')
+        bloody.html.push_json(mut out, before.parts[i])
+        out.push_byte(',')
+        bloody.html.push_json(mut out, after.parts[i])
+        out.push_byte(']')
+    }
+    out.push_str("],\"files\":[")
+    for i in old.pictures..pictures.len() {
+        if i > old.pictures { out.push_byte(',') }
+        bloody.html.push_json(mut out, pictures[i])
+    }
+    out.push_str("]}")
+    Option.Some(out.to_str() ?? "{}")
+}
+
+/// The document `html` as it is sent, with its number in its script. It is kept, so that what an edit
+/// changes in it can be found.
+@overflow(wrap)
+priv fn document(mut s: Server, status: u64, html: str) -> Reply {
+    if !html.contains(REV) { return text_reply(status, HTML, html) }
+    let rev = std.bytes.Bytes.with_capacity(16)
+    let pictures = s.pictures.len()
+    rev.push_hex(hash_text(html) ^ s.dress ^ (pictures * 1099511628211), 16, std.enc.Case.Lower)
+    let name = rev.to_str() ?? ""
+    for i in 0..s.shown.len() {
+        if s.shown[i].rev == name {
+            let _ = s.shown.try_remove(i)
+            break
+        }
+    }
+    if s.shown.len() >= SHOWN { let _ = s.shown.try_remove(0) }
+    let sent = html.replace(REV, name)
+    s.shown.push(Shown { rev: name, dress: s.dress, pictures, html: html.clone() })
+    text_reply(status, HTML, sent)
+}
+
+/// What an open page is told, and the number of the page that it shows afterwards.
+priv struct Update {
+    rev: str
+    json: str
+}
+
+/// What to tell a browser that shows the page `rev` of the address `target`.
+priv fn update_for(mut s: Server, target: str, rev: str) -> Update needs { std.sys.Fs, bloody.Watch } {
+    if s.errors.len() > 0 { return Update { rev: rev.clone(), json: errors_json(s.errors) } }
+    let reply = respond_watched(mut s, target)
+    let last = s.shown.len()
+    if reply.status == 302 || reply.kind != HTML || last == 0 { return Update { rev: "", json: "{\"reload\":true}" } }
+    let now = s.shown[last - 1].rev.clone()
+    if now == rev { return Update { rev: now, json: "{}" } }
+    for i in 0..last - 1 {
+        if s.shown[i].rev != rev { continue }
+        if difference(s.shown[i], s.shown[last - 1], s.pictures) is .Some(json) { return Update { rev: now, json } }
+        break
+    }
+    Update { rev: now, json: "{\"reload\":true}" }
+}
+
+/// The errors for which the content does not load, as they are sent.
+priv fn errors_json(errors: Vec<Error>) -> str {
+    let out = std.bytes.Bytes.with_capacity(256)
+    out.push_str("{\"errors\":[")
+    for i in 0..errors.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_str("{\"path\":")
+        bloody.html.push_json(mut out, errors[i].path)
+        out.push_str(",\"message\":")
+        bloody.html.push_json(mut out, errors[i].message)
+        out.push_byte('}')
+    }
+    out.push_str("]}")
+    out.to_str() ?? "{}"
+}
+
+/// Where an open page listens for what changes in it.
+priv const EVENTS: str = "/__bloody/events"
+
+/// The address and the number of the page that listens at `target`.
+priv fn listener_of(target: str) -> (str, str) {
+    let page = ""
+    let rev = ""
+    let query = target[std.num.min(bloody.html.find_or_end(target, "?", 0) + 1, target.len())..].clone()
+    for part in query.split("&") {
+        if part.starts_with("page=") { page = decode_address(part[5..].clone()) }
+        if part.starts_with("rev=") { rev = part[4..].clone() }
+    }
+    (page, rev)
+}
+
+/// `json` as an event.
+priv fn event_text(json: str) -> str { "data: $json\n\n" }
+
+test "a page is cut into its parts and what is around them" {
+    let cut = cut_parts("a${live_part("b", true)}c${live_part("d${live_part("e", true)}f", true)}")
+    assert cut.outside == ["a", "c", ""]
+    assert cut.parts == ["b", "d${live_part("e", true)}f"]
+    assert live_part("b", false) == "b"
+    assert cut_parts("nothing").parts.len() == 0
+}
+
+priv fn shown_as(title: str, around: str, text: str) -> Shown {
+    let head = "<title>$title</title><meta name=\"description\" content=\"$title\"><link href=\"$around\">"
+    Shown { rev: "r$text", dress: 1, html: "<head>$head</head><nav>$around</nav>${live_part(text, true)}</body>" }
+}
+
+test "what an edit changes in a page is told, or that the page has to load again" {
+    let first = shown_as("One", "x", "<p>a</p>")
+    let .Some(json) = difference(first, shown_as("One", "x", "<p>b</p>"), []) else { fail std.NotFound {} }
+    assert json == "{\"rev\":\"r<p>b</p>\",\"title\":\"One\",\"parts\":[[\"\\u003cp>a\\u003c/p>\",\"\\u003cp>b\\u003c/p>\"]],\"files\":[]}"
+    let .Some(named) = difference(first, shown_as("Two &amp; a half", "x", "<p>a</p>"), []) else { fail std.NotFound {} }
+    assert named.contains("\"title\":\"Two &amp; a half\",\"parts\":[0]")
+    let described = shown_as("One", "x", "<p>a</p>")
+    described.html = described.html.replace("<link ", "<meta property=\"og:description\" content=\"New\">\n<link ")
+    assert difference(first, described, []) is .Some(_)
+    assert difference(first, shown_as("One", "y", "<p>a</p>"), []) is .None
+    let other = shown_as("One", "x", "<p>b</p>")
+    other.dress = 2
+    assert difference(first, other, []) is .None
+    assert difference(Shown { rev: "1", dress: 1, html: "a" }, Shown { rev: "2", dress: 1, html: "b" }, []) is .None
+    // A picture was drawn anew since: the page asks for it again.
+    let .Some(drawn) = difference(first, shown_as("One", "x", "<p>a</p>"), ["x.png"]) else { fail std.NotFound {} }
+    assert drawn.ends_with("\"parts\":[0],\"files\":[\"x.png\"]}")
+}
