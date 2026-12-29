@@ -19,7 +19,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | `fumadocs-ui` | [`bloody.ui`](../ui/index.md) |
 | `fumadocs-mdx` | Part of the core: [the content source](../headless/source.md) |
 | `fumadocs-openapi` | [`bloody.openapi`](./openapi/index.md) |
-| `create-fumadocs-app` | [`bloody new`](./quick-start.md) |
+| `create-fumadocs-app` | [`new.blood`](./reference/cli.md#newblood) |
 | `defineDocs`, `loader()` | `Site.content` and `Site.base_url`, read by [`site.load()`](../headless/commands.md) |
 | `page.mdx` | [`page.md`](./writing/pages.md) |
 | Frontmatter `full: true` | `full: true` |
@@ -93,7 +93,7 @@ This moves files.
 ### Check it
 
 ```sh
-./docs check
+blood run -- check
 ```
 
 It names each file with a component or an icon it does not know, or a link that leads nowhere, and notes each `.mdx` file that is
@@ -121,7 +121,7 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Resized and converted pictures | No. Pictures are copied as they are |
 | Pictures for link previews drawn from the title | No. A page or the site names a picture you made |
 | The Spacious layout | No |
-| Installing one component's source with a command | No. The packages are in your project already |
+| Installing one component's source with a command | No. [A copy of the packages](./quick-start.md#change-the-framework-itself) has all of them, and [each component's page](../ui/components/index.md) says how to put your own in its place |
 | Export as an e-book | No |
 
 ## What there is besides
