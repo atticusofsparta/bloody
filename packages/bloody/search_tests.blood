@@ -1,45 +1,6 @@
+/// `scripts/search-test.mjs` reads `SAMPLE`, `SMALL` and `RULES` from this file and runs the script
+/// against them, so the two halves of search are tested on the same bytes.
 namespace bloody.search
-
-// The index of `sample()`, as Blood writes it. `scripts/search-test.mjs` reads both texts from this
-// file and runs the browser's half against them, so the two halves are tested on the same bytes.
-priv const INDEX: str = r#"{"version":1,"text":"search-text.json","docs":14,"tags":[["std","Standard library",-1]],"trails":[["Library"],[],["Language","Basics"]],"pages":[
-["/docs/std/vec","std.vec",0,0,3],
-["/docs/std/text","std.text",0,0,2],
-["/docs/install","Installation",1,-1,2],
-["/docs/errors","Error handling",2,-1,2],
-["/docs/ja","日本語の文書",1,-1,0]],
-"heads":["std-vec-push","std.vec.push","std-vec-pop","std.vec.pop",0,"push_all","std-text-push","std.text.push","splitwords","splitWords","requirements","Requirements","install-the-compiler","Install the compiler","the-fails-row","The fails row","catch","Catch"],
-"lengths":"FNHGDGGJGKISLJ",
-"words":"A16AallBnotherCswersBppendsAcafeCnCtchBharactersCeckFedBlangBompilerAendBrrorFsBveryAfailEsBullCnctionIsAgrowableEingAhandleFingBowAinstallHationHerBtemAlastBeftBinuxCstAmacDosAneedCwerBoAosApopBushE_allAremovesCquirementsBowBunAsaidCysBpacesClitFsFwordsBtdD.textI.pushEvecH.popJushAtextBheBoolchainBryAuseAvaluesBecCrsionAwordsAの文B検AエンAジンAンジA京都A文書A日本A本語A東京A検索A索エA語のA都の",
-"places":"Q HC G E CG Y W ZG I S W Q TGC C VB W G UA XG C W U A C U VBA VI ODC PB S EA E Y O AE O O Q Q Y O FC DCDGDC HC E RC XG S Y W M NC M NC BBBCBCDBBC JB LC BB FC DC JFBGA TCDC O Y Y A BBBCBC S NC bB a a a a a bB bB bB a a a bB a"}
-"#
-
-// The index of `reference()`, which the browser loads after the first.
-priv const MORE: str = r#"{"version":1,"weight":0.05,"docs":4,"tags":[["std","Standard library",-1]],"trails":[["Library"]],"pages":[
-["/docs/api/sort","std.sort",0,0,2],
-["/docs/api/install","std.install",0,0,0]],
-"heads":["std.sort.by","sort.by","order","Order"],
-"texts":["Sorting lists.",
-"Puts v in the order that less gives.",
-"What comparing two items answers",
-"Installs the compiler."]}
-"#
-
-priv const TEXT: str = r#"["A growable list of values.",
-"Appends x to the end of v, growing it when it is full.",
-"Removes the last item and answers it.",
-"Push every item of another list.",
-"Text and characters.",
-"Appends x to the text s.",
-"Splits a text at its spaces.",
-"Install the toolchain on Linux and macOS.",
-"You need Clang 16 or newer.",
-"Run the installer, then check the version of the compiler.",
-"How functions fail and how to handle it.",
-"A function that can fail says so with a fails row. Handling errors is checked by the compiler.",
-"Use try and catch. The café said \u003cb>no\u003c/b> & left.",
-"東京都の検索エンジン"]
-"#
 
 priv fn page(url: str, title: str, root: str, trail: Vec<str>, lead: str, sections: Vec<bloody.markdown.Section>) -> (bloody.Page, bloody.markdown.Rendered) {
     let all: Vec<bloody.markdown.Section> = [bloody.markdown.Section { id: "", heading: "", text: lead.clone() }]
@@ -56,7 +17,12 @@ priv fn section(id: str, heading: str, text: str) -> bloody.markdown.Section {
 priv fn sample() -> Index {
     let ix = Index.new()
     ix.add_tag("std", "Standard library", "")
-    for (made, body) in [
+    for (made, body) in pages() { ix.add(made, body) }
+    ix
+}
+
+priv fn pages() -> Vec<(bloody.Page, bloody.markdown.Rendered)> {
+    [
         page("/docs/std/vec", "std.vec", "std", ["Library"], "A growable list of values.", [
             section("std-vec-push", "std.vec.push", "Appends x to the end of v, growing it when it is full."),
             section("std-vec-pop", "std.vec.pop", "Removes the last item and answers it."),
@@ -74,39 +40,99 @@ priv fn sample() -> Index {
             section("the-fails-row", "The fails row", "A function that can fail says so with a fails row. Handling errors is checked by the compiler."),
             section("catch", "Catch", "Use try and catch. The café said <b>no</b> & left."),
         ]),
-        page("/docs/ja", "日本語の文書", "", [], "東京都の検索エンジン", [
-        ]),
-    ] { ix.add(made, body) }
-    ix
+        page("/docs/ja", "日本語の文書", "", [], "東京都の検索エンジン", []),
+    ]
+}
+
+/// The first two of `files`, each after a line with its path. The second has the text of all that
+/// come after it.
+priv fn together(files: Vec<bloody.File>) -> str {
+    let out = ""
+    for file in files[0..2] { out.push("== ${file.path}\n${file.text.trim_end()}\n") }
+    out
 }
 
 test "the index has the words of every section and where they are" {
     let ix = sample()
     assert ix.len() == 14
-    assert ix.finish("search-text.json") == INDEX
-    assert ix.text() == TEXT
+    let files = ix.files()
+    assert together(files) == SAMPLE
+    let folder = files[1].path[0..files[1].path.len() - "all0.json".len()]
+    for name in ["0.json", "3.json", "t0.json"] { assert files.any { file => file.path == "$folder$name" } }
+    for file in files[2..] { assert files[1].text.contains(file.text) }
 }
 
-/// Pages that are looked up, of the same site.
-priv fn reference() -> Index {
-    let ix = Index.new_brief()
-    ix.add_tag("std", "Standard library", "")
+/// Adds pages that are looked up, of the same site.
+priv fn add_reference(mut ix: Index) {
     let (sort, body) = page("/docs/api/sort", "std.sort", "std", ["Library"], "Sorting lists. It is stable, unlike the installer.", [
         section("std.sort.by", "sort.by", "Puts v in the order that less gives. Slow on Linux when the compiler is old."),
         section("order", "Order", "What comparing two items answers"),
     ])
+    sort.tags = [ASIDE]
     ix.add(sort, body)
     let (install, lines) = page("/docs/api/install", "std.install", "std", ["Library"], "Used by the installer to install.", [])
     install.description = "Installs the compiler."
+    install.tags = [ASIDE]
     ix.add(install, lines)
+}
+
+test "the index of a big site is in many files" {
+    let ix = Index.new()
+    ix.add_tag("std", "Standard library", "")
+    add_reference(mut ix)
+    for (made, body) in pages() { ix.add(made, body) }
+    assert ix.len() == 18
+    let files = cut(ix, 60)
+    assert files.len() > 25
+    assert together(files) == SMALL
+}
+
+/// Pages of one section or two, for what comes first.
+priv fn rules() -> Index {
+    let ix = Index.new()
+    let far = "It is on every page of the site and stays as it is while the reader goes from one to the next. ".repeat(3)
+    for (name, title, heading, lead, text) in [
+        ("notebook", "Notebook", "What is different", "A layout.", "The sidebar is elsewhere."),
+        ("code", "Code blocks", "Colors", "Code in a page.", "Colors for a program, a diff and a shell."),
+        ("apart", "Reader", "Choices", "What a reader sets.", "Enable the mode of a page. ${far}It is dark."),
+        ("beside", "Look", "Choices", "What a reader sees.", "Pages have a dark mode. ${far}Enable it here."),
+        ("deploy", "Deploying", "Before you publish", "Put it on a host.", "The sitemap and the Props need an origin."),
+        ("api", "Site", "Site.sitemap", "A site.", "Writes the sitemap."),
+        ("props", "Component", "Props", "A component.", "What a component is given."),
+        ("ko", "검색 엔진", "한국어", "문서를 찾는 방법", "단어의 시작"),
+        ("zh", "搜索引擎", "中文", "如何查找页面", "输入单词的开头"),
+        ("ru", "Поиск", "Язык", "Как найти страницу", "Начало слова и Ошибка"),
+        ("pl", "Wyszukiwanie", "Język", "Jak znaleźć stronę", "Początek słowa"),
+    ] {
+        let (made, body) = page("/docs/$name", title, "", [], lead, [section(heading, heading, text)])
+        if name == "api" || name == "props" { made.tags = [ASIDE] }
+        ix.add(made, body)
+    }
     ix
 }
 
-test "a brief index has headings and first sentences, and no list of words" {
-    let ix = reference()
-    assert ix.len() == 4
-    assert ix.finish("") == MORE
-    assert sample().finish("a", "b").starts_with("{\"version\":1,\"text\":\"a\",\"more\":\"b\",\"docs\":14")
+test "the pages for what comes first" {
+    assert together(rules().files()) == RULES
+}
+
+test "a common word is not a place of its own, and a sentence ends the one before" {
+    let ix = Index.new()
+    let (made, body) = page("/a", "", "", [], "mode of pages. Dark mode", [])
+    ix.add(made, body)
+    // The document, the count, and the steps from place to place: each twice, with 1 more when another follows.
+    for (word, posting) in [("mode", "ACDI"), ("pages", "ABE"), ("dark", "ABI")] {
+        assert (ix.postings[ix.terms.lookup(word) ?? 0].out.clone().into_str() ?? "") == posting
+    }
+}
+
+test "a word is written as what it adds to the one before" {
+    let out = std.bytes.Bytes.new()
+    push_front(mut out, "", "page")
+    push_front(mut out, "page", "pages")
+    push_front(mut out, "pages", "日本")
+    push_front(mut out, "日本", "日語")
+    push_front(mut out, "a".repeat(30), "${"a".repeat(30)}b")
+    assert (out.into_str() ?? "") == "ApageEsA日本B語Zaaaaab"
 }
 
 test "the first sentence ends at its stop, or at a word when it is long" {
@@ -139,15 +165,6 @@ test "common words are left out of the text and kept in headings" {
 
 priv fn uses_of(ix: Index, word: str) -> Uses { ix.uses[ix.terms.lookup(word) ?? 0] }
 
-test "the line over a result does not end in the page itself" {
-    let ix = Index.new()
-    let (folder, body) = page("/docs/api", "Api", "", ["Guides", "Api"], "", [])
-    ix.add(folder, body)
-    let (inside, text) = page("/docs/api/vec", "Vec", "", ["Guides", "Api"], "", [])
-    ix.add(inside, text)
-    assert ix.trail_at.contains("Guides") && ix.trail_at.contains("Guides\nApi") && ix.trail_at.len() == 2
-}
-
 test "a page is found by its description, its file's name and its keywords" {
     let ix = Index.new()
     let (made, body) = page("/docs/races-and-timeouts", "Races", "", [], "Opening words.", [])
@@ -161,3 +178,110 @@ test "a page is found by its description, its file's name and its keywords" {
     assert !uses_of(ix, "opening").heading && uses_of(ix, "opening").text == 1
     assert last_part("guide/index") == "guide" && last_part("index") == "" && last_part("a/b") == "b"
 }
+
+/// The files of `sample()`.
+priv const SAMPLE: str = r#"== search.json
+{"version":2,"id":"99788dca467cf7e4","pages":[5,0],"docs":"DCCCA","all":1,"tags":[["std","Standard library",-1]],"tagged":"BCAD","words":"A!A#A-A0","texts":"A"}
+== search/99788dca467cf7e4/all0.json
+{"from":[0,0],"words":[{"words":"A!the","places":"TKFNDKBN"},
+{"words":"A#push_allBstd.textJ.pushFvecI.popKush","places":"HC JB LC BB FC DC"},
+{"words":"A-allCnotherDswersCppendsBcafeDnDtchCharactersDeckGedClangCompilerBendCrrorGsCveryBfailFsCullDnctionJsBgrowableFingBhandleGingCowBinstallIationIerCtemBlastCeftCinuxDstBmacEosBneedDwerBpopCushBremovesDquirementsCowCunBsaidDysCpacesDlitGsGwordsCtdBtextCoolchainCryBuseBvaluesCecDrsionBwords","places":""},
+{"words":"A16AallBnotherCswersBppendsAcafeCnCtchBharactersCeckFedBlangBompilerAendBrrorFsBveryAfailEsBullCnctionIsAgrowableEingAhandleFingBowAinstallHationHerBtemAlastBeftBinuxCstAmacDosAneedCwerBoAosApopBushAremovesCquirementsBowBunAsaidCysBpacesClitFsFwordsBtdAtextBoolchainBryAuseAvaluesBecCrsionAwordsAの文B検AエンAジンAンジA京都A文書A日本A本語A東京A検索A索エA語のA都の","places":"QgG HKGI GgI EfI CYCGgC YaK WUE ZOBEaG ImE SbG WUU QgE TOJNbKCUW CYG VJBI WUS GgE UdGAUG XOFNUK CYM WUC UdE AiC CYK UdK VJFIAUQ UoDG OcCDKBN PJBE SbE EfGAgG EfE YaU OcG AiEEgK OcI OcK QgC QgI YaQ OcK FKKM DKKMDOCIgCDKKM EfC RKBE XOJNUM SbC YaM WUI MgG NKDI MgC NC BJCIBKCMBKCMDJCIBKCM JNGImCBOGMgGAgE OcE YaE YaC AiG BJGIBKGMBKGM SbI NKHI bJMU acI acO acS acQ acE bJQU bJAU bJEU acC acK acM bJIU acG"}],
+"texts":[[["/docs/std/vec","std.vec",["Library"],"A growable list of values."],
+["std-vec-push","std.vec.push","Appends x to the end of v, growing it when it is full."],
+["std-vec-pop","std.vec.pop","Removes the last item and answers it."],
+[0,"push_all","Push every item of another list."],
+["/docs/std/text","std.text",["Library"],"Text and characters."],
+["std-text-push","std.text.push","Appends x to the text s."],
+["splitwords","splitWords","Splits a text at its spaces."],
+["/docs/install","Installation",[],"Install the toolchain on Linux and macOS."],
+["requirements","Requirements","You need Clang 16 or newer."],
+["install-the-compiler","Install the compiler","Run the installer, then check the version of the compiler."],
+["/docs/errors","Error handling",["Language","Basics"],"How functions fail and how to handle it."],
+["the-fails-row","The fails row","A function that can fail says so with a fails row. Handling errors is checked by the compiler."],
+["catch","Catch","Use try and catch. The café said \u003cb>no\u003c/b> & left."],
+["/docs/ja","日本語の文書",[],"東京都の検索エンジン"]]]}
+"#
+
+/// The files of the same site with pages that are looked up, cut as those of a big site are.
+priv const SMALL: str = r#"== search.json
+{"version":2,"id":"678d7c9b19581835","pages":[5,2],"docs":"DCCCACA","all":1,"tags":[["std","Standard library",-1]],"tagged":"BCADBC","words":"A!A#Bstd.text.A-BcoBgrBleBreqBtA0AcanBoAevAfunctionsAhandliAinstalleAlesAnewApuAroAspBtAtoAveAの検A文A索","texts":"A"}
+== search/678d7c9b19581835/all0.json
+{"from":[0,0],"words":[{"words":"A!byBthe","places":"fKGJ TKFNDKBN"},
+{"words":"A#push_allBstd.installFsortJ.byFtext","places":"HC jBB dB fC JB"},
+{"words":"A#std.text.pushFvecI.popKush","places":"LC BB FC DC"},
+{"words":"A-allCnotherDswersCppendsBcafeDnDtchCharactersDeckGedClang","places":""},
+{"words":"A-comparingFilerBendCrrorGsCveryBfailFsCullDnctionJsBgives","places":""},
+{"words":"A-growableFingBhandleGingCowBinstallIationIerIsCtemFsBlast","places":""},
+{"words":"A-leftDssCinuxDstFsBmacEosBneedDwerBorderBpopCushDtsBremoves","places":""},
+{"words":"A-requirementsCowCunBsaidDysCortFingCpacesDlitGsGwordsCtd","places":""},
+{"words":"A-textCoolchainCryCwoBuseBvaluesCecDrsionBwhatCords","places":""},
+{"words":"A16AallBnotherCswersBppendsAcafe","places":"QgG HKGI GgI EfIabK CYCGgC YaK"},
+{"words":"AcanCtchBharactersCeckFedBlang","places":"WUE ZOBEaG ImE SbG WUU QgE"},
+{"words":"AcomparingEilerAendBrrorFs","places":"gBbE TOJNbKCUWKhE CYG VJBI WUS"},
+{"words":"AeveryAfailEsBullCnction","places":"GgE UdGAUG XOFNUK CYM WUC"},
+{"words":"AfunctionsAgivesBrowableEingAhandle","places":"UdE eWK AiC CYK UdK"},
+{"words":"AhandlingBowAinstallHation","places":"VJFIAUQ UoDG OcCDKBNPJGI PJBE"},
+{"words":"AinstallerHsBtemEsAlastBeft","places":"SbE iBhC EfGAgG gBbI EfE YaU"},
+{"words":"AlessBinuxCstEsAmacDosAneed","places":"eWI OcG AiEEgK ckE OcI OcK QgC"},
+{"words":"AnewerBoAorderBsApop","places":"QgI YaQ eWGBKBE OcK FKKM"},
+{"words":"ApushCtsAremovesCquirements","places":"DKKMDOCIgCDKKM eWC EfC RKBE"},
+{"words":"ArowBunAsaidCysBortEing","places":"XOJNUM SbC YaM WUI dJGIBKCJ ckC"},
+{"words":"AspacesClitFsFwords","places":"MgG NKDI MgC NC"},
+{"words":"AstdAtext","places":"BJCIBKCMBKCMDJCIBKCMRJCIBCDJCI JNGImCBOGMgGAgE"},
+{"words":"AtoolchainBryBwoAuseAvalues","places":"OcE YaE gBbG YaC AiG"},
+{"words":"AvecCrsionAwhatBordsAの文","places":"BJGIBKGMBKGM SbI gBbC NKHI bJMU"},
+{"words":"Aの検AエンAジンAンジA京都","places":"acI acO acS acQ acE"},
+{"words":"A文書A日本A本語A東京A検索","places":"bJQU bJAU bJEU acC acK"},
+{"words":"A索エA語のA都の","places":"acM bJIU acG"}],
+"texts":[[["/docs/std/vec","std.vec",["Library"],"A growable list of values."],
+["std-vec-push","std.vec.push","Appends x to the end of v, growing it when it is full."],
+["std-vec-pop","std.vec.pop","Removes the last item and answers it."],
+[0,"push_all","Push every item of another list."],
+["/docs/std/text","std.text",["Library"],"Text and characters."],
+["std-text-push","std.text.push","Appends x to the text s."],
+["splitwords","splitWords","Splits a text at its spaces."],
+["/docs/install","Installation",[],"Install the toolchain on Linux and macOS."],
+["requirements","Requirements","You need Clang 16 or newer."],
+["install-the-compiler","Install the compiler","Run the installer, then check the version of the compiler."],
+["/docs/errors","Error handling",["Language","Basics"],"How functions fail and how to handle it."],
+["the-fails-row","The fails row","A function that can fail says so with a fails row. Handling errors is checked by the compiler."],
+["catch","Catch","Use try and catch. The café said \u003cb>no\u003c/b> & left."],
+["/docs/ja","日本語の文書",[],"東京都の検索エンジン"],
+["/docs/api/sort","std.sort",["Library"],"Sorting lists."],
+["std.sort.by","sort.by","Puts v in the order that less gives."],
+["order","Order","What comparing two items answers"],
+["/docs/api/install","std.install",["Library"],"Installs the compiler."]]]}
+"#
+
+/// The files of `rules()`.
+priv const RULES: str = r#"== search.json
+{"version":2,"id":"b07e6d5c575fd9cf","pages":[9,2],"docs":"BBBBBBBBBBB","all":1,"tags":[],"tagged":"AL","words":"A!A#A-A0","texts":"A"}
+== search/b07e6d5c575fd9cf/all0.json
+{"from":[0,0],"words":[{"words":"A!isByou","places":"DKFN TKFN"},
+{"words":"A#site.sitemap","places":"nBC"},
+{"words":"A-beforeClocksBchoicesCodeDlorsDmponentBdarkCeployingCiffFerentBelsewhereCnableCveryBgivenCoesBhereCostBjakCezykBlayoutCookBmodeBneedDxtCotebookBoneCriginBpageFsCoczatekCrogramEpsCublishDtBreaderBseesDtsChellCidebarDteFmapClowaCtaysDroneBwhatDileCritesCyszukiwanieBznalezcBкакBнайтиDчалоBошибкаBпоискBсловаCтраницуBязык","places":""},
+{"words":"AbeforeBlocksAchoicesBodeClorsCmponentAdarkBeployingBiffEerentAelsewhereBnableBveryAgivenBoesAhereBostAjakBezykAlayoutBookAmodeAneedCxtBotebookAoneBriginApageEsBoczatekBrogramDpsBublishCtAreaderAseesCtsBhellBidebarCteEmapBlowaBtaysCroneAwhatCileBritesByszukiwanieAznalezcAиAкакAнайтиCчалоAошибкаAпоискAсловаBтраницуAязыкA中文A何查A入单A单词A如何A开头A引擎A找页A搜索A查找A的开A索引A词的A输入A页面A검색A국어A단어A문서A방법A서를A시작A어의A엔진A찾는A한국","places":"TKBN FJFI LKBEDKBE FNBInC HOBEgC pBNBEhCAXE KKmCCKE RJBE GgG DKJN CnE KKCCKmC KWLVUCWLVU qBXG KWXVUCWXVU OKoC QlE gBoC jBKBE AqC NJBE KKECKG ShG KWbVUCWbVU BJBE KWZVUCWZVU ShI EnEEaHHVUCWNVU OKC iBqC GgE ShEXKBE TKJN QlC JNBEnEAWVVUAnEAWVVU MnG InG GgI CnC KWPVUCWPVUVNBEhCBKDI ShCTOHIdE iBqE KWRVUCWRVU gBoG DKBNEnCCnCcXC KWTVUCWTVU mBdC hBJBE gBoE enG coC coE enC enI dJAE enE coG fKAE bKAE YlE akE akG YlC akM ZJIM YlI ZJAM YlG akK ZJEM akI akC YlK VJAI XKEI WoC UnC UnI UnE WoG WoE VJEI UnG XKAI"}],
+"texts":[[["/docs/notebook","Notebook",[],"A layout."],
+[0,"What is different","The sidebar is elsewhere."],
+["/docs/code","Code blocks",[],"Code in a page."],
+[0,"Colors","Colors for a program, a diff and a shell."],
+["/docs/apart","Reader",[],"What a reader sets."],
+[0,"Choices","Enable the mode of a page. It is on every page of the site and stays as it is while the reader goes from one to the next. It is on every page of the site and stays as it is while the reader goes from one to the next. It is on every page of the site and stays as it is while the reader goes from one to the next. It is dark."],
+["/docs/beside","Look",[],"What a reader sees."],
+[0,"Choices","Pages have a dark mode. It is on every page of the site and stays as it is while the reader goes from one to the next. It is on every page of the site and stays as it is while the reader goes from one to the next. It is on every page of the site and stays as it is while the reader goes from one to the next. Enable it here."],
+["/docs/deploy","Deploying",[],"Put it on a host."],
+[0,"Before you publish","The sitemap and the Props need an origin."],
+["/docs/ko","검색 엔진",[],"문서를 찾는 방법"],
+[0,"한국어","단어의 시작"],
+["/docs/zh","搜索引擎",[],"如何查找页面"],
+[0,"中文","输入单词的开头"],
+["/docs/ru","Поиск",[],"Как найти страницу"],
+[0,"Язык","Начало слова и Ошибка"],
+["/docs/pl","Wyszukiwanie",[],"Jak znaleźć stronę"],
+[0,"Język","Początek słowa"],
+["/docs/api","Site",[],"A site."],
+[0,"Site.sitemap","Writes the sitemap."],
+["/docs/props","Component",[],"A component."],
+[0,"Props","What a component is given."]]]}
+"#
