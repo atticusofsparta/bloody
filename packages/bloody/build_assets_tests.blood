@@ -1,0 +1,143 @@
+/// Tests for what the pages of a built site share, and which of it each one gets.
+namespace bloody
+
+priv const SPLIT_STYLE: str = "body { margin: 0 } .x-page { top: 0 } .x-box { top: 1px } .x-menu { top: 2px } .x-nowhere { top: 3px } .own { top: 4px } @media (min-width: 600px) { .x-page { left: 0 } }"
+
+priv fn split_page(site: Site, src: Source, view: View) -> str {
+    let page = src.pages[view.index]
+    let css = bloody.html.escape(site.asset_url("bloody.css"))
+    let js = bloody.html.escape(site.asset_url("bloody.js"))
+    if view.dev { return "<html><head><link rel=\"stylesheet\" href=\"$css\"></head><body class=\"x-page\">${view.body.html}<script src=\"$js\"></script></body></html>" }
+    "<html><head><style>${first_styles(600)}</style></head><body class=\"x-page\"><h1>${page.title}</h1>$FOLD${view.body.html}<link rel=\"stylesheet\" href=\"$css\"><script src=\"$js\"></script>\n$PAGE_SCRIPTS</body></html>"
+}
+
+priv fn split_theme() -> Theme {
+    let theme = Theme.plain()
+    theme.page = split_page
+    theme.style = SPLIT_STYLE
+    theme.script = "core('x-menu');"
+    theme.prefixes = ["x-"]
+    theme.page_scripts = [
+        PageScript { name: "box", marks: ["x-box"], script: "box();" },
+        PageScript { name: "pictures", marks: ["<img"], script: "pictures();" },
+    ]
+    theme
+}
+
+priv fn split_site() -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/split/docs")?
+    std.sys.write_text("/split/docs/index.md", "Plain.\n")?
+    std.sys.write_text("/split/docs/box.md", "<p class=\"x-box own\">In a box</p>\n")?
+    std.sys.write_text("/split/docs/picture.md", "![A cat](cat.png)\n")?
+    std.sys.write_text("/split/docs/cat.png", "png")?
+    std.sys.write_text("/split/docs/fetched.md", "<div data-bd-whole></div>\n")?
+    Site { title: "Split", content: "/split/docs", out: "/split/out", theme: split_theme() }
+}
+
+/// The file `path` of the built site, or nothing.
+priv fn built(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("/split/out/$path") ?? "" }
+
+/// The names of the scripts and stylesheets that `html` links, in their order.
+priv fn linked(html: str) -> str {
+    let out = ""
+    let at = bloody.html.find_or_end(html, "/assets/", 0)
+    while at < html.len() {
+        let end = std.num.min(bloody.html.find_or_end(html, "?", at), bloody.html.find_or_end(html, "\"", at))
+        if out.len() > 0 { out.push(" ") }
+        out.push(html[at + 8..end])
+        at = bloody.html.find_or_end(html, "/assets/", end)
+    }
+    out
+}
+
+test "a page links the scripts for what is on it" {
+    provide { std.sys.MemFs } {
+        let _ = build(split_site()?)?
+        assert linked(built("docs/index.html")) == "bloody.css bloody.js"
+        assert linked(built("docs/box/index.html")) == "bloody.css bloody.js bloody-box.js"
+        assert linked(built("docs/picture/index.html")) == "bloody.css bloody.js bloody-pictures.js"
+        assert built("assets/bloody-box.js") == "box();"
+        // The one that they all have knows where the others are.
+        let js = built("assets/bloody.js")
+        assert js.ends_with("core('x-menu');") && js.contains("[\"/assets/bloody-box.js?v=") && js.contains("\"x-box\"]")
+    }
+}
+
+test "the stylesheet of a site has what its pages and scripts name" {
+    provide { std.sys.MemFs } {
+        let _ = build(split_site()?)?
+        let css = built("assets/bloody.css")
+        for rule in [".x-page{top:0}", ".x-box{top:1px}", ".x-menu{top:2px}", ".own{top:4px}", "@media (min-width:600px){.x-page{left:0}}"] { assert css.contains(rule) }
+        assert !css.contains("x-nowhere")
+        // The whole one is there for what comes from elsewhere, and `bloody.js` has its address.
+        assert built("assets/bloody-whole.css").contains(".x-nowhere{top:3px}")
+        assert built("assets/bloody.js").contains("\"style\":\"/assets/bloody-whole.css?v=")
+    }
+}
+
+test "a page that gets its HTML from elsewhere has everything" {
+    provide { std.sys.MemFs } {
+        let _ = build(split_site()?)?
+        assert linked(built("docs/fetched/index.html")) == "bloody-whole.css bloody.js bloody-box.js bloody-pictures.js"
+    }
+}
+
+test "a page holds the rules for what is before its fold" {
+    provide { std.sys.MemFs } {
+        let _ = build(split_site()?)?
+        let html = built("docs/box/index.html")
+        assert html.contains("<style>body{margin:0}.x-page{top:0}</style>")
+        assert html.contains("<p class=\"x-box own\">")
+        assert !html.contains("<!--bloody:")
+    }
+}
+
+test "addresses change with what is in the files" {
+    provide { std.sys.MemFs } {
+        let site = split_site()?
+        let _ = build(site)?
+        let before = built("docs/index.html")
+        assert !before.contains(STYLE_VERSION) && !before.contains(SCRIPT_VERSION)
+        site.theme.style.push(".own { left: 0 }")
+        let _ = build(site)?
+        let after = built("docs/index.html")
+        assert before != after && after.contains("bloody.css?v=${content_hash(built("assets/bloody.css"))}")
+        assert after.contains("bloody.js?v=${content_hash(built("assets/bloody.js"))}")
+    }
+}
+
+test "documents without a place for more scripts have all of them in one" {
+    provide { std.sys.MemFs } {
+        let site = split_site()?
+        site.theme.page = Theme.plain().page
+        let _ = build(site)?
+        assert built("assets/bloody.js").ends_with("core('x-menu');\nbox();\npictures();")
+        assert built("assets/bloody-box.js") == ""
+    }
+}
+
+test "a theme that names no class names of its own keeps its stylesheet" {
+    provide { std.sys.MemFs } {
+        let site = split_site()?
+        site.theme.prefixes = []
+        let _ = build(site)?
+        assert built("assets/bloody.css").contains(".x-nowhere{top:3px}")
+    }
+}
+
+test "the dev server has everything on every page, so an edit can bring anything" {
+    provide { std.sys.MemFs } {
+        let site = split_site()?
+        let server = Server.new(site)
+        let _ = server.refresh()
+        let before = linked(text_of(server.respond("/docs")))
+        assert before == linked(text_of(server.respond("/docs/box")))
+        assert text_of(server.respond("/assets/bloody.js")) == "core('x-menu');\nbox();\npictures();"
+        assert text_of(server.respond("/assets/bloody.css")).contains("x-nowhere")
+        // The first box of a page, in an edit
+        std.sys.write_text("/split/docs/index.md", "Plain.\n\n<p class=\"x-box\">A box</p>\n")?
+        assert server.refresh()
+        let after = text_of(server.respond("/docs"))
+        assert after.contains("x-box") && linked(after) == before && !after.contains("<!--bloody:")
+    }
+}

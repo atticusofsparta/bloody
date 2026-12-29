@@ -337,11 +337,10 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     if !file_exists(join_path(out.dir, MANIFEST)) { put(mut out, MANIFEST, MANIFEST_NOTE)? }
     out.written.clear()
     let records: u64 = 0
-    let css = known.stylesheet()
-    known.versions.push(Attr { name: "bloody.css", value: content_hash(css) })
-    known.versions.push(Attr { name: "bloody.js", value: content_hash(known.theme.script) })
-    put(mut out, "assets/bloody.css", css)?
-    put(mut out, "assets/bloody.js", known.theme.script)?
+    // Both depend on what the documents hold, so their versions are filled in when those are drawn.
+    known.versions.push(Attr { name: "bloody.css", value: STYLE_VERSION })
+    known.versions.push(Attr { name: "bloody.js", value: SCRIPT_VERSION })
+    let drawn: Vec<Drawn> = []
     let indexing = Watch.began("search")
     for s in 0..sources.len() {
         let here = known.in_language(sources[s].lang)
@@ -368,7 +367,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
             let body = std.mem.replace(mut rendered[s][i], bloody.markdown.Rendered { html: "", toc: [], sections: [] })
             let html = draw(here, src, View { index: i, body })
             let local = decode_address(here.local_path(src.pages[i].url))
-            put(mut out, if local == "/" { "index.html" } else { "$local/index.html" }, html)?
+            drawn.push(Drawn { file: if local == "/" { "index.html" } else { "$local/index.html" }, html: html.clone() })
             let twin = twin_of(here, src.pages[i], mut opts)
             put(mut out, decode_address(here.local_path(here.markdown_url(src.pages[i].url))), twin)?
             if in_full(src.pages[i]) {
@@ -379,7 +378,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
         }
         for i in 0..here.routes.len() {
             let at = here.local_path(here.route_url(here.routes[i].url))
-            put(mut out, if at == "/" || at.len() == 0 { "index.html" } else { "$at/index.html" }, here.draw_route(src, i, false))?
+            drawn.push(Drawn { file: if at == "/" || at.len() == 0 { "index.html" } else { "$at/index.html" }, html: here.draw_route(src, i, false).clone() })
         }
         let copying = Watch.began("media")
         put_media(mut out, here, media)?
@@ -400,7 +399,10 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     let here = known.in_language(known.default_lang())
     put(mut out, "assets/graph.json", graph)?
     let missing = here.theme.not_found
-    put(mut out, "404.html", missing(here, sources[0], false))?
+    drawn.push(Drawn { file: "404.html", html: missing(here, sources[0], false).clone() })
+    let shared = shared_for(known, drawn)
+    for one in drawn { put(mut out, one.file, finish(mut shared, one.html))? }
+    for file in shared.files { put(mut out, "assets/${file.path}", file.text)? }
     put(mut out, "robots.txt", here.robots())?
     if site.origin.len() > 0 { put(mut out, "sitemap.xml", here.sitemap(sources))? }
     Watch.ended(writing)
