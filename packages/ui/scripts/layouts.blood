@@ -21,6 +21,21 @@ pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.
 /// browser is idle, or until the drawer opens if that is sooner.
 priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,r=d.documentElement.dataset,b=d.querySelector('.bd-side-scroll'),m=matchMedia('(max-width: 879.98px)');b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part||'',s;e;e=e.parentNode.closest('details'))s=e.firstChild,k='/'+(s.ariaLabel||s.getAttribute('aria-label')||s.textContent)+k;return p+k};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';var o={},n=b.querySelectorAll('.bd-tree details'),i,v;try{o=JSON.parse(sessionStorage.getItem('bd-folders')||'{}');v=+sessionStorage.getItem('bd-scroll')}catch(e){}for(i=0;i<n.length;i++){var w=o[b.bdKey(n[i])];if(w===1)n[i].open=true;else if(w===0&&!n[i].querySelector('[aria-current]'))n[i].open=false}if(v)b.scrollTop=v;var a=b.querySelector('.bd-tree:not(.bd-side-links) a[aria-current]');if(a){var p=b.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top+24||q.bottom>p.bottom-24)b.scrollTop+=q.top-p.top-p.height/2}};function t(){if(location.hash==='#bd-sidebar')b.bdPlace()}var k=r.layout==='dock'&&r.kind==='docs';if(k||m.matches){addEventListener('hashchange',t);if(!k)m.addEventListener('change',b.bdPlace);t()}else b.bdPlace()}catch(e){}})()"#
 
+/// The first part of `assets/bloody.js`. A phone gets the stylesheet at the end of the page, where it
+/// would win over styles that come before it: those that a script adds to the head, say. This puts it in
+/// the place that it has in a wide window, in one step. See `push_styles`.
+priv const SHEET_SCRIPT: str = r#"(function () {
+  var doc = document, first = doc.getElementById('bd-first'), sheet = doc.getElementById('bd-css');
+  if (!first || !sheet) return;
+  function settle() {
+    sheet.media = 'all';
+    doc.querySelectorAll('link[href="' + first.dataset.css + '"]').forEach(function (link) { if (link !== sheet) link.remove(); });
+    first.remove();
+  }
+  if (sheet.sheet) settle(); else sheet.addEventListener('load', settle);
+})();
+"#
+
 /// Served as part of `assets/bloody.js`: the theme switch, menus, the drawer, the sidebar,
 /// the banner, copying a page, and fetching pages early.
 pub const LAYOUT_SCRIPT: str = r#"(function () {

@@ -49,6 +49,30 @@ test "a phone paints a page with the rules in it, and gets the stylesheet after 
     }
 }
 
+test "a page with styles of its own waits for the stylesheet, which comes before them" {
+    provide { std.sys.MemFs } {
+        let site = long_site()?
+        let text = "A line of some words that goes on for a while.\n\n".repeat(80)
+        std.sys.write_text("/work/content/docs/own.md", "---\ntitle: Own\n---\n\n<style>.bd-prose p { color: green }</style>\n\n$text")?
+        std.sys.write_text("/work/content/docs/script.md", "---\ntitle: Script\n---\n\n$text<script>document.head.append(style)</script>\n")?
+        std.sys.write_text("/work/content/docs/data.md", "---\ntitle: Data\n---\n\n$text<script type=\"application/ld+json\">{}</script>\n")?
+        let _ = bloody.build(site)?
+        for name in ["own", "script"] {
+            let page = std.sys.Fs.read_text("/work/out/docs/$name/index.html")?
+            assert !page.contains("id=\"bd-first\"") && !page.contains("media=\"") && !page.contains("<!--bloody:")
+            assert in_order(page, ["<script>(function(){var r=", "<link rel=\"stylesheet\"", "</head>"])
+        }
+        assert std.sys.Fs.read_text("/work/out/docs/data/index.html")?.contains("id=\"bd-first\"")
+    }
+}
+
+test "in the end the stylesheet is where a wide window has it" {
+    // Its link in the head takes over, once it is there itself, and the one at the end goes.
+    assert SHEET_SCRIPT.contains("sheet.media = 'all';") && SHEET_SCRIPT.contains("if (link !== sheet) link.remove();")
+    assert SHEET_SCRIPT.contains("if (sheet.sheet) settle(); else sheet.addEventListener('load', settle);")
+    assert theme().script.starts_with(SHEET_SCRIPT)
+}
+
 test "a short page hides nothing" {
     provide { std.sys.MemFs } {
         let _ = bloody.build(long_site()?)?

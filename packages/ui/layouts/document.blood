@@ -20,6 +20,8 @@ priv struct Frame {
     dev: bool
     /// How many blocks of the article are shown first, when `bloody.FOLD` is after them.
     fold: u64 = 0
+    /// Whether nothing is painted before the stylesheet is there: see `push_styles`.
+    waits: bool = false
     /// Whether the button to `Site.github` is beside the page's actions, so that the rows of icons
     /// leave it out.
     repo_shown: bool = false
@@ -97,10 +99,14 @@ priv const PHONE: str = "(max-width: 599.98px)"
 /// stylesheet follows at its end: see `push_close`. What is below the fold is hidden until then. A
 /// wider window shows more at once, and waits for the stylesheet, and so does one with the colors of
 /// the system, which the first rules leave out.
+///
+/// At the end the stylesheet is behind everything else that says how the page looks, where it must not
+/// stay: `SHEET_SCRIPT` puts it in the place of the link here. A page that has styles of its own in its
+/// text could change its looks on the way, so it waits for the stylesheet too.
 priv fn push_styles(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     let css = bloody.html.escape(site.asset_url("bloody.css"))
-    if f.dev {
-        out.push_str("<link rel=\"stylesheet\" href=\"$css\">\n<script>$THEME_SCRIPT</script>\n")
+    if f.waits {
+        out.push_str("<script>$THEME_SCRIPT</script>\n<link rel=\"stylesheet\" href=\"$css\">\n")
         return
     }
     out.push_str("<style id=\"bd-first\" media=\"$PHONE\" data-css=\"$css\">${bloody.first_styles(600)}")
@@ -108,7 +114,20 @@ priv fn push_styles(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
         let next = f.fold + 1
         out.push_str(".bd-prose>:nth-child(n+$next),.bd-prose~*,.bd-article~*{visibility:hidden;content-visibility:hidden}")
     }
-    out.push_str("</style>\n<script>$THEME_SCRIPT</script>\n<link rel=\"stylesheet\" href=\"$css\" media=\"not all and $PHONE,(forced-colors:active)\">\n")
+    out.push_str("</style>\n<script>$THEME_SCRIPT</script>\n<link id=\"bd-css\" rel=\"stylesheet\" href=\"$css\" media=\"not all and $PHONE,(forced-colors:active)\">\n")
+}
+
+/// Whether `html`, a part of a page, holds styles, or a script that could add some.
+priv fn has_styles(html: str) -> bool {
+    if html.contains("<style") || html.contains("rel=\"stylesheet\"") { return true }
+    let at = bloody.html.find_or_end(html, "<script", 0)
+    while at < html.len() {
+        let end = bloody.html.find_or_end(html, ">", at)
+        // Data, such as JSON-LD, does nothing.
+        if !html[at..end].contains("application/") { return true }
+        at = bloody.html.find_or_end(html, "<script", end)
+    }
+    false
 }
 
 /// The line across the top of every page, which a reader can close.
@@ -128,7 +147,7 @@ priv fn push_banner(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
 /// Everything after the page's own parts: the search dialog and the scripts.
 priv fn push_close(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     push_search(mut out, site, f)
-    if !f.dev {
+    if !f.waits {
         out.push_str("<link rel=\"stylesheet\" href=\"")
         esc(mut out, site.asset_url("bloody.css"))
         // Without it the page has to show the rest all the same.
