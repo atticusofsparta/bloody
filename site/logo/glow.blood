@@ -1,0 +1,117 @@
+/// The light of the large mark, dithered.
+namespace logo
+
+/// How many cells the large mark is wide and high.
+pub const CELLS: u64 = 56
+
+/// The disc in those cells, and how far the light reaches: `LOW` cells under it, `HIGH` over it.
+priv const X: f64 = 28.0
+priv const Y: f64 = 35.5
+priv const R: f64 = 19.0
+priv const LOW: f64 = 0.9
+priv const HIGH: f64 = 17.4
+
+/// The order in which the cells of a four by four square light up.
+priv const ORDER: [u64; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+
+/// How many of the six steps of light a cell has, from 0 where the ground is.
+priv fn steps_at(i: u64, j: u64) -> u64 {
+    let x = i.to_f64() + 0.5 - X
+    let y = j.to_f64() + 0.5 - Y
+    let from = std.f64.sqrt(x * x + y * y)
+    // The cells under the edge of the disc are lit, and the edge itself is cut round.
+    if from <= R - 0.8 { return 0 }
+    let up = 0.5 - 0.5 * y / from
+    let reach = LOW + (HIGH - LOW) * std.f64.pow(up, 1.35)
+    let light = std.f64.clamp(1.02 - (from - R) / reach, 0.0, 1.0) * 6.0
+    let whole = light.to_u64()
+    // The order is mirrored, so that the two halves are the same.
+    let column = (if i < CELLS / 2 { i } else { CELLS - 1 - i }) % 4
+    let next = (ORDER[(j % 4) * 4 + column].to_f64() + 0.5) / 16.0
+    if whole < 6 && light - whole.to_f64() > next { whole + 1 } else { whole }
+}
+
+/// The large mark, `CELLS` wide and high. The disc is cut out, or filled with `disc` where the mark
+/// is drawn by a program that cannot cut.
+priv fn glow(on: Ground, disc: str) -> str {
+    let steps: Vec<u64> = []
+    for j in 0..CELLS {
+        for i in 0..CELLS { steps.push(steps_at(i, j)) }
+    }
+    let out = if disc.len() > 0 { "" } else { "<clipPath id=\"disc\"><path clip-rule=\"evenodd\" d=\"M0 0h${CELLS}v${CELLS}H0z${circle(X, Y, R)}\"/></clipPath><g clip-path=\"url(#disc)\">" }
+    for k in 0..6 {
+        let color = match on { .Dark => GLOW_ON_DARK[k], .Light => GLOW_ON_LIGHT[k] }
+        // A step lies on all the darker ones, so there are no seams between them.
+        out.push("<path fill=\"$color\" d=\"${outline(steps, k)}\"/>")
+    }
+    out.push(if disc.len() > 0 { "<path fill=\"$disc\" d=\"${circle(X, Y, R)}\"/>" } else { "</g>" })
+    out
+}
+
+/// Whether the cell at `x`, `y` has more than `above` steps. Cells outside of the picture have none.
+priv fn lit(steps: Vec<u64>, above: u64, x: i64, y: i64) -> bool {
+    let side = CELLS.to_i64()
+    if x < 0 || y < 0 || x >= side || y >= side { return false }
+    steps[(y * side + x).to_u64()] > above
+}
+
+/// Right, down, left and up: where an edge goes from its corner.
+priv const GO_X: [i64; 4] = [1, 0, -1, 0]
+priv const GO_Y: [i64; 4] = [0, 1, 0, -1]
+
+/// The outline of the cells with more than `above` steps, in few and long lines. It goes around each
+/// group of cells with the cells on its right.
+priv fn outline(steps: Vec<u64>, above: u64) -> str {
+    let wide = CELLS.to_i64() + 1
+    // The edges that start at each corner, a bit for each of the four directions.
+    let edges: Vec<u64> = []
+    for y in 0..wide {
+        for x in 0..wide {
+            let below = lit(steps, above, x, y)
+            let beside = lit(steps, above, x - 1, y)
+            let over = lit(steps, above, x, y - 1)
+            let across = lit(steps, above, x - 1, y - 1)
+            let from: u64 = 0
+            if below && !over { from |= 1 }
+            if beside && !below { from |= 2 }
+            if across && !beside { from |= 4 }
+            if over && !across { from |= 8 }
+            edges.push(from)
+        }
+    }
+    let out = ""
+    for start in 0..edges.len() {
+        while edges[start] != 0 {
+            let x = start.to_i64() % wide
+            let y = start.to_i64() / wide
+            out.push("M$x $y")
+            let way: u64 = 0
+            let far: i64 = 0
+            let at = start
+            while edges[at] != 0 {
+                // Where two groups touch at a corner, turn right and stay with this one.
+                let next = for turn in [1u64, 0, 3] {
+                    if edges[at] & (1u64 << ((way + turn) % 4)) != 0 { break (way + turn) % 4 }
+                } else { way }
+                if next != way && far != 0 {
+                    push_line(mut out, way, far)
+                    far = 0
+                }
+                way = next
+                far += 1
+                edges[at] = edges[at] & ~(1u64 << way)
+                x += GO_X[way]
+                y += GO_Y[way]
+                at = (y * wide + x).to_u64()
+                if at == start { break }
+            }
+            out.push("z")
+        }
+    }
+    out
+}
+
+priv fn push_line(mut out: str, way: u64, far: i64) {
+    let sign = if way >= 2 { "-" } else { "" }
+    out.push(if way % 2 == 0 { "h$sign$far" } else { "v$sign$far" })
+}
