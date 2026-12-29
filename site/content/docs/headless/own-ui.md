@@ -37,7 +37,10 @@ pub fn main() -> u8 needs { bloody.System } {
 - **Put in the text.** `view.body.html` is the page's Markdown as HTML.
 - **Load the stylesheet and the script** from `site.asset_url`. The names are always `bloody.css` and `bloody.js`, and
   the address changes with the content.
-- **Reload.** With `view.dev`, add `bloody.RELOAD_SCRIPT`, or `dev` cannot refresh the page.
+- **Show an edit.** With `view.dev`, add `bloody.RELOAD_SCRIPT`. It puts a changed text into the open page, and loads the page again when
+  anything around the text changed. Put what hangs on the text, such as a list of its headings, into `bloody.live_part(html, view.dev)`:
+  then it changes in place too. A script of yours hears of new blocks as the event `bd-arrive`, on an element around them, and then
+  of `bd-page` on `document`.
 - **Draw a route and a missing page** as well: `route` and `not_found`.
 - **State the character set and the viewport** in the `<head>`. Without `<meta name="viewport" content="width=device-width">` a phone shows
   the page small.

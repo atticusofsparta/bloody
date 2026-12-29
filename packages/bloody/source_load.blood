@@ -152,16 +152,16 @@ priv fn is_content(name: str) -> bool {
 
 /// Reads every page and `meta.json` under `root`, appending them to `out`. In a folder whose name
 /// starts with `_`, or in one inside it, `aside` is set and there are no pages.
-priv fn read_folder(root: str, rel: str, aside: bool, mut out: Content) needs { std.sys.Fs } fails { Error } {
+priv fn read_folder(root: str, rel: str, aside: bool, mut out: Content, mut texts: Texts) needs { std.sys.Fs } fails { Error } {
     for entry in list_dir(join_path(root, rel))? {
         if entry.name.starts_with(".") { continue }
         let file = join_path(rel, entry.name)
         if entry.kind is .Dir {
-            read_folder(root, file, aside || entry.name.starts_with("_"), mut out)?
+            read_folder(root, file, aside || entry.name.starts_with("_"), mut out, mut texts)?
         } else if is_content(entry.name) {
             if aside { continue }
             let path = join_path(root, file)
-            let text = read_text(path)?
+            let text = text_from(path, mut texts)?
             // Only a page has lines that include.
             if entry.name.ends_with(".md") { text = bloody.markdown.expand_noting(text, path, mut out.included) }
             out.files.push(Found { file, path: "", lang: "", text })
@@ -183,10 +183,16 @@ priv fn unread_page(name: str) -> Option<str> {
 
 /// The site's content: the content folder and `site.files`, with what pages include put in.
 pub fn Site.read_content(site: Site) -> Content needs { std.sys.Fs } fails { Error } {
+    let texts = Texts {}
+    read_again(site, mut texts)?
+}
+
+/// `Site.read_content`, with only those files read that are not among `texts`.
+priv fn read_again(site: Site, mut texts: Texts) -> Content needs { std.sys.Fs } fails { Error } {
     let content = Content {}
     // A site may be made of its own files alone.
     if file_exists(site.content) {
-        read_folder(site.content, "", false, mut content)?
+        read_folder(site.content, "", false, mut content, mut texts)?
     } else if site.files.len() == 0 && site.routes.len() == 0 {
         fail nothing_yet(site, "is not there, so the site has no pages.")
     }
@@ -248,8 +254,14 @@ pub fn Site.load(site: Site) -> Source needs { std.sys.Fs } fails { Error } {
 
 /// Does what `Site.load_all` says.
 priv fn load_watched(site: Site) -> Vec<Source> needs { std.sys.Fs, bloody.Watch } fails { Error } {
+    let texts = Texts {}
+    load_again(site, mut texts)?
+}
+
+/// `load_watched`, with only those files read that are not among `texts`.
+priv fn load_again(site: Site, mut texts: Texts) -> Vec<Source> needs { std.sys.Fs, bloody.Watch } fails { Error } {
     let reading = Watch.began("read")
-    let content = site.read_content()?
+    let content = read_again(site, mut texts)?
     Watch.ended(reading)
     let work = Watch.began("tree")
     let sources = load_sources(site, content)?

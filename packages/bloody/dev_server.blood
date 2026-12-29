@@ -22,16 +22,49 @@ priv struct Client {
     done: bool
     /// When it last sent or took something.
     active: u64
+    /// Whether it is told when there is room for more of `reply`.
+    waits: bool = false
+    /// Whether it sends nothing more. It may still wait for its answer.
+    ended: bool = false
+    /// Whether it is an open page that listens for changes: then its address, the number of what it
+    /// shows, and whether it shows why the content does not load.
+    listens: bool = false
+    page: str = ""
+    rev: str = ""
+    warned: bool = false
 }
 
 /// A connection that does nothing for this long is closed.
 priv const IDLE_NS: u64 = 10_000_000_000
 
-/// How long after the last request the dev server starts to check links.
+/// An open page is told something at least this often, so that it can tell when nobody is there.
+priv const BEAT_NS: u64 = 15_000_000_000
+
+/// A page that has not taken this much is gone.
+priv const STUCK: u64 = 16_777_216
+
+/// How many open pages are listened to at a time. A browser keeps six connections to a server, so more
+/// than these would leave none to load a page with. Beyond them the pages take turns.
+priv const LISTENERS: u64 = 5
+
+/// How many connections there are at the most.
+priv const CLIENTS: u64 = 256
+
+/// How long after the last request or change the dev server starts to check links.
 priv const QUIET_NS: u64 = 300_000_000
 
-/// How often the files are looked at while pages are open.
+/// Where the system does not tell of changes: how old what is known of the files may be when a page is
+/// asked for, how often the files of the open pages are looked at, which gets less when nothing changes,
+/// and how often all of them.
+priv const FRESH_NS: u64 = 50_000_000
+priv const NEAR_NS: u64 = 25_000_000
+priv const NEAR_MOST_NS: u64 = 250_000_000
 priv const LOOK_NS: u64 = 250_000_000
+
+// Whom the system says something is ready for. A connection is its descriptor and `FIRST`.
+priv const LISTENER: u64 = 0
+priv const FILES: u64 = 1
+priv const FIRST: u64 = 16
 
 priv fn status_text(status: u64) -> str {
     if status == 200 { return "OK" }
@@ -94,8 +127,8 @@ priv fn accept_one(listener: std.os.Fd) -> i32 needs { std.sys.Net } {
 priv fn receive(mut c: Client) -> bool needs { std.sys.Net } {
     let fd = std.os.from_raw(c.fd)
     let got = try {
-        if std.sys.Net.recv_upto(fd, mut c.request, 16384)? == 0 { c.done = true }
-        true
+        if std.sys.Net.recv_upto(fd, mut c.request, 16384)? == 0 { c.ended = true }
+        !c.ended
     } catch {
         std.sys.IoError { kind, path: _ } => {
             if !(kind is .WouldBlock) { c.done = true }
@@ -120,7 +153,7 @@ priv fn send_some(mut c: Client) -> bool needs { std.sys.Net } {
     }
     let _ = std.os.into_raw(move fd)
     c.sent += took
-    if c.sent >= c.reply.len() { c.done = true }
+    if c.sent >= c.reply.len() && !c.listens { c.done = true }
     took > 0
 }
 
@@ -185,22 +218,27 @@ priv fn unnumbered(path: str) -> str {
 }
 
 /// Does what `serve` says.
-priv fn serve_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, bloody.Watch } fails { Error } {
+priv fn serve_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, bloody.Watch } fails { Error } {
     let (listener, port) = open_port(at)?
     let docs = site.docs_url()
     let start = if site.find_route(site.route_url("/")) is .Some(_) { site.route_url("/") } else { docs }
     say(.Info, "", "serving http://localhost:$port$start")
     if at.host != "127.0.0.1" { std.sys.Stdio.eprintln("bloody: other machines can reach it on port $port of this one") }
-    std.sys.Stdio.eprintln("bloody: pages reload when content changes; press Ctrl+C to stop")
+    std.sys.Stdio.eprintln("bloody: pages show what you save; press Ctrl+C to stop")
+    let ears = open_ears()
     let server = Server.new(site)
-    let _ = refresh_watched(mut server)
+    server.looked = look_at(server.site, beside(server))
+    // What is saved while the content is read for the first time is heard of too.
+    hear_all(mut ears, server.site, server.looked)
+    take_in(mut server, [])
+    if beside(server).len() > 0 { hear_all(mut ears, server.site, server.looked) }
     let said = say_wrong(server, "")
-    answer_all(listener, mut server, "", said)
-    std.sys.Net.close(move listener) ?? ()
+    answer_all(std.os.into_raw(move listener), mut server, mut ears, "", said)?
+    close_ears(mut ears)
 }
 
 /// Does what `preview` says.
-priv fn preview_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, bloody.Watch } fails { Error } {
+priv fn preview_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, bloody.Watch } fails { Error } {
     let out = site.out
     if !file_exists(join_path(out, "404.html")) { fail Error { path: out.clone(), message: "holds no built site: run `build` first" } }
     let (listener, port) = open_port(at)?
@@ -209,87 +247,331 @@ priv fn preview_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net,
     if at.host != "127.0.0.1" { std.sys.Stdio.eprintln("bloody: other machines can reach it on port $port of this one") }
     std.sys.Stdio.eprintln("bloody: press Ctrl+C to stop")
     let server = Server.new(site)
-    answer_all(listener, mut server, out, "")
-    std.sys.Net.close(move listener) ?? ()
+    let ears = no_ears()
+    answer_all(std.os.into_raw(move listener), mut server, mut ears, out, "")?
 }
 
-/// Answers every connection to `listener`: from the folder `built` when it is not empty, from
-/// `server` otherwise. `told` is what has been printed about the content.
-priv fn answer_all(listener: std.os.Fd, mut server: Server, built: str, told: str) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, bloody.Watch } {
+/// What the loop knows besides its connections.
+priv struct Turn {
+    now: u64
+    /// When something was last asked for or changed.
+    active: u64
+    /// When all files were last looked at, how long that took, and when those of the open pages were.
+    looked: u64
+    cost: u64
+    near: u64
+    /// When a file last changed.
+    changed: u64
+    /// How long the last check of all links took, in which nobody was answered.
+    check: u64 = 0
+    /// What has been printed about the content.
+    said: str
+    noted: Vec<Error> = []
+}
+
+/// Answers every connection to `listener` until the program is stopped: from the folder `built` when it
+/// is not empty, from `server` otherwise. `told` is what has been printed about the content. It sleeps
+/// until the system says that a browser or a file wants something.
+priv fn answer_all(listener: i32, mut server: Server, mut ears: Ears, built: str, told: str) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, std.sys.Poll, bloody.Watch } fails { Error } {
+    let queue = std.sys.Poll.open() ?? fail Error { path: "", message: "the system gives no way to wait for connections" }
+    let readable = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register(mut queue, listener, std.sys.Token { raw: LISTENER }, readable) ?? fail Error { path: "", message: "the system does not tell of connections" }
+    if ears.fd >= 0 {
+        // Without its word the files are looked at.
+        std.sys.Poll.register(mut queue, ears.fd, std.sys.Token { raw: FILES }, readable) ?? { ears.whole = false }
+    }
+    let ready: Vec<std.sys.PollEvent> = []
     let clients: Vec<Client> = []
-    let said = told.clone()
-    let noted: Vec<Error> = []
-    let looked = std.sys.Clock.now()
-    let last_request = looked
+    let began = std.sys.Clock.now()
+    let turn = Turn { now: began, active: began, looked: began, cost: 0, near: began, changed: began, said: told.clone() }
     while true {
-        let now = std.sys.Clock.now()
-        let busy = false
-        while clients.len() < 256 {
-            let fd = accept_one(listener)
-            if fd < 0 { break }
-            clients.push(Client { fd, request: std.bytes.Bytes.with_capacity(2048), reply: std.bytes.Bytes.new(), sent: 0, answered: false, done: false, active: now })
-            busy = true
+        let left = time_left(turn, server, ears, clients, built.len() > 0)
+        let _ = std.sys.Poll.wait(mut queue, mut ready, left) ?? 0
+        turn.now = std.sys.Clock.now()
+        for one in ready {
+            if one.token.raw == LISTENER {
+                accept_all(mut queue, listener, mut clients, turn.now)
+            } else if one.token.raw >= FIRST {
+                let fd = (one.token.raw - FIRST).to_i32()
+                for c in mut clients {
+                    if c.fd != fd { continue }
+                    if one.readable || one.hangup || one.error { read_from(mut c, turn.now) }
+                    if c.answered { write_to(mut queue, mut c, turn.now) }
+                }
+            }
+        }
+        if built.len() == 0 {
+            // Whoever asks gets what is on the disk now.
+            if note_changes(mut server, mut ears, mut turn, clients) {
+                turn.active = turn.now
+                turn.changed = turn.now
+                if server.errors.len() > 0 { turn.said = say_wrong(server, turn.said) }
+                for c in mut clients {
+                    if !c.listens { continue }
+                    tell(mut server, mut c, turn.now)
+                    write_to(mut queue, mut c, turn.now)
+                }
+            }
         }
         for c in mut clients {
-            if !c.answered {
-                if receive(mut c) {
-                    busy = true
-                    c.active = now
-                }
-                if read_request(c.request) is .Some((method, target)) {
-                    c.answered = true
-                    // Every open page asks twice a second whether the content changed, which is not worth a word.
-                    let polled = target == "/__bloody/rev"
-                    let asked = if polled { 0 } else { Watch.asked(method, target, c.request.view_of()) }
-                    let reply = if method == "GET" || method == "HEAD" {
-                        if built.len() > 0 {
-                            respond_built(built, server.site.root, target)
-                        } else {
-                            // The state is asked for all the time; a page has to be what is on disk.
-                            // `looked` can be after `now`: the request before this one may have moved it.
-                            if now > looked + (if polled { LOOK_NS } else { LOOK_NS / 5 }) {
-                                if refresh_watched(mut server) && server.errors.len() > 0 { said = say_wrong(server, said) }
-                                looked = std.sys.Clock.now()
-                            }
-                            if !polled { last_request = looked }
-                            respond_watched(mut server, target)
-                        }
-                    } else if method.len() == 0 {
-                        text_reply(400, "text/plain", "This is not a request for a page.\n")
-                    } else {
-                        text_reply(405, "text/plain", "Only GET is served here.\n")
-                    }
-                    let more = if asked > 0 { Watch.answered(asked, route_of(server.site, target, reply), reply.status, reply.body.len()) } else { "" }
-                    c.reply = response_bytes(reply, method == "HEAD", more)
-                    c.done = false
-                    busy = true
-                }
-            }
-            if c.answered && !c.done && send_some(mut c) {
-                busy = true
-                c.active = now
-            }
-            if now > c.active + IDLE_NS { c.done = true }
-        }
-        let i: u64 = 0
-        while i < clients.len() {
-            if clients[i].done {
-                std.sys.Net.close(std.os.from_raw(clients[i].fd)) ?? ()
-                let _ = clients.try_remove(i)
-            } else {
-                i += 1
+            if c.answered || c.done { continue }
+            if read_request(c.request) is .Some((method, target)) {
+                answer(mut server, mut c, method, target, built, turn.now)
+                if !c.listens { turn.active = turn.now }
+                write_to(mut queue, mut c, turn.now)
+            } else if c.ended {
+                c.done = true
             }
         }
-        if busy { continue }
-        if built.len() == 0 && clients.len() == 0 && now > last_request + QUIET_NS {
-            if check_watched(mut server) {
-                if server.checked {
-                    said = say_wrong(server, said)
-                    say_new_notes(server, mut noted)
-                }
-                continue
-            }
+        drop_done(mut queue, mut clients, turn.now)
+        if built.len() == 0 && is_quiet(turn, server, clients) && check_watched(mut server) && server.checked {
+            turn.check = std.sys.Clock.now() - turn.now
+            turn.said = say_wrong(server, turn.said)
+            say_new_notes(server, mut turn.noted)
         }
-        std.sys.Clock.sleep(std.time.millis(if clients.len() > 0 { 1 } else { 8 }))
     }
+}
+
+/// Whether nobody waits for anything, so that the content can be checked.
+priv fn is_quiet(turn: Turn, server: Server, clients: Vec<Client>) -> bool {
+    if server.checked || !server.read || turn.now < turn.active + quiet_ns(turn) { return false }
+    for c in clients {
+        if !c.listens { return false }
+    }
+    true
+}
+
+/// How long the loop may sleep: until something has to be done without anybody asking. Nothing for as
+/// long as nobody does.
+priv fn time_left(turn: Turn, server: Server, ears: Ears, clients: Vec<Client>, built: bool) -> Option<u64> {
+    let next = u64.MAX
+    let open = false
+    for c in clients {
+        next = std.num.min(next, c.active + (if c.listens { BEAT_NS } else { IDLE_NS }))
+        if c.listens { open = true }
+    }
+    if !built {
+        if ears.due > 0 { next = std.num.min(next, ears.due) }
+        if open && !ears.whole { next = std.num.min(next, std.num.min(turn.near + near_ns(turn), turn.looked + look_ns(turn))) }
+        if !server.checked { next = std.num.min(next, if is_quiet(turn, server, clients) { turn.now } else { turn.active + quiet_ns(turn) }) }
+    }
+    if next == u64.MAX { return .None }
+    .Some(if next > turn.now { next - turn.now } else { 0 })
+}
+
+/// How long nobody has to want anything before the content is checked. It is longer for a site whose links
+/// take longer, so that who saves twice in a row does not wait for them.
+priv fn quiet_ns(turn: Turn) -> u64 { std.num.max(QUIET_NS, turn.check * 10) }
+
+/// How long until the files of the open pages are looked at again: often after a change, and less often
+/// the longer there was none.
+priv fn near_ns(turn: Turn) -> u64 { std.num.min(std.num.max(NEAR_NS, (turn.now - turn.changed) / 1000), NEAR_MOST_NS) }
+
+/// How long until everything is looked at again, so that it never takes more than a tenth of the time.
+priv fn look_ns(turn: Turn) -> u64 { std.num.max(LOOK_NS, turn.cost * 10) }
+
+/// Finds out whether the files changed, as far as it is time to. Answers whether they did.
+priv fn note_changes(mut server: Server, mut ears: Ears, mut turn: Turn, clients: Vec<Client>) -> bool needs { std.sys.Fs, std.sys.Clock, bloody.Watch } {
+    let changed = take_events(mut ears, mut server)
+    let asked = false
+    let open = false
+    for c in clients {
+        if c.listens { open = true }
+        if !c.listens && !c.answered && read_request(c.request) is .Some(_) { asked = true }
+    }
+    let all = ears.due > 0 && (asked || turn.now >= ears.due)
+    if !ears.whole && !all {
+        all = if asked { turn.now > turn.looked + FRESH_NS } else { open && turn.now >= turn.looked + look_ns(turn) }
+        if !all && open && turn.now >= turn.near + near_ns(turn) {
+            if look_near(mut server, clients) { changed = true }
+            turn.near = std.sys.Clock.now()
+        }
+    }
+    if all {
+        let from = std.sys.Clock.now()
+        if look_again(mut ears, mut server) { changed = true }
+        turn.looked = std.sys.Clock.now()
+        turn.cost = turn.looked - from
+    }
+    changed
+}
+
+/// Looks at the files that the open pages are made of. Answers whether one changed.
+priv fn look_near(mut server: Server, clients: Vec<Client>) -> bool needs { std.sys.Fs, bloody.Watch } {
+    let files: Vec<str> = []
+    for c in clients {
+        if !c.listens { continue }
+        let path = c.page[0..bloody.html.find_or_end(c.page, "?", 0)].clone()
+        for src in server.sources {
+            if src.find(path) is .Some(i) { files.push(join_path(server.site.content, src.pages[i].file)) }
+        }
+    }
+    for path in beside(server) { files.push(path.clone()) }
+    let changed: Vec<str> = []
+    for path in files {
+        let plain = std.path.normalize(path)
+        let known = if server.looked.included.lookup(plain) is .Some(mark) { Option.Some(mark) } else { server.looked.files.lookup(path) }
+        let .Some(was) = known else { continue }
+        let .Some(mark) = mark_of(path, was.use) else { continue }
+        // A program that writes a file empties it first.
+        if same_mark(was, mark) || (mark.len == 0 && was.len > 0) || changed.contains(path) { continue }
+        changed.push(path.clone())
+    }
+    changed.len() > 0 && refresh_files(mut server, changed)
+}
+
+/// Takes the connections that wait.
+priv fn accept_all(mut queue: std.sys.Poller, listener: i32, mut clients: Vec<Client>, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    while true {
+        let from = std.os.from_raw(listener)
+        let fd = accept_one(from)
+        let _ = std.os.into_raw(move from)
+        if fd < 0 { return }
+        if clients.len() >= CLIENTS {
+            std.sys.Net.close(std.os.from_raw(fd)) ?? ()
+            continue
+        }
+        let c = Client { fd, request: std.bytes.Bytes.with_capacity(2048), reply: std.bytes.Bytes.new(), sent: 0, answered: false, done: false, active: now }
+        std.sys.Poll.register(mut queue, fd, std.sys.Token { raw: fd.to_u64() + FIRST }, std.sys.Interest.of(.Readable)) ?? { c.done = true }
+        read_from(mut c, now)
+        clients.push(c)
+    }
+}
+
+/// Reads all that `c` has sent.
+priv fn read_from(mut c: Client, now: u64) needs { std.sys.Net } {
+    while !c.done && !c.ended && receive(mut c) {
+        c.active = if c.listens { c.active } else { now }
+        // What comes after the request is of no use.
+        if c.answered { c.request.clear() }
+    }
+    if c.listens && c.ended { c.done = true }
+}
+
+/// Sends `c` as much as it takes, and asks to be told when it takes more.
+priv fn write_to(mut queue: std.sys.Poller, mut c: Client, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    while !c.done && c.sent < c.reply.len() && send_some(mut c) { c.active = now }
+    if c.done { return }
+    let more = c.sent < c.reply.len()
+    if !more {
+        c.reply.clear()
+        c.sent = 0
+    }
+    if more != c.waits || c.ended {
+        c.waits = more
+        // The end of what it sends would be told of again and again.
+        let interest = if c.ended { std.sys.Interest.empty() } else { std.sys.Interest.of(.Readable) }
+        if more { interest = interest.with(.Writable) }
+        std.sys.Poll.modify(mut queue, c.fd, std.sys.Token { raw: c.fd.to_u64() + FIRST }, interest) ?? { c.done = true }
+    }
+}
+
+/// Closes the connections that are done or do nothing, and lets the open pages know that it is there.
+priv fn drop_done(mut queue: std.sys.Poller, mut clients: Vec<Client>, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let listen: u64 = 0
+    for c in clients {
+        if c.listens { listen += 1 }
+    }
+    for c in mut clients {
+        // The first of them came first.
+        if listen > LISTENERS && c.listens {
+            c.done = true
+            listen -= 1
+        }
+    }
+    let i: u64 = 0
+    while i < clients.len() {
+        if clients[i].listens {
+            if clients[i].reply.len() - clients[i].sent > STUCK { clients[i].done = true }
+            if now >= clients[i].active + BEAT_NS && !clients[i].done {
+                clients[i].active = now
+                clients[i].reply.push_str(event_text("{}"))
+                write_to(mut queue, mut clients[i], now)
+            }
+        } else if now > clients[i].active + IDLE_NS {
+            clients[i].done = true
+        }
+        if clients[i].done {
+            std.sys.Poll.deregister(mut queue, clients[i].fd) ?? ()
+            std.sys.Net.close(std.os.from_raw(clients[i].fd)) ?? ()
+            let _ = clients.try_remove(i)
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// Answers the request of `c`.
+priv fn answer(mut server: Server, mut c: Client, method: str, target: str, built: str, now: u64) needs { std.sys.Fs, bloody.Watch } {
+    c.answered = true
+    if built.len() == 0 && method == "GET" && target.starts_with("$EVENTS?") {
+        let (page, rev) = listener_of(target)
+        c.listens = true
+        c.page = page
+        c.rev = rev
+        c.reply.push_str("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n")
+        c.warned = true
+        tell(mut server, mut c, now)
+        return
+    }
+    let asked = Watch.asked(method, target, c.request.view_of())
+    let reply = if method == "GET" || method == "HEAD" {
+        if built.len() > 0 { respond_built(built, server.site.root, target) } else { respond_watched(mut server, target) }
+    } else if method.len() == 0 {
+        text_reply(400, "text/plain", "This is not a request for a page.\n")
+    } else {
+        text_reply(405, "text/plain", "Only GET is served here.\n")
+    }
+    let more = if asked > 0 { Watch.answered(asked, route_of(server.site, target, reply), reply.status, reply.body.len()) } else { "" }
+    c.reply = response_bytes(reply, method == "HEAD", more)
+}
+
+/// Tells the open page `c` what changed in it, when something did.
+priv fn tell(mut server: Server, mut c: Client, now: u64) needs { std.sys.Fs, bloody.Watch } {
+    let update = update_for(mut server, c.page, c.rev)
+    let wrong = server.errors.len() > 0
+    if !wrong && !c.warned && update.rev == c.rev { return }
+    c.warned = wrong
+    c.rev = update.rev
+    c.active = now
+    c.reply.push_str(event_text(update.json))
+}
+
+test "the loop sleeps until there is something to do" {
+    let site = Site { theme: Theme.plain(), content: "docs" }
+    let server = Server.new(site)
+    server.read = true
+    server.checked = true
+    let ears = no_ears()
+    ears.whole = true
+    let second: u64 = 1_000_000_000
+    let turn = Turn { now: 100 * second, active: 100 * second, looked: 100 * second, cost: 0, near: 100 * second, changed: 100 * second, said: "" }
+    assert time_left(turn, server, ears, [], false) is .None
+    let client = client_at(turn.now)
+    assert time_left(turn, server, ears, [client.clone()], false) == .Some(IDLE_NS)
+    let page = client.clone()
+    page.listens = true
+    // The system tells of changes: the page is only told now and then that somebody is there.
+    assert time_left(turn, server, ears, [page.clone()], false) == .Some(BEAT_NS)
+    server.checked = false
+    assert time_left(turn, server, ears, [page.clone()], false) == .Some(QUIET_NS)
+    turn.check = second
+    assert time_left(turn, server, ears, [page.clone()], false) == .Some(10 * second)
+    turn.check = 0
+    server.checked = true
+    ears.due = turn.now + 7
+    assert time_left(turn, server, ears, [], false) == .Some(7)
+    ears.due = 0
+    // It does not: the files are looked at for as long as a page is open, less often when nothing changes.
+    ears.whole = false
+    assert time_left(turn, server, ears, [], false) is .None
+    assert time_left(turn, server, ears, [page.clone()], false) == .Some(NEAR_NS)
+    turn.changed = 0
+    assert time_left(turn, server, ears, [page.clone()], false) == .Some(NEAR_NS * 4)
+    turn.cost = second
+    assert look_ns(turn) == 10 * second
+}
+
+priv fn client_at(now: u64) -> Client {
+    Client { fd: 9, request: std.bytes.Bytes.new(), reply: std.bytes.Bytes.new(), sent: 0, answered: false, done: false, active: now }
 }

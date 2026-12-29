@@ -48,17 +48,35 @@ shows() { for _ in $(seq 50); do if curl -s "http://127.0.0.1:$port$1" | grep -q
 port=33$((RANDOM % 90 + 10))
 "$bloody" dev --port "$port" 2>"$work/dev.txt" &
 server=$!
+# An open page listens, and asks for nothing. Answers whether it is told $1 before long.
+hears() { for _ in $(seq 50); do if grep -qF -- "$1" "$work/events.txt"; then return 0; fi; sleep 0.1; done; return 1; }
 shows /docs "My project" || fail "dev does not serve the site: $(cat "$work/dev.txt")"
+curl -sN "http://127.0.0.1:$port/__bloody/events?rev=0&page=%2Fdocs" >"$work/events.txt" &
+listener=$!
+hears "{" || fail "dev tells an open page nothing"
+: >"$work/events.txt"
 sed -i 's/"title": "My project"/"title": "Another name"/' bloody.json
+hears '"reload":true' || fail "dev did not tell the open page of a change to bloody.json"
 shows /docs "Another name" || fail "dev did not read bloody.json again"
 sed -i 's/"title": "Another name"/"titel": "Another name"/' bloody.json
-shows /__bloody/rev 'did you mean `title`' || fail "dev did not say what is wrong with bloody.json: $(curl -s "http://127.0.0.1:$port/__bloody/rev")"
+hears 'did you mean `title`' || fail "dev did not say what is wrong with bloody.json: $(cat "$work/events.txt")"
 shows /docs "Another name" || fail "dev lost the site over a mistake in bloody.json"
-sed -i 's/"titel": "Another name"/"title": "Right again", "logo": "logo.svg"/' bloody.json
-shows /__bloody/rev 'names the file' || fail "dev did not say that the logo is missing"
+# An editor can leave half of the file for a moment.
+sed 's/"titel": "Another name"/"title": "Saved whole"/' bloody.json >"$work/whole.json"
+: >"$work/events.txt"
+head -c 30 "$work/whole.json" >bloody.json
+hears '"errors":[{' || fail "dev did not say that bloody.json ends too early: $(cat "$work/events.txt")"
+shows /docs "Another name" || fail "dev lost the site over half of bloody.json"
+: >"$work/events.txt"
+cat "$work/whole.json" >bloody.json
+hears '"reload":true' || fail "dev did not go on once bloody.json was whole: $(cat "$work/events.txt")"
+shows /docs "Saved whole" || fail "dev shows something else than the whole bloody.json"
+sed -i 's/"title": "Saved whole"/"title": "Right again", "logo": "logo.svg"/' bloody.json
+hears 'names the file' || fail "dev did not say that the logo is missing"
 echo '<svg id="own-mark"></svg>' > logo.svg
 shows /docs 'own-mark' || fail "dev did not see the logo come"
 kill "$server"; wait "$server" 2>/dev/null || true
+wait "$listener" 2>/dev/null || true
 server=""
 
 echo "settings-test: in the wrong folder"

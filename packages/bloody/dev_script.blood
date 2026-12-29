@@ -1,0 +1,243 @@
+/// What the pages of the dev server run to show an edit as it is saved.
+namespace bloody
+
+/// Added to pages by the dev server. It listens for what an edit changes, puts new blocks where the old
+/// ones were, and leaves the rest of the page as the reader has it: where they are, what they opened and
+/// what they typed. The page loads again, at the same place, when more than its text changed. While the
+/// content does not load, it shows why. It listens only while the page is in view.
+///
+/// Scripts of a site hear of the new blocks as `bd-arrive`, on an element that holds only them, and
+/// then of `bd-page` on `document`.
+pub const RELOAD_SCRIPT: str = r#"(function () {
+  'use strict';
+  var doc = document, root = doc.documentElement, rev = '@bloody-rev@', key = 'bloody-scroll', box = null, shut = '';
+  function all(sel, el) { return Array.prototype.slice.call(el.querySelectorAll(sel)); }
+
+  // ---- Loading the page again, where it is
+  function scrollers() { return doc.querySelectorAll('aside, aside div, nav, nav div'); }
+  function keep() {
+    var inner = [];
+    scrollers().forEach(function (el, i) { if (el.scrollTop) inner.push([i, el.scrollTop]); });
+    try { sessionStorage.setItem(key, JSON.stringify([location.pathname, scrollX, scrollY, inner])); } catch (e) {}
+  }
+  function restore() {
+    var was = null;
+    try { was = JSON.parse(sessionStorage.getItem(key)); sessionStorage.removeItem(key); } catch (e) {}
+    if (!was || was[0] !== location.pathname) return;
+    var go = function () {
+      window.scrollTo({ left: was[1], top: was[2], behavior: 'instant' });
+      var list = scrollers();
+      was[3].forEach(function (it) { if (list[it[0]]) list[it[0]].scrollTop = it[1]; });
+    };
+    go();
+    addEventListener('load', go, { once: true });
+  }
+  function reload() { stop(); keep(); location.reload(); }
+
+  // ---- Why the content does not load
+  function hide() { if (box) { box.remove(); box = null; } }
+  function show(errors) {
+    var text = JSON.stringify(errors);
+    if (text === shut || (box && box.text === text)) return;
+    hide();
+    box = doc.createElement('div');
+    box.text = text;
+    var inside = box.attachShadow({ mode: 'open' });
+    inside.innerHTML = '<style>:host{all:initial}.back{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:start center;padding:12vh 16px 16px;background:rgb(0 0 0/.6);overflow:auto;box-sizing:border-box}.box{width:100%;max-width:680px;box-sizing:border-box;padding:20px 22px;border-radius:12px;background:rgb(24 24 24);color:rgb(237 237 237);font:14px/1.6 system-ui,sans-serif;outline:0}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}h2{margin:0;font-size:16px;font-weight:500}button{font:inherit;font-size:13px;color:inherit;background:rgb(44 44 44);border:0;border-radius:7px;padding:4px 10px;cursor:pointer}button:focus-visible{outline:2px solid rgb(255 90 95);outline-offset:2px}pre{margin:0 0 10px;padding:12px 14px;border-radius:8px;background:rgb(12 12 12);white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 ui-monospace,Menlo,Consolas,monospace}b{display:block;font-weight:400;color:rgb(255 110 115)}p{margin:12px 0 0;color:rgb(160 160 160);font-size:13px}</style><div class="back"><div class="box" role="alertdialog" aria-modal="true" aria-label="Content error" tabindex="-1"><div class="top"><h2>The content could not be loaded</h2><button type="button">Close</button></div><div class="list"></div><p>Fix the file and this goes away by itself.</p></div></div>';
+    errors.forEach(function (e) {
+      var pre = doc.createElement('pre'), file = doc.createElement('b');
+      file.textContent = e.path;
+      pre.append(file, e.message);
+      inside.querySelector('.list').append(pre);
+    });
+    var close = function () { shut = text; hide(); };
+    inside.querySelector('button').onclick = close;
+    inside.querySelector('.box').onkeydown = function (e) { if (e.key === 'Escape') close(); };
+    doc.body.append(box);
+    inside.querySelector('.box').focus({ preventScroll: true });
+  }
+
+  // ---- Putting an edit into the page
+  function parsed(html) { var t = doc.createElement('template'); t.innerHTML = html; return Array.prototype.slice.call(t.content.childNodes); }
+  // The parts that can be put in place, each as the comments around it. The outer one counts
+  function parts() {
+    var walk = doc.createTreeWalker(doc.body, NodeFilter.SHOW_COMMENT), out = [], open = [], n;
+    while ((n = walk.nextNode())) {
+      if (n.data === 'bd:live') open.push(n);
+      if (n.data === 'bd:end' && open.length) { var from = open.pop(); if (!open.length) out.push([from, n]); }
+    }
+    return out;
+  }
+  function between(from, to) { var out = []; for (var n = from.nextSibling; n && n !== to; n = n.nextSibling) out.push(n); return out; }
+  function kids(el) { return Array.prototype.slice.call(el.childNodes); }
+  // Whether a script may hold on to it
+  function named(n) { return n.nodeType === 1 && (n.hasAttribute('class') || n.hasAttribute('role') || /^(BUTTON|INPUT|SUMMARY)$/.test(n.nodeName)); }
+  function alike(a, b) { return a.nodeName === b.nodeName && a.cloneNode(false).isEqualNode(b.cloneNode(false)); }
+
+  // Says in `todo` what makes `live`, whose source is `was`, into `now`, without touching what is the same
+  // in both. Nothing is answered for a component whose own pieces come or go: scripts hold on to those, so
+  // it is replaced as a whole. The same goes for what a script made different from its source.
+  function compare(parent, live, was, now, after, whole, todo) {
+    if (live.length !== was.length || live.some(function (n, i) { return n.nodeName !== was[i].nodeName; })) return false;
+    var a = 0, b = 0, ae = was.length, be = now.length;
+    while (a < ae && b < be && was[a].isEqualNode(now[b])) { a++; b++; }
+    while (ae > a && be > b && was[ae - 1].isEqualNode(now[be - 1])) { ae--; be--; }
+    // Blocks in the middle that are in both stay as well
+    var places = new Map(), stay = [], i, j, last = a;
+    for (i = a; i < ae; i++) if (was[i].nodeType === 1) { var name = was[i].outerHTML; if (!places.has(name)) places.set(name, []); places.get(name).push(i); }
+    for (j = b; j < be; j++) if (now[j].nodeType === 1) {
+      var found = (places.get(now[j].outerHTML) || []).filter(function (at) { return at >= last; })[0];
+      if (found !== undefined) { stay.push([found, j]); last = found + 1; }
+    }
+    stay.push([ae, be]);
+    for (var s = 0; s < stay.length; s++) {
+      if (!gap(parent, live, was, now, [a, stay[s][0], b, stay[s][1]], stay[s][0] < live.length ? live[stay[s][0]] : after, whole, todo)) return false;
+      a = stay[s][0] + 1;
+      b = stay[s][1] + 1;
+    }
+    return true;
+  }
+  // One stretch in which nothing is the same: block for block when there are as many, and otherwise all of it
+  function gap(parent, live, was, now, at, before, whole, todo) {
+    var out = live.slice(at[0], at[1]), old = was.slice(at[0], at[1]), next = now.slice(at[2], at[3]);
+    if (!old.length && !next.length) return true;
+    if (old.length === next.length && old.every(function (n, i) { return n.nodeName === next[i].nodeName; })) {
+      return old.every(function (n, i) {
+        if (n.isEqualNode(next[i])) return true;
+        if (n.nodeType !== 1) { todo.push({ node: out[i], text: next[i].data }); return true; }
+        var inner = [];
+        if (alike(n, next[i]) && compare(out[i], kids(out[i]), kids(n), kids(next[i]), null, whole || named(n), inner)) { todo.push.apply(todo, inner); return true; }
+        if (whole && (named(n) || named(next[i]))) return false;
+        todo.push({ parent: parent, before: out[i].nextSibling, out: [out[i]], put: [next[i]] });
+        return true;
+      });
+    }
+    if (whole && old.concat(next).some(named)) return false;
+    todo.push({ parent: parent, before: before, out: out, put: next });
+    return true;
+  }
+
+  function inside(nodes, sel) {
+    var out = [];
+    nodes.forEach(function (n) { if (n.nodeType === 1) { if (n.matches(sel)) out.push(n); out.push.apply(out, all(sel, n)); } });
+    return out;
+  }
+  var STATE = 'details, input, textarea, select, pre';
+  // What the reader did in the blocks that go is done in those that come, as far as they are the same
+  function carry(old, next) {
+    var from = inside(old, STATE), to = inside(next, STATE);
+    if (from.length !== to.length) {
+      from = inside(old, 'details[open]').map(title);
+      inside(next, 'details').forEach(function (el) { if (from.indexOf(title(el)) >= 0) el.open = true; });
+      return;
+    }
+    from.forEach(function (el, i) {
+      var one = to[i];
+      if (el.nodeName !== one.nodeName || el.type !== one.type) return;
+      if (el.nodeName === 'DETAILS') one.open = el.open;
+      else if (el.nodeName !== 'PRE') { if ('checked' in el) one.checked = el.checked; if (el.type !== 'file') one.value = el.value; }
+    });
+  }
+  function title(el) { var s = el.querySelector('summary'); return s ? s.textContent : ''; }
+  function tabs(nodes) { return inside(nodes, '[role="tab"]'); }
+
+  function put(job) {
+    if (job.node) { job.node.data = job.text; return; }
+    var chosen = tabs(job.out).filter(function (t) { return t.getAttribute('aria-selected') === 'true'; }).map(function (t) { return t.textContent; });
+    var slid = inside(job.out, 'pre').map(function (el) { return el.scrollLeft; });
+    carry(job.out, job.put);
+    var hold = doc.createElement('div');
+    hold.style.display = 'contents';
+    hold.append.apply(hold, job.put);
+    job.parent.insertBefore(hold, job.before);
+    job.out.forEach(function (n) { n.remove(); });
+    hold.dispatchEvent(new CustomEvent('bd-arrive', { bubbles: true }));
+    tabs(job.put).forEach(function (t) { if (t.getAttribute('aria-selected') === 'false' && chosen.indexOf(t.textContent) >= 0) t.click(); });
+    inside(job.put, 'pre').forEach(function (el, i) { if (slid[i]) el.scrollLeft = slid[i]; });
+    while (hold.firstChild) job.parent.insertBefore(hold.firstChild, hold);
+    hold.remove();
+  }
+
+  // Answers whether it could
+  function changed(update) { try { return change(update); } catch (e) { console.error(e); return false; } }
+  // The page has to load again for a script that comes with the text
+  function change(update) {
+    var places = parts(), todo = [];
+    if (places.length !== update.parts.length) return false;
+    update.parts.forEach(function (part, i) {
+      if (!part) return;
+      var from = places[i][0], to = places[i][1], live = between(from, to), was = parsed(part[0]), now = parsed(part[1]), jobs = [];
+      if (!compare(from.parentNode, live, was, now, to, false, jobs)) jobs = [{ parent: from.parentNode, before: to, out: live, put: now }];
+      todo.push.apply(todo, jobs);
+    });
+    if (todo.some(function (job) { return job.put && inside(job.put, 'script:not([type]), script[type*="javascript"], script[type="module"]').length; })) return false;
+
+    // What the reader sees stays where it is, whatever comes or goes above it
+    var seen = [], y = scrollY;
+    if (y > 0) places.forEach(function (place) {
+      between(place[0], place[1]).forEach(function (n) {
+        if (n.nodeType !== 1 || seen.length > 40) return;
+        var at = n.getBoundingClientRect();
+        if (at.bottom > 0 && at.height) seen.push([n, at.top]);
+      });
+    });
+    root.style.overflowAnchor = 'none';
+    todo.forEach(put);
+    update.files.forEach(function (file) {
+      all('img', doc).forEach(function (img) {
+        var url = new URL(img.currentSrc || img.src, location.href);
+        if (decodeURIComponent(url.pathname).split('/').pop() !== file) return;
+        url.searchParams.set('rev', update.rev);
+        img.src = url;
+      });
+    });
+    if (update.title) { var name = parsed(update.title)[0]; if (name && doc.title !== name.data) doc.title = name.data; }
+    var kept = seen.filter(function (one) { return one[0].isConnected; })[0];
+    if (kept) { var by = kept[0].getBoundingClientRect().top - kept[1]; if (Math.abs(by) >= 1) window.scrollBy({ top: by, behavior: 'instant' }); }
+    doc.dispatchEvent(new CustomEvent('bd-page'));
+    requestAnimationFrame(function () { root.style.overflowAnchor = ''; });
+    return true;
+  }
+
+  // ---- Listening
+  var source = null, next = 0, silence = 0, misses = 0;
+  function stop() {
+    clearTimeout(next);
+    clearTimeout(silence);
+    if (source) source.close();
+    source = null;
+  }
+  function again(ms) { stop(); next = setTimeout(listen, ms); }
+  // The server says something every 15 seconds: when it does not, this computer slept, or the way there is gone
+  function alive() { clearTimeout(silence); silence = setTimeout(listen, 40000); }
+  function listen() {
+    stop();
+    if (doc.hidden) return;
+    var mine = source = new EventSource('/__bloody/events?rev=' + rev + '&page=' + encodeURIComponent(location.pathname + location.search)), heard = false;
+    alive();
+    mine.onmessage = function (e) {
+      if (mine !== source) return;
+      heard = true;
+      misses = 0;
+      alive();
+      hear(JSON.parse(e.data));
+    };
+    // The server ended it, or is not there: it may be starting again
+    mine.onerror = function () { if (mine === source) again(heard ? 500 : Math.min(1000, 125 << misses++)); };
+  }
+  function hear(update) {
+    if (update.errors) return show(update.errors);
+    if (update.reload) return reload();
+    if (update.parts && !changed(update)) return reload();
+    if (update.rev) rev = update.rev;
+    shut = '';
+    hide();
+  }
+  // Without its number the page did not come from the dev server
+  if (rev.charAt(0) === '@') return;
+  doc.addEventListener('visibilitychange', function () { if (doc.hidden) stop(); else listen(); });
+  addEventListener('pagehide', stop);
+  addEventListener('pageshow', function (e) { if (e.persisted) listen(); });
+  restore();
+  listen();
+})()"#
