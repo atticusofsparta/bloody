@@ -362,6 +362,11 @@ priv fn own_layout(site: bloody.Site) -> str {
 /// A whole page of the docs, with `inside` in the place of the panel. `layout` is the name of one of
 /// `Layout`.
 priv fn docs_document(site: bloody.Site, src: bloody.Source, around: Frame, titles: Titles, layout: str, inside: str) -> str {
+    share_icons(docs_shell(site, src, around, titles, layout, inside))
+}
+
+/// `docs_document` before its icons are shared.
+priv fn docs_shell(site: bloody.Site, src: bloody.Source, around: Frame, titles: Titles, layout: str, inside: str) -> str {
     let out = std.bytes.Bytes.with_capacity(inside.len() + 32768)
     let f = around.clone()
     // A panel of one's own may well come without the page's actions.
@@ -374,7 +379,7 @@ priv fn docs_document(site: bloody.Site, src: bloody.Source, around: Frame, titl
     out.push_str(inside)
     out.push_str("</div>\n")
     push_close(mut out, site, f)
-    share_icons(out.to_str() ?? "")
+    out.into_str() ?? ""
 }
 
 /// The docs layout: a whole document with the sidebar and, beside it, `inside`, which is
@@ -418,7 +423,11 @@ pub fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let f = frame_for(site, src, at)
     let out = std.bytes.Bytes.with_capacity(view.body.html.len() + 16384)
     push_panel(mut out, site, src, view.index, view.body.html, f)
-    docs_document(site, src, f, titles_of(site, src, at), own_layout(site), out.to_str() ?? "")
+    let panel = out.into_str() ?? ""
+    let shell = docs_shell(site, src, f, titles_of(site, src, at), own_layout(site), panel)
+    // A page can be large, so one copy of it is let go before the next is made.
+    panel = ""
+    share_icons(shell)
 }
 
 /// `bloody.Theme.not_found` of the standard theme: a page of the docs that says nothing is at
