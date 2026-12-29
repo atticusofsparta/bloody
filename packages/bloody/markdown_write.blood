@@ -592,16 +592,14 @@ priv const CONTENTS_MARK: str = "<!--bd:t:"
 priv fn with_contents(html: str, toc: Vec<Heading>, mut st: Pre, opts: Options) -> str {
     let out = std.bytes.Bytes.with_capacity(html.len() + 1024)
     let at: u64 = 0
+    st.given.headings = toc.clone()
     while at < html.len() {
         let start = bloody.html.find_or_end(html, CONTENTS_MARK, at)
         out.push_str(html[at..start])
         if start >= html.len() { break }
         let end = bloody.html.find_or_end(html, "-->", start)
         let id = std.num.parse_u64(html[start + CONTENTS_MARK.len()..end]) ?? st.uses.len()
-        if id < st.uses.len() {
-            st.given.headings = toc.clone()
-            push_call(mut out, mut st, opts, id)
-        }
+        if id < st.uses.len() { push_call(mut out, mut st, opts, id) }
         at = end + 3
     }
     out.into_str() ?? ""
@@ -612,8 +610,11 @@ priv fn with_contents(html: str, toc: Vec<Heading>, mut st: Pre, opts: Options) 
 priv fn with_listed(html: str, listed: Vec<Listed>, mut anchors: Vec<str>) -> str {
     let out = std.bytes.Bytes.with_capacity(html.len() + 64)
     let copied: u64 = 0
+    let taken: Set<str> = Set.new()
+    for id in anchors { taken.insert(id.clone()) }
     for item in listed {
-        if contains_str(anchors, item.id) { continue }
+        if taken.contains(item.id) { continue }
+        taken.insert(item.id.clone())
         out.push_str(html[copied..item.at])
         copied = item.at
         out.push_str("<span id=\"")
@@ -623,13 +624,6 @@ priv fn with_listed(html: str, listed: Vec<Listed>, mut anchors: Vec<str>) -> st
     }
     out.push_str(html[copied..])
     out.into_str() ?? ""
-}
-
-priv fn contains_str(list: Vec<str>, wanted: str) -> bool {
-    for item in list {
-        if item == wanted { return true }
-    }
-    false
 }
 
 /// Writes the HTML up to `to` that has not been written.
