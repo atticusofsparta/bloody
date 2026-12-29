@@ -1,5 +1,5 @@
-/// What a document says about itself in the words of schema.org, as JSON-LD: which article it is, and
-/// the way to it. Search engines read this, and no reader sees it.
+/// What a page says about itself in the words of schema.org, as JSON-LD: which article it is, how old,
+/// and whose. Search engines read this, and no reader sees it.
 namespace bloody
 
 /// Who publishes a site. It is named as the author and the publisher of every page, so leave it out
@@ -53,30 +53,5 @@ priv fn organization(site: Site) -> str {
         out.push_byte('}')
     }
     out.push_byte('}')
-    out.to_str() ?? ""
-}
-
-/// The way to the page at `url` as search engines read it: a `<script>` for anywhere in the document.
-/// `trail` is what `Source.breadcrumb` answers, and `title` the page's. Empty for a page at the top,
-/// and without `Site.origin`, because it holds whole addresses.
-pub fn Site.breadcrumb_data(site: Site, trail: Vec<Crumb>, title: str, url: str) -> str {
-    if site.origin.len() == 0 { return "" }
-    let steps: Vec<Crumb> = []
-    // A label leads nowhere, and is no step for a search engine.
-    for step in trail {
-        if step.url.len() > 0 && step.url != url && !is_external(step.url) { steps.push(step.clone()) }
-    }
-    if steps.len() == 0 { return "" }
-    steps.push(Crumb { title: title.clone(), url: url.clone() })
-    let out = std.bytes.Bytes.with_capacity(512)
-    out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BreadcrumbList\",\"itemListElement\":[")
-    for i in 0..steps.len() {
-        if i > 0 { out.push_byte(',') }
-        out.push_str("{\"@type\":\"ListItem\",\"position\":${i + 1}")
-        push_said(mut out, "name", steps[i].title)
-        push_said(mut out, "item", site.full_url(steps[i].url))
-        out.push_byte('}')
-    }
-    out.push_str("]}</script>\n")
     out.to_str() ?? ""
 }
