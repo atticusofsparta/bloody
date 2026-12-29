@@ -141,7 +141,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # for the days pages changed
-      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.19
+      - uses: anomalyco/blood/.github/actions/setup-blood@v0.0.26
       - name: Build the site
         run: |
           blood build docs.main -o docs/docs

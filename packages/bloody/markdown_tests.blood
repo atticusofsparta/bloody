@@ -251,7 +251,7 @@ priv fn with_vars(src: str) -> Rendered {
             bloody.Component { name: "tabs", render: bloody.markdown.parts_of, part: "tab" },
         ],
         vars: [
-            bloody.Attr { name: "version", value: "0.0.19" },
+            bloody.Attr { name: "version", value: "1.4.2" },
             bloody.Attr { name: "os", value: "linux" },
             bloody.Attr { name: "stars", value: "*a*" },
             bloody.Attr { name: "off", value: "false" },
@@ -267,8 +267,8 @@ test "a fence can call a raw component by its name" {
 
 test "variables are filled in, and code is left alone" {
     let page = with_vars("## Version :var[version]\n\nGet [v:var[version]](https://x.dev/:var[version]/) `:var[os]` \\:var[os] :var[stars]\n")
-    assert page.toc[0].id == "version-0019" && page.toc[0].text == "Version 0.0.19"
-    assert page.html.contains("<a href=\"https://x.dev/0.0.19/\" target=\"_blank\" rel=\"noreferrer noopener\">v0.0.19</a>")
+    assert page.toc[0].id == "version-142" && page.toc[0].text == "Version 1.4.2"
+    assert page.html.contains("<a href=\"https://x.dev/1.4.2/\" target=\"_blank\" rel=\"noreferrer noopener\">v1.4.2</a>")
     assert page.html.contains("<code>:var[os]</code> :var[os] *a*</p>")
     let lost = with_vars("a :var[nope] b\n")
     assert lost.problems.len() == 1
@@ -321,4 +321,23 @@ test "a component can take code blocks and the page's headings" {
     assert page.html.contains("<x-drawing title=\"A b\">:::x\na --&gt; b\n</x-drawing>")
     assert page.html.contains("tk-k")
     assert page.problems.len() == 0
+}
+
+test "commands of npm become tabs for every package manager" {
+    let html = html_of("```npm title=\"Terminal\"\nnpm install tidy -D\n```\n")
+    assert html.contains("<div class=\"bd-code-tabs\" data-group=\"package-manager\">")
+    for name in ["npm", "pnpm", "yarn", "bun"] { assert html.contains("data-label=\"$name\"") }
+    let shown = bloody.html.strip_tags(html)
+    for command in ["npm install tidy -D", "pnpm add tidy -D", "yarn add tidy -D", "bun add tidy -D"] { assert shown.contains(command) }
+    assert html.split("Terminal</").len() == 5
+    // Its own tab says that it is one version, and the ones after it are the others.
+    let own = html_of("```npm tab=\"npm\"\nnpm i\n```\n\n```sh tab=\"deno\"\ndeno install\n```\n")
+    assert own.split("role=\"tabpanel\"").len() == 3 && !own.contains("pnpm")
+    assert to_markdown("```npm\nnpm i tidy\n```\n\n```package-install\ntidy -D\n```\n", Options {}) == "```sh\nnpm i tidy\n```\n\n```sh\nnpm install tidy -D\n```\n"
+}
+
+test "a command that only npm has is a warning at its line" {
+    let page = render("A.\n\n```npm\nnpm install\nnpm whoami\n```\n", Options {})
+    assert page.problems.len() == 0 && page.warnings.len() == 1 && page.warnings[0].line == 5
+    assert page.warnings[0].text.starts_with("`npm whoami` is only known for npm")
 }

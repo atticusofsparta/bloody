@@ -117,9 +117,9 @@ packages.
   does not.
 - **Every control is also an HTML button.** The keyboard and screen readers reach it like any
   other.
-- **A view loads when the reader scrolls near it.** A module with one view is about 520 KB,
-  or 205 KB compressed. A folder of 31 views shares one of 800 KB, or 310 KB
-  compressed. All views on a site share one 120 KB host.
+- **A view loads when the reader scrolls near it.** A module with one view is about 590 KB,
+  or 225 KB compressed. A folder of 30 views shares one of 860 KB, or 325 KB
+  compressed. All views on a site share one host of 180 KB, or 50 KB compressed.
 - **Without JavaScript** the page says the example needs it. The rest of the page reads as
   usual.
 

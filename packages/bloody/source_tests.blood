@@ -422,6 +422,42 @@ test "files of the program join those in the folder" {
     }
 }
 
+test "variables work in titles and descriptions" {
+    provide { std.sys.MemFs } {
+        let site = made_of([
+            meta_file("index.md", "---\ntitle: Install :var[product]\ndescription: \"Für :var[product] <:var[version]>, at 10:30.\"\n---\n"),
+            meta_file("guide/one.md", "\n# :var[product] on `:var[x]` and \\:kbd[x]\n\nText.\n"),
+            meta_file("guide/meta.json", "{\n  \"title\": \"The :var[product] guide\",\n  \"description\": \"About :var[product]\"\n}"),
+        ])
+        site.vars = [Attr { name: "product", value: "Tide *line*" }, Attr { name: "version", value: "2" }]
+        let src = site.load()?
+        let .Some(first) = src.find("/docs") else { fail std.NotFound {} }
+        assert src.pages[first].title == "Install Tide *line*"
+        assert src.pages[first].description == "Für Tide *line* <2>, at 10:30."
+        let .Some(one) = src.find("/docs/guide/one") else { fail std.NotFound {} }
+        assert src.pages[one].title == "Tide *line* on `:var[x]` and :kbd[x]"
+        assert std.text.join(src.trail("/docs/guide/one"), "") == "The Tide *line* guide"
+    }
+}
+
+test "what a title cannot show is an error at its line" {
+    provide { std.sys.MemFs } {
+        let key = Component { name: "kbd", inline: true, render: { props => props.label.clone() } }
+        for (file, text, wanted) in [
+            ("a.md", "---\nicon: x\ntitle: Press :kbd[K]\n---\n", "/none/a.md:3: `:kbd[...]` is not drawn in a title or a description"),
+            ("a.md", "---\ntitle: A\ndescription: On :var[prodcut]\n---\n", "/none/a.md:3: There is no variable named `prodcut`."),
+            ("a.md", "Text.\n\n---\ntitle: x\n", ""),
+            ("a.md", "---\ntitle: A :var[product\n---\n", "/none/a.md:2: `:var[` is never closed"),
+            ("a.md", "\n\n# A :vra[product]\n", "/none/a.md:3: `:vra[...]` is not drawn"),
+            ("meta.json", "{\n  \"icon\": \"x\",\n  \"title\": \":kbd[K]\"\n}", "/none/meta.json:3: `:kbd[...]`"),
+        ] {
+            let site = made_of([meta_file(file, text), page_file("b.md")])
+            site.components = [key.clone()]
+            assert load_error(site).starts_with(wanted)
+        }
+    }
+}
+
 test "the day a page changed comes from its frontmatter, then from Git" {
     provide { std.sys.MemFs } {
         let site = made_of([meta_file("a.md", "---\nupdated: 2026-01-02\n---\n"), page_file("b.md"), page_file("c.md")])

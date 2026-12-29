@@ -62,8 +62,9 @@ priv fn parse_meta(file: str, text: str) -> Meta fails { Error } {
         std.json.Value.parse(text)?
     } catch {
         std.json.Bad { at, .. } => {
-            let line = line_at(text, at)
-            fail Error { path: "$file:$line", message: "is not valid JSON" }
+            let fault = json_fault(text) ?? Fault { at, message: "it cannot be read from here on" }
+            let line = line_at(text, fault.at)
+            fail Error { path: "$file:$line", message: "is not valid JSON at column ${column_at(text, fault.at)}: ${fault.message}" }
         },
     }
     if !value.is_object() { fail Error { path: file.clone(), message: "should be a JSON object: `{ \"title\": \"...\" }`" } }
@@ -141,6 +142,16 @@ priv fn line_at(text: str, at: u64) -> u64 {
         if bytes[i] == '\n' { line += 1 }
     }
     line
+}
+
+/// The number of the character that byte `at` of `text` is in its line.
+priv fn column_at(text: str, at: u64) -> u64 {
+    let column: u64 = 1
+    let bytes: [u8] = text
+    for i in 0..std.num.min(at, bytes.len()) {
+        if bytes[i] == '\n' { column = 1 } else if bytes[i] < 0x80 || bytes[i] >= 0xC0 { column += 1 }
+    }
+    column
 }
 
 /// Reads one entry of `pages`.

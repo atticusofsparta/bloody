@@ -33,9 +33,10 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 
 ## On Windows
 
-Blood 0.0.19 has no Windows build, and its package cache cannot work on a Windows drive. `scripts/wsl.sh`
-copies the project into WSL, runs a command on the copy, and brings back `package.lock` and captured API
-files. It needs `rsync` and Blood inside WSL. From PowerShell, in this folder:
+Use WSL: Blood's build for Windows is experimental, and Bloody has not been tried with it. WSL reads a
+Windows drive slowly, so `scripts/wsl.sh` copies the project into WSL, runs a command on the copy, and brings
+back `package.lock` and captured API files. It needs `rsync` and Blood inside WSL. From PowerShell, in this
+folder:
 
 ```powershell
 wsl -d Ubuntu -- bash scripts/wsl.sh blood test

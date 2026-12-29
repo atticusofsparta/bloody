@@ -13,11 +13,11 @@ to installing Blood.
 ### Install Blood
 
 Blood makes programs with Clang, 16 or newer: `sudo apt install clang` on Ubuntu and Debian, `xcode-select --install` on
-macOS. Then install Blood 0.0.19:
+macOS. Then install Blood 0.0.26:
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
-sh install.sh --version 0.0.19
+sh install.sh --version 0.0.26
 export PATH="$HOME/.blood/bin:$PATH"
 ```
 
@@ -25,8 +25,8 @@ Put the last line into `~/.bashrc` or `~/.zshrc` too. `blood --version` should a
 site](https://blood-lang.org) has more about the language, and which systems it runs on.
 
 :::warning[On Windows]
-Do all of this inside WSL, in a folder under your Linux home such as `~/code`. Under `/mnt/c`, Blood's
-package cache cannot set the file permissions it needs.
+Do all of this inside WSL, in a folder under your Linux home such as `~/code`. Under `/mnt/c` it works too,
+but WSL reads a Windows drive slowly: a build that takes a tenth of a second takes a few seconds there.
 :::
 
 ### Get Bloody

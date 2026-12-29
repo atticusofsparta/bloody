@@ -71,7 +71,7 @@ What is called what, and what there is not.
 
 ## What you need
 
-Blood 0.0.19 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL. Node.js is not needed: the
+Blood 0.0.26 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL. Node.js is not needed: the
 framework, the theme and the search index are Blood and plain browser code.
 
 Your readers need a browser. A built site is static files, and its pages can be read with JavaScript

@@ -1,0 +1,53 @@
+/// The folder a build writes to. A build replaces files without asking, so it only writes where
+/// nothing else can be lost: to an empty folder, or to one that an earlier build filled.
+namespace bloody
+
+/// The number of the folder at `path` on its disk, when there is one.
+priv fn folder_id(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.file_id() } catch { std.sys.IoError { .. } => Option.None }
+}
+
+/// Whether the folder `outer` is `inner`, or has it somewhere inside.
+priv fn holds_folder(outer: str, inner: str) -> bool needs { std.sys.Fs } {
+    let around = std.path.normalize(outer)
+    let within = std.path.normalize(inner)
+    if around == within || within.starts_with(if around.ends_with("/") { around.clone() } else { "$around/" }) { return true }
+    if around == "." && !within.starts_with("/") && !within.starts_with("..") { return true }
+    // One path may be written from the root of the disk and the other from here, or lead through a link.
+    let .Some(wanted) = folder_id(outer) else { return false }
+    let at = within
+    while folder_id(at) is .None && parent_of(at).len() > 0 { at = parent_of(at) }
+    let last: Option<std.sys.FileId> = .None
+    for _ in 0..100 {
+        let id = folder_id(at)
+        if id is .None || id == last { return false }
+        if id == .Some(wanted) { return true }
+        last = id
+        at = "$at/.."
+    }
+    false
+}
+
+/// Why the site should not be built into `site.out`, or empty.
+priv fn out_problem(site: Site) -> str needs { std.sys.Fs } {
+    let out = site.out
+    let instead = "Name a folder of its own, such as `--out out`"
+    if out.trim().len() == 0 { return "is empty. $instead" }
+    for (name, folder) in [("content", site.content.clone()), ("public", site.public_dir.clone()), ("live view", site.ui.clone())] {
+        if folder.len() == 0 || !file_exists(folder) { continue }
+        if holds_folder(folder, out) { return "`$out` is in the $name folder, `$folder`, which the next build would read again. $instead" }
+        if holds_folder(out, folder) { return "`$out` has the $name folder, `$folder`, in it, and a build would write among what it is made from. $instead" }
+    }
+    if file_exists(join_path(out, MANIFEST)) { return "" }
+    let entries = try {
+        std.sys.Fs.list(out)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => return if kind is .NotDir { "`$out` is a file. $instead" } else { "" }
+    }
+    for entry in entries {
+        // Such as the `.git` of a branch that is published.
+        if entry.name.starts_with(".") { continue }
+        return "`$out` has `${entry.name}` in it, which no build wrote, and a build replaces what is in its way. $instead"
+    }
+    ""
+}
