@@ -3,7 +3,7 @@ title: Contents
 description: The table of contents beside the text, which follows the reader and says how far down the page is.
 ---
 
-:::frame[Contents]{site=window page="/docs/guide/install" part=".bd-toc" height=700}
+:::frame[Contents]{site=window page="/docs/guide/install" part=".bd-toc" height=700 size=228x164}
 ```blood nocheck
 bloody.ui.contents(site, src, view.spot(src))
 ```
@@ -19,7 +19,7 @@ The list holds headings down to the fourth level. A page leaves it out with `toc
 Where there is no room beside the text, the same list is a menu in the bar. Its button has the ring, and names the heading
 being read.
 
-:::frame[Contents in the bar]{site=window page="/docs/guide/install" part=".bd-strip" open=".bd-toc-menu" width=390 height=700}
+:::frame[Contents in the bar]{site=window page="/docs/guide/install" part=".bd-strip" open=".bd-toc-menu" width=390 height=700 size=422x310 small=374x310}
 ```blood nocheck
 bloody.ui.contents_menu(site, src, view.spot(src))
 ```

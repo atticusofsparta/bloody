@@ -353,11 +353,7 @@ pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } 
     }
     if here.find_route(url) is .Some(index) { return text_reply(200, HTML, here.draw_route(s.sources[which], index, true)) }
     let start = s.sources[which].start()
-    if (url == "/" || url == home || url == here.root || url == here.docs_url()) && start != url && start.len() > 0 {
-        let reply = text_reply(302, HTML, redirect(start))
-        reply.location = start
-        return reply
-    }
+    if (url == "/" || url == home || url == here.root || url == here.docs_url()) && start != url && start.len() > 0 { return sent_to(start) }
     if feed_at(here, s.sources[which], path) is .Some(text) {
         return text_reply(200, if path.ends_with(".json") { "application/feed+json" } else { "application/atom+xml; charset=utf-8" }, text)
     }
@@ -378,8 +374,16 @@ pub fn Server.respond(mut s: Server, target: str) -> Reply needs { std.sys.Fs } 
     }
     if path == "$base/robots.txt" { return text_reply(200, "text/plain; charset=utf-8", here.robots()) }
     if path == "$base/sitemap.xml" && here.origin.len() > 0 { return text_reply(200, "application/xml", here.sitemap(s.sources)) }
+    if s.sources[which].folders.lookup(url) is .Some(first) { return sent_to(first) }
     let missing = here.theme.not_found
     text_reply(404, HTML, missing(here, s.sources[which], true))
+}
+
+/// The answer that sends the reader on to `url`.
+priv fn sent_to(url: str) -> Reply {
+    let reply = text_reply(302, HTML, redirect(url))
+    reply.location = url.clone()
+    reply
 }
 
 /// The bytes of the file at `path`, when there is one.

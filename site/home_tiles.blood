@@ -58,9 +58,11 @@ priv fn push_line_tile(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.
     out.push_str("</p></div>\n</section>\n")
 }
 
-/// One component in a tile of its own, under its name and what a page writes to call it.
-priv fn push_component(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, name: str, call: str, text: str) {
-    out.push_str("<section class=\"bd-h-tile bd-h-part\"><div class=\"bd-h-part-head\"><h3>$name</h3><code>$call</code></div>")
+/// One component in a tile of its own, under its name and what a page writes to call it. Without `phone` it
+/// is left out there, where the tiles stand in one column.
+priv fn push_component(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, name: str, call: str, text: str, phone: bool = true) {
+    let more = if phone { "" } else { " bd-h-more" }
+    out.push_str("<section class=\"bd-h-tile bd-h-part$more\"><div class=\"bd-h-part-head\"><h3>$name</h3><code>$call</code></div>")
     push_prose(mut out, site, src, text)
     out.push_str("</section>\n")
 }
@@ -79,15 +81,15 @@ priv fn push_components(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody
     push_link(mut out, "bd-h-button", all, "See every component")
     out.push_str("</div></div>\n<div class=\"bd-h-parts\">\n")
     out.push_str("<div class=\"bd-h-stack\">")
-    push_component(mut out, site, src, "File tree", ":::files", FILES)
+    push_component(mut out, site, src, "File tree", ":::files", FILES, false)
     push_component(mut out, site, src, "Accordion", ":::accordion", QUESTIONS)
     out.push_str("</div>\n<div class=\"bd-h-stack\">")
     push_component(mut out, site, src, "Tabs", ":::tabs", TABS)
     // The program adds this one, with the types it knows.
-    if has_component(site, "type") { push_component(mut out, site, src, "Type table", "::type", FIELDS) }
+    if has_component(site, "type") { push_component(mut out, site, src, "Type table", "::type", FIELDS, false) }
     out.push_str("</div>\n<div class=\"bd-h-stack\">")
     push_component(mut out, site, src, "Callouts", ":::tip", CALLOUTS)
-    push_component(mut out, site, src, "Diagram", "```mermaid", DIAGRAM)
+    push_component(mut out, site, src, "Diagram", "```mermaid", DIAGRAM, false)
     out.push_str("</div>\n")
     out.push_str("</div>\n</section>\n")
 }
@@ -147,6 +149,8 @@ priv struct Step {
     note: str = ""
     output: str
     open: bool = false
+    /// Whether a phone shows it too.
+    phone: bool = true
 }
 
 /// One raised row that opens in place, as the product shows a finished step.
@@ -156,7 +160,8 @@ priv fn push_step(mut out: std.bytes.Bytes, step: Step) {
     let mark = bloody.icon(if step.failed { "x" } else { "check" })
     let turn = bloody.icon("chevron-right")
     let body = step.output
-    out.push_str("<details class=\"bd-h-row\"$state><summary><span class=\"bd-h-$tone\">$mark</span><b>")
+    let more = if step.phone { "" } else { " bd-h-more" }
+    out.push_str("<details class=\"bd-h-row$more\"$state><summary><span class=\"bd-h-$tone\">$mark</span><b>")
     esc(mut out, step.title)
     out.push_str("</b>")
     if step.note.len() > 0 {
@@ -174,7 +179,7 @@ priv fn push_check_tile(mut out: std.bytes.Bytes) {
     push_step(mut out, Step { title: "./docs build", failed: true, note: "1 problem", open: true, output: "<pre>${bloody.html.escape(BROKEN)}</pre>" })
     let old = bloody.html.escape(LINK_OLD)
     let new = bloody.html.escape(LINK_NEW)
-    push_step(mut out, Step { title: "Edit first.md", open: true, output: "<pre><span class=\"bd-h-del\">$old</span><span class=\"bd-h-add\">$new</span></pre>" })
+    push_step(mut out, Step { title: "Edit first.md", open: true, phone: false, output: "<pre><span class=\"bd-h-del\">$old</span><span class=\"bd-h-add\">$new</span></pre>" })
     push_step(mut out, Step { title: "./docs build", note: "3 pages", open: true, output: "<pre>$MENDED</pre>" })
     out.push_str("</section>\n")
 }
@@ -270,13 +275,14 @@ priv fn push_theme_tile(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody
     out.push_str("<span>Start with a copy of the folder.</span></div><span class=\"bd-h-button\">Next page</span></div></div>\n</section>\n")
 }
 
-/// How a site is started, and what is honest to say before that.
+/// How a site is started, and where Bloody comes from.
 priv fn push_start(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source) {
-    out.push_str("<section class=\"bd-h-own\" id=\"start\" aria-labelledby=\"bd-h-start\">\n<div class=\"bd-h-intro\"><h2 id=\"bd-h-start\">Start your site</h2><div><p>A site is a small Blood program and a folder of Markdown. One command writes both. You need Blood 0.0.26 and a copy of the Bloody source, which has no public home yet.</p>")
+    let repository = bloody.html.escape(site.github)
+    out.push_str("<section class=\"bd-h-own\" id=\"start\" aria-labelledby=\"bd-h-start\">\n<div class=\"bd-h-intro\"><h2 id=\"bd-h-start\">Start your site</h2><div><p>A site is a small Blood program and a folder of Markdown. One command writes both. You need Blood, and a copy of <a class=\"bd-h-link\" href=\"$repository\">the repository</a>.</p>")
     push_link(mut out, "bd-h-button", page_or_docs(site, src, "/quick-start"), "Quick start")
     out.push_str("</div></div>\n<div class=\"bd-h-pair\">\n<div class=\"bd-h-tile bd-h-run bd-prose\">")
-    bloody.highlight.push_code(mut out, bloody.highlight.Code { text: MAKE.clone(), lang: "console", copy: false })
-    out.push_str("</div>\n<div class=\"bd-h-tile\">")
+    bloody.highlight.push_code(mut out, bloody.highlight.Code { text: first_session(), lang: "console", copy: false })
+    out.push_str("</div>\n<div class=\"bd-h-tile bd-h-more\">")
     push_file(mut out, "docs/main.blood", "blood", PROGRAM)
-    out.push_str("</div>\n</div>\n<p class=\"bd-h-note\">Bloody is a community project. It is built on <a class=\"bd-h-link\" href=\"https://blood-lang.org\">Blood</a>, a language that is still pre-alpha and will change, and follows the model of <a class=\"bd-h-link\" href=\"https://fumadocs.dev\">Fumadocs</a>, the docs framework for React, with thanks.</p>\n</section>\n")
+    out.push_str("</div>\n</div>\n<p class=\"bd-h-note\">Bloody is a community project under the MIT License, and <a class=\"bd-h-link\" href=\"$repository\">its source is on GitHub</a>. It is built on <a class=\"bd-h-link\" href=\"https://blood-lang.org\">Blood</a>, a language that is still pre-alpha and will change, and follows the model of <a class=\"bd-h-link\" href=\"https://fumadocs.dev\">Fumadocs</a>, the docs framework for React, with thanks.</p>\n</section>\n")
 }

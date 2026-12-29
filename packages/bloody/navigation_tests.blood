@@ -9,11 +9,52 @@ test "the way to a page names the parts and folders above it" {
         let trail = src.breadcrumb("/docs/ui/deep/more/down")
         let said = ""
         for step in trail { said.push("${step.title} ${step.url} ${step.icon};") }
-        assert said == "Ui /docs/ui box;Deep /docs/ui/deep ;More  ;"
+        assert said == "Ui /docs/ui box;Deep /docs/ui/deep ;More /docs/ui/deep/more/down ;"
         // A folder's own page is not inside the folder.
         assert src.breadcrumb("/docs/ui/deep").len() == 1
         assert src.breadcrumb("/docs").len() == 0 && src.breadcrumb("/docs/nowhere").len() == 0
         assert src.start() == "/docs"
+    }
+}
+
+/// The steps of the breadcrumb at `url`, and `Page.trail`, which is to say the same.
+priv fn ways_to(src: Source, url: str) -> str {
+    let steps: Vec<str> = []
+    for step in src.breadcrumb(url) { steps.push(step.title.clone()) }
+    "${std.text.join(steps, " > ")} | ${std.text.join(src.trail(url), " > ")}"
+}
+
+test "the way to a page names the label it stands under in the sidebar" {
+    provide { std.sys.MemFs } {
+        let src = made_of([
+            meta_file("meta.json", "{\"pages\":[\"---Parts---\",\"guide\",\"other\"]}"), page_file("other.md"),
+            meta_file("guide/meta.json", "{\"root\":true,\"title\":\"Guides\",\"pages\":[\"index\",\"---[pencil]Writing---\",\"...writing\",\"openapi\",\"---Tools---\",\"tools\",\"last\"]}"),
+            page_file("guide/index.md"), page_file("guide/last.md"), page_file("guide/tools/cli.md"), page_file("guide/openapi/a.md"),
+            meta_file("guide/openapi/meta.json", "{\"pages\":[\"a\",\"---Deep---\",\"b\"]}"), page_file("guide/openapi/b.md"),
+            meta_file("guide/writing/meta.json", "{\"title\":\"Writing\",\"pages\":[\"pages\",\"---More---\",\"code\"]}"),
+            page_file("guide/writing/pages.md"), page_file("guide/writing/code.md"),
+        ]).load()?
+        assert ways_to(src, "/docs/guide/writing/pages") == "Guides > Writing | Guides > Writing"
+        assert ways_to(src, "/docs/guide/writing/code") == "Guides > More | Guides > More"
+        // A label lasts until the next one, also past the end of a folder that is shown without its name.
+        assert ways_to(src, "/docs/guide/openapi/a") == "Guides > More > Openapi | Guides > More > Openapi"
+        assert ways_to(src, "/docs/guide/openapi/b") == "Guides > More > Openapi > Deep | Guides > More > Openapi > Deep"
+        // One that says the same as the folder under it is not said twice.
+        assert ways_to(src, "/docs/guide/tools/cli") == "Guides > Tools | Guides > Tools"
+        assert ways_to(src, "/docs/guide/last") == "Guides > Tools | Guides > Tools"
+        assert ways_to(src, "/docs/other") == "Parts | Parts"
+        // A label leads nowhere, and a folder without a page of its own to the first one in it.
+        let way = src.breadcrumb("/docs/guide/openapi/b")
+        assert way[1].url == "" && way[2].url == "/docs/guide/openapi/a"
+        assert src.breadcrumb("/docs/guide/writing/pages")[1].icon == "pencil"
+    }
+}
+
+test "a folder's page with a name of its own is inside the folder" {
+    provide { std.sys.MemFs } {
+        let src = made_of([meta_file("api/meta.json", "{\"title\":\"API\"}"), meta_file("api/index.md", "# Overview\n"), page_file("api/a.md")]).load()?
+        assert ways_to(src, "/docs/api") == "API | API"
+        assert ways_to(src, "/docs/api/a") == "API | API"
     }
 }
 
