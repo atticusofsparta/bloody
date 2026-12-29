@@ -48,63 +48,22 @@ pub fn content_type(path: str) -> str {
     "application/octet-stream"
 }
 
-/// Hashes of the files a site is made of.
-@derive(Copy, Eq)
-priv struct Stamp {
-    /// Of all of them.
-    all: u64
-    /// Of those that are not pages, which any page may depend on.
-    shared: u64
-}
-
-/// Mixes the name, size and modified time of every file under `dir` into `seed`.
-@overflow(wrap)
-priv fn stamp_tree(dir: str, seed: Stamp, hidden: bool) -> Stamp needs { std.sys.Fs } {
-    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return seed }
-    let stamp = seed
-    for entry in entries {
-        let path = join_path(dir, entry.name)
-        let aside = hidden || entry.name.starts_with("_")
-        if entry.kind is .Dir {
-            stamp = stamp_tree(path, stamp, aside)
-            continue
-        }
-        let stat = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => continue }
-        let own = (hash_text(path) ^ stat.len) * 1099511628211
-        own = (own ^ stat.modified.ns.to_u64()) * 1099511628211
-        stamp.all = (stamp.all ^ own) * 1099511628211
-        if aside || !entry.name.ends_with(".md") { stamp.shared = (stamp.shared ^ own) * 1099511628211 }
-    }
-    stamp
-}
-
-priv fn stamp_site(site: Site) -> Stamp needs { std.sys.Fs } {
-    let stamp = Stamp { all: 14695981039346656037, shared: 14695981039346656037 }
-    for dir in [site.content.clone(), site.public_dir.clone(), site.ui.clone(), site.ui_built.clone()] { stamp = stamp_tree(dir, stamp, false) }
-    stamp
-}
-
-/// `stamp` with `files` mixed in.
-@overflow(wrap)
-priv fn stamp_files(stamp: Stamp, files: Vec<str>) -> Stamp needs { std.sys.Fs } {
-    let out = stamp
-    for file in files {
-        // One that is not there may come.
-        let own = try {
-            let stat = std.sys.Fs.stat(file)?
-            ((hash_text(file) ^ stat.len) * 1099511628211 ^ stat.modified.ns.to_u64()) * 1099511628211
-        } catch {
-            std.sys.IoError { .. } => 1,
-        }
-        out.all = (out.all ^ own) * 1099511628211
-    }
-    out
-}
-
 /// A number that changes whenever a file of the site's content, public folder or live views
 /// does.
 pub fn Site.revision(site: Site) -> u64 needs { std.sys.Fs } {
-    stamp_site(site).all
+    let look = look_at(site, [])
+    let out = std.bytes.Bytes.with_capacity(4096)
+    for path in look.files.keys_view() {
+        if look.files.lookup(path) is .Some(mark) {
+            out.push_str(path)
+            out.push_byte(' ')
+            out.push_u64(mark.len)
+            out.push_byte(' ')
+            out.push_u64(mark.modified)
+            out.push_byte('\n')
+        }
+    }
+    hash_text(out.to_str() ?? "")
 }
 
 /// A page that was rendered, and what it was rendered from.
@@ -130,9 +89,16 @@ pub struct Server {
     priv sources: Vec<Source>
     /// One for each of `sources`.
     priv ready: Vec<Ready>
-    priv stamp: Stamp
-    /// Hashes the files and pages a page's links and components may depend on.
+    /// How the files were when they were last looked at, and the texts of those that hold the content.
+    priv looked: Look
+    priv texts: Texts
+    /// Hashes what a page's links and components may depend on besides its text.
     priv shared: u64
+    /// How many changes there were to files that are not content.
+    priv others: u64
+    /// Hashes the stylesheet, the script and each change since the start to a file that is neither content
+    /// nor a picture. A page that is open with another one has to load again.
+    priv dress: u64
     priv read: bool
     /// Why the content does not load, when it does not.
     priv errors: Vec<Error>
@@ -148,10 +114,12 @@ pub struct Server {
     priv made: Map<str, str>
     /// Files that pages include, some of them outside the content folder.
     priv included: Vec<str>
-    /// Hashes the files that describe the site.
-    priv told: u64
-    /// What is wrong with those.
+    /// What is wrong with the files that describe the site.
     priv untold: Vec<Error>
+    /// The pages that browsers may have open, the latest last.
+    priv shown: Vec<Shown>
+    /// The names of the pictures that changed since the start, in order.
+    priv pictures: Vec<str>
 }
 
 /// A server for `site` that has read nothing yet.
@@ -159,11 +127,14 @@ pub fn Server.new(site: Site) -> Server {
     let own = Site { ..site.clone() }
     Server {
         known: own.clone(),
+        dress: hash_text(own.stylesheet()) ^ hash_text(own.theme.script),
         site: own,
         sources: [],
         ready: [],
-        stamp: Stamp { all: 0, shared: 0 },
+        looked: Look {},
+        texts: Texts { on: true },
         shared: 0,
+        others: 0,
         read: false,
         errors: [],
         problems: [],
@@ -173,49 +144,96 @@ pub fn Server.new(site: Site) -> Server {
         kept: Map.new(),
         made: Map.new(),
         included: [],
-        told: 0,
         untold: [],
+        shown: [],
+        pictures: [],
     }
 }
 
 /// Does what `Server.refresh` says.
-@overflow(wrap)
 priv fn refresh_watched(mut s: Server) -> bool needs { std.sys.Fs, bloody.Watch } {
-    let untold = describe_again(mut s)
-    let stamp = stamp_site(s.site)
-    let whole = stamp_files(stamp_files(stamp, describing(s.site)), s.included)
-    if s.read && whole.all == s.stamp.all { return false }
+    let now = look_at(s.site, beside(s))
+    let found = if s.read { changes(s.looked, now) } else { [] }
+    s.looked = now
+    if s.read && found.len() == 0 { return false }
+    take_in(mut s, found)
+    true
+}
+
+/// Does what `Server.refresh` says when nothing else than the files at `paths` can have changed, which
+/// are known already. They are read whatever the disk says about them: two edits in the same
+/// moment look alike there.
+priv fn refresh_files(mut s: Server, paths: Vec<str>) -> bool needs { std.sys.Fs, bloody.Watch } {
+    if !s.read { return refresh_watched(mut s) }
+    let found: Vec<Change> = []
+    for path in paths {
+        let plain = std.path.normalize(path)
+        let included = s.looked.included.contains(plain)
+        let old = if included { s.looked.included.lookup(plain) } else { s.looked.files.lookup(path) }
+        let .Some(was) = old else { return refresh_watched(mut s) }
+        let .Some(mark) = mark_of(path, was.use) else { return refresh_watched(mut s) }
+        if s.looked.files.contains(path) { s.looked.files.insert(path.clone(), mark) }
+        if included { s.looked.included.insert(plain, mark) }
+        // An editor also saves what nobody changed.
+        if s.texts.kept.get_view(path) is .Some(text) && (read_text(path) ?? "") == text { continue }
+        found.push(Change { path: path.clone(), use: was.use })
+    }
+    if found.len() == 0 { return false }
+    take_in(mut s, found)
+    true
+}
+
+/// Reads the content, or what changed in it by `found`.
+@overflow(wrap)
+priv fn take_in(mut s: Server, found: Vec<Change>) needs { std.sys.Fs, bloody.Watch } {
     let work = Watch.began(if s.read { "reload" } else { "load" })
+    describe_again(mut s, found)
     s.read = true
-    s.stamp = whole
     s.made.clear()
     s.checked = false
     s.next = 0
-    s.errors.clear()
-    if untold.len() > 0 {
-        // The pages that last loaded are still served, under what is wrong.
-        for e in untold { Watch.failed(e.path, e.message) }
+    if put_texts(mut s, found) {
         Watch.ended(work)
-        s.errors = untold
-        return true
+        return
+    }
+    for one in found {
+        let _ = s.texts.kept.remove(one.path)
+        if !(one.use is .Other) { continue }
+        s.others += 1
+        // No page has shown a file that was not there.
+        if one.moved { continue }
+        if content_type(one.path).starts_with("image/") {
+            s.pictures.push(leaf_of(one.path))
+        } else {
+            let mark = s.looked.files.lookup(one.path) ?? Mark { len: 0, modified: 0, use: .Other }
+            s.dress = ((s.dress ^ hash_text(one.path) ^ mark.len) * 1099511628211 ^ mark.modified) * 1099511628211
+        }
+    }
+    s.errors.clear()
+    if s.untold.len() > 0 {
+        // The pages that last loaded are still served, under what is wrong.
+        for e in s.untold { Watch.failed(e.path, e.message) }
+        Watch.ended(work)
+        s.errors = s.untold.clone()
+        return
     }
     let sources = try {
-        load_watched(s.site)?
+        load_again(s.site, mut s.texts)?
     } catch {
         e => {
             Watch.failed(e.path, e.message)
             Watch.ended(work)
             // The pages that last loaded are still served, under the error.
             s.errors.push(e)
-            return true
+            return
         }
     }
     s.known = s.site.in_language(s.site.default_lang()).knowing(sources)
     s.known.files.clear()
     // The pages may include other files than they did.
     s.included = sources[0].included.clone()
-    s.stamp = stamp_files(stamp_files(stamp, describing(s.site)), s.included)
-    s.shared = stamp.shared
+    look_at_included(mut s.looked, beside(s))
+    s.shared = s.others
     for src in sources {
         for page in src.pages { s.shared = (s.shared ^ hash_text(page.url) ^ (hash_text(page.file) * 31)) * 1099511628211 }
     }
@@ -227,7 +245,48 @@ priv fn refresh_watched(mut s: Server) -> bool needs { std.sys.Fs, bloody.Watch 
     }
     s.sources = sources
     Watch.ended(work)
+}
+
+/// Gives the pages that `found` names their new text, when that is all that changed: neither the tree
+/// nor any other page hangs on it. Otherwise it answers `false` and leaves everything as it is.
+priv fn put_texts(mut s: Server, found: Vec<Change>) -> bool needs { std.sys.Fs } {
+    if found.len() == 0 || found.len() > 32 || s.errors.len() > 0 || s.sources.len() == 0 { return false }
+    let texts: Vec<str> = []
+    let pages: Vec<Page> = []
+    for one in found {
+        if one.moved || !(one.use is .Content) || !one.path.ends_with(".md") { return false }
+        let file = one.path[join_path(s.site.content, "-").len() - 1..].clone()
+        let .Some(old) = s.texts.kept.lookup(one.path) else { return false }
+        let text = read_text(one.path) ?? return false
+        // What it includes is looked at again, and the places of its pictures are kept by their size.
+        if text.contains("::include") || old.contains("::include") { return false }
+        let front = settings_of(text) ?? return false
+        if front != (settings_of(old) ?? return false) { return false }
+        let was = parse_page(s.site, Found { file: file.clone(), path: "", lang: "", text: old }, file) ?? return false
+        let now = parse_page(s.site, Found { file: file.clone(), path: "", lang: "", text: text.clone() }, file) ?? return false
+        if now.page.title != was.page.title { return false }
+        let pictures = image_targets(was.page.body)
+        for target in image_targets(now.page.body) {
+            if !pictures.contains(target) { return false }
+        }
+        texts.push(text)
+        pages.push(now.page)
+    }
+    for i in 0..found.len() {
+        s.texts.kept.insert(found[i].path.clone(), texts[i].clone())
+        for src in mut s.sources {
+            for page in mut src.pages {
+                if page.file == pages[i].file { page.body = pages[i].body.clone() }
+            }
+        }
+    }
     true
+}
+
+/// The lines of `text` that are settings, before its Markdown.
+priv fn settings_of(text: str) -> str fails { BadFrontmatter } {
+    let doc = split_frontmatter(text)?
+    text[0..text.len() - doc.body.len()].clone()
 }
 
 /// The rendered page at `index` of the source at `which`, rendered now if it changed.
@@ -290,24 +349,6 @@ pub fn Server.wrong(s: Server) -> Vec<Error> {
 /// What the last check found that is worth saying and is not wrong: see `Site.notes`.
 pub fn Server.notes(s: Server) -> Vec<Error> { s.noted.clone() }
 
-/// The state the pages ask for: a number that changes with the content, and the error to show.
-priv fn state_json(s: Server) -> str {
-    let out = std.bytes.Bytes.with_capacity(128)
-    out.push_str("{\"rev\":\"")
-    out.push_u64(s.stamp.all)
-    out.push_str("\",\"errors\":[")
-    for i in 0..s.errors.len() {
-        if i > 0 { out.push_byte(',') }
-        out.push_str("{\"path\":")
-        bloody.html.push_json(mut out, s.errors[i].path)
-        out.push_str(",\"message\":")
-        bloody.html.push_json(mut out, s.errors[i].message)
-        out.push_byte('}')
-    }
-    out.push_str("]}")
-    out.to_str() ?? "{}"
-}
-
 /// What is shown while the content has never loaded: nothing but the error, which the script of
 /// the dev server draws over it.
 priv fn error_page(errors: Vec<Error>) -> str {
@@ -333,7 +374,11 @@ pub fn Site.respond(site: Site, target: str) -> Reply needs { std.sys.Fs } {
 priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs, bloody.Watch } {
     let query = bloody.html.find_or_end(target, "?", 0)
     let path = target[0..query].clone()
-    if path == "/__bloody/rev" { return text_reply(200, "application/json", state_json(s)) }
+    // A server that keeps no connection open answers once, and the page asks again.
+    if path == EVENTS {
+        let (page, rev) = listener_of(target)
+        return text_reply(200, "text/event-stream", event_text(update_for(mut s, page, rev).json))
+    }
     if path == s.known.asset_url("bloody.css") { return text_reply(200, "text/css; charset=utf-8", s.known.stylesheet()) }
     if path == s.known.asset_url("bloody.js") { return text_reply(200, "text/javascript; charset=utf-8", s.known.whole_script()) }
 
@@ -346,7 +391,7 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
             if file_bytes(join_path(s.known.ui_built, file)) is .Some(bytes) { return Reply { status: 200, kind: content_type(file), body: bytes } }
         }
     }
-    if s.sources.len() == 0 { return text_reply(500, HTML, error_page(s.errors)) }
+    if s.sources.len() == 0 { return document(mut s, 500, error_page(s.errors)) }
 
     let which: u64 = 0
     let lang = s.known.lang_of(path)
@@ -364,14 +409,19 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
     let url = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
     if s.sources[which].find(url) is .Some(index) {
         let body = page_body(mut s, which, index)
+        body.html = live_part(body.html, true)
         let draw = here.theme.page
-        return text_reply(200, HTML, draw(here, s.sources[which], View { index, body, dev: true }))
+        let html = draw(here, s.sources[which], View { index, body, dev: true })
+        return document(mut s, 200, html.clone())
     }
     if url.ends_with(".md") {
         let twin = if url == "$base/index.md" && s.sources[which].find(home) is .Some(_) { home.clone() } else { url[0..url.len() - 3].clone() }
         if s.sources[which].find(twin) is .Some(index) { return text_reply(200, "text/markdown; charset=utf-8", here.page_markdown(s.sources[which], index)) }
     }
-    if here.find_route(url) is .Some(index) { return text_reply(200, HTML, here.draw_route(s.sources[which], index, true)) }
+    if here.find_route(url) is .Some(index) {
+        let html = here.draw_route(s.sources[which], index, true)
+        return document(mut s, 200, html)
+    }
     let start = s.sources[which].start()
     if (url == "/" || url == home || url == here.root || url == here.docs_url()) && start != url && start.len() > 0 { return sent_to(start) }
     if feed_at(here, s.sources[which], path) is .Some(text) {
@@ -396,7 +446,8 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
     if path == "$base/sitemap.xml" && here.origin.len() > 0 { return text_reply(200, "application/xml", here.sitemap(s.sources)) }
     if s.sources[which].folders.lookup(url) is .Some(first) { return sent_to(first) }
     let missing = here.theme.not_found
-    text_reply(404, HTML, missing(here, s.sources[which], true))
+    let html = missing(here, s.sources[which], true)
+    document(mut s, 404, html.clone())
 }
 
 /// The answer that sends the reader on to `url`.

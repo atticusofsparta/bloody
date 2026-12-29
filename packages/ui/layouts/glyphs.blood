@@ -74,11 +74,17 @@ priv fn push_shared(mut out: std.bytes.Bytes, part: str, from: u64, icons: Vec<P
 /// marks of files. A shape used more than once goes to the top of the page, and each icon points
 /// there. The attributes all icons share are in the stylesheet. The page comes in parts because a
 /// large one is not put together twice.
-priv fn share_icons(start: str, inside: str, end: str) -> str {
+///
+/// With `dev` every icon keeps its own shape. An edit is put into the open page without what is at the
+/// top of it.
+priv fn share_icons(start: str, inside: str, end: str, dev: bool = false) -> str {
     let shapes = Shapes { known: Map.new(), drawn: [], uses: [] }
     let first = icons_in(start, mut shapes)
     let second = icons_in(inside, mut shapes)
     let third = icons_in(end, mut shapes)
+    if dev {
+        for uses in mut shapes.uses { uses = 1 }
+    }
     let out = std.bytes.Bytes.with_capacity(start.len() + inside.len() + end.len())
     let done: u64 = 0
     if shapes.drawn.len() > 0 {

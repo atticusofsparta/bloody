@@ -59,8 +59,8 @@ An example in a file of your project is compiled and tested with it, so the page
 | `cwd` | Finds the file from the folder the site's program runs in |
 | `title=` and [the others](./code.md#settings) | As on a code block |
 
-A file that is missing, a region that is not in it, and a file that includes itself stop the build. `dev` reloads a
-page when a file it includes changes.
+A file that is missing, a region that is not in it, and a file that includes itself stop the build. `dev` shows a change to
+an included file in the pages that include it.
 
 ## Variables
 

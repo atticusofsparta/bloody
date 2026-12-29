@@ -68,7 +68,7 @@ If the packages cannot be fetched, [the command line](./reference/cli.md#when-th
 $ cd my-docs
 $ blood run -- dev
 bloody: serving http://localhost:3000/docs
-bloody: pages reload when content changes; press Ctrl+C to stop
+bloody: pages show what you save; press Ctrl+C to stop
 ```
 
 The first run compiles the framework, which takes some ten seconds. After that it starts at once. Open the address it prints.
@@ -76,7 +76,7 @@ The first run compiles the framework, which takes some ten seconds. After that i
 ### Change a page
 
 Open `content/docs/index.md` in your editor, change a sentence and save. The page in the browser
-reloads.
+shows it at once.
 
 Add a file, `content/docs/install.md`:
 

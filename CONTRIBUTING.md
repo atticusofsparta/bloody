@@ -64,7 +64,7 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/version.sh` | That every file names the same release and the same Blood |
 | `scripts/reference.sh --check site` | That the captured API files match the code |
 | `node scripts/search-test.mjs` | The part of search that runs in the browser |
-| `node scripts/dev-test.mjs http://localhost:3000/docs` | How a running dev server treats slow and idle connections |
+| `node scripts/dev-test.mjs http://localhost:3000/docs [<its file>]` | How a running dev server treats slow and idle connections and, with the file of the page, how it tells an open page of edits |
 
 Only the last two need Node.js. No test runs by itself on a server yet.
 

@@ -36,16 +36,18 @@ priv fn push_crumbs(mut out: std.bytes.Bytes, trail: Vec<bloody.Crumb>, title: s
     out.push_str("</ol></nav>")
 }
 
-priv fn push_contents_list(mut out: std.bytes.Bytes, toc: Vec<bloody.markdown.Heading>) {
-    out.push_str("<div class=\"bd-toc-list\"><ol>")
+priv fn push_contents_list(mut out: std.bytes.Bytes, toc: Vec<bloody.markdown.Heading>, dev: bool = false) {
+    let rows = std.bytes.Bytes.with_capacity(1024)
     for h in toc {
         let depth = if h.depth < 2 { 2 } else if h.depth > 4 { 4 } else { h.depth }
-        out.push_str("<li class=\"bd-d$depth\"><a href=\"#")
-        esc(mut out, h.id)
-        out.push_str("\">")
-        esc(mut out, h.text)
-        out.push_str("</a></li>")
+        rows.push_str("<li class=\"bd-d$depth\"><a href=\"#")
+        esc(mut rows, h.id)
+        rows.push_str("\">")
+        esc(mut rows, h.text)
+        rows.push_str("</a></li>")
     }
+    out.push_str("<div class=\"bd-toc-list\"><ol>")
+    out.push_str(bloody.live_part(rows.into_str() ?? "", dev))
     out.push_str("</ol><i class=\"bd-toc-thumb\"></i></div>")
 }
 
@@ -64,7 +66,7 @@ priv fn push_contents(mut out: std.bytes.Bytes, f: Frame) {
     out.push_str("<span class=\"bd-read-amount\"></span>")
     out.push_str(RING)
     out.push_str("</span></div>")
-    push_contents_list(mut out, f.toc)
+    push_contents_list(mut out, f.toc, f.dev)
     out.push_str("</nav>\n")
 }
 
@@ -79,7 +81,7 @@ priv fn push_contents_menu(mut out: std.bytes.Bytes, f: Frame) {
     out.push_str("</span>")
     out.push_str(glyph("chevron-down"))
     out.push_str("</summary><div class=\"bd-sheet\">")
-    push_contents_list(mut out, f.toc)
+    push_contents_list(mut out, f.toc, f.dev)
     out.push_str("</div></details>")
 }
 
@@ -169,18 +171,21 @@ priv fn push_neighbor(mut out: std.bytes.Bytes, page: bloody.Page, label: str, n
 
 /// The head of an article: the way to it on small screens, its title and its description.
 priv fn push_article_top(mut out: std.bytes.Bytes, src: bloody.Source, page: bloody.Page, f: Frame) {
-    out.push_str("<header class=\"bd-title\">")
+    let head = std.bytes.Bytes.with_capacity(512)
+    head.push_str("<header class=\"bd-title\">")
     let trail = src.breadcrumb(f.url)
-    if trail.len() > 0 { push_crumbs(mut out, trail, page.title, f, "bd-crumbs-top") }
-    out.push_str("<h1>")
-    esc(mut out, page.title)
-    out.push_str("</h1>")
+    if trail.len() > 0 { push_crumbs(mut head, trail, page.title, f, "bd-crumbs-top") }
+    head.push_str("<h1>")
+    esc(mut head, page.title)
+    head.push_str("</h1>")
     if page.description.len() > 0 {
-        out.push_str("<p class=\"bd-lede\">")
-        esc(mut out, page.description)
-        out.push_str("</p>")
+        head.push_str("<p class=\"bd-lede\">")
+        esc(mut head, page.description)
+        head.push_str("</p>")
     }
-    out.push_str("</header>\n")
+    head.push_str("</header>")
+    out.push_str(bloody.live_part(head.into_str() ?? "", f.dev))
+    out.push_byte('\n')
 }
 
 /// "Was this page helpful?", where the site asks. The script shows the form, opens the rest of it
@@ -410,7 +415,7 @@ priv fn docs_around(site: bloody.Site, src: bloody.Source, around: Frame, titles
     after.push_str(panel.end)
     after.push_str("</div>\n")
     push_close(mut after, site, f)
-    share_icons(out.into_str() ?? "", inside, after.into_str() ?? "")
+    share_icons(out.into_str() ?? "", inside, after.into_str() ?? "", f.dev)
 }
 
 /// The docs layout: a whole document with the sidebar and, beside it, `inside`, which is

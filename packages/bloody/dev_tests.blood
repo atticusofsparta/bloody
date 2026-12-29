@@ -19,7 +19,7 @@ test "the dev server answers pages, twins, assets and files" {
         assert server.refresh()
         assert !server.refresh()
         let page = server.respond("/docs/one?x=1")
-        assert page.status == 200 && text_of(page).contains("First text.") && text_of(page).contains("/__bloody/rev")
+        assert page.status == 200 && text_of(page).contains("First text.") && text_of(page).contains("/__bloody/events")
         assert server.respond("/docs/one/").status == 200
         assert text_of(server.respond("/docs/one.md")).contains("# One")
         let home = server.respond("/")
@@ -73,27 +73,42 @@ test "the address of a folder sends the reader on, unless something is there" {
     }
 }
 
+/// The number of the page that `html` is.
+priv fn rev_in(html: str) -> str {
+    let from = bloody.html.find_or_end(html, "rev = '", 0) + 7
+    if from + 16 > html.len() { return "" }
+    html[from..from + 16].clone()
+}
+
+/// What a browser with the page `rev` of `/docs/one` is told.
+priv fn told(mut server: Server, rev: str) -> str needs { std.sys.Fs } {
+    text_of(server.respond("/__bloody/events?rev=$rev&page=%2Fdocs%2Fone"))
+}
+
 test "an edit shows, and an error leaves the last good pages up" {
     provide { std.sys.MemFs } {
         let server = Server.new(dev_site()?)
         let _ = server.refresh()
-        let before = text_of(server.respond("/__bloody/rev"))
-        assert before.contains("\"errors\":[]")
+        let first = rev_in(text_of(server.respond("/docs/one")))
+        assert first.len() == 16 && told(mut server, first) == "data: {}\n\n"
         std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\nA longer second text.\n")?
         assert server.refresh()
         assert text_of(server.respond("/docs/one")).contains("second text")
-        assert text_of(server.respond("/__bloody/rev")) != before
+        let edit = told(mut server, first)
+        assert edit.starts_with("data: {\"rev\":\"") && edit.contains("second text") && edit.contains("First text.")
+        // A page that nobody remembers has to load again.
+        assert told(mut server, "0123456789abcdef") == "data: {\"reload\":true}\n\n"
 
         std.sys.write_text("/dev/docs/one.md", "---\nfull: maybe\n---\n\nBroken frontmatter.\n")?
         assert server.refresh()
-        let state = text_of(server.respond("/__bloody/rev"))
-        assert state.contains("one.md:2")
+        let state = told(mut server, first)
+        assert state.contains("{\"errors\":[") && state.contains("one.md:2")
         assert text_of(server.respond("/docs/one")).contains("second text")
         assert server.wrong().len() == 1
 
         std.sys.write_text("/dev/docs/one.md", "Mended again, with more words.\n")?
         assert server.refresh()
-        assert text_of(server.respond("/__bloody/rev")).contains("\"errors\":[]")
+        assert !told(mut server, first).contains("errors")
         assert text_of(server.respond("/docs/one")).contains("Mended")
     }
 }
@@ -199,4 +214,107 @@ test "what is likely a mistake in a page is a note with its file and line" {
         assert server.wrong().len() == 0 && server.notes() == notes
     }
     assert unnumbered("/a/b.md:12") == "/a/b.md" && unnumbered("/a/b2") == "/a/b2" && unnumbered("12") == "12"
+}
+
+test "the text of a page is all that is read when nothing else changed" {
+    provide { std.sys.MemFs } {
+        let server = Server.new(dev_site()?)
+        let _ = server.refresh()
+        let page = "/dev/docs/one.md"
+        assert !refresh_quietly(mut server, [page.clone()])
+        // The tree is the same one, and the page has the new text.
+        std.sys.write_text(page, "---\ntitle: One\n---\n\nNew text, [a link](./index.md).\n")?
+        assert put_quietly(mut server, page) && text_of(server.respond("/docs/one")).contains("New text,")
+        assert text_of(server.respond("/docs/one.md")).contains("New text,")
+        // A title is in the tree, a picture has a size, and an include is a file of its own.
+        for text in ["---\ntitle: Two\n---\n\nNew text.\n", "---\ntitle: One\n---\n\n![x](./x.svg)\n", "---\ntitle: One\n---\n\n::include(./_x.md)\n", "---\ntitle: One\nfull: maybe\n---\n"] {
+            std.sys.write_text(page, text)?
+            assert !put_quietly(mut server, page)
+        }
+        std.sys.write_text(page, "---\ntitle: Two\n---\n\nNew text.\n")?
+        assert refresh_quietly(mut server, [page.clone()]) && text_of(server.respond("/llms.txt")).contains("Two")
+        // Pages of the same text and size, saved in the same moment, are told apart by what is in them.
+        std.sys.write_text(page, "---\ntitle: Two\n---\n\nOld text.\n")?
+        assert refresh_quietly(mut server, [page.clone()]) && text_of(server.respond("/docs/one")).contains("Old text.")
+        std.sys.Fs.remove(page)?
+        assert refresh_quietly(mut server, [page.clone()]) && server.respond("/docs/one").status == 404
+    }
+}
+
+priv fn refresh_quietly(mut server: Server, paths: Vec<str>) -> bool needs { std.sys.Fs } {
+    provide { Watch.Nobody } { refresh_files(mut server, paths) }
+}
+
+priv fn put_quietly(mut server: Server, path: str) -> bool needs { std.sys.Fs } {
+    put_texts(mut server, [Change { path: path.clone(), use: .Content }])
+}
+
+test "a changed picture is asked for again, and any other file has the pages load again" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        std.sys.write_text("/dev/public/x.svg", "<svg width=\"10\" height=\"20\"></svg>")?
+        let server = Server.new(site)
+        let _ = server.refresh()
+        let rev = rev_in(text_of(server.respond("/docs/one")))
+        std.sys.write_text("/dev/public/new.txt", "new")?
+        assert server.refresh() && told(mut server, rev) == "data: {}\n\n"
+        std.sys.write_text("/dev/public/x.svg", "<svg width=\"100\" height=\"20\"></svg>")?
+        assert server.refresh() && told(mut server, rev).contains("\"parts\":[0],\"files\":[\"x.svg\"]")
+        std.sys.write_text("/dev/public/robot.txt", "boop boop")?
+        assert server.refresh() && told(mut server, rev).contains("\"reload\":true")
+    }
+}
+
+/// A site from a file whose lines are its title, its content folder and `end`. Without the last, it was not
+/// saved to its end.
+priv fn site_said_by(files: Vec<File>) -> Made {
+    let lines = files[0].text.split("\n")
+    if lines.len() < 3 || lines[2] != "end" {
+        return Made { site: Site { theme: Theme.plain() }, problems: [Error { path: "site.txt", message: "has no end" }] }
+    }
+    Made { site: Site { title: lines[0].clone(), content: lines[1].clone(), public_dir: "/dev/public", theme: Theme.plain() } }
+}
+
+test "a file that describes the site makes it again, and is waited for while it is half saved" {
+    provide { std.sys.MemFs } {
+        let _ = dev_site()?
+        let file = "/dev/site.txt"
+        std.sys.write_text(file, "First\n/dev/docs\nend")?
+        let server = Server.new(describe(file, Described { make: .Some(site_said_by) }).site)
+        let _ = server.refresh()
+        assert !server.refresh() && server.known.title == "First"
+        // As the system tells of a change, and as it is found by looking.
+        for told_of in [true, false] {
+            let rev = rev_in(text_of(server.respond("/docs/one")))
+            let change = if told_of { "Told" } else { "Looked" }
+            std.sys.write_text(file, "")?
+            assert if told_of { refresh_quietly(mut server, [file.clone()]) } else { server.refresh() }
+            assert told(mut server, rev).contains("has no end")
+            // The pages that last loaded are still there.
+            assert server.respond("/docs/one").status == 200
+            std.sys.write_text(file, "$change\n/dev/docs\nend")?
+            assert if told_of { refresh_quietly(mut server, [file.clone()]) } else { server.refresh() }
+            assert server.errors.len() == 0 && server.known.title == change
+            // The title is on every page, so an open one loads again.
+            assert told(mut server, rev).contains("\"reload\":true")
+            assert !server.refresh()
+        }
+    }
+}
+
+test "a site that is described with another folder and then the first one has its pages as they are" {
+    provide { std.sys.MemFs } {
+        let _ = dev_site()?
+        std.sys.Fs.make_dir_all("/dev/other")?
+        std.sys.write_text("/dev/other/index.md", "Elsewhere.\n")?
+        let file = "/dev/site.txt"
+        std.sys.write_text(file, "Site\n/dev/docs\nend")?
+        let server = Server.new(describe(file, Described { make: .Some(site_said_by) }).site)
+        let _ = server.refresh()
+        std.sys.write_text(file, "Site\n/dev/other\nend")?
+        assert server.refresh() && text_of(server.respond("/docs")).contains("Elsewhere.") && server.respond("/docs/one").status == 404
+        std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\nWritten meanwhile.\n")?
+        std.sys.write_text(file, "Site\n/dev/docs\nend")?
+        assert server.refresh() && text_of(server.respond("/docs/one")).contains("Written meanwhile.")
+    }
 }
