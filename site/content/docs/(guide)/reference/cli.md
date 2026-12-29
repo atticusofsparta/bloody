@@ -159,7 +159,8 @@ Prints the rules with which a host sends the Markdown of a page to a program tha
 
 ## new
 
-Writes a site to a folder that is new or empty: `bloody.json`, three pages, a `README.md` and a `.gitignore`. It needs no network.
+Writes a site to a folder that is new or empty: `bloody.json`, three pages, a `README.md`, a `.gitignore`, and an
+`AGENTS.md` that tells coding agents how to work on the site. It needs no network.
 
 | Option | What it does |
 |---|---|
