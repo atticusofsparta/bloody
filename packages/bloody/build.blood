@@ -346,6 +346,17 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     Watch.ended(indexing)
 
     let graph = graph_json(sources[0], rendered[0])
+    let skills = read_skills(site).0
+    // `/skill.md` is the one about the docs, or else the only one.
+    let made = ""
+    let front = if skills.len() == 1 { skills[0].name.clone() } else { "" }
+    if docs_skill(known.in_language(sources[0].lang), sources[0]) is .Some(own) {
+        if !skills.any(|s| s.name == own.name) {
+            front = own.name.clone()
+            made = own.name.clone()
+            skills.push(own)
+        }
+    }
     let pages: u64 = 0
     let writing = Watch.began("write")
     for s in 0..sources.len() {
@@ -384,7 +395,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
         put_media(mut out, here, media)?
         Watch.ended(copying)
         let prefix = lang_prefix(here)
-        let index = here.llms(src, false)
+        let index = with_skills(here, here.llms(src, false), skills, front)
         put(mut out, "$prefix/llms.txt", index)?
         for file in here.llms_parts(src) { put(mut out, "$prefix/${file.path}", file.text)? }
         for file in folder_twins(here, src, index) { put(mut out, file.path, file.text)? }
@@ -408,6 +419,9 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     for one in drawn { put(mut out, one.file, finish(mut shared, one.html))? }
     for file in shared.files { put(mut out, "assets/${file.path}", file.text)? }
     put(mut out, "robots.txt", here.robots())?
+    if skills.len() > 0 {
+        for file in skill_outputs(here, skills, front) { put_bytes(mut out, file.path, file.bytes)? }
+    }
     if site.origin.len() > 0 { put(mut out, "sitemap.xml", here.sitemap(sources))? }
     Watch.ended(writing)
     let copying = Watch.began("public")
@@ -415,7 +429,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     if file_exists(site.public_dir) { copy_tree(mut out, site.public_dir, "")? }
     Watch.ended(copying)
     let own_llms = file_exists(join_path(site.public_dir, "llms.txt"))
-    put(mut out, RECORD, "${std.json.encode<SiteRecord>(record_of(known, sources, own_llms))}\n")?
+    put(mut out, RECORD, "${std.json.encode<SiteRecord>(record_of(known, sources, own_llms, made))}\n")?
     let sweeping = Watch.began("sweep")
     let removed = sweep(mut out)?
     Watch.ended(sweeping)

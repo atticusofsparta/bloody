@@ -150,7 +150,7 @@ grep -q "blood run -- dev" "$work/ejected.txt" || fail "did not say how to go on
 for site in one two; do
     echo "settings-test: site $site, as settings and as a program"
     cp -r "$work/my-docs" "$work/$site"
-    cp "$sites/$site"/* "$sites/pets.yaml" "$sites/banner.html" "$work/$site/"
+    cp -r "$sites/$site"/* "$sites/pets.yaml" "$sites/banner.html" "$work/$site/"
     cd "$work/$site"
     rm -rf out
     printf -- '---\ntitle: News\ndescription: Dated.\ndate: 2025-01-02\n---\n\nVersion :var[version]{or=none} costs $x^2$.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n' > content/docs/guides/news.md
