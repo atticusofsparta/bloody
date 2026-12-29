@@ -229,10 +229,13 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   var bar = doc.querySelector('.bd-strip'), title = doc.querySelector('.bd-title h1'), article = doc.querySelector('.bd-article'), dock = doc.querySelector('.bd-dock');
   var menu = doc.querySelector('.bd-toc-menu'), now = doc.querySelector('.bd-toc-now'), usual = now && now.textContent;
+  // Contents whose links lead to another page are a picture of that page: this one is not followed in them
+  var pictures = all('.bd-toc, .bd-toc-menu').filter(function (el) { var a = el.querySelector('li a'); return a && a.pathname !== location.pathname; });
+  function ours(el) { return !pictures.some(function (one) { return one.contains(el); }); }
   // The list beside the article, and the one in the bar
-  var lists = all('.bd-toc-list').map(function (box) { return { box: box, links: all('a', box), thumb: box.querySelector('.bd-toc-thumb'), rows: [] }; });
+  var lists = all('.bd-toc-list').filter(ours).map(function (box) { return { box: box, links: all('a', box), thumb: box.querySelector('.bd-toc-thumb'), rows: [] }; });
   var heads = lists.length ? lists[0].links.map(function (a) { return doc.getElementById(decodeURIComponent(a.hash.slice(1))); }) : [];
-  var rings = all('.bd-ring circle + circle'), amounts = all('.bd-read-amount'), percent;
+  var rings = all('.bd-ring circle + circle').filter(ours), amounts = all('.bd-read-amount').filter(ours), percent;
   try { percent = new Intl.NumberFormat(root.lang, { style: 'percent' }); } catch (e) {}
   function flag(name, on) { if (on !== (name in root.dataset)) { if (on) root.dataset[name] = ''; else delete root.dataset[name]; } }
 
