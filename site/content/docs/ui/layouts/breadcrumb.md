@@ -10,7 +10,8 @@ bloody.ui.breadcrumb(site, src, view.spot(src))
 :::
 
 It is in the bar over the text, which stays while the page scrolls, and names every step down to the page itself. On small screens
-it stands over the heading. Where the way is too long for the line, the steps in the middle are shortened first.
+it stands over the heading. In a narrow window a
+long way keeps the section, the last folder and the page, with three dots for the rest.
 
 There is nothing to set. The names are those of the sidebar: folders from `meta.json`, and the label a page stands under. A folder leads to its
 own page or to its first one, and a label leads nowhere.

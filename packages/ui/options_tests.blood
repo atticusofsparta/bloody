@@ -30,6 +30,17 @@ test "the presets set corners, colors and the layout" {
     assert style_of(Options { accent_fill: "#086" }) == ":root { --bd-accent-fill: #086; }\n"
 }
 
+test "opening and closing the sidebar moves things with transforms, and animates no size of the page" {
+    for layout in [Layout.Window, Layout.Notebook, Layout.Floating, Layout.Dock] {
+        let css = with(Options { layout }).style
+        for part in css.split("transition:") {
+            let what = part[..bloody.html.find_or_end(part, ";", 0)]
+            for size in ["grid", "inset", "margin", "padding", "width", "left"] { assert !what.starts_with(" $size") && !what.contains(", $size") }
+        }
+        assert css.contains(":root[data-sliding]") && css.contains(".bd-shell > .bd-panel")
+    }
+}
+
 test "a site's stylesheet holds no layout but its own" {
     for options in [Options {}, Options.notebook()] {
         let css = with(options).style

@@ -32,6 +32,14 @@ The tree is the content folder. `badge` in a page's frontmatter puts a word at t
 `defaultOpen` in a folder's `meta.json` opens that one, and `collapsible: false` holds it open. The folders around the page being read
 are always open.
 
+## Hiding it
+
+On wide screens the button in the bar and :kbd[Mod+B] hide the sidebar, and it stays hidden from page to page. The pointer at the edge of the
+window brings it back for a look, over the page.
+
+The panel slides to its new width while the text is laid out once, and what the reader has in view stays at its height. Pressing again
+halfway turns it around from there. Where the system asks for less motion it changes at once.
+
 ## Keyboard and screen readers
 
 | Key | What it does |
@@ -54,6 +62,7 @@ scrolled is kept from page to page. On small screens it is a dialog.
 | `.bd-tree` | The pages |
 | `.bd-sep` | A label between them |
 | `.bd-side-foot` | The row at the foot |
+| `:root[data-sidebar="closed"]` | The page while it is hidden. `data-sliding` is there as well while it moves |
 
 Rows draw with `--bd-row-hover` under the pointer and `--bd-row` for the page being read.
 

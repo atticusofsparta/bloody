@@ -16,21 +16,19 @@ priv const PANE_STYLE: str = r#"
 priv const FLOATING_STYLE: str = r#"
 @media screen {
   :root[data-layout="floating"][data-kind="docs"] { --bd-ground: var(--bd-panel); --bd-gap: 0.75rem; --bd-bar: 2.75rem; --bd-lift: 0 0.5rem 1.5rem -0.75rem light-dark(rgb(0 0 0 / 0.16), rgb(0 0 0 / 0.7)); --bd-row: color-mix(in srgb, var(--bd-ink) 9%, transparent); --bd-row-hover: color-mix(in srgb, var(--bd-ink) 5%, transparent); }
-  [data-layout="floating"][data-kind="docs"] .bd-shell { display: block; }
-  [data-layout="floating"][data-kind="docs"] .bd-shell::before { display: none; }
-  [data-layout="floating"][data-kind="docs"] .bd-panel { min-height: calc(100dvh - var(--bd-banner)); margin: 0; border-radius: 0; }
+  [data-layout="floating"][data-kind="docs"] .bd-shell::before, [data-layout="floating"][data-kind="docs"] .bd-shell::after, [data-layout="floating"][data-kind="docs"] .bd-panel::before, [data-layout="floating"][data-kind="docs"] .bd-strip::before { display: none !important; }
+  [data-layout="floating"][data-kind="docs"] .bd-shell > .bd-panel { min-height: calc(100dvh - var(--bd-banner)); margin: 0; border-radius: 0; }
   [data-layout="floating"][data-kind="docs"] .bd-strip { border: 1px solid var(--bd-line-strong); background: var(--bd-pane); -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5); --bd-faint: var(--bd-muted); }
   [data-layout="floating"][data-kind="docs"] .bd-split { background: none; }
 }
 @media screen and (min-width: 880px) {
-  :root[data-layout="floating"][data-kind="docs"] { --bd-side: calc(var(--bd-sidebar) + var(--bd-gap)); }
-  :root[data-layout="floating"][data-kind="docs"][data-sidebar="closed"] { --bd-side: 0px; }
-  [data-layout="floating"][data-kind="docs"] .bd-panel { padding-block-start: var(--bd-gap); padding-inline-start: var(--bd-side); }
-  :root[data-layout="floating"][data-ready] .bd-panel { transition: padding 200ms cubic-bezier(0.3, 0, 0.1, 1); }
+  [data-layout="floating"][data-kind="docs"] .bd-panel { padding-block-start: var(--bd-gap); padding-inline-start: calc(var(--bd-sidebar) + var(--bd-gap)); }
+  :root[data-layout="floating"][data-kind="docs"][data-sidebar="closed"] .bd-panel { padding-inline-start: 0; }
   [data-layout="floating"][data-kind="docs"] .bd-strip { margin-inline: var(--bd-gap); border-radius: var(--bd-radius-panel); }
   :root[data-layout="floating"][data-kind="docs"][data-scrolled] .bd-strip { box-shadow: var(--bd-lift); }
+  /* The bar goes on under the sidebar until that is in its place, and what is in it stays where it is */
+  :root[data-layout="floating"][data-kind="docs"][data-sliding]:not([data-sidebar="closed"]) .bd-strip { margin-inline-start: calc(-1 * var(--bd-sidebar)); padding-inline-start: calc(0.625rem + var(--bd-sidebar) + var(--bd-gap)); }
   :root[data-layout="floating"][data-kind="docs"] .bd-sidebar { position: fixed; z-index: 10; inset-block: var(--bd-top) var(--bd-gap); inset-inline-start: var(--bd-gap); height: auto; border: 1px solid var(--bd-line-strong); border-radius: var(--bd-radius-panel); background: var(--bd-pane); box-shadow: var(--bd-lift); -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5); --bd-faint: var(--bd-muted); }
-  :root[data-layout="floating"][data-ready] .bd-sidebar { transition: transform 200ms cubic-bezier(0.3, 0, 0.1, 1), visibility 200ms; }
   /* Where nothing was found the bar holds the sidebar's button, or nothing */
   [data-layout="floating"][data-kind="docs"] .bd-strip:has(+ .bd-missing) { width: fit-content; padding-inline: 0.5rem; }
   [data-layout="floating"][data-kind="docs"] .bd-strip:empty { display: none; }
@@ -39,7 +37,7 @@ priv const FLOATING_STYLE: str = r#"
 @media screen and (max-width: 879.98px) {
   /* One pane of two rows: the name of the site, and the contents */
   :root[data-layout="floating"][data-kind="docs"] { --bd-gap: 0px; --bd-top: calc(var(--bd-banner) + 3.5rem); }
-  [data-layout="floating"][data-kind="docs"] .bd-panel { min-height: calc(100dvh - var(--bd-top)); }
+  [data-layout="floating"][data-kind="docs"] .bd-shell > .bd-panel { min-height: calc(100dvh - var(--bd-top)); }
   [data-layout="floating"][data-kind="docs"] .bd-topbar { inset-block-start: calc(var(--bd-banner) + 0.5rem); height: 3rem; margin: 0.5rem 0.5rem 0; padding-inline: 0.75rem 0.25rem; border: 1px solid var(--bd-line-strong); border-block-end: 0; border-radius: var(--bd-radius-panel) var(--bd-radius-panel) 0 0; background: var(--bd-pane); -webkit-backdrop-filter: blur(16px) saturate(1.5); backdrop-filter: blur(16px) saturate(1.5); }
   [data-layout="floating"][data-kind="docs"] .bd-strip { margin-inline: 0.5rem; padding-inline: 0.375rem 0.25rem; border-block-start-color: var(--bd-line); border-radius: 0 0 var(--bd-radius-panel) var(--bd-radius-panel); }
   [data-layout="floating"][data-kind="docs"] .bd-strip:has(+ .bd-missing) { display: none; }
@@ -51,10 +49,9 @@ priv const FLOATING_STYLE: str = r#"
 priv const DOCK_STYLE: str = r#"
 @media screen {
   :root[data-layout="dock"][data-kind="docs"] { --bd-ground: var(--bd-panel); --bd-gap: 0px; --bd-top: var(--bd-banner); --bd-bar: 0px; --bd-dock: 3.25rem; --bd-foot: calc(0.75rem + env(safe-area-inset-bottom, 0px)); --bd-row: color-mix(in srgb, var(--bd-ink) 9%, transparent); --bd-row-hover: color-mix(in srgb, var(--bd-ink) 5%, transparent); scroll-padding-bottom: calc(var(--bd-dock) + var(--bd-foot) + 1rem); }
-  [data-layout="dock"][data-kind="docs"] .bd-shell { display: block; }
   [data-layout="dock"][data-kind="docs"] :is(.bd-edge, .bd-toc, .bd-side-toggle, .bd-strip > .bd-toc-menu) { display: none; }
-  [data-layout="dock"][data-kind="docs"] .bd-shell::before { display: none; }
-  [data-layout="dock"][data-kind="docs"] .bd-panel { min-height: calc(100dvh - var(--bd-banner)); margin: 0; padding-block-end: calc(var(--bd-dock) + var(--bd-foot)); border-radius: 0; }
+  [data-layout="dock"][data-kind="docs"] .bd-shell::before, [data-layout="dock"][data-kind="docs"] .bd-shell::after, [data-layout="dock"][data-kind="docs"] .bd-panel::before, [data-layout="dock"][data-kind="docs"] .bd-strip::before { display: none !important; }
+  [data-layout="dock"][data-kind="docs"] .bd-shell > .bd-panel { min-height: calc(100dvh - var(--bd-banner)); margin: 0; padding-block-end: calc(var(--bd-dock) + var(--bd-foot)); border-radius: 0; }
   [data-layout="dock"][data-kind="docs"] .bd-panel .bd-page { grid-template-columns: minmax(0, var(--bd-article)); }
   [data-layout="dock"][data-kind="docs"] .bd-full .bd-page { grid-template-columns: minmax(0, 1fr); }
 
