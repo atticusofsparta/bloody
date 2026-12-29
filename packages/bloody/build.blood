@@ -349,6 +349,13 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
         let files = search_files(here, sources[s], rendered[s], true)
         known.versions.push(Attr { name: files[0].path.clone(), value: content_hash(files[0].text) })
         for file in files { put(mut out, "assets/${file.path}", file.text)? }
+        if known.theme.files is .Some(more) {
+            for file in more(here, sources[s]) {
+                let name = asset_file(here, file.path)
+                put(mut out, "assets/$name", file.text)?
+                known.versions.push(Attr { name, value: content_hash(file.text) })
+            }
+        }
     }
     Watch.ended(indexing)
 

@@ -72,6 +72,24 @@ test "assets are addressed by their contents" {
     }
 }
 
+priv fn count_pages(site: Site, src: Source) -> Vec<File> {
+    let count = src.pages.len()
+    [File { path: "tree-count.json", text: "\"${site.lang}: $count\"" }, File { path: "about.txt", text: "Files of a theme" }]
+}
+
+test "a theme can have files of its own, one for each language when their name says so" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hello.\n" }, File { path: "index.de.md", text: "Hallo.\n" }])?
+        site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+        site.theme.files = .Some(count_pages)
+        assert !site.has_asset("about.txt")
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/assets/tree-count.json")? == "\"en: 1\""
+        assert std.sys.Fs.read_text("/work/out/assets/tree-count.de.json")? == "\"de: 1\""
+        assert std.sys.Fs.read_text("/work/out/assets/about.txt")? == "Files of a theme"
+    }
+}
+
 test "a build removes what the last one wrote and nothing else" {
     provide { std.sys.MemFs } {
         let site = site_with([File { path: "index.md", text: "Hello.\n" }, File { path: "old/page.md", text: "Old.\n" }])?
