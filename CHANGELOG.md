@@ -60,6 +60,9 @@ Nothing yet.
 
 ### Fixed
 
+- `:::fields` takes options of a command, such as `--dry-run: bool`, and names with capitals, such as `baseUrl`. It left them out without a
+  word. A name that it cannot read is reported now, which can stop a build that lost a row before.
+- The explanation of `math` in the schema shows both ways to write a formula.
 - A table with long code in a cell stays inside the page. The code takes as many lines as it needs, and no longer
   squeezes the columns beside it. On a phone, a table with long text in three columns or more scrolls sideways.
 - When a telemetry collector is too slow, the message names the limit that was set, and not a few milliseconds less.

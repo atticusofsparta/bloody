@@ -180,17 +180,27 @@ pub fn field_list(title: str, prefix: str, fields: Vec<Field>, open: bool, words
     out.to_str() ?? ""
 }
 
-/// Where the name of a field ends in `line`, or 0 when the line does not declare one.
+/// Where the name of a field ends in `line`, or 0 when the line does not declare one. An option of a
+/// command, such as `--dry-run`, is a name too.
 priv fn field_name_end(line: str) -> u64 {
-    let n: u64 = 0
+    let start: u64 = if line.starts_with("--") { 2 } else if line.starts_with("-") { 1 } else { 0 }
+    let n = start
     while n < line.len() {
         let b = line.byte(n)
-        let word = (b >= 'a' && b <= 'z') || b == '_' || (n > 0 && b >= '0' && b <= '9')
+        let word = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || (n > start && ((b >= '0' && b <= '9') || b == '-'))
         if !word { break }
         n += 1
     }
-    if n == 0 || n >= line.len() || line.byte(n) != ':' { return 0 }
+    if n == start || n >= line.len() || line.byte(n) != ':' { return 0 }
     n
+}
+
+/// What stands before the colon of `line`, when it is one word that is no name, or empty. Such a line is
+/// meant as a field, and leaving it out would go unnoticed.
+priv fn no_name(line: str) -> str {
+    let colon = bloody.html.find_or_end(line, ": ", 0)
+    if colon == 0 || colon >= line.len() || line.starts_with("//") || line[0..colon].contains(" ") || field_name_end(line) > 0 { return "" }
+    line[0..colon].clone()
 }
 
 /// The types a function takes, one text for each parameter, and the type it answers.
@@ -367,8 +377,13 @@ priv fn read_fields(source: str) -> Vec<Field> {
 pub fn fields(p: bloody.Props) -> str {
     let wrong = unknown_setting(p.attrs, "open", ":::fields")
     if wrong.len() > 0 { return wrong }
+    for line in p.source.split("\n") {
+        if read_type_link(line.trim()) is .Some(_) { continue }
+        let name = no_name(line.trim())
+        if name.len() > 0 { return bloody.problem("`:::fields` cannot read the name `${name.replace("`", "")}`. A name has letters, digits, `_` and `-`, such as `base_url` or `--dry-run`.") }
+    }
     let found = read_fields(p.source)
-    if found.len() == 0 { return bloody.problem("`:::fields` found no fields. Paste the fields of a Blood struct, one `name: Type` on each line.") }
+    if found.len() == 0 { return bloody.problem("`:::fields` found no fields. Paste the fields of a Blood struct, one `name: Type` or `--option: Type = default` on each line.") }
     for i in 0..found.len() {
         let misplaced = place_params(mut found[i])
         if misplaced.len() > 0 { return misplaced }
