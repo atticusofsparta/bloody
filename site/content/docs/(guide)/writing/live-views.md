@@ -98,18 +98,22 @@ ground in both themes, and has no button to switch it.
 
 ## Compile the views
 
-Views are compiled to WebAssembly by a script, apart from the site itself.
+Views are compiled to WebAssembly by a script, apart from the site itself. The script is in the repository of Bloody, and works on the
+project it is run in. With a checkout beside yours, and your site in the folder `docs`:
 
 ```sh
-scripts/ui-views.sh docs
+git clone --branch v0.1.0 https://github.com/madster456/bloody ../bloody
+../bloody/scripts/ui-views.sh docs
 ```
+
+In the site's own folder, write `.` instead of `docs`.
 
 It compiles what changed and writes the result to `.bloody/ui` in the site's
 folder. `build` copies that into the built site, and `dev` serves it and reloads the page
 when a view is compiled again.
 
-It needs Clang and `wasm-ld`, version 19 or newer. The first run fetches Blood's `ui`
-packages.
+It needs `wasm-ld`, which is in LLVM's linker, `lld`: `sudo apt install lld` on Ubuntu, `brew install llvm lld` on
+macOS. We have tried version 18 of `lld` and Clang, and none older. The first run fetches Blood's `ui` packages.
 
 ## What the reader gets
 

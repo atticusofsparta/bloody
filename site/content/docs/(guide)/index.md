@@ -71,7 +71,7 @@ What is called what, and what there is not.
 
 ## What you need
 
-Blood 0.0.26 and Clang 16 or newer, on Linux or macOS. On Windows, use WSL. Node.js is not needed: the
+Blood 0.0.26, Git, and Clang 16 or newer, on Linux or macOS. On Windows, use WSL. Node.js is not needed: the
 framework, the theme and the search index are Blood and plain browser code.
 
 Your readers need a browser. A built site is static files, and its pages can be read with JavaScript
@@ -90,7 +90,9 @@ off.
 ## Before you build on it
 
 - Bloody is at version 0.1.0, and names may still change.
-- Blood has no package registry, so a site carries a copy of the framework or
-  [points to its Git repository](./quick-start.md#in-a-project-you-have).
+- Blood is pre-alpha, and a new version of it can break code. Each release of Bloody is written for one version of Blood, which your
+  `package.blood` names.
+- Blood has no package registry. A site takes the framework from its Git repository, at a release that `package.blood` names too, or
+  [carries a copy](./quick-start.md#change-the-framework-itself).
 - It is under the [MIT License](https://github.com/madster456/bloody/blob/main/LICENSE). You may use it, change it and ship it, also in
   something you sell, as long as a copy keeps the license.

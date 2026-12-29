@@ -12,7 +12,7 @@ Run the installer for your system.
 ### Create a site
 
 ```sh
-bloody new my-docs
+blood new.blood my-docs
 ```
 
 ### Open it

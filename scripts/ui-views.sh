@@ -3,6 +3,9 @@
 #
 #   scripts/ui-views.sh [site folder]        the folder defaults to site
 #
+# The project is the folder this is run in, so the script can stay in a checkout of Bloody:
+# `../bloody/scripts/ui-views.sh docs`.
+#
 # A view is one Blood file: a `Model`, a `Msg`, and the functions `draw` and `on`, in
 # `namespace preview`. A file in <site>/ui is compiled to a WebAssembly module of its own. The
 # files of a folder in <site>/ui, such as <site>/ui/kit, are compiled together into one module
@@ -14,11 +17,12 @@
 # the modules of the folders. A view whose `Model` has a field `theme: ui.tokens.Theme` follows
 # the page's theme.
 #
-# Needs Blood, and Clang and wasm-ld 19 or newer. The first run fetches Blood's `ui` packages.
+# Needs Blood, and Clang and wasm-ld 18 or newer. The first run fetches Blood's `ui` packages.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
+if [[ -f workspace.blood || -f package.blood ]]; then root="$PWD"; fi
 site="$root/${1:-site}"
 views="$site/ui"
 out="$site/.bloody/ui"
@@ -58,12 +62,12 @@ if [[ -n "$twice" ]]; then
     exit 1
 fi
 if [[ ! -f "$views/package.blood" ]]; then
-    echo "ui-views: $views/package.blood is missing; copy it from site/ui/package.blood" >&2
+    echo "ui-views: $views/package.blood is missing; copy the one in Bloody's site/ui" >&2
     exit 1
 fi
 
 mkdir -p "$stage/preview" "$out/host"
-toolchain="$(grep -oE 'toolchain: "[^"]+"' "$root/workspace.blood" || true)"
+toolchain="$(cat "$root/workspace.blood" "$site/package.blood" 2>/dev/null | grep -m1 -oE 'toolchain: "[^"]+"' || true)"
 printf 'Workspace {\n    members: ["preview"]\n    %s\n}\n' "$toolchain" > "$stage/workspace.new"
 # Another version of Blood brings its own packages, and compiles every view anew.
 if cmp -s "$stage/workspace.new" "$stage/workspace.blood"; then
@@ -198,13 +202,13 @@ for js in abi.js trap.js host.js window.js render.js editor.js; do
     install -m 0644 "$web/js/$js" "$out/host/$js"
 done
 install -m 0644 "$native/linux/shaders.wgsl.inc" "$out/host/ui.wgsl"
+# These files and the modules are Blood's code, so its license goes with them.
+install -m 0644 "$here/wasm/LICENSE.txt" "$out/host/LICENSE.txt"
 # The compiler cannot see when this changes: symbols then show as cut-off words.
 if ! grep -qF '(sizeMilli / 64)' "$out/host/render.js"; then
     echo "ui-views: Blood's browser host no longer counts text sizes in 64ths of a point." >&2
     echo "ui-views: scripts/wasm/runs.blood.txt and frame.html have to follow it" >&2
     exit 1
 fi
-# These files and the modules are Blood's code, so its license goes with them.
-install -m 0644 "$here/wasm/LICENSE.txt" "$out/host/LICENSE.txt"
 
 echo "ui-views: ${#names[@]} views in $out ($built modules rebuilt)"

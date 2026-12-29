@@ -4,44 +4,38 @@ description: What each file of a site is for, and which ones to commit.
 icon: folder
 ---
 
-This is what `bloody new my-docs` writes, with the files a site often adds later.
+This is what `new.blood` writes, with the files a site often adds later.
 
 :::files
 my-docs/
-  workspace.blood         Names the packages in this project
-  package.lock            The exact versions of Blood's packages
+  package.blood           The release of Bloody, and what it may touch
+  package.lock            The exact commit of every package
+  main.blood              Your site {highlight}
   .gitignore
   README.md
-  packages/               A copy of the framework {closed}
-    bloody/
-    openapi/
-    reference/
-    ui/
-  docs/
-    package.blood         What your site's program depends on
-    main.blood            Your site {highlight}
-    content/docs/
-      meta.json           The order of the sidebar
-      index.md            Becomes /docs
-      writing.md          Becomes /docs/writing
-      guides/
-        meta.json
-        first.md          Becomes /docs/guides/first
-    public/               Pictures and other files, copied as they are
-    ui/                   Live views
-    out/                  What `build` wrote
+  content/docs/
+    meta.json             The order of the sidebar
+    index.md              Becomes /docs
+    writing.md            Becomes /docs/writing
+    guides/
+      meta.json
+      first.md            Becomes /docs/guides/first
+  public/                 Pictures and other files, copied as they are
+  ui/                     Live views
+  out/                    What `build` wrote
 :::
 
-`packages/reference` and `packages/openapi` are there for the day you want API pages, for [Blood code](./blood-code.md)
-or for [an HTTP API](./openapi/index.md). Delete them if you never do.
+Where a page of these docs names a file such as `docs/main.blood`, the site is in the folder `docs` of a project, and yours may have
+another name.
 
 ## Where the program runs
 
-A site's program looks for `content/docs`, `public`, `ui` and `out` in the folder it is started in. That is why
-the commands say `cd docs` first. From another folder it finds no pages and says so:
+The site's folder is the one with `main.blood`. Start `blood run` there, because the program looks for `content/docs`, `public`, `ui` and
+`out` in the folder it is started in. In another one it finds no pages and says so:
 
 ```console
-$ docs/docs check
+$ cd content
+$ blood run -- check
 bloody: content/docs: is not there, so the site has no pages. Write the first one in `content/docs/index.md`: `# Welcome` on a line of its own, and some text under it
 ```
 
@@ -53,9 +47,9 @@ Commit everything but these, which the `.gitignore` leaves out:
 
 | Left out | Why |
 |---|---|
-| `docs/docs` | The compiled program |
-| `docs/out/` | The built site |
+| `.blood/` | Blood's own files, when there are any |
 | `.bloody/` | Compiled [live views](./writing/live-views.md) |
+| `out/` | The built site |
 
 `package.lock` belongs in the repository. With it, every machine builds the same site.
 
