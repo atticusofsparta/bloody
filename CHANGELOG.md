@@ -5,6 +5,12 @@ its release until you move it to another one.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.3.0 - 2026-12-29
+
+[All commits since 0.2.0](https://github.com/madster456/bloody/compare/v0.2.0...v0.3.0)
+
 ### Added
 
 - **`bloody serve`** serves a built site in production, on a server of your own or alone in an empty container. It needs the folder that
