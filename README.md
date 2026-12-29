@@ -23,7 +23,7 @@ blood run -- dev
 ```
 
 The first line downloads [one file](new.blood), which writes the site to `my-docs` and fetches the packages with Git. In a clone of this
-repository, `blood run bloody.cli.main -- new ../my-docs` does the same.
+repository, `blood run bloody.cli.main -- new --blood ../my-docs` does the same.
 
 The [quick start](https://bloodydocs.com/docs/quick-start) goes on from there, and shows how to add Bloody to a project you have.
 
@@ -77,7 +77,8 @@ It is one file. To remove it, delete that file.
 | [`bloody.reference`](packages/reference) | API pages from Blood code |
 | [`bloody.openapi`](packages/openapi) | API pages from an OpenAPI file |
 | [`bloody.otel`](packages/otel) | What builds and the dev server do, sent to an OpenTelemetry collector |
-| [`bloody.cli`](packages/cli) | The program that starts a new site |
+| [`bloody.settings`](packages/settings) | A site described by a settings file, `bloody.json`, in place of code |
+| [`bloody.cli`](packages/cli) | The program `bloody`, for sites with a settings file, and `new.blood`, which starts a site in Blood |
 
 [`examples/own-ui`](examples/own-ui) is a docs UI in one file, on the core alone.
 
@@ -88,6 +89,7 @@ It is one file. To remove it, delete that file.
 - Blood is pre-alpha. Each version of Bloody is written for one version of Blood, and names may still change.
 - [Coming from Fumadocs](https://bloodydocs.com/docs/coming-from-fumadocs) lists what there is not.
 
+The [changelog](CHANGELOG.md) says what each release changed, and
 [Working on Bloody](CONTRIBUTING.md) explains how to build and test this repository.
 
 ## License

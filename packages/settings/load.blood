@@ -1,0 +1,96 @@
+/// From the settings file to the site, and back to its lines when something is wrong with the site.
+namespace bloody.settings
+
+/// The site that the settings file at `path` describes. The program runs in the folder of that file, so
+/// `path` is `bloody.settings.FILE`. With any `problems`, there is no site to use.
+pub fn load(path: str) -> bloody.Made needs { std.sys.Fs } {
+    bloody.describe(path, bloody.Described { make: .Some(make), explain: .Some(explain) })
+}
+
+/// The site that `files` describe, the first of which is the settings file.
+pub fn make(files: Vec<bloody.File>) -> bloody.Made {
+    let made = bloody.Made { site: bloody.Site { theme: bloody.ui.theme() } }
+    if files.len() == 0 { return made }
+    let file = files[0]
+    let root = try { read_tree(file.path, file.text)? } catch {
+        e => {
+            made.problems.push(e)
+            return made
+        }
+    }
+    made.problems = problems_of(file.path, file.text, root)
+    if made.problems.len() > 0 { return made }
+    for named in files_named(root) {
+        let have = false
+        for one in files { have = have || one.path == named.0 }
+        if !have { made.wants.push(bloody.Attr { name: named.0.clone(), value: "${file.path}:${bloody.line_at(file.text, named.1)}" }) }
+    }
+    if made.wants.len() == 0 { made.site = site_of(root, files) }
+    made
+}
+
+/// Says a problem of a site that `files` describe in the words of the settings file. The framework
+/// names the fields of `bloody.Site` and writes its examples in Blood: `Site.edit_url` becomes the line
+/// of `editUrl`.
+pub fn explain(files: Vec<bloody.File>, e: bloody.Error) -> bloody.Error {
+    let message = in_json(e.message)
+    if !e.path.starts_with("Site.") || files.len() == 0 { return bloody.Error { path: e.path.clone(), message } }
+    let end: u64 = 5
+    while end < e.path.len() && is_word(e.path.byte(end)) { end += 1 }
+    let name = setting_name(e.path[5..end])
+    let rest = e.path[end..].clone()
+    let file = files[0]
+    let path = file.path.clone()
+    let root = try { read_tree(file.path, file.text)? } catch { _ => return bloody.Error { path, message } }
+    let at = place_of(root, name)
+    // "Site.locales, `de`: links" is a place in one of the languages.
+    let tick = bloody.html.find_or_end(rest, "`: ", 0)
+    if name == "locales" && rest.starts_with(", `") && tick < rest.len() {
+        for one in list_at(root, name) {
+            if short_at(one, "code") == rest[3..tick] { at = .Some(place_of(one, rest[tick + 3..std.num.min(rest.len(), bloody.html.find_or_end(rest, ",", tick))]) ?? one.at) }
+        }
+    }
+    if at is .Some(found) { path = "$path:${bloody.line_at(file.text, found)}" }
+    bloody.Error { path, message: "in `$name`$rest, $message" }
+}
+
+priv fn is_word(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' }
+
+/// `message` with what it quotes from Blood code as it is written in the settings file.
+priv fn in_json(message: str) -> str {
+    let text = message.replace("`bloody.ICONS` names them all", "the page about icons shows them all")
+        .replace("`Feedback.Issue`", "`\"to\": \"issue\"`")
+        .replace("`Feedback.Discussion`", "`\"to\": \"discussion\"`")
+        .replace("`Feedback.Post`", "`\"to\": \"post\"`")
+    let out = std.bytes.Bytes.with_capacity(text.len() + 16)
+    let at: u64 = 0
+    while at < text.len() {
+        if text.byte(at) != '`' {
+            out.push_byte(text.byte(at))
+            at += 1
+            continue
+        }
+        out.push_byte('`')
+        at += 1
+        let start = if text[at..].starts_with("Site.") { at + 5 } else { at }
+        let end = start
+        while end < text.len() && is_word(text.byte(end)) { end += 1 }
+        if end == start { continue }
+        if start > at && end < text.len() && text.byte(end) == '`' {
+            // `Site.edit_url`
+            out.push_str("${setting_name(text[start..end])}`")
+            at = end + 1
+        } else if text[end..].starts_with(": \"") {
+            // `text: "Guide"`
+            out.push_str("\"${setting_name(text[start..end])}\"")
+            at = end
+        } else {
+            // The closing mark is passed here, so that it is not taken for an opening one.
+            let close = std.num.min(bloody.html.find_or_end(text, "`", end), text.len())
+            out.push_str(text[at..close])
+            if close < text.len() { out.push_byte('`') }
+            at = close + 1
+        }
+    }
+    out.to_str() ?? text
+}

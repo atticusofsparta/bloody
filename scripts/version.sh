@@ -6,7 +6,8 @@
 #   scripts/version.sh 0.2.0    set the release, before it is tagged v0.2.0
 #
 # The release is `RELEASE` in packages/cli/new.blood, and the version of Blood is the one that
-# workspace.blood pins. The packages, the starter, its copy at the root and the pages follow them.
+# workspace.blood pins. The packages, the starter, its copy at the root and the pages follow them, and
+# what is unreleased in CHANGELOG.md gets the number.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -19,6 +20,8 @@ pages() { grep -rlE "$named$number" README.md site --include='*.md' --include='*
 
 if [[ $# -gt 0 ]]; then
     [[ "$1" =~ ^$number$ ]] || { echo "version: a release is three numbers, such as 0.2.0" >&2; exit 2; }
+    # First, because it stops when nobody has written down what the release changes.
+    grep -q "^## $1 - " CHANGELOG.md || bash scripts/changelog.sh --close "$1"
     sed -i -E "s/^(priv const RELEASE: str = \"v)$number\"/\1$1\"/" "$starter"
     sed -i -E "s/^(    version: \")$number\"/\1$1\"/" packages/*/package.blood
     sed -i -E "s/^(priv const VERSION: str = \")$number\"/\1$1\"/" "$telemetry"
@@ -44,5 +47,7 @@ done
 while IFS= read -r line; do
     [[ -z "$line" ]] || say "$line: names another release than v$release"
 done < <(pages | xargs -r -d '\n' grep -HnoE "$named$number" | grep -v "v$release\$" || true)
+newest="$(sed -nE "s/^## ($number) - .*/\1/p" CHANGELOG.md | head -1)"
+[[ "$newest" == "$release" ]] || say "CHANGELOG.md: the newest release in it is ${newest:-missing}, not $release"
 [[ $wrong -eq 0 ]] || exit 1
 echo "version: Bloody $release, for Blood $blood"

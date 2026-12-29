@@ -1,11 +1,19 @@
-/// What is wrong with a `meta.json` that is not JSON. The parser of the standard library says where it
-/// stopped; people want to know what to write there.
+/// What is wrong with a `meta.json`, or another file of settings, that is not JSON. The parser of the
+/// standard library says where it stopped; people want to know what to write there.
 namespace bloody
 
 /// A mistake in JSON: the byte it is at and what to do about it.
 priv struct Fault {
     at: u64
     message: str
+}
+
+/// Says what to write in the file `file`, whose text `text` is not JSON: the parser stopped at the byte
+/// `at`.
+pub fn json_trouble(file: str, text: str, at: u64) -> Error {
+    let fault = json_fault(text) ?? Fault { at, message: "it cannot be read from here on" }
+    let line = line_at(text, fault.at)
+    Error { path: "$file:$line", message: "is not valid JSON at column ${column_at(text, fault.at)}: ${fault.message}" }
 }
 
 /// The first mistake in `text`, or nothing when it has none that this finds.
@@ -57,7 +65,7 @@ priv fn past_value(text: str, from: u64, depth: u64) -> u64 fails { Fault } {
     if at >= text.len() { fail unexpected(text, at, "a value") }
     let first = text.byte(at)
     if first == '"' { return past_text(text, at)? }
-    // No `meta.json` is as deep, and what is deeper is not read here.
+    // No file of settings is as deep, and what is deeper is not read here.
     if (first == '{' || first == '[') && depth < 100 { return past_items(text, at, depth)? }
     let end = at
     while end < text.len() && (is_letter(text.byte(end)) || (text.byte(end) >= '0' && text.byte(end) <= '9') || text.byte(end) == '-' || text.byte(end) == '+' || text.byte(end) == '.') { end += 1 }

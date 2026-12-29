@@ -1,0 +1,278 @@
+/// `bloody.json`: what a site is, as data, for a site without Blood code of its own. This file lists
+/// every setting. The reader, the Blood code that a settings file can be turned into, the JSON Schema
+/// and the page of the docs about it all go by this list.
+namespace bloody.settings
+
+/// The name of the settings file. It is in the site's folder, beside `content`.
+pub const FILE: str = "bloody.json"
+
+/// Settings that belong together: those of the file itself, or of an object in it.
+@derive(Copy, Eq)
+pub enum Group {
+    Site
+    Link
+    Tab
+    Theme
+    Face
+    Feed
+    Feedback
+    Locale
+    Openapi
+}
+
+/// What a setting takes.
+pub enum Kind {
+    Text
+    /// Text, or the name of a file that holds it. The name ends with `ending`, and a text that is no
+    /// name has `sign` in it.
+    Content { ending: str, sign: str = "" }
+    /// `true` or `false`.
+    Flag
+    /// A whole number, 0 or more.
+    Number
+    /// One of these words, with a space between them.
+    Choice { words: str }
+    /// A list of texts, or one text. When `words` has any, only those.
+    Texts { words: str }
+    /// Names of your own, each with a text.
+    Values
+    /// The words of the interface, by the names of the fields of `bloody.Labels`, or for `api` of
+    /// `bloody.openapi.Labels`.
+    Words { api: bool }
+    /// An object with the settings of a group.
+    Part { group: Group }
+    /// A list of such objects, or one. A text stands for an object that sets only `short`.
+    Parts { group: Group, short: str = "" }
+}
+
+/// One setting.
+pub struct Setting {
+    /// Its name in the file. The field of the Blood type has the same one, with `_` before a small
+    /// letter where this has a capital.
+    pub name: str
+    pub kind: Kind
+    /// What it is for, in Markdown.
+    pub about: str
+    /// What it is when the file does not say, as JSON. Empty when that is nothing.
+    pub usual: str = ""
+    /// Whether the object is wrong without it.
+    pub needed: bool = false
+}
+
+/// The settings of `group`, in the order in which they are explained.
+pub fn settings(group: Group) -> Vec<Setting> {
+    match group {
+        .Site => site_settings()
+        .Link => link_settings()
+        .Tab => tab_settings()
+        .Theme => theme_settings()
+        .Face => face_settings()
+        .Feed => feed_settings()
+        .Feedback => feedback_settings()
+        .Locale => locale_settings()
+        .Openapi => openapi_settings()
+    }
+}
+
+priv fn site_settings() -> Vec<Setting> {
+    [
+        Setting { name: "title", kind: .Text, usual: "\"Docs\"", about: "The site's name: in the header, after the name of each page in the browser's tab, and in link previews, feeds and `llms.txt`." },
+        Setting { name: "description", kind: .Text, about: "What the site is about, in a sentence: for search engines, feeds and `llms.txt`." },
+        Setting { name: "origin", kind: .Text, about: "Where the finished site is hosted, such as `https://example.com`, without a final slash. Social cards, the sitemap and canonical addresses need it." },
+        Setting { name: "root", kind: .Text, about: "The folder of its host that the site is in, such as `/my-project`. Leave it out for a site at the top of its host." },
+        Setting { name: "github", kind: .Text, about: "The project's repository, such as `https://github.com/owner/name`. Shown as an icon." },
+        Setting { name: "logo", kind: .Content { ending: ".svg", sign: "<svg" }, about: "The site's mark, drawn beside its title: an SVG file such as `logo.svg`, or the SVG itself. Its place is seen from the settings file. It is drawn 20 pixels high, and a shape filled with `currentColor` follows light and dark." },
+        Setting { name: "favicon", kind: .Texts { words: "" }, about: "The site's icon in tabs and bookmarks, from the public folder: `/favicon.svg`. With several, browsers take the one that suits them, and phones a `.png` with `apple` in its name." },
+        Setting { name: "image", kind: .Text, about: "The picture that chats and social networks show beside a link to the site, such as `/card.png` from the public folder." },
+        Setting { name: "links", kind: .Parts { group: .Link }, about: "Links in the header and the sidebar." },
+        Setting { name: "tabs", kind: .Parts { group: .Tab }, about: "The sections readers switch between, for a site whose sections are not its root folders." },
+        Setting { name: "theme", kind: .Part { group: .Theme }, about: "The layout, the colors, the typefaces and the parts of the pages." },
+        Setting { name: "banner", kind: .Content { ending: ".html" }, about: "HTML shown across the top of every page until the reader closes it." },
+        Setting { name: "footer", kind: .Text, about: "Text at the foot of every page." },
+        Setting { name: "editUrl", kind: .Text, about: "Where pages are edited, such as `https://github.com/owner/name/edit/main/content/docs`. The page's file is appended." },
+        Setting { name: "feedback", kind: .Part { group: .Feedback }, about: "Asks \"Was this page helpful?\" at the end of each page, and says where the answers go." },
+        Setting { name: "openapi", kind: .Parts { group: .Openapi, short: "file" }, about: "Pages about an HTTP API, made from its OpenAPI file." },
+        Setting { name: "lang", kind: .Text, usual: "\"en\"", about: "The language of the content, such as `de`. The words of the interface follow it, for the languages that Bloody has them in." },
+        Setting { name: "labels", kind: .Words { api: false }, about: "Words of the interface to change, for a site in one language." },
+        Setting { name: "locales", kind: .Parts { group: .Locale, short: "code" }, about: "The languages of a site in several, its default first: `[\"en\", \"de\"]`." },
+        Setting { name: "vars", kind: .Values, about: "Values that pages read with `:var[name]` and `:::show{when=name is=value}`." },
+        Setting { name: "math", kind: .Flag, usual: "false", about: "Reads `$...$` and `$$...$$` in pages as formulas in LaTeX." },
+        Setting { name: "feeds", kind: .Parts { group: .Feed, short: "path" }, about: "Feeds of the site's newest pages, for feed readers." },
+        Setting { name: "style", kind: .Content { ending: ".css", sign: "{" }, about: "CSS after the theme's own: a file such as `style.css`, or the CSS itself." },
+        Setting { name: "head", kind: .Content { ending: ".html", sign: "<" }, about: "HTML for the head of every page, such as the script of a service that counts visits." },
+        Setting { name: "content", kind: .Text, usual: "\"content/docs\"", about: "The folder of Markdown files, seen from the settings file." },
+        Setting { name: "baseUrl", kind: .Text, usual: "\"/docs\"", about: "The address the pages are served under. Empty for docs at the top of the site." },
+        Setting { name: "publicDir", kind: .Text, usual: "\"public\"", about: "The folder that is copied into the built site as it is." },
+        Setting { name: "out", kind: .Text, usual: "\"out\"", about: "Where `build` writes the site." },
+    ]
+}
+
+priv fn link_settings() -> Vec<Setting> {
+    [
+        Setting { name: "text", kind: .Text, needed: true, about: "What the link says." },
+        Setting { name: "url", kind: .Text, about: "Where it leads: an address on the site from its top, such as `/docs/install`, or a whole one elsewhere. Leave it out for a link that only opens a menu." },
+        Setting { name: "icon", kind: .Text, about: "The name of an icon." },
+        Setting { name: "description", kind: .Text, about: "Shown under the text when the link is inside a menu." },
+        Setting { name: "iconOnly", kind: .Flag, usual: "false", about: "Draws the icon alone, with `text` as what a screen reader says." },
+        Setting { name: "button", kind: .Flag, usual: "false", about: "Draws it as the site's main button." },
+        Setting { name: "items", kind: .Parts { group: .Link }, about: "Links that open in a menu under this one." },
+        Setting { name: "on", kind: .Choice { words: "everywhere home docs" }, usual: "\"everywhere\"", about: "Which pages show it: `home` is for the pages outside the docs, and `docs` for those of the docs." },
+    ]
+}
+
+priv fn tab_settings() -> Vec<Setting> {
+    [
+        Setting { name: "title", kind: .Text, needed: true, about: "The section's name." },
+        Setting { name: "url", kind: .Text, needed: true, about: "Its address, such as `/docs/guides`. The section holds the page there and every page under it." },
+        Setting { name: "description", kind: .Text, about: "Shown under the name." },
+        Setting { name: "icon", kind: .Text, about: "The name of an icon." },
+    ]
+}
+
+priv fn theme_settings() -> Vec<Setting> {
+    [
+        Setting { name: "layout", kind: .Choice { words: "window notebook floating dock" }, usual: "\"window\"", about: "Where the site's name, the search field and the root folders are: on top of the sidebar (`window`), in a header across the top (`notebook`), on a sidebar that floats over the page (`floating`), or in a dock at the foot of the window (`dock`)." },
+        Setting { name: "palette", kind: .Choice { words: "blood ink blue teal green amber violet pink" }, usual: "\"blood\"", about: "The color of the marks, of the main button and of keywords in code." },
+        Setting { name: "neutral", kind: .Choice { words: "gray cool warm" }, usual: "\"gray\"", about: "The tint of everything else." },
+        Setting { name: "accent", kind: .Text, about: "A color of your own for the marks, as CSS, in the place of the palette's. `light-dark(#0a6, #3d9)` gives light and dark each their own." },
+        Setting { name: "accentFill", kind: .Text, about: "The color under the text of the main button. Without it, that is `accent`." },
+        Setting { name: "radius", kind: .Choice { words: "round small square" }, usual: "\"round\"", about: "The corners of panels, cards, buttons and fields." },
+        Setting { name: "width", kind: .Choice { words: "text wide" }, usual: "\"text\"", about: "The width of an article: about 90 letters in a line, or more for pages that are mostly tables and code." },
+        Setting { name: "sans", kind: .Part { group: .Face }, about: "The typeface of text." },
+        Setting { name: "mono", kind: .Part { group: .Face }, about: "The typeface of code." },
+        Setting { name: "banner", kind: .Choice { words: "plain dithered" }, usual: "\"plain\"", about: "The look of the site's `banner`." },
+        Setting { name: "openLevel", kind: .Number, usual: "0", about: "Folders this deep in the sidebar start open: `1` opens the outermost ones." },
+        Setting { name: "collapsible", kind: .Flag, usual: "true", about: "Whether the sidebar can be hidden on wide screens." },
+        Setting { name: "folded", kind: .Flag, usual: "false", about: "Whether it starts hidden there, until the reader shows it." },
+        Setting { name: "search", kind: .Flag, usual: "true", about: "Whether there is a search dialog." },
+        Setting { name: "actions", kind: .Flag, usual: "true", about: "Whether a page has the button that copies it, and the menu beside that." },
+        Setting { name: "assistants", kind: .Flag, usual: "true", about: "Whether that menu offers to open the page in Claude and in ChatGPT. It needs the site's `origin`." },
+        Setting { name: "prefetch", kind: .Flag, usual: "true", about: "Whether the browser fetches a page when the pointer rests on a link to it." },
+    ]
+}
+
+priv fn face_settings() -> Vec<Setting> {
+    [
+        Setting { name: "name", kind: .Text, needed: true, about: "The family's name, such as `Inter`." },
+        Setting { name: "file", kind: .Text, needed: true, about: "The address of one variable WOFF2 file, such as `/fonts/Inter.woff2` from the public folder." },
+        Setting { name: "standIn", kind: .Text, about: "`@font-face` rules for a family called `NAME stand-in`: a typeface readers already have, scaled to the size of this one, so that the text keeps its place when the file arrives. `Geist` and `Geist Mono` come with theirs." },
+    ]
+}
+
+priv fn feed_settings() -> Vec<Setting> {
+    [
+        Setting { name: "path", kind: .Text, usual: "\"/feed\"", about: "Its address without the ending. It is written as Atom, with `.xml`, and as JSON Feed, with `.json`." },
+        Setting { name: "title", kind: .Text, about: "Its name in feed readers. Without it, the site's title." },
+        Setting { name: "description", kind: .Text, about: "What it is about. Without it, the site's description." },
+        Setting { name: "folder", kind: .Text, about: "The folder its pages are in, relative to the content folder, such as `blog`. Without it, all of them." },
+        Setting { name: "limit", kind: .Number, usual: "50", about: "How many pages it holds at most." },
+    ]
+}
+
+priv fn feedback_settings() -> Vec<Setting> {
+    [
+        Setting { name: "to", kind: .Choice { words: "issue discussion post" }, needed: true, about: "Where answers go: `issue` opens a new issue in the site's `github` and `discussion` a new discussion, filled in for the reader to send. `post` sends them to an address of your own as JSON." },
+        Setting { name: "label", kind: .Text, about: "For `issue`: the labels it is given, with commas between them." },
+        Setting { name: "category", kind: .Text, about: "For `discussion`: the name in the category's address on GitHub, such as `ideas`." },
+        Setting { name: "url", kind: .Text, about: "For `post`: the address." },
+    ]
+}
+
+priv fn locale_settings() -> Vec<Setting> {
+    [
+        Setting { name: "code", kind: .Text, needed: true, about: "Its code, used in addresses and file names, such as `en` or `pt-br`." },
+        Setting { name: "name", kind: .Text, about: "Its name in the language itself, such as `Italiano`. Bloody knows those of the languages it has the words for." },
+        Setting { name: "labels", kind: .Words { api: false }, about: "Words of the interface to change in this language." },
+        Setting { name: "title", kind: .Text, about: "The site's title in this language." },
+        Setting { name: "description", kind: .Text, about: "The site's description in this language." },
+        Setting { name: "links", kind: .Parts { group: .Link }, about: "The links in this language, in place of all of the site's. An address of another language than the first has its code: `/de/docs`." },
+        Setting { name: "tabs", kind: .Parts { group: .Tab }, about: "The sections in this language, in place of all of the site's." },
+        Setting { name: "banner", kind: .Content { ending: ".html" }, about: "The banner in this language." },
+        Setting { name: "footer", kind: .Text, about: "The footer in this language." },
+    ]
+}
+
+priv fn openapi_settings() -> Vec<Setting> {
+    [
+        Setting { name: "file", kind: .Text, needed: true, about: "The file, in JSON or YAML, seen from the settings file." },
+        Setting { name: "folder", kind: .Text, usual: "\"api\"", about: "The folder of the content that its pages are in. Nothing is written there." },
+        Setting { name: "per", kind: .Choice { words: "operation tag" }, usual: "\"operation\"", about: "Whether each operation has a page, or each tag." },
+        Setting { name: "title", kind: .Text, about: "The title of its first page and of its folder. Without it, the one in the file." },
+        Setting { name: "icon", kind: .Text, usual: "\"code\"", about: "The folder's icon in the sidebar." },
+        Setting { name: "root", kind: .Flag, usual: "false", about: "Whether the API is a part of the site with a sidebar of its own." },
+        Setting { name: "playground", kind: .Flag, usual: "false", about: "Whether a page has a panel that fills in a request and sends it from the reader's browser." },
+        Setting { name: "samples", kind: .Texts { words: "curl javascript python go blood" }, usual: "[\"curl\", \"javascript\", \"python\", \"go\", \"blood\"]", about: "The languages of the example requests, in this order. An empty list leaves them out." },
+        Setting { name: "server", kind: .Text, about: "The address of the API, in place of the servers in the file." },
+        Setting { name: "tags", kind: .Texts { words: "" }, about: "Words added to the tags of every page. With `reference`, search ranks them below the site's other pages." },
+        Setting { name: "labels", kind: .Words { api: true }, about: "Words of these pages to change." },
+    ]
+}
+
+/// Settings that other tools have and this file does not, by their names in lower case, each with what
+/// to write here. They are looked for at the top of the file.
+priv const ELSEWHERE: [(str, str); 24] = [
+    ("name", "the site's name is `title`"),
+    ("tagline", "that is `description`"),
+    ("url", "where the site is hosted is `origin`"),
+    ("siteurl", "where the site is hosted is `origin`"),
+    ("base", "the folder of its host that the site is in is `root`"),
+    ("basepath", "the folder of its host that the site is in is `root`"),
+    ("colors", "colors are `palette`, `neutral` and `accent` in `theme`"),
+    ("layout", "that belongs in `theme`: `\"theme\": { \"layout\": \"notebook\" }`"),
+    ("appearance", "readers switch between light and dark themselves, and `theme` has the rest of the look"),
+    ("fonts", "typefaces are `sans` and `mono` in `theme`"),
+    ("themeconfig", "that is `theme`, and the links of the header are `links`"),
+    ("navbar", "the links of the header are `links`"),
+    ("nav", "the links of the header are `links`"),
+    ("navigation", "the sidebar follows the folders of the content, and a `meta.json` in a folder orders it"),
+    ("sidebar", "the sidebar follows the folders of the content, and a `meta.json` in a folder orders it"),
+    ("sidebars", "the sidebar follows the folders of the content, and a `meta.json` in a folder orders it"),
+    ("i18n", "languages are `locales`"),
+    ("languages", "languages are `locales`"),
+    ("api", "pages from an OpenAPI file are `openapi`"),
+    ("css", "that is `style`"),
+    ("customcss", "that is `style`"),
+    ("scripts", "a script is written into `head`, as HTML"),
+    ("integrations", "the script of a service is written into `head`, as HTML"),
+    ("variables", "that is `vars`"),
+]
+
+/// What to write in place of the setting `name` of another tool, or empty.
+priv fn elsewhere(name: str) -> str {
+    let small = name.lower()
+    for one in ELSEWHERE {
+        if one.0 == small { return one.1.clone() }
+    }
+    ""
+}
+
+/// The name of the field in Blood that the setting `name` stands for: `editUrl` is `edit_url`.
+pub fn field_name(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len() + 4)
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c >= 'A' && c <= 'Z' {
+            out.push_byte('_')
+            out.push_byte(c + 32)
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The setting that the field `field` stands for: `edit_url` is `editUrl`.
+pub fn setting_name(field: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(field.len())
+    let up = false
+    for i in 0..field.len() {
+        let c = field.byte(i)
+        if c == '_' {
+            up = true
+            continue
+        }
+        out.push_byte(if up && c >= 'a' && c <= 'z' { c - 32 } else { c })
+        up = false
+    }
+    out.to_str() ?? ""
+}

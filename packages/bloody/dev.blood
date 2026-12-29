@@ -148,6 +148,10 @@ pub struct Server {
     priv made: Map<str, str>
     /// Files that pages include, some of them outside the content folder.
     priv included: Vec<str>
+    /// Hashes the files that describe the site.
+    priv told: u64
+    /// What is wrong with those.
+    priv untold: Vec<Error>
 }
 
 /// A server for `site` that has read nothing yet.
@@ -169,14 +173,17 @@ pub fn Server.new(site: Site) -> Server {
         kept: Map.new(),
         made: Map.new(),
         included: [],
+        told: 0,
+        untold: [],
     }
 }
 
 /// Does what `Server.refresh` says.
 @overflow(wrap)
 priv fn refresh_watched(mut s: Server) -> bool needs { std.sys.Fs, bloody.Watch } {
+    let untold = describe_again(mut s)
     let stamp = stamp_site(s.site)
-    let whole = stamp_files(stamp, s.included)
+    let whole = stamp_files(stamp_files(stamp, describing(s.site)), s.included)
     if s.read && whole.all == s.stamp.all { return false }
     let work = Watch.began(if s.read { "reload" } else { "load" })
     s.read = true
@@ -185,6 +192,13 @@ priv fn refresh_watched(mut s: Server) -> bool needs { std.sys.Fs, bloody.Watch 
     s.checked = false
     s.next = 0
     s.errors.clear()
+    if untold.len() > 0 {
+        // The pages that last loaded are still served, under what is wrong.
+        for e in untold { Watch.failed(e.path, e.message) }
+        Watch.ended(work)
+        s.errors = untold
+        return true
+    }
     let sources = try {
         load_watched(s.site)?
     } catch {
@@ -200,7 +214,7 @@ priv fn refresh_watched(mut s: Server) -> bool needs { std.sys.Fs, bloody.Watch 
     s.known.files.clear()
     // The pages may include other files than they did.
     s.included = sources[0].included.clone()
-    s.stamp = stamp_files(stamp, s.included)
+    s.stamp = stamp_files(stamp_files(stamp, describing(s.site)), s.included)
     s.shared = stamp.shared
     for src in sources {
         for page in src.pages { s.shared = (s.shared ^ hash_text(page.url) ^ (hash_text(page.file) * 31)) * 1099511628211 }

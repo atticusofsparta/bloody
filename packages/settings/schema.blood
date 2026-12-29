@@ -1,0 +1,95 @@
+/// The JSON Schema of the settings file, for editors: they complete the names, show what each is for,
+/// and underline what is wrong.
+namespace bloody.settings
+
+/// Where the schema is on the web. A settings file names it in `$$schema`.
+pub const SCHEMA_URL: str = "https://bloodydocs.com/bloody.schema.json"
+
+/// Every group but the file's own, which the schema describes once each.
+priv const GROUPS: [(str, Group); 8] = [
+    ("link", .Link), ("tab", .Tab), ("theme", .Theme), ("face", .Face), ("feed", .Feed), ("feedback", .Feedback), ("locale", .Locale), ("openapi", .Openapi),
+]
+
+/// The schema, as `bloody schema` prints it.
+pub fn schema() -> str {
+    let out = "{\"$$schema\":\"http://json-schema.org/draft-07/schema#\",\"$$id\":${json(SCHEMA_URL)},\"title\":\"$FILE\",\"description\":\"The settings of a docs site made with Bloody.\",${object_schema(.Site)},\"definitions\":{"
+    for one in GROUPS { out.push("${json(one.0)}:{${object_schema(one.1)}},") }
+    out.push("\"labels\":${words_schema(std.json.encode<bloody.Labels>(bloody.Labels {}))},")
+    out.push("\"openapiLabels\":${words_schema(std.json.encode<bloody.openapi.Labels>(bloody.openapi.Labels {}))}}}")
+    "${std.json.format_pretty(out) ?? out}\n"
+}
+
+priv fn json(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 2)
+    bloody.html.push_json(mut out, text)
+    out.to_str() ?? "\"\""
+}
+
+/// What describes an object with the settings of `group`, without the braces around it.
+priv fn object_schema(group: Group) -> str {
+    let out = "\"type\":\"object\",\"additionalProperties\":false,\"properties\":{"
+    let needed: Vec<str> = []
+    if group == .Site { out.push("\"$$schema\":{\"type\":\"string\"},") }
+    let all = settings(group)
+    for i in 0..all.len() {
+        let one = all[i]
+        if i > 0 { out.push(",") }
+        // What stands beside a reference does not count in this version of JSON Schema, so the
+        // reference is inside.
+        out.push("${json(one.name)}:{\"description\":${json(plain(one.about))},")
+        if one.usual.len() > 0 { out.push("\"default\":${one.usual},") }
+        out.push("${kind_schema(one.kind)}}")
+        if one.needed { needed.push(json(one.name)) }
+    }
+    out.push("}")
+    if needed.len() > 0 { out.push(",\"required\":[${std.text.join(needed, ",")}]") }
+    out
+}
+
+/// What describes a value of the kind `kind`, without the braces around it.
+priv fn kind_schema(kind: Kind) -> str {
+    match kind {
+        Kind.Text | Kind.Content { .. } => "\"type\":\"string\""
+        Kind.Flag => "\"type\":\"boolean\""
+        Kind.Number => "\"type\":\"integer\",\"minimum\":0"
+        Kind.Choice { words } => enum_schema(words)
+        Kind.Texts { words } => {
+            let one = if words.len() > 0 { enum_schema(words) } else { "\"type\":\"string\"" }
+            "\"anyOf\":[{$one},{\"type\":\"array\",\"items\":{$one}}]"
+        }
+        Kind.Values => "\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}"
+        Kind.Words { api } => "\"allOf\":[{\"$$ref\":\"#/definitions/${if api { "openapiLabels" } else { "labels" }}\"}]"
+        Kind.Part { group } => "\"allOf\":[${group_ref(group)}]"
+        Kind.Parts { group, short } => {
+            let one = if short.len() > 0 { "{\"type\":\"string\"},${group_ref(group)}" } else { group_ref(group) }
+            "\"anyOf\":[$one,{\"type\":\"array\",\"items\":{\"anyOf\":[$one]}}]"
+        }
+    }
+}
+
+priv fn enum_schema(words: str) -> str {
+    "\"enum\":[${std.text.join(words.split(" ").map { word => json(word) }, ",")}]"
+}
+
+priv fn group_ref(group: Group) -> str {
+    for one in GROUPS {
+        if one.1 == group { return "{\"$$ref\":\"#/definitions/${one.0}\"}" }
+    }
+    "{}"
+}
+
+/// The words of the interface in `usual`, JSON with all of them.
+priv fn words_schema(usual: str) -> str {
+    words_in(std.json.Value.parse(usual) ?? std.json.Value.Null)
+}
+
+priv fn words_in(all: std.json.Value) -> str {
+    let std.json.Value.Object { keys, values } = all else { return "{\"type\":\"string\",\"default\":${std.json.encode<std.json.Value>(all)}}" }
+    let out = "{\"type\":\"object\",\"additionalProperties\":false,\"properties\":{"
+    for i in 0..keys.len() { out.push("${if i > 0 { "," } else { "" }}${json(setting_name(keys[i]))}:${words_in(values[i])}") }
+    out.push("}}")
+    out
+}
+
+/// `about` without the marks of Markdown.
+priv fn plain(about: str) -> str { about.replace("`", "") }
