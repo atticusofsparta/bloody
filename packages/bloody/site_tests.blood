@@ -39,16 +39,19 @@ test "every page is also Markdown, and the site has its maps" {
         let site = site_with([
             File { path: "index.md", text: "---\ntitle: Welcome\ndescription: Start\n---\n\nHello.\n" },
             File { path: "guide/one.md", text: "---\ntitle: One\nupdated: 2026-03-04\n---\n\nFirst.\n" },
+            File { path: "guide/two.md", text: "---\ntitle: Two\ndate: 2026-02-01\n---\n\nSecond.\n" },
             File { path: "guide/secret.md", text: "---\ntitle: Secret\nindex: false\n---\n\nQuiet.\n" },
         ])?
         site.origin = "https://example.com"
         let built = build(site)?
-        assert built.pages == 3
+        assert built.pages == 4
         let twin = std.sys.Fs.read_text("/work/out/docs/guide/one.md")?
         assert twin.contains("# One") && twin.contains("First.")
         let map = std.sys.Fs.read_text("/work/out/sitemap.xml")?
         assert map.contains("<loc>https://example.com/docs/guide/one</loc>")
         assert map.contains("<lastmod>2026-03-04</lastmod>")
+        // Without a history, the day it came out is what is known.
+        assert map.contains("<loc>https://example.com/docs/guide/two</loc><lastmod>2026-02-01</lastmod>")
         assert !map.contains("secret")
         assert std.sys.Fs.read_text("/work/out/robots.txt")?.contains("https://example.com/sitemap.xml")
         let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
