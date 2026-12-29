@@ -216,7 +216,7 @@ priv fn unnumbered(path: str) -> str {
 }
 
 /// Does what `serve` says.
-priv fn serve_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, bloody.Watch } fails { Error } {
+priv fn serve_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, bloody.Watch } fails { Error } {
     let (listener, port) = open_port(at)?
     let docs = site.docs_url()
     let start = if site.find_route(site.route_url("/")) is .Some(_) { site.route_url("/") } else { docs }
@@ -231,12 +231,12 @@ priv fn serve_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, s
     take_in(mut server, [])
     if server.included.len() > 0 { hear_all(mut ears, server.site, server.looked) }
     let said = say_wrong(server, "")
-    provide { std.sys.Poll.Live } { answer_all(std.os.into_raw(move listener), mut server, mut ears, "", said)? }
+    answer_all(std.os.into_raw(move listener), mut server, mut ears, "", said)?
     close_ears(mut ears)
 }
 
 /// Does what `preview` says.
-priv fn preview_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Stdio, bloody.Watch } fails { Error } {
+priv fn preview_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, bloody.Watch } fails { Error } {
     let out = site.out
     if !file_exists(join_path(out, "404.html")) { fail Error { path: out.clone(), message: "holds no built site: run `build` first" } }
     let (listener, port) = open_port(at)?
@@ -246,7 +246,7 @@ priv fn preview_watched(site: Site, at: Listen) needs { std.sys.Fs, std.sys.Net,
     std.sys.Stdio.eprintln("bloody: press Ctrl+C to stop")
     let server = Server.new(site)
     let ears = no_ears()
-    provide { std.sys.Poll.Live } { answer_all(std.os.into_raw(move listener), mut server, mut ears, out, "")? }
+    answer_all(std.os.into_raw(move listener), mut server, mut ears, out, "")?
 }
 
 /// What the loop knows besides its connections.
