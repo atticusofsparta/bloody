@@ -5,7 +5,9 @@ its release until you move it to another one.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- A program for Macs with Apple silicon and macOS 15 or newer, on the release 0.3.0 too: `install.sh` puts it there.
 
 ## 0.3.0 - 2026-12-29
 
