@@ -103,6 +103,6 @@ A name that no component has, a setting it does not take, a block that is never 
 happens, and says how to fix it. `build` stops, and names the file, the line and the reason.
 
 ```console
-$ ./docs build
+$ blood run -- build
 bloody: content/docs/index.md:7: This site has no component `calout`; did you mean `callout`?
 ```

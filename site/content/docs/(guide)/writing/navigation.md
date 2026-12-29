@@ -68,7 +68,7 @@ A separator starts a group in the sidebar, and the next one ends it:
 It stops the build:
 
 ```console
-$ ./docs check
+$ blood run -- check
 bloody: content/docs/meta.json: lists `instal` in `pages`, but there is no such page or folder; did you mean `install`?
 ```
 
@@ -77,7 +77,7 @@ bloody: content/docs/meta.json: lists `instal` in `pages`, but there is no such 
 In a list without `"..."`, a page or folder that is not named is left out. Since that is often a mistake, `check`, `build` and `dev` say so:
 
 ```console
-$ ./docs check
+$ blood run -- check
 bloody: note: content/docs/hidden.md: is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `hidden` there, or `!hidden` to say that it is meant
 bloody: 5 pages, and nothing wrong with them, in 1 ms
 ```

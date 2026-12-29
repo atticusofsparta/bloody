@@ -142,7 +142,7 @@ The usual short names work too, such as `rs`, `py`, `rb`, `kt` and `yml`. Code i
 `check` notes it, since it is often a typo:
 
 ```console
-$ ./docs check
+$ blood run -- check
 bloody: note: content/docs/install.md:39: Code in `swfit` is shown without colors: the language is not known; did you mean `swift`? Write `text` for code in none.
 bloody: 4 pages, and nothing wrong with them, in 1 ms
 ```
