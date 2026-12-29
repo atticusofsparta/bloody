@@ -1,0 +1,352 @@
+/// The system's word that a file changed, for the dev server. Where there is none, as on a drive that
+/// another system keeps, the server looks at the files itself.
+namespace bloody
+
+// The kinds of events of Linux, as the kernel numbers them.
+priv const WROTE: u32 = 0x2
+priv const CLOSED: u32 = 0x8
+priv const MOVED_OUT: u32 = 0x40
+priv const MOVED_IN: u32 = 0x80
+priv const MADE: u32 = 0x100
+priv const REMOVED: u32 = 0x200
+priv const REMOVED_SELF: u32 = 0x400
+priv const MOVED_SELF: u32 = 0x800
+priv const OVERFLOWED: u32 = 0x4000
+priv const UNWATCHED: u32 = 0x8000
+priv const IS_FOLDER: u32 = 0x40000000
+
+/// How long nothing has to happen before a file that came, went or is being written counts. Editors
+/// that move a file away and write a new one do both within a few milliseconds.
+priv const SETTLE_NS: u64 = 50_000_000
+
+/// How long that is waited for at the most.
+priv const SETTLE_MOST_NS: u64 = 400_000_000
+
+/// One event, as the kernel writes it.
+priv struct FileEvent {
+    /// The number of the folder it is about, or of the link.
+    watch: u32
+    mask: u32
+    /// The name in the folder.
+    name: str
+}
+
+/// Where changes are heard of.
+priv struct Ears {
+    /// What the system writes the events to, or -1 where it writes none.
+    fd: i32
+    other: i32
+    /// The folders and links that are watched, by their number, and their numbers.
+    paths: Map<u32, str>
+    numbers: Map<str, u32>
+    /// Whether everything is on a drive whose changes the system tells of, all of them.
+    whole: bool
+    /// When to look at everything, once it has settled, and since when that is wanted. 0 for never.
+    due: u64
+    since: u64
+}
+
+/// Listens to nothing.
+priv fn no_ears() -> Ears {
+    Ears { fd: -1, other: -1, paths: Map.new(), numbers: Map.new(), whole: false, due: 0, since: 0 }
+}
+
+/// Starts to listen, to nothing yet.
+priv fn open_ears() -> Ears needs { std.sys.Fs } {
+    let out = no_ears()
+    try {
+        let both = std.sys.pal_watch_linux_open()?
+        out.fd = both.ifd
+        out.other = both.ep
+    } catch { std.sys.IoError { .. } => () }
+    out
+}
+
+priv fn close_ears(mut e: Ears) needs { std.sys.Fs } {
+    std.sys.pal_watch_linux_close(e.fd, e.other)
+    e.fd = -1
+}
+
+/// Asks to be told of what happens in the folder at `path`, or to the file there.
+priv fn hear(mut e: Ears, path: str) needs { std.sys.Fs } {
+    if e.fd < 0 || e.numbers.contains(path) { return }
+    let place: [u8] = if path.len() == 0 { "." } else { path }
+    let number = std.sys.pal_watch_linux_add_watch(e.fd, place, WROTE | CLOSED | MOVED_OUT | MOVED_IN | MADE | REMOVED | REMOVED_SELF | MOVED_SELF)
+    if number < 0 {
+        // The system watches only so many. The rest is looked at.
+        e.whole = false
+        return
+    }
+    e.paths.insert(number.to_u32(), path.clone())
+    e.numbers.insert(path.clone(), number.to_u32())
+}
+
+/// Stops listening to `path` and everything in it, which is somewhere else now.
+priv fn unhear(mut e: Ears, path: str) needs { std.sys.Fs } {
+    let gone: Vec<str> = []
+    for one in e.numbers.keys_view() {
+        if one == path || one.starts_with("$path/") { gone.push(one.clone()) }
+    }
+    for one in gone {
+        if e.numbers.remove(one) is .Some(number) {
+            let _ = e.paths.remove(number)
+            let _ = std.sys.pal_watch_linux_rm_watch(e.fd, number.to_i32())
+        }
+    }
+}
+
+/// The folder that `path` is in.
+priv fn folder_around(path: str) -> str {
+    let out = parent_of(path)
+    if out.len() > 0 { out } else if path.starts_with("/") { "/" } else { "." }
+}
+
+/// The folder at `path`, or the nearest one around it that is there.
+priv fn standing_folder(path: str) -> str needs { std.sys.Fs } {
+    let at = std.path.normalize(path)
+    while at.len() > 1 && !file_exists(at) { at = folder_around(at) }
+    at
+}
+
+/// Listens to everything that the site is made of by `look`, and to where the rest of it would come.
+priv fn hear_all(mut e: Ears, site: Site, look: Look) needs { std.sys.Fs } {
+    if e.fd < 0 { return }
+    e.whole = true
+    let places: Vec<str> = []
+    for path in look.folders { hear(mut e, path) }
+    for path in look.links { hear(mut e, path) }
+    for dir in [site.content.clone(), site.public_dir.clone(), site.ui.clone(), site.ui_built.clone()] {
+        if dir.len() == 0 { continue }
+        let there = standing_folder(dir)
+        places.push(there.clone())
+        if there != std.path.normalize(dir) { hear(mut e, there) }
+    }
+    for path in look.included.keys_view() {
+        let there = standing_folder(folder_around(path))
+        hear(mut e, there)
+        places.push(there)
+    }
+    if !all_told(places) { e.whole = false }
+}
+
+/// The drives that tell of every change to their files. Others, such as a folder of Windows or of another
+/// machine, may change without a word.
+priv const TOLD: str = " ext2 ext3 ext4 btrfs xfs zfs f2fs bcachefs jfs tmpfs ramfs overlay "
+
+/// Whether all of `places` are on drives that tell of changes.
+priv fn all_told(places: Vec<str>) -> bool needs { std.sys.Fs } {
+    let mounts = read_text("/proc/self/mounts") ?? return false
+    for place in places {
+        let real = std.sys.Fs.resolve(place) ?? return false
+        if !TOLD.contains(" ${drive_of(real, mounts)} ") { return false }
+    }
+    true
+}
+
+/// The kind of drive that `path` is on by `mounts`, whose lines are a device, a folder and a kind each.
+priv fn drive_of(path: str, mounts: str) -> str {
+    let best: u64 = 0
+    let out = ""
+    for line in mounts.split("\n") {
+        let parts = line.split(" ")
+        if parts.len() < 3 { continue }
+        // The one mounted last hides those before it.
+        let at = parts[1].replace("\\040", " ")
+        if (at == "/" || path == at || path.starts_with("$at/")) && at.len() >= best {
+            best = at.len()
+            out = parts[2].clone()
+        }
+    }
+    out
+}
+
+/// The number in the four bytes of `bytes` at `at`, in the order this machine writes them.
+priv fn word_at(bytes: [u8], at: u64) -> u32 {
+    let out: u32 = 0
+    for i in 0..4 { out = out | (bytes[at + i].to_u32() << (i * 8).to_u32()) }
+    out
+}
+
+/// The events in `bytes`.
+priv fn events_in(bytes: [u8]) -> Vec<FileEvent> {
+    let out: Vec<FileEvent> = []
+    let at: u64 = 0
+    while at + 16 <= bytes.len() {
+        let len = word_at(bytes, at + 12).to_u64()
+        let end = std.num.min(at + 16 + len, bytes.len())
+        // The name is filled up with zeros.
+        let stop = at + 16
+        while stop < end && bytes[stop] != 0 { stop += 1 }
+        out.push(FileEvent { watch: word_at(bytes, at), mask: word_at(bytes, at + 4), name: std.text.from_utf8_lossy(bytes[at + 16..stop]) })
+        at = end
+    }
+    out
+}
+
+/// What is to be done about some events.
+priv struct Heard {
+    /// Files of the content that were written, all of them.
+    files: Vec<str> = []
+    /// Folders that came, and those that went.
+    came: Vec<str> = []
+    went: Vec<str> = []
+    /// Whether to look at everything once it has settled, and whether to do so at once.
+    later: bool = false
+    now: bool = false
+}
+
+/// What `events` mean for the site that is as `look` says.
+priv fn understand(events: Vec<FileEvent>, paths: Map<u32, str>, site: Site, look: Look) -> Heard {
+    let out = Heard {}
+    for one in events {
+        if one.mask & OVERFLOWED != 0 {
+            out.now = true
+            continue
+        }
+        let .Some(place) = paths.lookup(one.watch) else { continue }
+        if one.mask & (REMOVED_SELF | MOVED_SELF) != 0 {
+            out.went.push(place)
+            out.later = true
+            continue
+        }
+        if one.mask & UNWATCHED != 0 || is_leftover(one.name) { continue }
+        let path = join_path(place, one.name)
+        let included = look.included.contains(std.path.normalize(path))
+        let known = included || look.files.contains(path)
+        if one.mask & IS_FOLDER != 0 {
+            if one.mask & (MADE | MOVED_IN) != 0 && matters(path, site, look) {
+                out.came.push(path)
+                out.later = true
+            } else if one.mask & (REMOVED | MOVED_OUT) != 0 {
+                out.went.push(path)
+                out.later = true
+            }
+            continue
+        }
+        if !known && !matters(path, site, look) { continue }
+        let other = !included && look.files.lookup(path) is .Some(mark) && mark.use is .Other
+        if known && !other && one.mask & (CLOSED | MOVED_IN) != 0 {
+            if !out.files.contains(path) { out.files.push(path) }
+        } else {
+            out.later = true
+        }
+    }
+    out
+}
+
+/// Whether the site has something to do with `path`: it is in one of its folders, or leads to one, or to
+/// a file that a page includes.
+priv fn matters(place: str, site: Site, look: Look) -> bool {
+    let path = std.path.normalize(place)
+    for dir in [site.content.clone(), site.public_dir.clone(), site.ui.clone(), site.ui_built.clone()] {
+        if dir.len() == 0 { continue }
+        let at = std.path.normalize(dir)
+        if at == "." || at == path || path.starts_with("$at/") || at.starts_with("$path/") { return true }
+    }
+    for file in look.included.keys_view() {
+        if file == path || file.starts_with("$path/") { return true }
+    }
+    false
+}
+
+/// Takes what happened since the last time into `server`. Answers whether it changed.
+priv fn take_events(mut e: Ears, mut server: Server) -> bool needs { std.sys.Fs, std.sys.Clock, bloody.Watch } {
+    if e.fd < 0 { return false }
+    let changed = false
+    let buffer: [u8; 16384] = [0; 16384]
+    while true {
+        let got = std.sys.pal_watch_linux_read(e.fd, mut buffer)
+        if got <= 0 { break }
+        let heard = understand(events_in(buffer[0..got.to_u64()]), e.paths, server.site, server.looked)
+        for path in heard.went { unhear(mut e, path) }
+        // What was written into it before it is listened to is found by the look.
+        for path in heard.came { hear_tree(mut e, path) }
+        if heard.later || heard.now {
+            let now = std.sys.Clock.now()
+            if e.since == 0 { e.since = now }
+            e.due = if heard.now { now } else { std.num.min(now + SETTLE_NS, e.since + SETTLE_MOST_NS) }
+        }
+        if heard.files.len() == 0 { continue }
+        let before = server.included.clone()
+        if refresh_files(mut server, heard.files) { changed = true }
+        // A page can include a file from a folder nobody listened to yet.
+        if server.included != before { hear_all(mut e, server.site, server.looked) }
+    }
+    changed
+}
+
+/// Listens to the folder at `path` and those in it.
+priv fn hear_tree(mut e: Ears, path: str) needs { std.sys.Fs } {
+    hear(mut e, path)
+    let entries = try { std.sys.Fs.list(path)? } catch { std.sys.IoError { .. } => return }
+    for entry in entries {
+        if entry.kind is .Dir && !is_leftover(entry.name) { hear_tree(mut e, join_path(path, entry.name)) }
+    }
+}
+
+/// Looks at everything, and listens to what is new. Answers whether anything changed.
+priv fn look_again(mut e: Ears, mut server: Server) -> bool needs { std.sys.Fs, bloody.Watch } {
+    e.due = 0
+    e.since = 0
+    let changed = refresh_watched(mut server)
+    hear_all(mut e, server.site, server.looked)
+    changed
+}
+
+test "events are read as the kernel writes them" {
+    let bytes: Vec<u8> = []
+    let name: [u8; 8] = ['a', '.', 'm', 'd', 0, 0, 0, 0]
+    let numbers: Vec<u32> = [3, 8, 0, 8, 0xFFFFFFFF, 0x4000, 0, 0]
+    for i in 0..numbers.len() {
+        for shift in 0..4 { bytes.push(((numbers[i] >> (shift * 8).to_u32()) & 0xFF).to_u8()) }
+        if i == 3 { for c in name { bytes.push(c) } }
+    }
+    let events = events_in(bytes)
+    assert events.len() == 2 && events[0].watch == 3 && events[0].mask == CLOSED && events[0].name == "a.md"
+    assert events[1].mask == OVERFLOWED && events[1].name == ""
+}
+
+test "an event about a page is about its file, and others wait until nothing more happens" {
+    let site = Site { theme: Theme.plain(), content: "docs", public_dir: "public", ui: "ui", ui_built: "" }
+    let look = Look {}
+    look.files.insert("docs/a.md", Mark { len: 1, modified: 1, use: .Content })
+    look.files.insert("docs/x.png", Mark { len: 1, modified: 1, use: .Other })
+    look.included.insert("src/x.ts", Mark { len: 1, modified: 1, use: .Aside })
+    let paths: Map<u32, str> = Map.new()
+    paths.insert(1, "docs")
+    paths.insert(2, "src")
+    let hear: Vec<(str, u32, u32)> = [("a.md", CLOSED, 1), ("a.md", MOVED_IN, 1), ("x.ts", CLOSED, 2)]
+    for (name, mask, watch) in hear {
+        let one = understand([FileEvent { watch, mask, name: name.clone() }], paths, site, look)
+        assert one.files.len() == 1 && !one.later
+    }
+    let wait: Vec<(str, u32)> = [("a.md", MOVED_OUT), ("a.md", REMOVED), ("a.md", WROTE), ("b.md", CLOSED), ("x.png", CLOSED)]
+    for (name, mask) in wait {
+        let one = understand([FileEvent { watch: 1, mask, name: name.clone() }], paths, site, look)
+        assert one.files.len() == 0 && one.later
+    }
+    // What editors leave behind, a file beside one that is included, and a folder nobody listens to any more.
+    let skip: Vec<(str, u32)> = [(".a.md.swp", 1), ("a.md~", 1), ("y.ts", 2), ("a.md", 9)]
+    for (name, watch) in skip {
+        let one = understand([FileEvent { watch, mask: CLOSED, name: name.clone() }], paths, site, look)
+        assert one.files.len() == 0 && !one.later
+    }
+    let folder = understand([FileEvent { watch: 1, mask: MADE | IS_FOLDER, name: "new" }, FileEvent { watch: 1, mask: REMOVED | IS_FOLDER, name: "old" }], paths, site, look)
+    assert folder.came == ["docs/new"] && folder.went == ["docs/old"] && folder.later
+    assert understand([FileEvent { watch: 0xFFFFFFFF, mask: OVERFLOWED, name: "" }], paths, site, look).now
+}
+
+test "the site has to do with its folders, the way to them, and what it includes" {
+    let site = Site { theme: Theme.plain(), content: "./docs/pages", public_dir: "public", ui: "", ui_built: "" }
+    let look = Look {}
+    look.included.insert("lib/src/x.ts", Mark { len: 0, modified: 0, use: .Aside })
+    for path in ["docs", "docs/pages", "docs/pages/a/b.md", "public/x", "lib", "lib/src/x.ts"] { assert matters(path, site, look) }
+    for path in ["doc", "docs/other", "lib/src/y.ts", "out/index.html"] { assert !matters(path, site, look) }
+}
+
+test "the drive that a path is on is the last one mounted around it" {
+    let mounts = "/dev/sdc / ext4 rw 0 0\nC:\\134 /mnt/c 9p rw 0 0\ntmpfs /tmp tmpfs rw 0 0\nx /mnt/my\\040disk fuse.sshfs rw 0 0\n"
+    for (path, kind) in [("/home/x/docs", "ext4"), ("/mnt/c/Users/x", "9p"), ("/mnt/cd", "ext4"), ("/tmp", "tmpfs"), ("/mnt/my disk/a", "fuse.sshfs")] {
+        assert drive_of(path, mounts) == kind
+    }
+}
