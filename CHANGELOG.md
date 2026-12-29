@@ -10,6 +10,7 @@ its release until you move it to another one.
 - **The program `bloody`.** It makes a site from Markdown and a settings file, `bloody.json`, with nothing to compile
   and no Blood to install. A site of 100 pages builds in less than a tenth of a second. Its commands are `new`, `dev`,
   `build`, `check`, `preview`, `eject` and `schema`.
+- **`install.sh`** puts that program on Linux on x86-64, and in WSL, with one command. It checks the download first.
 - **`bloody eject`** turns the settings into a program in Blood, for a site that needs components of its own. The
   built site stays the same.
 - **A JSON Schema of `bloody.json`**, so that editors complete the settings and explain them. A mistake in the file is
