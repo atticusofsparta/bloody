@@ -32,6 +32,7 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 | `site/content/docs` | The pages: `(guide)`, `ui` and `headless`. The API pages are made from `site/reference` |
 | `site/ui` | The live views, one Blood file each |
 | `site/reference` | What `scripts/reference.sh` captured, and the plan for it |
+| `skills/bloody` | What an agent reads to write docs with Bloody. bloodydocs.com hands it out |
 | `scripts` | What the tables below name |
 
 ## On Windows
@@ -58,6 +59,7 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/check-examples.sh` | That the Blood examples in the pages compile, pass their tests and print what the page says |
 | `scripts/otel-test.sh` | What `bloody.otel` sends, against a collector that is strict about the protocol. Needs Python 3 |
 | `scripts/settings-test.sh` | The program `bloody` from `new` to `build`, and that `eject` changes no file of a site. Needs Python 3 and curl |
+| `python3 scripts/skill-test.py` | That `skills/bloody` and the `AGENTS.md` of a new site fit the program: every example, command, component and setting. Needs Python 3 |
 | `scripts/release.sh` | That the ready-made program builds, makes and serves a new site, and on Linux runs in a system with nothing else in it. Leaves it in `out/release`. Needs curl |
 | `scripts/install-test.sh` | That `site/public/install.sh` installs what `release.sh` left, and nothing that was changed on the way |
 | `scripts/new-test.sh` | That a stranger can start a site: from a tagged copy of this folder, with empty caches |
@@ -65,10 +67,11 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/version.sh` | That every file names the same release and the same Blood |
 | `scripts/reference.sh --check site` | That the captured API files match the code |
 | `python3 scripts/serve-test.py PROGRAM site/out` | `serve` over the network: with callers that are slow, broken or up to no good, with few open files, and alone in an empty system. Needs Python 3 |
+| `node scripts/hosting-test.mjs site/out RULES` | What `hosting` writes for Vercel, Cloudflare Pages and Netlify, with stand-ins for the hosts. With the address of a site in place of both, that site |
 | `node scripts/search-test.mjs` | The part of search that runs in the browser |
 | `node scripts/dev-test.mjs http://localhost:3000/docs [<its file>]` | How a running dev server treats slow and idle connections and, with the file of the page, how it tells an open page of edits |
 
-Only the last two need Node.js. One workflow runs on a server: `.github/workflows/program-mac.yml` builds and tries the program for the
+Only the last three need Node.js. One workflow runs on a server: `.github/workflows/program-mac.yml` builds and tries the program for the
 Mac, at a tag or when somebody starts it. The rest runs where you do.
 
 ## Before you open a pull request

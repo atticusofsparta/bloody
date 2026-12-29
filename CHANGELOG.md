@@ -13,6 +13,19 @@ its release until you move it to another one.
 - **An MCP server** in it, at `/mcp` and `/api/mcp`, with which agents search, read and list the docs. `llms.txt` names it.
 - `/api/search?q=words` in it answers a search as JSON.
 - `serve` in `bloody.json`, and `Site.serve`, set or leave out these addresses.
+- **Agents get Markdown at a page's own address** on Vercel, Cloudflare Pages and Netlify too, with the rules that `bloody hosting vercel`,
+  `cloudflare` or `netlify` prints. Put them where it says. `bloody serve` needs none.
+- **Skills.** Every site with an `origin` and a `description` has a `/skill.md`, which tells an agent what the docs are about and how to
+  read them. `skills` names a folder of your own ones, which are published with the site for `npx skills add`. `docsSkill: false`, or
+  `Site.docs_skill`, leaves out the first.
+- **Folders and the home page as Markdown:** `/docs/guides.md` lists the pages of a folder, and `/index.md` those of the site.
+- `404.md`, for programs that ask for Markdown that is not there. `serve`, `preview` and `dev` send it, and hosts with the rules above.
+- `/.well-known/mcp.json` in `bloody serve`, with the address of the MCP server, for a site with an `origin`.
+- Each page of the docs says what it is as JSON-LD. `publisher`, with `name`, `url` and `logo`, says whose it is.
+- "List of all pages" in the menu beside "Copy page" leads to `llms.txt`.
+- **A skill for writing docs with Bloody**, at `https://bloodydocs.com/skill.md` and in `skills/bloody` of the repository.
+- `bloody new` writes an `AGENTS.md`, which tells coding agents how to work on the site.
+- `bloody check --json` prints what it found for programs, with the file and the line.
 - `--host` takes its address after a space too: `--host 0.0.0.0`.
 - For programs of your own: `bloody.serve_built`, `bloody.serve_folder`, and `bloody.search.Library`, which answers whole questions.
 - `lede` in the theme's options says what stands under the title of a page: its `description` as before, its first
@@ -29,6 +42,11 @@ its release until you move it to another one.
 ### Changed
 
 - A build writes `.bloody-site.json` to its folder, which `serve` reads. A static host does not need it.
+- Links in the published Markdown are whole addresses and lead to Markdown. Each page of it names the list of all pages in its first lines.
+- `llms.txt` says how long the text of all pages is. With more than 50,000 bytes it is split into a list for each folder, since agents cut
+  off what is longer than they read at once.
+- The address of a folder without a page has a preview of its own in chats, and names the page it leads to with a whole address.
+- `check` names the right line for a link to a heading that is not on the page of a folder.
 - A program that calls `bloody.run` from a function with its own list of services needs `std.sys.Signals` there too. With
   `needs { bloody.System }`, as new sites have it, nothing changes.
 - The sitemap has the `date` of a page when neither Git nor `updated` tells when it changed, as in a container that

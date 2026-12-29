@@ -104,12 +104,18 @@ out/
     install/
       index.html          The page at /docs/install
     install.md            The same page as Markdown
+  docs.md                 The pages of the docs as a list, and so for every folder
   assets/                 Stylesheet, script and search index
   404.html
+  404.md                  The same for a program that asked for Markdown
   sitemap.xml
   robots.txt
-  llms.txt                See Pages for language models
+  llms.txt                From here on, see Pages for language models
   llms-full.txt
+  index.md
+  skill.md
+  .well-known/
+    agent-skills/
 :::
 
 Everything in `public` is copied to the top of `out`. A file there with the name of one above takes its place, such as your own
@@ -126,6 +132,8 @@ Any host that serves files will do. Two things to look for:
 - `/docs/install` has to be answered with `docs/install/index.html`. GitHub Pages, Cloudflare Pages, Netlify and nginx with
   `try_files $uri $uri/index.html` do.
 - `404.html` should be shown for addresses that lead nowhere.
+
+When you copy the folder, copy what starts with a dot too: programs look in `.well-known`.
 
 The addresses of the stylesheet, the script and the search index have a hash of their contents in them, so a host may let browsers keep
 `/assets` for good.
@@ -173,6 +181,46 @@ location /docs {
 ```
 
 Its MCP server is then at `/docs/mcp`. [`serve`](./reference/settings.md#serve) in `bloody.json` has it elsewhere, or not at all.
+
+### Markdown at a page's own address [#hosting-rules]
+
+Some coding agents ask for a page with `Accept: text/markdown`. They can read its Markdown, which is a small part of the size of its HTML.
+`bloody serve` answers that by itself. Another host has to be told, and `bloody hosting` writes what it needs to know:
+
+| Host | Write the rules with | Then |
+|---|---|---|
+| Vercel | `bloody hosting vercel > public/vercel.json` | Build, and publish the folder `out` as it is, with `vercel deploy out` |
+| Cloudflare Pages | `bloody hosting cloudflare > public/_worker.js` | Build and publish |
+| Netlify | `bloody hosting netlify > netlify/edge-functions/markdown.js`, in a folder that you make first | Publish from the folder of the project |
+
+With a site in Blood it is `blood run -- hosting vercel`. The rules are yours from then on: add your own to them. Those for Vercel hold
+addresses of your site, so write them again after a change of `root`, `base_url`, the languages or the routes.
+
+An address of Markdown that leads nowhere gets a few lines that name the list of all pages, and not a whole page of HTML. That does not
+work on Netlify.
+
+On Cloudflare Pages the worker is asked for every file, and a plan has a number of requests a day. To leave out those that need no rule,
+write this to `public/_routes.json`:
+
+```json title="public/_routes.json"
+{ "version": 1, "include": ["/*"], "exclude": ["/assets/*"] }
+```
+
+With nginx on a server of your own, run [`bloody serve`](#serve-it-yourself) and have nginx pass everything on to it. It needs no such rules then.
+
+GitHub Pages takes no rules. Agents find the Markdown there by [`llms.txt`](./language-models.md) and by the addresses with `.md`, which
+work on every host.
+
+To see whether it works, ask for a page as an agent does:
+
+```console
+$ curl -sI -H "Accept: text/markdown" https://tidy.example.com/docs/install
+HTTP/2 200
+content-type: text/markdown; charset=utf-8
+vary: Accept
+```
+
+We test these rules against a built site with stand-ins for the hosts, so ask your site as above once it is published.
 
 ### GitHub Pages
 

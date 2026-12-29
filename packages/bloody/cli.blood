@@ -15,6 +15,9 @@ commands:
   preview   serve the files `build` wrote
   serve [FOLDER]
             serve a built site in production, with search and an MCP server
+  hosting HOST
+            write the rules with which a host sends Markdown to who asks for
+            it: vercel, cloudflare or netlify
   help      show this text
 
 options:
@@ -23,6 +26,7 @@ options:
   --host ADDRESS   listen on that address and not only for this machine;
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --json           with `check`: print what it found as JSON, for programs
 
 An option's value can also follow `=`, as in --port=4000."
 
@@ -34,10 +38,13 @@ priv struct Args {
     port_given: bool = false
     host: str = "127.0.0.1"
     out: str = ""
+    /// What `hosting` is asked for.
+    target: str = ""
+    json: bool = false
     bad: str = ""
 }
 
-priv const COMMANDS: str = "dev build check preview serve help"
+priv const COMMANDS: str = "dev build check preview serve hosting help"
 
 priv fn parse_args(args: Vec<str>) -> Args {
     let parsed = Args {}
@@ -48,6 +55,10 @@ priv fn parse_args(args: Vec<str>) -> Args {
         if !arg.starts_with("-") {
             if parsed.command == "serve" && parsed.out.len() == 0 {
                 parsed.out = arg
+                continue
+            }
+            if parsed.command == "hosting" && parsed.target.len() == 0 {
+                parsed.target = arg
                 continue
             }
             if parsed.command.len() > 0 {
@@ -93,11 +104,13 @@ priv fn parse_args(args: Vec<str>) -> Args {
                 i += 1
             }
             parsed.host = if value.len() == 0 { "0.0.0.0" } else if value == "localhost" { "127.0.0.1" } else { value }
+        } else if arg == "--json" {
+            parsed.json = true
         } else if arg == "-h" || arg == "--help" {
             parsed.command = "help"
             return parsed
         } else {
-            let meant = nearest(name, ["--port", "--host", "--out", "--help"])
+            let meant = nearest(name, ["--port", "--host", "--out", "--json", "--help"])
             parsed.bad = if meant.len() > 0 { "unknown option `$name`; did you mean `$meant`?" } else { "unknown option `$name`" }
             return parsed
         }
@@ -106,6 +119,8 @@ priv fn parse_args(args: Vec<str>) -> Args {
         let command = parsed.command
         let meant = nearest(command, COMMANDS.split(" "))
         parsed.bad = if meant.len() > 0 { "unknown command `$command`; did you mean `$meant`?" } else { "unknown command `$command`" }
+    } else if parsed.json && parsed.command != "check" {
+        parsed.bad = "`--json` is for `check`"
     }
     parsed
 }
@@ -144,6 +159,8 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
 
     if args.command == "serve" { return serve_command(own.out, args) }
 
+    if args.command == "hosting" { return hosting_command(own, args.target) }
+
     if args.command == "dev" {
         add_history(mut own)
         try { serve_watched(own, at)? } catch { e => return report([e]) }
@@ -151,9 +168,21 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
     }
     let whole = Watch.began(args.command)
     add_history(mut own)
-    let status = check_or_build(own, args.command)
+    let status = if args.json { check_as_json(own) } else { check_or_build(own, args.command) }
     Watch.ended(whole)
     status
+}
+
+/// Prints the rules for `host`, and says on the side where they go.
+priv fn hosting_command(site: Site, host: str) -> u8 needs { std.sys.Stdio } {
+    for one in HOSTS {
+        if one.0 != host { continue }
+        std.sys.Stdio.write_out(site.hosting(host)) ?? ()
+        std.sys.Stdio.eprintln("bloody: keep this as ${one.1}, such as with `> ${one.1}`")
+        return 0
+    }
+    std.sys.Stdio.eprintln(if host.len() == 0 { "bloody: say for which host: ${host_names()}" } else { "bloody: there are no rules for `$host`, only for ${host_names()}" })
+    2
 }
 
 /// Does what `serve` says, for the site built to `dir`. Answers the exit status, which is 0 when the
@@ -222,6 +251,22 @@ priv fn check_or_build(own: Site, command: str) -> u8 needs { bloody.System } {
     0
 }
 
+/// Runs `check` for a program: what it found is JSON on the standard output, and nothing else is said.
+priv fn check_as_json(own: Site) -> u8 needs { bloody.System } {
+    let server = Server.new(own)
+    let _ = refresh_watched(mut server)
+    while check_watched(mut server) {}
+    let wrong = one_by_one(server.wrong())
+    let pages: u64 = 0
+    for src in server.sources { pages += src.pages.len() }
+    let notes: Vec<Error> = if wrong.len() == 0 { server.notes() } else { [] }
+    for e in wrong { Watch.failed(e.path, e.message) }
+    Watch.counted("pages", pages)
+    Watch.counted("problems", wrong.len())
+    std.sys.Stdio.write_out(found_as_json(pages, wrong, notes)) ?? ()
+    if wrong.len() == 0 { 0 } else { 1 }
+}
+
 /// Prints a line about `path`, or about nothing in particular, and tells whoever is watching.
 priv fn say(level: Level, path: str, message: str) needs { std.sys.Stdio, bloody.Watch } {
     let kind = if level is .Warning && path.len() > 0 { "note: " } else { "" }
@@ -237,17 +282,11 @@ priv fn say_notes(notes: Vec<Error>) needs { std.sys.Stdio, bloody.Watch } {
 
 /// Prints what is wrong, one problem a line, and answers the exit status for it.
 priv fn report(errors: Vec<Error>) -> u8 needs { std.sys.Stdio, bloody.Watch } {
-    let lines: u64 = 0
-    for e in errors {
-        // `build` joins its problems into one error with a line for each.
-        for line in "${e.path}: ${e.message}".split("\n") {
-            let cut = bloody.html.find_or_end(line, ": ", 0)
-            let path = if cut < line.len() { line[0..cut].clone() } else { "" }
-            let message = if cut < line.len() { line[cut + 2..].clone() } else { line.clone() }
-            Watch.failed(path, message)
-            say(.Error, path, message)
-            lines += 1
-        }
+    let all = one_by_one(errors)
+    let lines = all.len()
+    for e in all {
+        Watch.failed(e.path, e.message)
+        say(.Error, e.path, e.message)
     }
     Watch.counted("problems", lines)
     if lines > 1 { std.sys.Stdio.eprintln("bloody: $lines problems") }
@@ -273,4 +312,6 @@ test "the command line is parsed" {
     assert parse_args(["--port"]).bad.contains("needs a value")
     assert parse_args(["build", "--help"]).command == "help"
     assert parse_args([]).command == ""
+    assert parse_args(["check", "--json"]).json && parse_args(["--json", "check"]).bad == "" && parse_args(["build", "--json"]).bad.contains("`check`")
+    assert parse_args(["hosting", "vercel"]).target == "vercel" && parse_args(["hosting", "a", "b"]).bad.contains("unexpected `b`")
 }
