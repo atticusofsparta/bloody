@@ -22,6 +22,7 @@ priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
         feedback: feedback_of(value_at(root, "feedback")),
         lang: lang.clone(),
         labels: labels_of(bloody.Labels.of(lang), value_at(root, "labels")),
+        serve: serve_of(value_at(root, "serve")),
         vars: match value_at(root, "vars") { .Some(vars) => pairs_of(vars), .None => [] },
         math: flag_at(root, "math", false),
         whole_assets: flag_at(root, "wholeAssets", false),
@@ -163,6 +164,16 @@ priv fn feed_of(node: Node) -> bloody.Feed {
         description: text_at(node, "description"),
         folder: text_at(node, "folder"),
         limit: number_at(node, "limit", 50),
+    }
+}
+
+priv fn serve_of(given: Option<Node>) -> bloody.Serve {
+    let usual = bloody.Serve {}
+    let .Some(node) = given else { return usual }
+    bloody.Serve {
+        mcp: if value_at(node, "mcp") is .Some(_) { texts_at(node, "mcp").filter { one => one.len() > 0 } } else { usual.mcp.clone() },
+        search: text_at(node, "search", usual.search),
+        origins: texts_at(node, "origins"),
     }
 }
 
