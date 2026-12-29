@@ -25,7 +25,23 @@ priv fn push_said(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Sourc
         out.push_str(draw(site, src, node))
         return
     }
-    out.push_str(sidebar_row(site, src, node))
+    push_usual(mut out, node)
+}
+
+/// `sidebar_row`.
+priv fn push_usual(mut out: std.bytes.Bytes, node: bloody.Node) {
+    match node {
+        bloody.Node.Page { name, icon, badge, .. } => {
+            push_plain(mut out, icon, name)
+            if badge.len() > 0 {
+                out.push_str(" <small>")
+                esc(mut out, badge)
+                out.push_str("</small>")
+            }
+        }
+        bloody.Node.Folder { name, icon, .. } => push_plain(mut out, icon, name)
+        bloody.Node.Separator { name, icon } => push_plain(mut out, icon, name)
+    }
 }
 
 /// An icon and a name with no element of its own.
@@ -178,7 +194,13 @@ priv fn push_page_tree(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.
     esc(mut out, f.words.pages)
     out.push_str("\">")
     let level = std.num.parse_u64(setting(site, "open")) ?? 0
-    push_tree(mut out, site, src, src.sidebar(f.url), f.url, level)
+    let root = if src.find(f.url) is .Some(i) { src.pages[i].root.clone() } else { "" }
+    // What `Source.sidebar` answers, which for a site of many pages is too much to copy for each.
+    let at = src.roots.len()
+    for i in 0..src.roots.len() {
+        if root.len() > 0 && src.roots[i].tag == root { at = i }
+    }
+    if at < src.roots.len() { push_tree(mut out, site, src, src.roots[at].nodes, f.url, level) } else { push_tree(mut out, site, src, src.tree, f.url, level) }
     out.push_str("</nav>\n")
 }
 
