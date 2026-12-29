@@ -355,6 +355,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
         let media = media_of(src, rendered[s])
         // Each page is written as Markdown once, for its own file and for the one that has them all.
         let full = llms_start(here, src, true)
+        let holders = holders_of(src)
         for i in 0..src.pages.len() {
             let draw = here.theme.page
             // What was rendered is needed no longer, and a big site has much of it.
@@ -362,11 +363,16 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
             let html = draw(here, src, View { index: i, body })
             let local = decode_address(here.local_path(src.pages[i].url))
             drawn.push(Drawn { file: if local == "/" { "index.html" } else { "$local/index.html" }, html: html.clone() })
-            let twin = twin_of(here, src.pages[i], mut opts)
+            let top = twin_top(here, src.pages[i])
+            let text = twin_text(here, src, src.pages[i], mut opts)
+            let twin = "${with_index(here, top)}$text"
             put(mut out, decode_address(here.local_path(here.markdown_url(src.pages[i].url))), twin)?
+            // Some programs look for the Markdown of a folder's page in the folder.
+            if local != "/" && (holders.contains(src.pages[i].url) || src.pages[i].url == here.docs_url()) { put(mut out, "$local/index.md", twin)? }
             if in_full(src.pages[i]) {
-                full.push_str(twin)
-                full.push_str("\n\n")
+                full.push_str(top)
+                full.push_str(text)
+                full.push_byte('\n')
             }
             pages += 1
         }
@@ -378,7 +384,9 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
         put_media(mut out, here, media)?
         Watch.ended(copying)
         let prefix = lang_prefix(here)
-        put(mut out, "$prefix/llms.txt", here.llms(src, false))?
+        let index = here.llms(src, false)
+        put(mut out, "$prefix/llms.txt", index)?
+        for file in folder_twins(here, src, index) { put(mut out, file.path, file.text)? }
         put_bytes(mut out, "$prefix/llms-full.txt", full.view_of())?
         for feed in here.feeds {
             put(mut out, "$prefix${feed.path}.xml", here.atom(src, feed))?
@@ -394,6 +402,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     put(mut out, "assets/graph.json", graph)?
     let missing = here.theme.not_found
     drawn.push(Drawn { file: "404.html", html: missing(here, sources[0], false).clone() })
+    put(mut out, "404.md", missing_markdown(here))?
     let shared = shared_for(known, drawn, more_texts)
     for one in drawn { put(mut out, one.file, finish(mut shared, one.html))? }
     for file in shared.files { put(mut out, "assets/${file.path}", file.text)? }

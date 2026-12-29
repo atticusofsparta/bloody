@@ -1,5 +1,5 @@
-/// The files a site gives to programs and not to people: `sitemap.xml`, `robots.txt`, `llms.txt`,
-/// and every page as Markdown.
+/// The files a site gives to programs and not to people: `sitemap.xml`, `robots.txt` and `llms.txt`.
+/// The Markdown of the pages is in `twins.blood`.
 namespace bloody
 
 /// `sitemap.xml`: the address of every page and route, for search engines. Empty without an
@@ -68,8 +68,9 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
         let opts = render_options(site, src)
         for page in src.pages {
             if !in_full(page) { continue }
-            out.push_str(twin_of(site, page, mut opts))
-            out.push_str("\n\n")
+            out.push_str(twin_top(site, page))
+            out.push_str(twin_text(site, src, page, mut opts))
+            out.push_byte('\n')
         }
         return out.into_str() ?? ""
     }
@@ -151,35 +152,6 @@ priv fn push_routes(mut out: std.bytes.Bytes, site: Site) {
         if route.description.len() > 0 { out.push_str(": ${bloody.html.squash(route.description)}") }
         out.push_byte('\n')
     }
-}
-
-/// The page at `index` as Markdown: its title, its address, its description and its text, with
-/// components written out as plain Markdown.
-pub fn Site.page_markdown(site: Site, src: Source, index: u64) -> str {
-    let opts = render_options(site, src)
-    twin_of(site, src.pages[index], mut opts)
-}
-
-/// `page` as Markdown. `opts` are the same for every page of its source.
-priv fn twin_of(site: Site, page: Page, mut opts: bloody.markdown.Options) -> str {
-    let out = std.bytes.Bytes.with_capacity(page.body.len() + 256)
-    out.push_str("# ")
-    out.push_str(page.title)
-    out.push_str("\n\n")
-    if site.origin.len() > 0 {
-        out.push_str("Source: ")
-        out.push_str(site.full_url(page.url))
-        out.push_str("\n\n")
-    }
-    if page.description.len() > 0 {
-        out.push_str("> ")
-        out.push_str(bloody.html.squash(page.description))
-        out.push_str("\n\n")
-    }
-    opts.file = page.file.clone()
-    out.push_str(bloody.markdown.to_markdown(page.body, opts).trim())
-    out.push_byte('\n')
-    out.to_str() ?? ""
 }
 
 /// `assets/graph.json`: every page of `src`, and which link to each other. `bodies` are its

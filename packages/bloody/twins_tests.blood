@@ -1,0 +1,84 @@
+/// What a program finds beside the HTML: each page as Markdown, folders, and where to go when lost.
+namespace bloody
+
+priv fn told_site() -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    let site = site_with([
+        File { path: "index.md", text: "---\ntitle: Welcome\ndescription: What it does.\n---\n\nSee [the rules](./guide/rules.md#order), [a guide](/docs/guide), [Speed](/speed) and [me](#here).\n\n## Here\n\n`[x](/docs/guide/rules)` stays.\n\n```md\n[y](/docs/guide/rules)\n```\n\n![A](/a.png) [out](https://other.example/docs) [z](//cdn.example/x)\n" },
+        File { path: "guide/rules.md", text: "---\ntitle: Rules\ndescription: Say what goes where.\n---\n\n## Order\n\nFirst things first.\n" },
+        File { path: "guide/more/deep.md", text: "Deep text.\n" },
+        File { path: "guide/more/secret.md", text: "---\nindex: false\n---\n\nNot for lists.\n" },
+        File { path: "tools/index.md", text: "---\ntitle: Tools\n---\n\nAll of them.\n" },
+        File { path: "tools/saw.md", text: "It cuts.\n" },
+        File { path: "guide/meta.json", text: "{ \"title\": \"The guide\" }" },
+    ])?
+    std.sys.Fs.make_dir_all("/work/public")?
+    std.sys.write_text("/work/public/a.png", "a picture")?
+    site.origin = "https://tidy.example"
+    site.description = "Keeps folders in order."
+    site.routes = [Route { url: "/", title: "Home", render: empty_page }, Route { url: "/speed", title: "Speed", render: empty_page }]
+    site
+}
+
+test "a page as Markdown says where it is from and where all pages are, and leads on to Markdown" {
+    provide { std.sys.MemFs } {
+        let _ = build(told_site()?)?
+        let twin = std.sys.Fs.read_text("/work/out/docs.md")?
+        assert twin.starts_with("# Welcome\n\nSource: https://tidy.example/docs\nAll pages: https://tidy.example/llms.txt\n\n> What it does.\n\n")
+        assert twin.contains("[the rules](https://tidy.example/docs/guide/rules.md#order)")
+        assert twin.contains("[a guide](https://tidy.example/docs/guide.md)")
+        assert twin.contains("[Speed](https://tidy.example/speed) and [me](#here)")
+        assert twin.contains("`[x](/docs/guide/rules)` stays.") && twin.contains("\n[y](/docs/guide/rules)\n")
+        assert twin.contains("![A](https://tidy.example/a.png) [out](https://other.example/docs) [z](//cdn.example/x)")
+        // The file with all of them says it once, at its top.
+        let full = std.sys.Fs.read_text("/work/out/llms-full.txt")?
+        assert full.contains("# Rules\n\nSource: https://tidy.example/docs/guide/rules\n\n> Say what goes where.") && !full.contains("All pages: ")
+        assert std.sys.Fs.read_text("/work/out/llms-full.txt")? == told_site()?.llms(told_site()?.load()?, true)
+    }
+}
+
+test "every folder has Markdown, at its address and in it" {
+    provide { std.sys.MemFs } {
+        let _ = build(told_site()?)?
+        let guide = std.sys.Fs.read_text("/work/out/docs/guide.md")?
+        assert guide == "# The guide\n\nAll pages: https://tidy.example/llms.txt\n\nThese pages are in https://tidy.example/docs/guide.\n\n- [Rules](https://tidy.example/docs/guide/rules.md): Say what goes where.\n- [More](https://tidy.example/docs/guide/more.md): a folder with more pages\n"
+        assert std.sys.Fs.read_text("/work/out/docs/guide/index.md")? == guide
+        let more = std.sys.Fs.read_text("/work/out/docs/guide/more.md")?
+        assert more.contains("# More\n") && more.contains("[Deep](") && !more.contains("ecret")
+        assert std.sys.Fs.read_text("/work/out/docs/tools/index.md")? == std.sys.Fs.read_text("/work/out/docs/tools.md")?
+        assert std.sys.Fs.read_text("/work/out/docs/index.md")? == std.sys.Fs.read_text("/work/out/docs.md")?
+        assert !std.sys.Fs.exists("/work/out/docs/guide/rules/index.md")?
+        // The home page has no text of its own that Markdown could hold, so it is the list of pages.
+        assert std.sys.Fs.read_text("/work/out/index.md")? == std.sys.Fs.read_text("/work/out/llms.txt")?
+    }
+}
+
+test "folders that hold nothing but each other keep their names" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "Hello.\n" },
+            File { path: "a/b/c.md", text: "Deep.\n" },
+            File { path: "a/meta.json", text: "{ \"title\": \"Outer\" }" },
+            File { path: "a/b/meta.json", text: "{ \"title\": \"Inner\" }" },
+        ])?
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/docs/a.md")? == "# Outer\n\nAll pages: /llms.txt\n\nThese pages are in /docs/a.\n\n- [Inner](/docs/a/b.md): a folder with more pages\n"
+        assert std.sys.Fs.read_text("/work/out/docs/a/b.md")?.starts_with("# Inner\n")
+    }
+}
+
+test "a missing address of Markdown is answered in a few words" {
+    provide { std.sys.MemFs } {
+        let _ = build(told_site()?)?
+        let lost = respond_built("/work/out", "", "/docs/nothing.md")
+        assert lost.status == 404 && lost.kind == "text/markdown; charset=utf-8" && lost.body.len() < 300
+        assert std.text.from_utf8_lossy(lost.body).contains("https://tidy.example/llms.txt")
+        assert respond_built("/work/out", "", "/docs/nothing").kind == HTML
+    }
+}
+
+test "the end of a block of code is told from a line in it" {
+    let site = Site { title: "Tidy", theme: Theme.plain(), origin: "https://tidy.example" }
+    let src = Source { base_url: "/docs", pages: [], tree: [] }
+    let kept = "````md\n```\n[a](/a)\n```\n[b](/b)\n````\n"
+    assert markdown_links(site, src, "$kept[c](/c) `` ` `` [d](/d \"D\") `open [e](/e)") == "$kept[c](https://tidy.example/c) `` ` `` [d](https://tidy.example/d \"D\") `open [e](https://tidy.example/e)"
+}
