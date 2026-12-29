@@ -112,18 +112,26 @@ priv const ENVIRONMENTS: str = "matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix s
 
 /// What `name` stands for in `table`, or empty.
 priv fn look(table: str, name: str) -> str {
+    let t: [u8] = table
     let from: u64 = 0
-    while from < table.len() {
-        let end = bloody.html.find_or_end(table, " ", from)
-        let stop = bloody.html.find_or_end(table, " ", end + 1)
-        if table[from..end] == name { return table[end + 1..stop].clone() }
+    while from < t.len() {
+        let end = word_stop(t, from)
+        let stop = word_stop(t, end + 1)
+        if end - from == name.len() && table[from..end] == name { return table[end + 1..stop].clone() }
         from = stop + 1
     }
     ""
 }
 
+/// Where the word that starts at `from` ends: at the next space, or with `s`.
+priv fn word_stop(s: [u8], from: u64) -> u64 {
+    let at = from
+    while at < s.len() && s[at] != ' ' { at += 1 }
+    at
+}
+
 priv fn lists(words: str, name: str) -> bool {
-    for word in words.split(" ") {
+    for word in words.split_views(" ") {
         if word == name { return true }
     }
     false
