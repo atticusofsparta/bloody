@@ -58,10 +58,18 @@ test "the sentence over a chart is the same for whoever is first" {
     assert standing(rows_of(r, r.measures[2]), "points", true) == "Ccc is first at 90\u{a0}points. Bloody is second at 50\u{a0}points."
 }
 
-test "the count of first places is taken at one size of the site" {
+test "the count of first places covers the charts that are shown at one size of the site" {
     let r = read_results(SAMPLE)?
-    assert score(r, 100) == "With 100 pages, Bloody is first in 1 of 2 measures and Ccc in 1."
-    assert score(r, 1000) == "With 1,000 pages, Bloody is first in none of 2 measures, Aaa in 1 and Ccc in 1."
+    assert score(r, 100) == "With 100 pages, Bloody is first in 1 of the 2 charts on this page and Ccc in 1."
+    assert score(r, 1000) == "With 1,000 pages, Bloody is first in none of the 2 charts on this page, Aaa in 1 and Ccc in 1."
+    // A measure that was taken at one size only is on the page whatever the switch says.
+    let _small = r.measures.remove(0)?
+    assert score(r, 100) == "With 100 pages, Bloody is first in none of the 2 charts on this page, Aaa in 1 and Ccc in 1."
+    for at in r.content.pages {
+        let shown: u64 = 0
+        for subject in subjects(r) { shown += shown_at(subject, at).len() }
+        assert shown == 2
+    }
 }
 
 test "results that do not fit together stop the build" {

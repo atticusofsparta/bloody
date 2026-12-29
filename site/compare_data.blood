@@ -232,24 +232,24 @@ priv fn standing(rows: Vec<Row>, unit: str, higher: bool) -> str {
     out
 }
 
-/// How often each tool is first among the measures of a site with `pages` pages, this one named
-/// before the others.
+/// How often each tool is first, this one named before the others. It counts every chart that the
+/// page shows while the switch is at `pages`, and no other.
 priv fn score(r: Results, pages: u64) -> str {
     let wins: Vec<(str, u64)> = []
-    let of: u64 = 0
     let ours = ""
     let own: u64 = 0
+    let shown: Vec<Vec<Row>> = []
+    for subject in subjects(r) {
+        for m in shown_at(subject, pages) { shown.push(rows_of(r, m)) }
+    }
+    let of = shown.len()
     for tool in r.frameworks {
         let count: u64 = 0
-        let seen: u64 = 0
-        for m in r.measures {
-            if m.pages is .Some(n) && n != pages { continue }
-            seen += 1
-            for row in rows_of(r, m) {
+        for rows in shown {
+            for row in rows {
                 if row.name == tool.name && row.place == 1 { count += 1 }
             }
         }
-        of = seen
         if tool.id == OURS {
             ours = tool.name.clone()
             own = count
@@ -258,7 +258,7 @@ priv fn score(r: Results, pages: u64) -> str {
         }
     }
     wins.sort_by { a, b => if a.1 == b.1 { std.text.cmp(a.0, b.0) } else { b.1.cmp(a.1) } }
-    let parts: Vec<str> = ["$ours is first in ${if own == 0 { "none" } else if own == of { "all" } else { "$own" }} of $of measures"]
+    let parts: Vec<str> = ["$ours is first in ${if own == 0 { "none" } else if own == of { "each" } else { "$own" }} of the $of charts on this page"]
     for (name, count) in wins { parts.push("$name in $count") }
     "With ${thousands("$pages")} pages, ${listed(parts)}."
 }
@@ -267,6 +267,17 @@ priv fn score(r: Results, pages: u64) -> str {
 priv struct Subject {
     group: str
     at: Vec<Measure>
+}
+
+/// The measures of `s` that the page shows while the switch is at `pages`: all of one size. One that
+/// was taken at a single size has nothing to switch, and is always shown.
+priv fn shown_at(s: Subject, pages: u64) -> Vec<Measure> {
+    let out: Vec<Measure> = []
+    for m in s.at {
+        let fits = if m.pages is .Some(n) { n == pages } else { true }
+        if s.at.len() == 1 || fits { out.push(m.clone()) }
+    }
+    out
 }
 
 /// The measures of `r`, with those that differ only in the number of pages together.
