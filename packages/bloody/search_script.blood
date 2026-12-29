@@ -312,27 +312,24 @@ pub const SCRIPT: str = r#"(() => {
       if (!whole) out.forEach(c => { c.weight = 0.5 + 0.35 * w.length / c.term.length; });
       return { list: out, exact: exact, whole: whole };
     }
-    // Looks for a word that no page has among those one slip away: first among those that start with
-    // the same letter, then among those that differ in the first one.
+    // Looks for a word that no page has among those one slip away: those that start with the same letter, and
+    // those that differ in the first one, which count less.
     async function guess(u) {
       var w = u.word, found = [], mark = '-' + w[0], rest = w.slice(1);
       u.guess = found;
       if (u.name || w.length < 4 || kind(w.charCodeAt(0)) === 5) return;
       if (between(range(mark)).length > 8) mark += w[1];
-      await fetchAll(between(range(mark)));
+      var others = [['-', rest], ['-', w[1] + w[0] + w.slice(2)], ['/', rest], ['/', w]];
+      await fetchAll(between(range(mark)).concat(others.map(o => range(o[0] + o[1])[0])));
       scan('-', mark.slice(1), t => {
         if (t.length <= w.length + 1 && t.length >= w.length - 1 && slip(w, t, false)) found.push([t, 0.6]);
         else if (u.last && t.length >= w.length - 1 && slip(w, t, true)) found.push([t, 0.4 * w.length / t.length]);
       });
-      if (!found.length) {
-        var had = [['-', rest], ['-', w[1] + w[0] + w.slice(2)], ['/', rest], ['/', w]];
-        await fetchAll(had.map(h => range(h[0] + h[1])[0]));
-        had.forEach(h => {
-          scan(h[0], h[1], (t, it, i) => {
-            if (t === h[1]) (h[0] === '-' ? [''] : it.places[i].split('')).forEach(c => { found.push([c + t, 0.4]); });
-          });
+      others.forEach(o => {
+        scan(o[0], o[1], (t, it, i) => {
+          if (t === o[1]) (o[0] === '-' ? [''] : it.places[i].split('')).forEach(c => { if (!found.some(f => f[0] === c + t)) found.push([c + t, 0.4]); });
         });
-      }
+      });
       found.sort((a, b) => b[1] - a[1]).splice(40);
       await fetchAll(found.map(f => range(f[0])[0]));
       gather(u);
