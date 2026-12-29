@@ -37,7 +37,10 @@ pub fn main() -> u8 needs { bloody.System } {
 - **Put in the text.** `view.body.html` is the page's Markdown as HTML.
 - **Load the stylesheet and the script** from `site.asset_url`. The names are always `bloody.css` and `bloody.js`, and
   the address changes with the content.
-- **Reload.** With `view.dev`, add `bloody.RELOAD_SCRIPT`, or `dev` cannot refresh the page.
+- **Show an edit.** With `view.dev`, add `bloody.RELOAD_SCRIPT`. It puts a changed text into the open page, and loads the page again when
+  anything around the text changed. Put what hangs on the text, such as a list of its headings, into `bloody.live_part(html, view.dev)`:
+  then it changes in place too. A script of yours hears of new blocks as the event `bd-arrive`, on an element around them, and then
+  of `bd-page` on `document`.
 - **Draw a route and a missing page** as well: `route` and `not_found`.
 - **State the character set and the viewport** in the `<head>`. Without `<meta name="viewport" content="width=device-width">` a phone shows
   the page small.
@@ -67,7 +70,7 @@ priv fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let head = site.head_tags(page.title, page.description, page.url)
     let css = site.asset_url("bloody.css")
     let js = site.asset_url("bloody.js")
-    let reload = if view.dev { "<script>${bloody.RELOAD_SCRIPT}</script>" } else { "" }
+    let more = if view.dev { "<script>${bloody.RELOAD_SCRIPT}</script>" } else { bloody.PAGE_SCRIPTS }
     let search = bloody.ui.search_button(site, src, at)
     let dialog = bloody.ui.search_dialog(site, src, at)
     let tree = bloody.ui.page_tree(site, src, at)
@@ -77,12 +80,13 @@ priv fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     out.push_str("$head<link rel=\"stylesheet\" href=\"$css\"><script>${bloody.ui.THEME_SCRIPT}</script></head>\n")
     out.push_str("<body>\n<aside>$search$tree</aside>\n")
     out.push_str("<main class=\"bd-prose\"><h1>$title</h1>\n${view.body.html}$after</main>\n")
-    out.push_str("$dialog<script src=\"$js\" defer></script>$reload\n</body></html>\n")
+    out.push_str("$dialog<script src=\"$js\" defer></script>$more\n</body></html>\n")
     out.to_str() ?? ""
 }
 ```
 
-It takes the stylesheet, the script and the components from the standard theme, since the pieces need them. `THEME_SCRIPT` has to be in the
+It takes the stylesheet, the script and the components from the standard theme, since the pieces need them. `PAGE_SCRIPTS` is the place for
+[the scripts that only this page needs](#send-only-what-a-page-needs). `THEME_SCRIPT` has to be in the
 `<head>`: it sets light or dark before anything is drawn, and shows the pieces that need JavaScript, such as the search button. [The API](/docs/api/ui-layouts)
 lists every piece. To change one piece and keep the rest of our layout, name it in [the theme's options](../ui/theme/options.md).
 
@@ -103,3 +107,25 @@ ui.script.push(bloody.ui.COMPONENT_SCRIPT)
 
 Start from `docs.theme()` there, in place of `Theme.plain()`. The components draw with [custom
 properties](../ui/theme/index.md#your-own-css), such as `--bd-accent`. `TOKENS` defines them all, and yours can come after it.
+
+## Send only what a page needs
+
+A theme that says nothing about it sends its whole stylesheet and script to every page. These let `build` leave something out:
+
+| In the theme | What it does |
+|---|---|
+| `prefixes` | How the theme's class names start, such as `my-`. The stylesheet loses the rules for names of these that no page and no script has |
+| `page_scripts` | Scripts that only some pages need, each with the class names it is for |
+
+```blood deps=bloody
+let theme = bloody.Theme.plain()
+theme.prefixes = ["my-"]
+theme.page_scripts = [bloody.PageScript {
+    name: "tabs",
+    marks: ["my-tabs"],
+    script: "document.querySelectorAll('.my-tabs').forEach(function (tabs) { tabs.tabIndex = 0; });",
+}]
+```
+
+Every document that links `bloody.js` needs `bloody.PAGE_SCRIPTS` after it, which `build` replaces with links to the scripts for what is on the
+page. If one document is without it, all of them go into `bloody.js`. Leave it out with `view.dev`: the dev server has everything on every page.

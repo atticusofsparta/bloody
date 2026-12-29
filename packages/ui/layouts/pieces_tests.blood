@@ -22,7 +22,7 @@ test "every piece draws itself alone, the same as on a whole page" {
         let site = whole_site()
         let src = site.load()?
         assert src.pages[0].url == "/docs"
-        let at = first_spot()
+        let at = bloody.Spot { dev: true, ..first_spot() }
         let html = shown(site, "/docs")
         for piece in [
             brand(site, src, at), site_banner(site, src, at), sidebar_top(site, src, at), sidebar_end(site, src, at),
@@ -224,6 +224,13 @@ test "the contents of another page are not followed" {
     }
 }
 
+test "the contents take nothing from the start of a page" {
+    // The observer measures once the browser has a layout. Only a change of page needs it at once.
+    assert in_order(CONTENTS_SCRIPT, ["function start(e) {", "watch.observe(article)", "if (watch && article && !e) return;", "measure();"])
+    // Numbers in the reader's language take long to set up: when idle, and only where one is shown.
+    assert in_order(CONTENTS_SCRIPT, ["if (percent || !at.amount) return", "(window.requestIdleCallback || setTimeout)(function () {", "new Intl.NumberFormat(root.lang, { style: 'percent' })"])
+}
+
 test "the page does not wait for the layout of a closed drawer" {
     // On small screens in every layout, and at every width in the dock's.
     for style in [SIDEBAR_STYLE, DOCK_STYLE] {
@@ -232,8 +239,8 @@ test "the page does not wait for the layout of a closed drawer" {
     }
     // The folders and the place in the tree wait too, until the browser is idle or the drawer opens.
     // Until then there is no place to keep.
-    assert SIDEBAR_SCRIPT.contains("if(k||m.matches){") && SIDEBAR_SCRIPT.contains("else b.bdPlace()")
-    assert LAYOUT_SCRIPT.contains("if (!tree.bdPlaced) idle(function () { tree.bdPlace(); });")
+    assert SIDEBAR_SCRIPT.contains(".matches||d.querySelector('.bd-dock'))addEventListener('hashchange',b.bdPlace);else b.bdPlace()")
+    assert in_order(LAYOUT_SCRIPT, ["if (!tree.bdPlaced) idle(function () {", "tree.parentNode.style.contentVisibility = 'visible';", "requestAnimationFrame(function () { idle(function () { tree.bdPlace(); }); });", "narrow.addEventListener('change', function () { tree.bdPlace(); });"])
     assert LAYOUT_SCRIPT.contains("if (open) { if (tree) tree.bdPlace();")
     assert LAYOUT_SCRIPT.contains("if (tree.bdPlaced) save('sessionStorage', 'bd-scroll'")
 }
@@ -241,9 +248,15 @@ test "the page does not wait for the layout of a closed drawer" {
 test "a phone paints an article before what is far below has a layout" {
     // Only while `data-late` is there, and only on a page that starts at its top.
     assert ARTICLE_STYLE.contains(":root[data-late] .bd-prose > :nth-child(n + 9) { content-visibility: auto;")
-    assert THEME_SCRIPT.contains("matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late=''")
+    assert THEME_SCRIPT.contains("f=!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'") && THEME_SCRIPT.contains("if(f&&m(879)){s.late=''")
+    // Not a block whose margins would be others by itself, where one can be in view.
+    assert in_order(ARTICLE_STYLE, ["@media (min-width: 880px) {", ":not(p, h2, h3, h4, h5, h6, ul, ol, figure, [class^=\"bd-\"])", "content-visibility: visible;"])
     // The same blocks get their layout in steps, and then nothing is left of it.
     assert LAYOUT_SCRIPT.contains("all('.bd-prose > :nth-child(n + 9)')") && LAYOUT_SCRIPT.contains("delete root.dataset.late;")
+    // So it is after a change of page, but not on the way back or to a heading.
+    assert LAYOUT_SCRIPT.contains("doc.addEventListener('bd-page', function () { setTimeout(later, 100); });")
+    assert LAYOUT_SCRIPT.contains("addEventListener('click', whole, true);") && LAYOUT_SCRIPT.contains("addEventListener('beforeprint', whole);")
+    assert PAGES_SCRIPT.contains("if (back || location.hash) delete root.dataset.late; else root.dataset.late = '';")
     // A link to a heading and a printout need the real heights, with and without the script.
     for end in ["addEventListener('click',o,true)", "addEventListener('beforeprint',o)", "addEventListener('load',function(){if(!r.bdLate)o()})"] {
         assert THEME_SCRIPT.contains(end)
@@ -260,7 +273,7 @@ test "a page takes the place of the one before in one piece" {
     for style in [LAST_STYLE, SHELL_STYLE, ARTICLE_STYLE] { assert !style.contains("view-transition") }
     // The page before stays on the screen until the article has arrived, but only inside the site: a
     // reader who comes from elsewhere sees the first lines at once.
-    assert THEME_SCRIPT.contains("if(document.referrer.indexOf(location.origin+'/')===0){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');")
+    assert THEME_SCRIPT.contains("i=document.referrer.indexOf(location.origin+'/')===0") && THEME_SCRIPT.contains("if(i){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');")
     assert THEME_SCRIPT.contains("setTimeout(function(){x.remove()},1000)")
     provide { std.sys.MemFs } {
         seed_site()?

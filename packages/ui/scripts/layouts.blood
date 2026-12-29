@@ -9,16 +9,47 @@ namespace bloody.ui
 /// browser leave out the layout of what is far below the window, on a page that starts at its top.
 /// That ends within moments: see `LAYOUT_SCRIPT`. A click or a printout ends it at once, and so
 /// does a script that did not arrive.
-pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';if(document.referrer.indexOf(location.origin+'/')===0){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');document.head.appendChild(x);setTimeout(function(){x.remove()},1000)}try{if(matchMedia('(max-width: 879.98px)').matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}}catch(e){}})()"#
+///
+/// In a narrow window a page is painted with the styles it holds itself, those of `#bd-first`, and
+/// the stylesheet comes after. Where the reader arrives further down, or has the stylesheet already,
+/// the page waits for it as in a wide window. What is below the first screen is hidden until the
+/// stylesheet is there, or for four seconds: a connection may break, and then the text is all the same
+/// to be read.
+pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem('bd-'+k)}catch(e){return null}}var t=g('theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';var m=function(w){return matchMedia('(max-width: '+w+'.98px)').matches},c=document.getElementById('bd-first'),i=document.referrer.indexOf(location.origin+'/')===0,f=false;try{f=!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'}catch(e){}if(i){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');document.head.appendChild(x);setTimeout(function(){x.remove()},1000)}if(c&&m(599)&&(i||!f))document.write('<link rel="stylesheet" href="'+c.dataset.css+'">');if(c){s.wait='';setTimeout(function(){var l=document.querySelector('body>link[media]');if(l&&!l.sheet)delete s.wait},4e3)}if(f&&m(879)){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}})()"#
 
-/// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
-/// left them, and scrolls the tree to where it was. A closed drawer has no layout at first, so that
-/// a phone need not measure a thousand rows before it paints the page. There this waits until the
-/// browser is idle, or until the drawer opens if that is sooner.
-priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,r=d.documentElement.dataset,b=d.querySelector('.bd-side-scroll'),m=matchMedia('(max-width: 879.98px)');b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part||'',s;e;e=e.parentNode.closest('details'))s=e.firstChild,k='/'+(s.ariaLabel||s.getAttribute('aria-label')||s.textContent)+k;return p+k};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';var o={},n=b.querySelectorAll('.bd-tree details'),i,v;try{o=JSON.parse(sessionStorage.getItem('bd-folders')||'{}');v=+sessionStorage.getItem('bd-scroll')}catch(e){}for(i=0;i<n.length;i++){var w=o[b.bdKey(n[i])];if(w===1)n[i].open=true;else if(w===0&&!n[i].querySelector('[aria-current]'))n[i].open=false}if(v)b.scrollTop=v;var a=b.querySelector('.bd-tree:not(.bd-side-links) a[aria-current]');if(a){var p=b.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top+24||q.bottom>p.bottom-24)b.scrollTop+=q.top-p.top-p.height/2}};function t(){if(location.hash==='#bd-sidebar')b.bdPlace()}var k=r.layout==='dock'&&r.kind==='docs';if(k||m.matches){addEventListener('hashchange',t);if(!k)m.addEventListener('change',b.bdPlace);t()}else b.bdPlace()}catch(e){}})()"#
+/// Runs where the sidebar ends, before it paints: turns the closed folders that are only a link into
+/// ones that open, opens and closes folders as the reader left them, and scrolls the tree to where it
+/// was. What is in a folder that the reader opened is kept for the next page. A closed drawer has no
+/// layout at first, so that a phone need not measure a thousand rows before it paints the page. There
+/// this waits until the browser is idle, or until the drawer opens if that is sooner.
+priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),g=function(k){try{return JSON.parse(sessionStorage[k])}catch(e){return{}}};b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part;e;e=e.parentNode.closest('details'))k='/'+(e.previousSibling||e.firstChild).textContent+k;return p+k};b.bdWay=function(e){for(var w='',l=e.closest('li');l;l=l.parentNode.closest('li'))w='/'+[].indexOf.call(l.parentNode.children,l)+w;return w};b.bdUp=function(e){e.querySelectorAll('[data-in]>a:only-child').forEach(function(a){var f=d.createElement('details'),s=d.createElement('summary');f.append(s);f.dataset.to=a.href;a.after(f);if(a.parentNode.dataset.in){s.className='bd-toggle';s.setAttribute('aria-label',a.textContent)}else{s.append.apply(s,a.childNodes);a.remove()}})};b.bdFill=function(f,h){f.insertAdjacentHTML('beforeend',h);delete f.dataset.to;b.bdUp(f)};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';b.bdUp(b);var o=g('bd-folders'),t=g('bd-inside'),n=b.getElementsByTagName('details'),i=0,f,w,h,a;for(;f=n[i++];){w=o[b.bdKey(f)];if(w){if(f.dataset.to&&(h=t[f.closest('nav').dataset.rest+b.bdWay(f)]))b.bdFill(f,h);f.open=!(f.bdWant=f.dataset.to)}else if(w===0&&!f.querySelector('[aria-current]'))f.open=false}b.scrollTop=+g('bd-scroll')||0;if(a=b.querySelector('[data-part] [aria-current]')){n=b.getBoundingClientRect();w=a.getBoundingClientRect();if(w.top<n.top+24||w.bottom>n.bottom-24)b.scrollTop+=w.top-n.top-n.height/2}};if(matchMedia('(max-width: 879.98px)').matches||d.querySelector('.bd-dock'))addEventListener('hashchange',b.bdPlace);else b.bdPlace()}catch(e){}})()"#
+
+/// A phone gets the stylesheet at the end of the page, where it wins over styles that come before it:
+/// those that a script adds to the head, or that an article brings which takes the place of another.
+/// When there are such, this puts it in the place that it has in a wide window. Until then that would
+/// only be work for the phone. See `push_styles`.
+priv const SHEET_SCRIPT: str = r#"(function () {
+  var doc = document, first = doc.getElementById('bd-first'), sheet = doc.getElementById('bd-css'), watch, done;
+  if (!first || !sheet) return;
+  function settle() {
+    sheet.media = 'all';
+    doc.querySelectorAll('link[href="' + first.dataset.css + '"]').forEach(function (link) { if (link !== sheet) link.remove(); });
+    first.remove();
+  }
+  function look(nodes) {
+    if (done || !Array.prototype.some.call(nodes, function (one) { return one.nodeName === 'STYLE' || one.rel === 'stylesheet'; })) return;
+    done = true;
+    watch.disconnect();
+    if (sheet.sheet) settle(); else sheet.addEventListener('load', settle);
+  }
+  watch = new MutationObserver(function (all) { all.forEach(function (one) { look(one.addedNodes); }); });
+  watch.observe(doc.head, { childList: true });
+  doc.addEventListener('bd-arrive', function (e) { look(e.target.querySelectorAll('style, link')); });
+})();
+"#
 
 /// Served as part of `assets/bloody.js`: the theme switch, menus, the drawer, the sidebar,
-/// the banner, copying a page, and fetching pages early.
+/// the banner and copying a page.
 pub const LAYOUT_SCRIPT: str = r#"(function () {
   'use strict';
   var doc = document, root = doc.documentElement;
@@ -32,22 +63,31 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   requestAnimationFrame(function () { requestAnimationFrame(function () { root.dataset.ready = ''; }); });
   function idle(f) { if (window.requestIdleCallback) requestIdleCallback(f); else setTimeout(f, 300); }
 
-  // On a phone the article paints before what is far below it has a layout. That gets one now, a few
-  // blocks in each frame, and from then on the page is like any other.
-  if ('late' in root.dataset) {
+  // The article of a page that changed in place, and on a phone that of every page, paints before what is
+  // far below the window has a layout. That gets one now, a few blocks in each frame, and from then on the
+  // page is like any other. A click or a printer may need every block in its place, so they end it.
+  var turn = 0;
+  function later() {
+    var mine = ++turn;
+    if (!('late' in root.dataset)) return;
     var late = all('.bd-prose > :nth-child(n + 9)'), next = 0;
     root.bdLate = true;
     var some = function () {
-      for (var began = performance.now(); next < late.length && performance.now() - began < 10; next++) {
+      if (mine === turn) for (var began = performance.now(); next < late.length && performance.now() - began < 10; next++) {
         late[next].style.contentVisibility = 'visible';
         late[next].offsetHeight;
       }
-      if (next < late.length && 'late' in root.dataset) return requestAnimationFrame(some);
-      delete root.dataset.late;
+      if (mine === turn && next < late.length && 'late' in root.dataset) return requestAnimationFrame(some);
+      if (mine === turn) delete root.dataset.late;
       late.forEach(function (el) { el.style.contentVisibility = ''; if (!el.getAttribute('style')) el.removeAttribute('style'); });
     };
     requestAnimationFrame(some);
   }
+  later();
+  doc.addEventListener('bd-page', function () { setTimeout(later, 100); });
+  function whole() { delete root.dataset.late; }
+  addEventListener('click', whole, true);
+  addEventListener('beforeprint', whole);
 
   // The theme: light, dark, or whatever the system says
   var system = matchMedia('(prefers-color-scheme: dark)');
@@ -71,13 +111,12 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   // Menus: one open at a time, closed by a click elsewhere, Escape, or leaving with the keyboard
   function closeMenus(but) { all('details.bd-menu[open]').forEach(function (m) { if (m !== but) m.open = false; }); }
   each('details.bd-menu', function (menu) {
-    var summary = menu.querySelector('summary');
     menu.addEventListener('toggle', function () { if (menu.open) closeMenus(menu); });
     menu.addEventListener('focusout', function (e) { if (e.relatedTarget && !menu.contains(e.relatedTarget)) menu.open = false; });
     menu.addEventListener('click', function (e) { if (e.target.closest('.bd-sheet a')) menu.open = false; });
     menu.addEventListener('keydown', function (e) {
       var down = e.key === 'ArrowDown', up = e.key === 'ArrowUp';
-      if (e.key === 'Escape' && menu.open) { e.stopPropagation(); menu.open = false; summary.focus(); }
+      if (e.key === 'Escape' && menu.open) { e.stopPropagation(); menu.open = false; menu.querySelector('summary').focus(); }
       else if (down || up || e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
         menu.open = true;
@@ -94,11 +133,10 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   var opener = doc.querySelector('.bd-drawer-open'), tree = doc.querySelector('.bd-side-scroll');
   var narrow = matchMedia('(max-width: 879.98px)');
   if (sidebar && opener) {
-    var others = all('.bd-topbar, .bd-dock, .bd-header, .bd-news, .bd-panel, .bd-route, .bd-footer, .bd-skip');
     var drawer = function (open) {
       if (open === ('drawer' in root.dataset)) return;
       if (open) root.dataset.drawer = ''; else delete root.dataset.drawer;
-      others.forEach(function (el) { el.inert = open; });
+      all('.bd-topbar, .bd-dock, .bd-header, .bd-news, .bd-panel, .bd-route, .bd-footer, .bd-skip').forEach(function (el) { el.inert = open; });
       opener.setAttribute('aria-expanded', String(open));
       if (open) { if (tree) tree.bdPlace(); sidebar.setAttribute('role', 'dialog'); sidebar.setAttribute('aria-modal', 'true'); sidebar.querySelector('.bd-drawer-close').focus({ preventScroll: true }); }
       else { sidebar.removeAttribute('role'); sidebar.removeAttribute('aria-modal'); if (opener.getClientRects().length) opener.focus({ preventScroll: true }); }
@@ -107,8 +145,10 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     opener.setAttribute('aria-expanded', 'false');
     opener.setAttribute('aria-controls', 'bd-sidebar');
     sidebar.querySelector('.bd-drawer-close').setAttribute('role', 'button');
-    opener.addEventListener('click', function (e) { e.preventDefault(); drawer(true); });
-    sidebar.querySelector('.bd-drawer-close').addEventListener('click', function (e) { e.preventDefault(); drawer(false); });
+    // Without the stylesheet there is no drawer, and the two are links to the sidebar and back.
+    var press = function (open) { return function (e) { if (getComputedStyle(sidebar).position !== 'fixed') return; e.preventDefault(); drawer(open); }; };
+    opener.addEventListener('click', press(true));
+    sidebar.querySelector('.bd-drawer-close').addEventListener('click', press(false));
     [opener, sidebar.querySelector('.bd-drawer-close')].forEach(function (b) {
       b.addEventListener('keydown', function (e) { if (e.key === ' ') { e.preventDefault(); b.click(); } });
     });
@@ -116,6 +156,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     doc.addEventListener('keydown', function (e) { if (e.key === 'Escape') drawer(false); });
     narrow.addEventListener('change', function () { drawer(false); });
     window.addEventListener('pageshow', function (e) { if (e.persisted) drawer(false); });
+    doc.addEventListener('bd-page', function () { drawer(false); });
     // Tab goes round inside the drawer, not out to the browser's own bars and back to the page
     sidebar.addEventListener('keydown', function (e) {
       if (e.key !== 'Tab' || !('drawer' in root.dataset)) return;
@@ -237,22 +278,85 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     });
   }
   if (tree) {
-    // A closed drawer gets its layout now that the page is there, and opens without a wait
-    if (!tree.bdPlaced) idle(function () { tree.bdPlace(); });
+    // A closed drawer gets its layout now that the page is there, and opens without a wait. The layout comes
+    // with a frame of its own, and the folders after that, so that a slow phone answers in between
+    if (!tree.bdPlaced) idle(function () {
+      tree.parentNode.style.contentVisibility = 'visible';
+      requestAnimationFrame(function () { idle(function () { tree.bdPlace(); }); });
+    });
+    narrow.addEventListener('change', function () { tree.bdPlace(); });
+    var kept = function (key) { try { return JSON.parse(sessionStorage.getItem(key)) || {}; } catch (x) { return {}; } };
+    var keep = function (folder, open) {
+      var folders = kept('bd-folders'), html = kept('bd-inside'), url = folder.closest('nav').dataset.rest, name = url + tree.bdWay(folder);
+      folders[tree.bdKey(folder)] = open ? 1 : 0;
+      save('sessionStorage', 'bd-folders', JSON.stringify(folders));
+      if (!url) return;
+      // The next page has the folder open in its first frame
+      if (!open) delete html[name]; else if (rests[url] && rests[url].all) html[name] = rests[url].all[tree.bdWay(folder)];
+      save('sessionStorage', 'bd-inside', JSON.stringify(html));
+    };
+
+    // In a long tree what is in the closed folders is in a file of its own. A reader who reaches for
+    // the tree gets it, before it is needed; one who does not need not load it.
+    var rests = {};
+    var rest = function (nav) {
+      var url = nav && nav.dataset.rest;
+      if (!url) return;
+      if (!rests[url]) {
+        rests[url] = fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+        rests[url].then(function (all) { rests[url].all = all; }, function () { delete rests[url]; });
+      }
+      return rests[url];
+    };
+    var reach = function () { all('.bd-tree[data-rest]', tree).forEach(rest); };
+    // Puts in what belongs in the folder. Answers whether it is there now
+    var fill = function (folder) {
+      if (!folder.dataset.to) return true;
+      var from = rests[folder.closest('nav').dataset.rest], html = from && from.all && from.all[tree.bdWay(folder)];
+      if (!html) return false;
+      tree.bdFill(folder, html);
+      return true;
+    };
+    var unfold = function (folder) {
+      if (fill(folder)) { folder.open = true; return; }
+      rest(folder.closest('nav')).then(function () { if (!fill(folder)) throw 0; folder.open = true; keep(folder, true); }).catch(function () { location.href = folder.dataset.to; });
+    };
+    var near = function (e) {
+      var row = e.target.closest('summary'), folder = row && row.parentNode;
+      reach();
+      if (folder && folder.dataset.to) rest(folder.closest('nav')).then(function () { fill(folder); }, function () {});
+    };
+    tree.addEventListener('pointerover', near, { passive: true });
+    tree.addEventListener('focusin', near);
+    if (opener) opener.addEventListener('pointerdown', reach);
     tree.addEventListener('click', function (e) {
       var folder = e.target.closest('summary') && e.target.closest('.bd-tree details');
       if (!folder) return;
-      var open = {};
-      try { open = JSON.parse(sessionStorage.getItem('bd-folders') || '{}'); } catch (x) {}
-      open[tree.bdKey(folder)] = folder.open ? 0 : 1;
-      save('sessionStorage', 'bd-folders', JSON.stringify(open));
+      if (!folder.open && !fill(folder)) { e.preventDefault(); unfold(folder); }
+      else keep(folder, !folder.open);
+    });
+    all('details', tree).forEach(function (folder) { if (folder.bdWant) unfold(folder); });
+    // The browser finds words in closed folders too, once they are there
+    doc.addEventListener('keydown', function (e) {
+      if (e.key !== 'F3' && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f')) return;
+      all('.bd-tree[data-rest]', tree).forEach(function (nav) {
+        rest(nav).then(function () {
+          tree.bdPlace();
+          var folders = nav.getElementsByTagName('details'), i = 0;
+          (function some() {
+            for (var began = performance.now(); i < folders.length && performance.now() - began < 10; i++) fill(folders[i]);
+            if (i < folders.length) setTimeout(some);
+          })();
+        }, function () {});
+      });
     });
     window.addEventListener('pagehide', function () { if (tree.bdPlaced) save('sessionStorage', 'bd-scroll', String(Math.round(tree.scrollTop))); });
   }
 
   // The banner stays closed until its text changes
   var banner = doc.querySelector('.bd-news-close');
-  if (banner) banner.addEventListener('click', function () { save('localStorage', 'bd-banner', root.dataset.banner); delete root.dataset.banner; window.dispatchEvent(new Event('resize')); });
+  // In two parts: a class of this name would bring every page the style and the script of banners.
+  if (banner) banner.addEventListener('click', function () { save('localStorage', 'bd-' + 'banner', root.dataset.banner); delete root.dataset.banner; window.dispatchEvent(new Event('resize')); });
 
   // Copy the page as Markdown
   each('.bd-copy-page', function (button) {
@@ -314,27 +418,6 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
     if (/^en\b/.test(lang) || day.length !== 3) return;
     try { time.textContent = new Date(+day[0], day[1] - 1, +day[2]).toLocaleDateString(lang, { dateStyle: 'long' }); } catch (e) {}
   });
-
-  // Fetch a page when the pointer rests on a link to it. The rules in the head do so too, before this
-  // script is there and without it, but the browser lets the pointer rest for longer first.
-  var rules = doc.querySelector('script[type="speculationrules"]');
-  if (rules) {
-    var fetched = {}, rest, knows = HTMLScriptElement.supports && HTMLScriptElement.supports('speculationrules');
-    var early = function (e) {
-      var a = e.target.closest && e.target.closest('a[href]');
-      clearTimeout(rest);
-      if (!a || a.origin !== location.origin || a.target || a.pathname === location.pathname || /\./.test(a.pathname) || fetched[a.pathname]) return;
-      rest = setTimeout(function () {
-        fetched[a.pathname] = true;
-        var one = doc.createElement(knows ? 'script' : 'link');
-        if (knows) { one.type = 'speculationrules'; one.textContent = JSON.stringify({ prefetch: [{ urls: [a.href], eagerness: 'immediate' }] }); }
-        else { one.rel = 'prefetch'; one.href = a.href; }
-        doc.head.appendChild(one);
-      }, e.type === 'touchstart' ? 0 : 65);
-    };
-    doc.addEventListener('mouseover', early, { passive: true });
-    doc.addEventListener('touchstart', early, { passive: true });
-  }
 })();
 "#
 
@@ -349,7 +432,6 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   var doc = document, root = doc.documentElement;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   var bar, title, article, dock, menu, now, usual, lists, heads, rings, amounts, percent;
-  try { percent = new Intl.NumberFormat(root.lang, { style: 'percent' }); } catch (e) {}
   function find() {
     var named = doc.querySelector('.bd-toc-now');
     bar = doc.querySelector('.bd-strip');
@@ -382,6 +464,7 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
     at.stuck = bar && style.position === 'sticky' ? (parseFloat(style.top) || 0) + box.height : 0;
     at.bar = box ? box.bottom + y : 0;
     at.foot = dock ? at.height - dock.getBoundingClientRect().top : 0;
+    at.amount = amounts.some(function (one) { return one.offsetParent; });
     at.title = title ? title.getBoundingClientRect().bottom + y : 0;
     at.heads = heads.map(function (h) { return h ? h.getBoundingClientRect().top + y : NaN; });
     lists.forEach(function (list) {
@@ -389,6 +472,21 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
       list.rows = list.height ? list.links.map(function (a) { return [a.offsetTop, a.offsetTop + a.offsetHeight]; }) : [];
     });
     first = last = -2;
+  }
+
+  // How far the reader is, as a number, where that is shown. A browser takes long to set up the numbers of a
+  // language, so the first one comes when it has nothing else to do
+  function tell() {
+    var words = percent.format(Math.max(0, shown));
+    if (words !== said) { said = words; amounts.forEach(function (one) { one.textContent = words; }); }
+  }
+  function amount() {
+    if (percent || !at.amount) return at.amount && tell();
+    percent = { format: function (part) { return Math.round(part * 100) + '%'; } };
+    (window.requestIdleCallback || setTimeout)(function () {
+      try { percent = new Intl.NumberFormat(root.lang, { style: 'percent' }); } catch (e) {}
+      tell();
+    });
   }
 
   function follow() {
@@ -401,9 +499,8 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
     if (Math.abs(part - shown) > 0.002 || part === 1 && shown !== 1) {
       shown = part;
       rings.forEach(function (ring) { ring.style.strokeDasharray = part.toFixed(3) + ' 1'; });
-      var words = percent ? percent.format(part) : Math.round(part * 100) + '%';
-      if (words !== said) { said = words; amounts.forEach(function (one) { one.textContent = words; }); }
     }
+    amount();
     if (!heads.length) return;
 
     // In view: every heading on the screen, and the one above it whose text still fills the top
@@ -432,6 +529,8 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
       // A list longer than the window keeps the part being read in sight
       if (first >= 0 && (up < places[n] + 24 || down > places[n] + list.height - 24)) list.box.scrollTop = (up + Math.min(down, up + list.height)) / 2 - list.height / 2;
     });
+    // For scripts that add to the contents, as that of the reference does
+    doc.dispatchEvent(new Event('bd-heading'));
   }
 
   var queued = false;
@@ -450,13 +549,15 @@ priv const CONTENTS_SCRIPT: str = r#"(function () {
   window.addEventListener('load', again);
   // Again on `bd-page`: the article, its headings or the contents are other elements than before
   var watch = window.ResizeObserver && new ResizeObserver(again);
-  function start() {
+  function start(e) {
     find();
     if (watch) {
       watch.disconnect();
       if (article) watch.observe(article);
       lists.forEach(function (list) { watch.observe(list.box.querySelector('ol')); });
     }
+    // As the page starts, the observer measures once the browser has laid it out anyway
+    if (watch && article && !e) return;
     measure();
     follow();
   }

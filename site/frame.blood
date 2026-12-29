@@ -135,7 +135,13 @@ pub const FRAME_SCRIPT: str = r#"(function () {
     var fit = set.part ? cut : whole;
     function begin() {
       var doc = inside();
-      if (!doc || doc.URL === 'about:blank') return;
+      if (!doc || doc.URL === 'about:blank' || doc.readyState === 'loading') return;
+      if (!set.search || doc.querySelector('.bd-search')) return show(doc);
+      // The page has no search dialog until somebody asks for it.
+      var kit = doc.defaultView.bloodyKit;
+      if (kit && kit.search) kit.search().then(function () { show(doc); }).catch(function () {});
+    }
+    function show(doc) {
       if (set.part) {
         var alone = doc.createElement('style');
         alone.textContent = 'html{overflow:hidden}html,body{background:none!important}body{visibility:hidden}' + set.part + '{visibility:visible}.bd-search[open]{position:fixed;inset:0 auto auto 0;margin:0;height:auto;max-height:none;box-shadow:none}';
@@ -164,5 +170,6 @@ pub const FRAME_SCRIPT: str = r#"(function () {
     begin(); fit();
   }
   document.querySelectorAll('.frame').forEach(each);
+  document.addEventListener('bd-arrive', function (e) { e.target.querySelectorAll('.frame').forEach(each); });
 })();
 "#

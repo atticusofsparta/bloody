@@ -49,7 +49,7 @@ Download it, then run it.
 | `icon` | An [icon](../../ui/components/icon.md) beside the name in the sidebar and in menus |
 | `badge` | A word beside its name in the sidebar, such as `New`. The page of a folder does not show one |
 | `keywords` | What readers call the subject when they search and the page does not: `[setup, brew]`. They count like the title |
-| `tags` | The same, but they count like a heading. The tag `reference` [has a meaning](./search.md#large-sites) |
+| `tags` | The same, but they count like a heading. The tag `reference` [has a meaning](./search.md#pages-that-are-looked-up) |
 | `updated` | The day it last changed, as `2026-12-28`. [Git knows it](#when-a-page-changed) already |
 | `date` | The day it was published, which puts it in [a feed](./feeds.md) |
 | `image` | The picture shown for [a link to the page](../deploy.md#link-previews) |

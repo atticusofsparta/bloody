@@ -1,0 +1,135 @@
+/// Tests for what a phone paints a page with before it has the stylesheet.
+namespace bloody.ui
+
+/// `n` paragraphs of a hundred letters.
+priv fn paragraphs(n: u64) -> str {
+    let out = ""
+    for _ in 0..n { out.push("<p>${"0123456789".repeat(10)}</p>\n") }
+    out
+}
+
+test "the first screen of an article ends after a whole block" {
+    let long = paragraphs(40)
+    let .Some(fold) = fold_of(long) else { fail std.NotFound {} }
+    assert long[..fold.at].ends_with("</p>") && fold.blocks > 8 && fold.blocks < 16
+    // What is in a block is not one of its own, and elements without an end tag end where they start.
+    let inside = "<ul><li><p>a<br>b</p></li></ul><img src=\"a.png\"><hr>$long"
+    let .Some(other) = fold_of(inside) else { fail std.NotFound {} }
+    assert other.blocks > 5 && inside[..other.at].ends_with("</p>")
+}
+
+test "a page in another alphabet has as much text before its fold" {
+    let latin = "<p>${"abcdefghij".repeat(10)}</p>\n".repeat(40)
+    let greek = "<p>${"αβγδεζηθικ".repeat(10)}</p>\n".repeat(40)
+    let .Some(one) = fold_of(latin) else { fail std.NotFound {} }
+    let .Some(other) = fold_of(greek) else { fail std.NotFound {} }
+    assert one.blocks == other.blocks && other.at > one.at
+}
+
+test "text that a component may hide is no height" {
+    let hidden = "<div class=\"bd-ui\"><pre hidden>${"word ".repeat(1000)}</pre></div>"
+    let .Some(fold) = fold_of("$hidden${paragraphs(40)}") else { fail std.NotFound {} }
+    let .Some(alone) = fold_of(paragraphs(40)) else { fail std.NotFound {} }
+    assert fold.blocks >= alone.blocks && fold.at > hidden.len() + paragraphs(5).len()
+    // Code of many lines is as high as it looks, up to a point.
+    let code = "<figure class=\"bd-code\"><pre>${"<span class=\"bd-line\">let a = 1</span>".repeat(200)}</pre></figure>"
+    assert fold_of("$code<p>Then.</p>") is .None
+    let .Some(after) = fold_of("$code$code$code$code<p>Then.</p>") else { fail std.NotFound {} }
+    assert after.blocks == 4
+}
+
+test "an article that is short or not well formed has no fold" {
+    assert fold_of("") is .None
+    assert fold_of(paragraphs(3)) is .None
+    assert fold_of("</div>${paragraphs(40)}") is .None
+    assert fold_of("<p>${"word ".repeat(1000)}</p>") is .None
+}
+
+priv fn long_site() -> bloody.Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    seed_site()?
+    std.sys.write_text("/work/content/docs/long.md", "---\ntitle: Long\n---\n\n${"A line of some words that goes on for a while.\n\n".repeat(80)}\n\n<div class=\"bd-card\">Far down</div>\n")?
+    test_site()
+}
+
+test "a phone paints a page with the rules in it, and gets the stylesheet after it" {
+    provide { std.sys.MemFs } {
+        let site = long_site()?
+        let _ = bloody.build(site)?
+        let page = std.sys.Fs.read_text("/work/out/docs/long/index.html")?
+        // In the order that the look depends on: these rules, the theme, the stylesheet at the end.
+        assert in_order(page, ["<style id=\"bd-first\" media=\"(max-width: 599.98px)\"", "</style>", "<script>(function(){var r=", "media=\"not all and (max-width: 599.98px),(forced-colors:active)\"", "</head>", "</main>", "media=\"(max-width: 599.98px)\" onerror=", "id=\"bd-end\""])
+        let from = bloody.html.find_or_end(page, "<style id=\"bd-first\"", 0)
+        let first = page[from..bloody.html.find_or_end(page, "</style>", from)]
+        assert first.contains(".bd-topbar{") && first.contains(".bd-title h1{") && first.contains(".bd-sidebar:where(:not(:target)){display:none}")
+        // What is further down has no rules yet, and is not shown without them.
+        assert !first.contains(".bd-card") && !first.contains(".bd-toc-list") && !first.contains(":hover")
+        assert first.contains(".bd-prose>:nth-child(n+") && first.ends_with("{visibility:hidden;content-visibility:hidden}")
+        let css = std.sys.Fs.read_text("/work/out/assets/bloody.css")?
+        assert css.contains(".bd-prose>:nth-child(n),.bd-prose ~ *,.bd-article ~ *{visibility:inherit;content-visibility:visible}")
+        assert css.contains(".bd-card") && !page.contains("<!--bloody:")
+    }
+}
+
+test "a page can be read when the stylesheet or the script never comes" {
+    provide { std.sys.MemFs } {
+        let _ = bloody.build(long_site()?)?
+        let page = std.sys.Fs.read_text("/work/out/docs/long/index.html")?
+        // Only a script hides what is below the first screen, for as long as the stylesheet may still come.
+        assert page.contains(":where([data-wait]) .bd-prose>:nth-child(n+") && !page.contains("<html lang=\"en\" data-wait")
+        assert THEME_SCRIPT.contains("if(c){s.wait='';setTimeout(function(){var l=document.querySelector('body>link[media]');if(l&&!l.sheet)delete s.wait},4e3)}")
+        // When the browser refuses it, at once. A wide window shows the plain page then, with the icons in their size.
+        assert page.contains(" onerror=\"delete document.documentElement.dataset.wait\">")
+        for file in ["docs/long/index.html", "docs/index.html", "404.html"] {
+            assert in_order(std.sys.Fs.read_text("/work/out/$file")?, ["<style>$ICON_STYLE</style>", "</head>"])
+        }
+        // The menu is a link to the sidebar as long as there is no drawer.
+        assert LAYOUT_SCRIPT.contains("if (getComputedStyle(sidebar).position !== 'fixed') return; e.preventDefault(); drawer(open);")
+        // Without the script the page has no buttons that need it.
+        assert page.contains("<script id=\"bd-end\" src=\"/assets/bloody.js?v=") && page.contains("\" defer onerror=\"delete document.documentElement.dataset.js\"></script>")
+    }
+}
+
+test "a page with styles of its own waits for the stylesheet, which comes before them" {
+    provide { std.sys.MemFs } {
+        let site = long_site()?
+        let text = "A line of some words that goes on for a while.\n\n".repeat(80)
+        std.sys.write_text("/work/content/docs/own.md", "---\ntitle: Own\n---\n\n<style>.bd-prose p { color: green }</style>\n\n$text")?
+        std.sys.write_text("/work/content/docs/script.md", "---\ntitle: Script\n---\n\n$text<script>document.head.append(style)</script>\n")?
+        std.sys.write_text("/work/content/docs/data.md", "---\ntitle: Data\n---\n\n$text<script type=\"application/ld+json\">{}</script>\n")?
+        let _ = bloody.build(site)?
+        for name in ["own", "script"] {
+            let page = std.sys.Fs.read_text("/work/out/docs/$name/index.html")?
+            assert !page.contains("id=\"bd-first\"") && !page.contains("media=\"") && !page.contains("<!--bloody:")
+            assert in_order(page, ["<script>(function(){var r=", "<link rel=\"stylesheet\"", "</head>"])
+        }
+        assert std.sys.Fs.read_text("/work/out/docs/data/index.html")?.contains("id=\"bd-first\"")
+    }
+}
+
+test "in the end the stylesheet is where a wide window has it" {
+    // Its link in the head takes over, once it is there itself, and the one at the end goes: when the page
+    // gets styles that have to win over it.
+    assert SHEET_SCRIPT.contains("watch.observe(doc.head, { childList: true });") && SHEET_SCRIPT.contains("look(e.target.querySelectorAll('style, link'));")
+    assert SHEET_SCRIPT.contains("sheet.media = 'all';") && SHEET_SCRIPT.contains("if (link !== sheet) link.remove();")
+    assert SHEET_SCRIPT.contains("if (sheet.sheet) settle(); else sheet.addEventListener('load', settle);")
+    assert theme().script.starts_with(slim("$KIT_SCRIPT$SHEET_SCRIPT"))
+}
+
+test "a short page hides nothing" {
+    provide { std.sys.MemFs } {
+        let _ = bloody.build(long_site()?)?
+        assert !std.sys.Fs.read_text("/work/out/docs/index.html")?.contains(".bd-prose>:nth-child(n+")
+        // Nor does one that is not an article.
+        assert !std.sys.Fs.read_text("/work/out/404.html")?.contains(".bd-prose>:nth-child(n+")
+    }
+}
+
+test "a reader who is on the way to a heading waits for the stylesheet, as in a wide window" {
+    // Also one who comes from another page, and has it.
+    assert THEME_SCRIPT.contains("if(c&&m(599)&&(i||!f))document.write('<link rel=\"stylesheet\" href=\"'+c.dataset.css+'\">')")
+    provide { std.sys.MemFs } {
+        let page = text_of(long_site()?.respond("/docs/long"))
+        // The dev server has no rules in its pages: an edit could bring something they are not for.
+        assert !page.contains("bd-first\"") && !page.contains("media=") && page.contains("<link rel=\"stylesheet\" href=\"/assets/bloody.css\">")
+    }
+}

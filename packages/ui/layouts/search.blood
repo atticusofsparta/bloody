@@ -2,13 +2,57 @@
 /// the headings and lines that do.
 namespace bloody.ui
 
-/// The dialog, closed.
+/// The file with the dialog of a built site, whose pages do without it until a reader searches.
+priv const SEARCH_FILE: str = "search-dialog.json"
+
+/// `bloody.Theme.files` of the standard theme: the trees of `tree_files`, and the search dialog as a
+/// JSON string.
+pub fn theme_files(site: bloody.Site, src: bloody.Source) -> Vec<bloody.File> {
+    let files = tree_files(site, src)
+    if wants(site, "search") {
+        let dialog = std.bytes.Bytes.with_capacity(4096)
+        push_dialog(mut dialog, site.labels, sections_at(src, ""), "")
+        let text = std.bytes.Bytes.with_capacity(4096)
+        bloody.html.push_json(mut text, dialog.into_str() ?? "")
+        files.push(bloody.File { path: SEARCH_FILE, text: text.into_str() ?? "" })
+    }
+    files
+}
+
+/// Whether the search dialog comes from a file: see `theme_files`.
+priv fn search_waits(site: bloody.Site, src: bloody.Source, f: Frame) -> bool {
+    if !site.has_asset(SEARCH_FILE) { return false }
+    // It has the sections of the whole site, and is not for a page that would have others.
+    let usual = sections_at(src, "")
+    let own = sections_of(f.tabs)
+    if usual.len() != own.len() { return false }
+    for i in 0..own.len() { if own[i].tag != usual[i].tag { return false } }
+    true
+}
+
+/// The sections to search in, as a page at `url` has them.
+priv fn sections_at(src: bloody.Source, url: str) -> Vec<bloody.Tab> { sections_of(src.tab_groups(url)) }
+
+/// Search knows the root folders. Sections that a site states itself have no tag to look for.
+priv fn sections_of(groups: Vec<Vec<bloody.Tab>>) -> Vec<bloody.Tab> {
+    let sections: Vec<bloody.Tab> = []
+    if groups.len() == 0 { return sections }
+    for tab in groups[0] {
+        if tab.tag.len() > 0 { sections.push(tab.clone()) }
+    }
+    sections
+}
+
+/// The dialog, closed, in the page itself.
 priv fn push_search(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     if !wants(site, "search") { return }
-    let words = f.words
+    push_dialog(mut out, f.words, sections_of(f.tabs), site.asset_url("search.json"))
+}
+
+priv fn push_dialog(mut out: std.bytes.Bytes, words: bloody.Labels, sections: Vec<bloody.Tab>, index: str) {
     let name = bloody.html.escape(words.search)
     out.push_str("<dialog class=\"bd-search\" aria-label=\"$name\" data-index=\"")
-    esc(mut out, site.asset_url("search.json"))
+    esc(mut out, index)
     out.push_str("\">\n<div class=\"bd-search-head\">")
     out.push_str(glyph("search"))
     let hint = bloody.html.escape(words.search_hint)
@@ -17,11 +61,6 @@ priv fn push_search(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     out.push_str("\"><kbd>Esc</kbd>")
     out.push_str(glyph("x"))
     out.push_str("</button></div>\n")
-    // Search knows the root folders. Sections that a site states itself have no tag to look for.
-    let sections: Vec<bloody.Tab> = []
-    for tab in main_tabs(f) {
-        if tab.tag.len() > 0 { sections.push(tab.clone()) }
-    }
     if sections.len() > 1 {
         out.push_str("<div class=\"bd-search-tags\" role=\"radiogroup\" aria-label=\"")
         esc(mut out, words.section)
@@ -89,19 +128,115 @@ priv fn push_search(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     out.push_str("</template>\n</dialog>\n")
 }
 
-/// Served as part of `assets/bloody.js`. Every word it shows is already in the dialog.
-priv const SEARCH_SCRIPT: str = r#"(function () {
+/// Served as part of `assets/bloody.js`: the ways to open search. The dialog, its script and the engine
+/// come when the pointer rests on the field, or it is pressed, or the keys are, all at the same time as
+/// the directory of the index. What the reader types until they are there goes into a field that nobody
+/// sees, and from there into the dialog. On a phone that also keeps the keyboard, which a browser shows
+/// only for a field that gets the focus while the finger is on the button.
+priv const OPEN_SCRIPT: str = r#"(function (kit) {
   'use strict';
-  var doc = document, dialog = doc.querySelector('dialog.bd-search');
-  if (!dialog || !dialog.showModal || !window.bloodySearch) return;
+  var doc = document, root = doc.documentElement, from = (root.dataset.search || '').split(' '), dialog = doc.querySelector('dialog.bd-search');
+  var file = (window.bloodyMore || { parts: [] }).parts.filter(function (part) { return part[0].indexOf('/bloody-search.js') > 0; })[0], code, coming, search, held;
+  function script() {
+    if (kit.dialog) return Promise.resolve();
+    return code = code || new Promise(function (done, fail) {
+      var one = doc.createElement('script');
+      one.onload = done;
+      one.onerror = function (e) { code = null; one.remove(); fail(e); };
+      one.src = file[0];
+      doc.head.appendChild(one);
+    });
+  }
+  // The engine, for a script that asks it itself
+  if (file) window.bloodySearch = function (url) {
+    var real, soon;
+    function get() { return soon = soon || script().then(function () { return real = window.bloodySearch(url); }).catch(function (e) { soon = null; throw e; }); }
+    return {
+      load: function () { return get().then(function (it) { return it.load(); }); },
+      query: function (text, options) { return get().then(function (it) { return it.query(text, options); }); },
+      get tags() { return real ? real.tags : []; }
+    };
+  };
+  if (!dialog && !from[1] || !window.HTMLDialogElement) return;
+
+  // Answers what `kit.dialog` does, once everything is there
+  kit.search = function () {
+    if (coming) return coming;
+    var html;
+    if (!dialog) {
+      var early = doc.createElement('link');
+      early.rel = 'preload';
+      early.as = 'fetch';
+      early.crossOrigin = '';
+      early.href = from[0];
+      doc.head.appendChild(early);
+      html = fetch(from[1]).then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); });
+    }
+    coming = Promise.all([html, script()]).then(function (got) {
+      if (!dialog) {
+        doc.body.insertAdjacentHTML('beforeend', got[0]);
+        dialog = doc.body.lastElementChild;
+        dialog.dataset.index = from[0];
+      }
+      return search = kit.dialog(dialog);
+    });
+    coming.catch(function () { coming = null; });
+    return coming;
+  };
+  function drop() { var was = held; held = null; if (was) was.remove(); return was; }
+  function open(button) {
+    if (search) return search.open();
+    if (held) return;
+    var before = doc.activeElement, enter = false;
+    held = kit.make('input', 'bd-sr');
+    held.style.cssText = 'position:fixed;top:0;font-size:16px';
+    if (button) held.setAttribute('aria-label', button.getAttribute('aria-label') || button.textContent);
+    held.addEventListener('blur', drop);
+    held.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') drop();
+      if (e.key === 'Enter' && !e.isComposing) enter = true;
+    });
+    doc.body.appendChild(held);
+    held.focus({ preventScroll: true });
+    // Nothing opens for a reader who has gone elsewhere since
+    kit.search().then(function () { if (!held) return; var was = held; held = null; search.open(was.value, enter, before); was.remove(); }, drop);
+  }
+  kit.each('.bd-search-open', function (button) {
+    var rest;
+    function soon() { clearTimeout(rest); if (!search) kit.search().catch(function () {}); }
+    button.addEventListener('pointerenter', function () { rest = setTimeout(soon, 65); });
+    button.addEventListener('pointerleave', function () { clearTimeout(rest); });
+    button.addEventListener('pointerdown', soon);
+    button.addEventListener('focus', soon);
+    button.addEventListener('click', function () { open(button); });
+  });
+  doc.addEventListener('keydown', function (e) {
+    var t = e.target, typing = t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !/^(radio|checkbox|button)$/.test(t.type)), shown = search && dialog.open;
+    if ((e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) || (e.key === '/' && !typing && !shown)) {
+      e.preventDefault();
+      if (shown) dialog.close(); else if (held) drop(); else open();
+    }
+  });
+})(window.bloodyKit);
+"#
+
+/// Served as `assets/bloody-search.js`, after the engine. `kit.dialog` makes the dialog `dialog` work,
+/// and answers how to open it. Every word it shows is already in the dialog.
+priv const SEARCH_SCRIPT: str = r#"window.bloodyKit.dialog = function (dialog) {
+  'use strict';
+  var doc = document;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   var input = dialog.querySelector('input[type="search"]'), list = dialog.querySelector('[role="listbox"]');
   var busy = dialog.querySelector('.bd-search-busy'), notes = all('.bd-search-note', dialog), tags = all('.bd-search-tags input', dialog);
-  var engine = window.bloodySearch(dialog.dataset.index), ready = false, waits = false, at = -1, turn = 0, RECENT = 'bd-recent';
+  var engine = window.bloodySearch(dialog.dataset.index), at = -1, turn = 0, stop = null, slow = 0, owed = null, waiting = false, icons = {}, back, RECENT = 'bd-recent';
+  // The first hits fill the dialog. When there are `more`, they are asked for as the last of those comes into view.
+  var FEW = 14, MANY = 40, most = FEW, more = false, end = new IntersectionObserver(function (seen) {
+    if (seen.some(function (s) { return s.isIntersecting; })) rest();
+  }, { root: list.parentNode });
+  function rest() { if (more && most === FEW) { most = MANY; run(true); } }
   function part(name) { return dialog.querySelector('template[data-part="' + name + '"]').content; }
-  function icon(name) { var el = part('icons').querySelector('[data-icon="' + name + '"]'); return el ? el.innerHTML : ''; }
-  function plain(html) { var el = doc.createElement('i'); el.innerHTML = html; return el.textContent; }
-  function text(s) { var el = doc.createElement('i'); el.textContent = s; return el.innerHTML; }
+  all('[data-icon]', part('icons')).forEach(function (el) { icons[el.dataset.icon] = el.innerHTML; });
+  function text(s) { return s.replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
   function recent() { try { var r = JSON.parse(localStorage.getItem(RECENT) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
   function remember(q) {
     q = q.trim();
@@ -114,25 +249,12 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     notes.forEach(function (n) { n.hidden = n.dataset.note !== note; });
   }
 
-  // One line of the list, as a link
+  // One line of the list, as a link. The texts of `o` are HTML, its address is not.
   function row(o) {
-    var a = doc.createElement('a');
-    a.className = 'bd-hit' + (o.part ? ' bd-hit-part' : '') + (o.text ? ' bd-hit-tall' : '');
-    a.setAttribute('role', 'option');
-    a.tabIndex = -1;
-    if (o.url) a.href = o.url;
-    a.innerHTML = icon(o.icon) + '<span class="bd-hit-main"><span class="bd-hit-name">' + o.name + '</span>' +
-      (o.text ? '<span class="bd-hit-text">' + o.text + '</span>' : '') + '</span>' +
-      (o.crumbs ? '<span class="bd-hit-crumbs">' + o.crumbs + '</span>' : '') + icon('return');
-    return a;
-  }
-  function group(el) {
-    var g = doc.createElement('div');
-    g.className = 'bd-search-group';
-    g.setAttribute('role', 'group');
-    if (el) g.appendChild(el);
-    list.appendChild(g);
-    return g;
+    return '<a class="bd-hit' + (o.part ? ' bd-hit-part' : '') + (o.text ? ' bd-hit-tall' : '') + '" role="option" aria-selected="false" tabindex="-1"' +
+      (o.url ? ' href="' + text(o.url) + '"' : ' data-query="' + o.name + '"') + '>' + icons[o.icon] +
+      '<span class="bd-hit-main"><span class="bd-hit-name">' + o.name + '</span>' + (o.text ? '<span class="bd-hit-text">' + o.text + '</span>' : '') + '</span>' +
+      (o.crumbs ? '<span class="bd-hit-crumbs">' + o.crumbs + '</span>' : '') + icons.return + '</a>';
   }
 
   // The hits of one page belong together, in the order the page first turned up
@@ -140,19 +262,18 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     var pages = [], byUrl = {};
     hits.forEach(function (hit) {
       var url = hit.url.split('#')[0], page = byUrl[url];
-      if (!page) { page = byUrl[url] = { url: url, name: text(hit.page), text: '', crumbs: hit.crumbs || [], parts: [], seen: {} }; pages.push(page); }
-      if (hit.kind === 'page') { if (plain(hit.html) === hit.page) page.name = hit.html; else page.text = hit.html; return; }
+      if (!page) { page = byUrl[url] = { url: url, name: text(hit.page), title: text(hit.page), text: '', crumbs: hit.crumbs || [], parts: [], seen: {} }; pages.push(page); }
+      if (hit.kind === 'page') { page.name = hit.html; return; }
       if (hit.url === url) { page.text = page.text || hit.html; return; }
       var p = page.seen[hit.url];
       if (!p) { p = page.seen[hit.url] = { url: hit.url, name: text(hit.heading || hit.page), text: '' }; page.parts.push(p); }
       if (hit.kind === 'heading') p.name = hit.html; else p.text = p.text || hit.html;
     });
-    list.textContent = '';
-    pages.forEach(function (page) {
-      var g = group(row({ url: page.url, icon: 'file-text', name: page.name, text: page.text, crumbs: page.crumbs.map(text).join(' / ') }));
-      g.setAttribute('aria-label', plain(page.name));
-      page.parts.slice(0, 4).forEach(function (p) { g.appendChild(row({ url: p.url, icon: 'hash', name: p.name, text: p.text, part: true })); });
-    });
+    list.innerHTML = pages.map(function (page) {
+      return '<div class="bd-search-group" role="group" aria-label="' + page.title + '">' +
+        row({ url: page.url, icon: 'file-text', name: page.name, text: page.text, crumbs: page.crumbs.map(text).join(' / ') }) +
+        page.parts.slice(0, 4).map(function (p) { return row({ url: p.url, icon: 'hash', name: p.name, text: p.text, part: true }); }).join('') + '</div>';
+    }).join('');
   }
 
   // With nothing typed: what was searched for before, then the parts of the site
@@ -162,12 +283,8 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     if (before.length) {
       var label = part('recent').cloneNode(true);
       label.querySelector('button').addEventListener('click', function () { try { localStorage.removeItem(RECENT); } catch (e) {} input.focus(); run(); });
-      var g = group(label);
-      before.forEach(function (q) {
-        var a = row({ icon: 'clock', name: text(q) });
-        a.dataset.query = q;
-        g.appendChild(a);
-      });
+      list.innerHTML = '<div class="bd-search-group" role="group">' + before.map(function (q) { return row({ icon: 'clock', name: text(q) }); }).join('') + '</div>';
+      list.firstChild.insertBefore(label, list.firstChild.firstChild);
     }
     var sections = part('sections').cloneNode(true);
     all('a', sections).forEach(function (a) { a.tabIndex = -1; });
@@ -179,26 +296,39 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
   function options() { return all('.bd-hit', list); }
   function pick(i, quiet) {
     var items = options();
+    if (items[at]) items[at].setAttribute('aria-selected', 'false');
     at = items.length && i >= 0 ? i % items.length : -1;
-    items.forEach(function (a, n) { a.id = 'bd-hit-' + n; a.setAttribute('aria-selected', String(n === at)); });
-    if (at >= 0) input.setAttribute('aria-activedescendant', 'bd-hit-' + at); else input.removeAttribute('aria-activedescendant');
+    items.forEach(function (a, n) { a.id = 'bd-hit-' + n; });
+    if (at >= 0) { items[at].setAttribute('aria-selected', 'true'); input.setAttribute('aria-activedescendant', 'bd-hit-' + at); } else input.removeAttribute('aria-activedescendant');
     input.setAttribute('aria-expanded', String(items.length > 0));
     if (at >= 0 && !quiet) items[at].scrollIntoView({ block: 'nearest' });
     if (at === 0 && !quiet) list.parentNode.scrollTop = 0;
   }
 
-  // `again` asks the same question once more, and leaves the choice where it is
+  // `again` asks the same question for more, and leaves the choice where it is
   function run(again) {
     var q = input.value.trim(), mine = ++turn, stay = again === true;
+    if (stop) stop.abort();
+    stop = window.AbortController ? new AbortController() : { abort: function () {} };
+    clearTimeout(slow);
+    end.disconnect();
+    if (!stay) { most = FEW; more = false; owed = null; }
+    waiting = !!q && !stay;
     if (!q) { start(); return; }
-    if (!ready) { list.textContent = ''; pick(-1); show('', true); }
+    // What was found last stays until there is something new, unless that takes long
+    if (!stay) slow = setTimeout(function () { list.textContent = ''; pick(-1); show('', true); }, 300);
     var tag = tags.filter(function (t) { return t.checked; })[0];
-    engine.load().then(function () { ready = true; return engine.query(q, { tag: tag ? tag.value : '', limit: 40 }); }).then(function (hits) {
+    engine.query(q, { tag: tag ? tag.value : '', limit: most, signal: stop.signal }).then(function (hits) {
       if (mine !== turn) return;
+      clearTimeout(slow);
+      waiting = false;
       draw(hits);
       show(hits.length ? '' : 'empty');
       pick(stay ? Math.max(0, at) : 0, stay);
-    }).catch(function () { if (mine === turn) { list.textContent = ''; pick(-1); show('error'); } });
+      more = most === FEW && hits.length === FEW;
+      if (owed && options()[0]) follow(options()[0], owed.away);
+      else if (more) end.observe(list.lastChild);
+    }).catch(function () { if (mine === turn && stay) more = false; else if (mine === turn) { clearTimeout(slow); waiting = false; list.textContent = ''; pick(-1); show('error'); } });
   }
 
   function follow(a, away) {
@@ -209,16 +339,21 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     location.href = a.href;
   }
 
-  function open() {
+  // `typed` is what the reader has typed already, `enter` whether that is all, and `before` what had the
+  // focus
+  function open(typed, enter, before) {
     if (dialog.open) return;
+    // On its way while the dialog is drawn
+    engine.load().catch(function () {});
     dialog.showModal();
+    if (typed) input.value = typed;
     input.select();
+    if (typed) input.setSelectionRange(typed.length, typed.length);
     run();
-    engine.load().then(function () { ready = true; }, function () {});
-    // The text of the pages may come after their names: then the matches gain their excerpts
-    if (engine.full && !waits) { waits = true; engine.full.then(function () { if (dialog.open && input.value.trim()) run(true); }, function () {}); }
+    if (enter && waiting) owed = { away: false };
+    back = before;
   }
-  all('.bd-search-open').forEach(function (b) { b.addEventListener('click', open); });
+  dialog.addEventListener('close', function () { if (back && back.focus) back.focus({ preventScroll: true }); back = null; });
   input.addEventListener('input', run);
   tags.forEach(function (t) { t.addEventListener('change', run); });
   dialog.querySelector('.bd-search-close').addEventListener('click', function () { dialog.close(); });
@@ -241,19 +376,18 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
   });
   dialog.addEventListener('keydown', function (e) {
     var items = options();
-    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { if (e.target.type === 'radio') input.focus(); e.preventDefault(); pick(at + 1); }
+    if (e.key === 'ArrowDown' || (e.ctrlKey && e.key === 'n')) { if (e.target.type === 'radio') input.focus(); e.preventDefault(); if (more && at === items.length - 1) rest(); else pick(at + 1); }
     else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { if (e.target.type === 'radio') input.focus(); e.preventDefault(); pick(at <= 0 ? items.length - 1 : at - 1); }
     else if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); pick(Math.max(0, Math.min(items.length - 1, at + (e.key === 'PageDown' ? 6 : -6)))); }
     else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); dialog.close(); }
-    else if (e.key === 'Enter' && e.target === input && !e.isComposing && items[at]) { e.preventDefault(); follow(items[at], e.ctrlKey || e.metaKey); }
-  });
-  doc.addEventListener('keydown', function (e) {
-    var t = e.target, typing = t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !/^(radio|checkbox|button)$/.test(t.type));
-    if ((e.key.toLowerCase() === 'k' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) || (e.key === '/' && !typing && !dialog.open)) {
+    else if (e.key === 'Enter' && e.target === input && !e.isComposing) {
       e.preventDefault();
-      if (dialog.open) dialog.close(); else open();
+      // What is on the screen answers what was typed before: Enter means the best of what is to come
+      if (waiting) owed = { away: e.ctrlKey || e.metaKey }; else if (items[at]) follow(items[at], e.ctrlKey || e.metaKey);
     }
   });
   window.addEventListener('pageshow', function (e) { if (e.persisted && dialog.open) dialog.close(); });
-})();
+  engine.load().catch(function () {});
+  return { open: open, dialog: dialog };
+};
 "#

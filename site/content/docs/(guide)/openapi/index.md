@@ -127,8 +127,8 @@ let options = bloody.openapi.Options { per: .Tag, samples: ["curl", "blood"] }
 
 ### Keep it below the guides in search
 
-A big API has many pages with the same few words. With `tags: ["reference"]`, search ranks them below the guides and [loads their
-index later](../writing/search.md#large-sites):
+A big API has many pages with the same few words. With `tags: ["reference"]`, search [ranks them below the
+guides](../writing/search.md#pages-that-are-looked-up):
 
 ```blood deps=bloody
 let options = bloody.openapi.Options { tags: ["reference"] }

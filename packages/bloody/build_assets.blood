@@ -1,0 +1,205 @@
+/// The stylesheet and the scripts that the pages of a built site share, and which of it a page gets.
+///
+/// A theme states how its class names start (`Theme.prefixes`) and which scripts only some pages
+/// need (`Theme.page_scripts`), and leaves marks in its documents where the build fills something in:
+/// `first_styles`, `FOLD` and `PAGE_SCRIPTS`. With `View.dev` a document has no marks, because an edit
+/// can bring anything to an open page: the dev server's stylesheet and script hold everything.
+namespace bloody
+
+/// A script for what only some pages have, such as diagrams. A built site serves it as a file of its
+/// own, and links it on the pages that have an element with one of the class names `marks`. The dev
+/// server has it in `assets/bloody.js`.
+pub struct PageScript {
+    /// Its name, which the file is named after: `assets/bloody-NAME.js`.
+    pub name: str
+    /// Class names, or an element such as `<img`.
+    pub marks: Vec<str>
+    pub script: str
+    /// Whether the theme's script fetches it when a reader needs it: no page links it then.
+    pub asked: bool = false
+}
+
+/// Where the document changes from what a page shows first to what is further down. The rules of
+/// `first_styles` are for what is before it. Without one they are for the whole document.
+pub const FOLD: str = "<!--bloody:fold-->"
+
+/// Where the scripts of `Theme.page_scripts` go that the page needs. They go after `assets/bloody.js`.
+pub const PAGE_SCRIPTS: str = "<!--bloody:scripts-->"
+
+priv const FIRST_MARK: str = "<!--bloody:first "
+
+/// Inside a `style` element: the rules of the stylesheet that the document needs up to its `FOLD`, in
+/// a window narrower than `width` CSS pixels. The page is painted with these, and the stylesheet can
+/// come after it.
+pub fn first_styles(width: u64) -> str { "$FIRST_MARK$width-->" }
+
+/// An attribute of any element: the page gets the whole stylesheet and every script. It is for pages
+/// whose HTML comes from elsewhere, so that no page or script of the site holds its class names.
+priv const WHOLE: str = "data-bd-whole"
+
+/// What stands in the addresses of the two shared files until they are known, which is when all
+/// documents are drawn.
+priv const STYLE_VERSION: str = "bloodystylenumber"
+priv const SCRIPT_VERSION: str = "bloodyscriptnumber"
+
+/// A document that is drawn and not written yet.
+priv struct Drawn {
+    file: str
+    html: str
+}
+
+/// What the documents of a site share.
+priv struct Shared {
+    sheet: bloody.css.Sheet
+    words: bloody.css.Words
+    parts: Vec<PageScript>
+    /// The addresses of the scripts of `parts`.
+    part_urls: Vec<str>
+    style_version: str
+    script_version: str
+    /// The address of the stylesheet and that of the whole one.
+    style_url: str
+    whole_url: str
+    folder: str
+    unseen: Vec<str>
+    /// The rules for a first screen, by what is on it.
+    first: Map<str, str> = Map.new()
+    files: Vec<File>
+}
+
+/// The theme's script with every one of `Theme.page_scripts` after it.
+pub fn Site.whole_script(site: Site) -> str {
+    let out = site.theme.script.clone()
+    for part in site.theme.page_scripts {
+        if !out.ends_with("\n") { out.push("\n") }
+        out.push(part.script)
+    }
+    out
+}
+
+/// Works out the shared files for the documents `drawn`.
+/// `more` are the texts of `Theme.files`, which hold class names too.
+priv fn shared_for(site: Site, drawn: Vec<Drawn>, more: Vec<str>) -> Shared {
+    let theme = site.theme.clone()
+    if site.whole_assets { theme.prefixes = [] }
+    // A document that links the script and has no place for more needs them all in that one. A theme may draw
+    // its pages so and leave the rest to another theme, whose documents have a place.
+    let placed = drawn.any({ one => one.html.contains(PAGE_SCRIPTS) })
+    let alone = drawn.any({ one => one.html.contains("/assets/bloody.js") && !one.html.contains(PAGE_SCRIPTS) })
+    if site.whole_assets || alone || !placed {
+        theme.script = site.whole_script()
+        theme.page_scripts = []
+    }
+    let sheet = bloody.css.Sheet.read(site.stylesheet())
+    let words = bloody.css.Words.new(theme.prefixes)
+    for one in drawn { words.look(one.html) }
+    for text in more { words.look(text) }
+    words.look(theme.script)
+    let files: Vec<File> = []
+    let part_urls: Vec<str> = []
+    for part in theme.page_scripts {
+        let file = "bloody-${part.name}.js"
+        part_urls.push("${site.root}/assets/$file?v=${content_hash(part.script)}")
+        files.push(File { path: file, text: part.script.clone() })
+    }
+    // What a script adds to a page has class names too. One that no page needs adds nothing.
+    for part in theme.page_scripts {
+        let used = part.asked || part.marks.any { mark => if is_element(mark) { drawn.any { one => one.html.contains(mark) } } else { words.has(mark) } }
+        if used { words.look(part.script) }
+    }
+    let whole = sheet.write()
+    let css = if theme.prefixes.len() > 0 { sheet.write_for(words) } else { whole.clone() }
+    let style_version = content_hash(css)
+    let style_url = "${site.root}/assets/bloody.css?v=$style_version"
+    let whole_url = style_url.clone()
+    if css.len() != whole.len() {
+        whole_url = "${site.root}/assets/bloody-whole.css?v=${content_hash(whole)}"
+        files.push(File { path: "bloody-whole.css", text: whole })
+    }
+    let script = std.bytes.Bytes.with_capacity(theme.script.len() + 1024)
+    push_more(mut script, theme.page_scripts, part_urls, if whole_url == style_url { "" } else { whole_url })
+    script.push_str(theme.script)
+    let js = script.to_str() ?? ""
+    let script_version = content_hash(js)
+    files.push(File { path: "bloody.css", text: css })
+    files.push(File { path: "bloody.js", text: js })
+    Shared {
+        sheet, words, parts: theme.page_scripts.clone(), part_urls, style_version, script_version, style_url, whole_url,
+        folder: "${site.root}/assets", unseen: theme.unseen.clone(), files,
+    }
+}
+
+/// Whether a mark is an element, such as `<img`, and not a class name.
+priv fn is_element(mark: str) -> bool { mark.starts_with("<") }
+
+/// What the theme's script needs to fetch what a page did not bring: `bloodyMore.parts`, with the
+/// address of each script and a selector for its marks, and `bloodyMore.style`, the whole stylesheet, when the
+/// site's leaves something out.
+priv fn push_more(mut out: std.bytes.Bytes, parts: Vec<PageScript>, urls: Vec<str>, whole: str) {
+    if parts.len() == 0 && whole.len() == 0 { return }
+    out.push_str("window.bloodyMore={\"style\":")
+    bloody.html.push_json(mut out, whole)
+    out.push_str(",\"parts\":[")
+    for i in 0..parts.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_byte('[')
+        bloody.html.push_json(mut out, urls[i])
+        out.push_byte(',')
+        let selectors: Vec<str> = []
+        for mark in parts[i].marks { selectors.push(selector_of(mark)) }
+        bloody.html.push_json(mut out, std.text.join(selectors, ","))
+        out.push_byte(']')
+    }
+    out.push_str("]};\n")
+}
+
+/// The CSS selector of a mark: `.name` for a class name, and for an element such as `<kbd data-mod` its
+/// name with its attributes, `kbd[data-mod]`.
+priv fn selector_of(mark: str) -> str {
+    if !is_element(mark) { return ".$mark" }
+    let out = ""
+    let words = mark.replace("<", "")
+    for part in words.split(" ") {
+        if out.len() == 0 { out.push(part) } else { out.push("[$part]") }
+    }
+    out
+}
+
+/// `html`, a document that the theme drew, with everything in it that its theme left to the build.
+priv fn finish(mut shared: Shared, html: str) -> str {
+    let whole = html.contains(WHOLE)
+    let out = if whole { html.replace(shared.placeholder(), shared.whole_url) } else { html.replace(STYLE_VERSION, shared.style_version) }
+    out = out.replace(SCRIPT_VERSION, shared.script_version)
+    let first = out.find_from(FIRST_MARK, 0) ?? out.len()
+    if first < out.len() {
+        let end = bloody.html.find_or_end(out, "-->", first)
+        let width = std.num.parse_u64(out[first + FIRST_MARK.len()..end]) ?? 0
+        let fold = bloody.html.find_or_end(out, FOLD, end)
+        let found = shared.sheet.look(out[0..fold], shared.unseen)
+        let key = "$width ${found.key()}"
+        if !shared.first.contains_str(key) {
+            let made = shared.sheet.write_first(found, width, shared.folder)
+            shared.first.insert(key.clone(), made)
+        }
+        let css = shared.first.get_str(key) ?? ""
+        out = "${out[0..first]}$css${out[end + 3..]}"
+    }
+    if out.contains(FOLD) { out = out.replace(FOLD, "") }
+    if out.contains(PAGE_SCRIPTS) {
+        // Not `out`: its rules name classes that the page does not have.
+        shared.words.look(html)
+        let scripts = ""
+        for i in 0..shared.parts.len() {
+            if shared.parts[i].asked { continue }
+            let used = whole || shared.parts[i].marks.any { mark => if is_element(mark) { out.contains(mark) } else { shared.words.just_had(mark) } }
+            if !used { continue }
+            let src = bloody.html.escape(shared.part_urls[i])
+            scripts.push("<script src=\"$src\" defer></script>\n")
+        }
+        out = out.replace(PAGE_SCRIPTS, scripts)
+    }
+    out
+}
+
+/// The address of the stylesheet as the theme wrote it.
+priv fn Shared.placeholder(shared: Shared) -> str { "${shared.folder}/bloody.css?v=$STYLE_VERSION" }

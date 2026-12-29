@@ -64,16 +64,26 @@ priv fn describing(site: Site) -> Vec<str> {
     out
 }
 
-/// Makes the site again when a file that describes it changed. Answers what is wrong with those files;
-/// the site stays as it was then.
-priv fn describe_again(mut s: Server) -> Vec<Error> needs { std.sys.Fs } {
-    if s.site.described.make is .None { return [] }
-    let now = stamp_files(Stamp { all: 1, shared: 0 }, describing(s.site)).all
-    if now == s.told { return s.untold.clone() }
-    let first = s.told == 0
-    s.told = now
-    // It was made a moment ago.
-    if first { return [] }
+/// The files outside the folders of the site that it hangs on: those that pages include, and those
+/// that describe it.
+priv fn beside(s: Server) -> Vec<str> {
+    let out = s.included.clone()
+    for path in describing(s.site) { out.push(std.path.normalize(path)) }
+    out
+}
+
+/// Makes the site again when `found` has a file that describes it. What is wrong with those files is in
+/// `s.untold` then, and the site stays as it was.
+@overflow(wrap)
+priv fn describe_again(mut s: Server, found: Vec<Change>) needs { std.sys.Fs } {
+    if s.site.described.make is .None { return }
+    let own: Vec<str> = []
+    for path in describing(s.site) { own.push(std.path.normalize(path)) }
+    let hit = false
+    for one in found {
+        if own.contains(std.path.normalize(one.path)) { hit = true }
+    }
+    if !hit { return }
     let path = s.site.described.files[0].path.clone()
     let made = describe(path, s.site.described)
     s.untold = made.problems.clone()
@@ -88,9 +98,16 @@ priv fn describe_again(mut s: Server) -> Vec<Error> needs { std.sys.Fs } {
         s.site = made.site
         s.known = s.site.clone()
         s.kept.clear()
+        // Its pages may be in another folder, and nobody looked at the files of that one.
+        s.texts.kept.clear()
+        // Everything around the text can be another now, so the open pages load again.
+        s.others += 1
+        s.dress = (s.dress ^ s.others) * 1099511628211
     }
-    s.told = stamp_files(Stamp { all: 1, shared: 0 }, describing(s.site)).all
-    made.problems
+    let now = look_at(s.site, [])
+    now.included = s.looked.included.clone()
+    look_at_included(mut now, beside(s))
+    s.looked = now
 }
 
 /// `errors` in the words of the files that describe `site`.

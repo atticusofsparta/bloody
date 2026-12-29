@@ -239,32 +239,17 @@ pub fn Site.draw_route(site: Site, src: Source, index: u64, dev: bool) -> str {
     html.clone()
 }
 
-/// The files that search in `src`, whose pages are rendered in `bodies`, needs: the index, the text
-/// of its pages and, when there are any, the index of those that are looked up rather than read.
-/// With `versioned`, they name each other by their contents. The first is the index.
-priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>, versioned: bool) -> Vec<File> {
-    let main = bloody.search.Index.new()
-    let aside = bloody.search.Index.new_brief()
-    for root in src.roots {
-        main.add_tag(root.tag, root.title, root.parent)
-        aside.add_tag(root.tag, root.title, root.parent)
-    }
+/// The files that search in `src`, whose pages are rendered in `bodies`, needs. The first is the one
+/// that says what is in the others.
+priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>) -> Vec<File> {
+    let ix = bloody.search.Index.new()
+    for root in src.roots { ix.add_tag(root.tag, root.title, root.parent) }
     for i in 0..src.pages.len() {
-        if !src.pages[i].index { continue }
-        if bloody.search.is_aside(src.pages[i]) { aside.add(src.pages[i], bodies[i]) } else { main.add(src.pages[i], bodies[i]) }
+        if src.pages[i].index { ix.add(src.pages[i], bodies[i]) }
     }
-    let more = File { path: asset_file(site, "search-more.json"), text: aside.finish("") }
-    let more_name = if aside.len() > 0 { name_of(more, versioned) } else { "" }
-    let text = File { path: asset_file(site, "search-text.json"), text: main.text() }
-    let out = [File { path: asset_file(site, "search.json"), text: main.finish(name_of(text, versioned), more_name) }, text]
-    if aside.len() > 0 { out.push(more) }
-    out
-}
-
-/// The name of an asset, with a hash of its contents when `versioned`.
-priv fn name_of(file: File, versioned: bool) -> str {
-    let path = file.path
-    if versioned { "$path?v=${content_hash(file.text)}" } else { path.clone() }
+    let files = ix.files()
+    files[0].path = asset_file(site, files[0].path)
+    files
 }
 
 /// How many sections of the pages search holds.
@@ -337,18 +322,26 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     if !file_exists(join_path(out.dir, MANIFEST)) { put(mut out, MANIFEST, MANIFEST_NOTE)? }
     out.written.clear()
     let records: u64 = 0
-    let css = known.stylesheet()
-    known.versions.push(Attr { name: "bloody.css", value: content_hash(css) })
-    known.versions.push(Attr { name: "bloody.js", value: content_hash(known.theme.script) })
-    put(mut out, "assets/bloody.css", css)?
-    put(mut out, "assets/bloody.js", known.theme.script)?
+    // Both depend on what the documents hold, so their versions are filled in when those are drawn.
+    known.versions.push(Attr { name: "bloody.css", value: STYLE_VERSION })
+    known.versions.push(Attr { name: "bloody.js", value: SCRIPT_VERSION })
+    let drawn: Vec<Drawn> = []
+    let more_texts: Vec<str> = []
     let indexing = Watch.began("search")
     for s in 0..sources.len() {
         let here = known.in_language(sources[s].lang)
         records += count_records(sources[s], rendered[s])
-        let files = search_files(here, sources[s], rendered[s], true)
+        let files = search_files(here, sources[s], rendered[s])
         known.versions.push(Attr { name: files[0].path.clone(), value: content_hash(files[0].text) })
         for file in files { put(mut out, "assets/${file.path}", file.text)? }
+        if known.theme.files is .Some(more) {
+            for file in more(here, sources[s]) {
+                let name = asset_file(here, file.path)
+                put(mut out, "assets/$name", file.text)?
+                known.versions.push(Attr { name, value: content_hash(file.text) })
+                more_texts.push(file.text.clone())
+            }
+        }
     }
     Watch.ended(indexing)
 
@@ -368,7 +361,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
             let body = std.mem.replace(mut rendered[s][i], bloody.markdown.Rendered { html: "", toc: [], sections: [] })
             let html = draw(here, src, View { index: i, body })
             let local = decode_address(here.local_path(src.pages[i].url))
-            put(mut out, if local == "/" { "index.html" } else { "$local/index.html" }, html)?
+            drawn.push(Drawn { file: if local == "/" { "index.html" } else { "$local/index.html" }, html: html.clone() })
             let twin = twin_of(here, src.pages[i], mut opts)
             put(mut out, decode_address(here.local_path(here.markdown_url(src.pages[i].url))), twin)?
             if in_full(src.pages[i]) {
@@ -379,7 +372,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
         }
         for i in 0..here.routes.len() {
             let at = here.local_path(here.route_url(here.routes[i].url))
-            put(mut out, if at == "/" || at.len() == 0 { "index.html" } else { "$at/index.html" }, here.draw_route(src, i, false))?
+            drawn.push(Drawn { file: if at == "/" || at.len() == 0 { "index.html" } else { "$at/index.html" }, html: here.draw_route(src, i, false).clone() })
         }
         let copying = Watch.began("media")
         put_media(mut out, here, media)?
@@ -400,7 +393,10 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     let here = known.in_language(known.default_lang())
     put(mut out, "assets/graph.json", graph)?
     let missing = here.theme.not_found
-    put(mut out, "404.html", missing(here, sources[0], false))?
+    drawn.push(Drawn { file: "404.html", html: missing(here, sources[0], false).clone() })
+    let shared = shared_for(known, drawn, more_texts)
+    for one in drawn { put(mut out, one.file, finish(mut shared, one.html))? }
+    for file in shared.files { put(mut out, "assets/${file.path}", file.text)? }
     put(mut out, "robots.txt", here.robots())?
     if site.origin.len() > 0 { put(mut out, "sitemap.xml", here.sitemap(sources))? }
     Watch.ended(writing)

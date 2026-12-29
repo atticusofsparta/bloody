@@ -1,0 +1,107 @@
+/// What the scripts of the components share.
+namespace bloody.ui
+
+/// `window.bloodyKit`: finding elements, also those that arrive later, making them, the words of the
+/// page's language, and the scripts and styles for what arrives. It is before every script that uses it.
+priv const KIT_SCRIPT: str = r#"window.bloodyKit = window.bloodyKit || (function () {
+  'use strict';
+  var doc = document, root = doc.documentElement, kit = {};
+  function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  kit.all = all;
+  // Does `f` with what is on the page now, and with what a script of the site adds and says so with `bd-arrive`
+  var kinds = [];
+  kit.each = function (sel, f) { kinds.push([sel, f]); all(sel).forEach(f); };
+  // What only some pages have is in files of its own, which those pages link. This fetches them for what
+  // arrives later, and the whole stylesheet when that has a class which no page of the site uses.
+  var more = window.bloodyMore || { parts: [] }, texts = {};
+  doc.addEventListener('bd-arrive', function (e) {
+    kinds.forEach(function (one) { all(one[0], e.target).forEach(one[1]); });
+    var whole = e.target.querySelector('[data-bd-whole]');
+    more.parts = more.parts.filter(function (part) {
+      if (doc.querySelector('script[src="' + part[0] + '"]')) return false;
+      if (!part[1] || !whole && !e.target.querySelector(part[1])) return true;
+      doc.body.appendChild(doc.createElement('script')).src = part[0];
+    });
+    if (more.style && whole) restyle(sheet());
+    else if (more.style && e.detail !== 'page') dress(e.target);
+  });
+  function sheet() { return doc.querySelector('link[rel="stylesheet"][href*="/bloody.css"]'); }
+  function restyle(link) {
+    if (!link) return;
+    var next = link.cloneNode();
+    next.removeAttribute('id');
+    next.media = 'all';
+    next.href = more.style;
+    more.style = '';
+    link.after(next);
+  }
+  function text(url) { return texts[url] || (texts[url] = fetch(url).then(function (r) { return r.text(); })); }
+  function dress(el) {
+    var link = sheet(), names = [];
+    if (!link) return;
+    all('[class]', el).forEach(function (one) {
+      one.classList.forEach(function (name) { if (/^(bd|tk)-/.test(name) && names.indexOf(name) < 0) names.push(name); });
+    });
+    function only(there) {
+      return function (css) { names = names.filter(function (name) { return new RegExp('\\.' + name + '(?![\\w-])').test(css) === there; }); };
+    }
+    text(link.href).then(only(false)).then(function () { return names.length && text(more.style).then(only(true)); }).then(function () {
+      if (!names.length || !more.style) return;
+      console.warn('Bloody: a script added ' + names.join(', ') + ', which no page of this site has, so its stylesheet had left out the rules. They follow now. Set whole_assets of the site, or put data-bd-whole on an element of this page, to have them from the start.');
+      restyle(link);
+    }).catch(function () {});
+  }
+  kit.read = function (key, area) { try { return (area || localStorage).getItem(key); } catch (e) { return null; } };
+  kit.keep = function (key, value, area) { try { (area || localStorage).setItem(key, value); } catch (e) {} };
+  kit.make = function (tag, cls, words) {
+    var el = doc.createElement(tag);
+    if (cls) el.className = cls;
+    if (words) el.textContent = words;
+    if (tag === 'button') el.type = 'button';
+    return el;
+  };
+  kit.glyph = function (shape) {
+    return '<svg class="bd-icon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + shape + '</svg>';
+  };
+  var self = doc.querySelector('script[src*="bloody.js"]');
+  kit.assets = self ? self.src.replace(/bloody\.js.*$/, '') : '';
+  kit.pageTheme = function () { return root.dataset.theme === 'light' ? 'light' : 'dark'; };
+  kit.onTheme = function (f) { new MutationObserver(f).observe(root, { attributes: true, attributeFilter: ['data-theme'] }); };
+  kit.calm = matchMedia('(prefers-reduced-motion: reduce)');
+  // What a script says: in English there, and in the page's language in `bd-words`
+  var own = doc.getElementById('bd-words');
+  try { own = own ? JSON.parse(own.textContent) : {}; } catch (e) { own = {}; }
+  kit.words = function (usual) {
+    return function (name, first, second) {
+      return (own[name] || usual[name]).replace(/\{([12])\}/g, function (_, n) { return n === '1' ? first : second; });
+    };
+  };
+  var serial = 0;
+  kit.idOf = function (el, kind) { if (!el.id) el.id = 'bd-' + kind + '-' + (++serial); return el.id; };
+
+  // The class of a tab, the event of one that is chosen, and what its choice is kept as. In two parts: a
+  // script with the name in it brings every site the styles of tabs.
+  kit.tab = 'bd-' + 'tab';
+
+  // A link to something inside a closed row or another tab opens the way to it
+  kit.reveal = function () {
+    var target;
+    try { target = doc.getElementById(decodeURIComponent(location.hash.slice(1))); } catch (e) {}
+    if (!target) return;
+    var moved = false;
+    for (var el = target; el && el !== doc.body; el = el.parentElement) {
+      if (el.tagName === 'DETAILS' && !el.open) { el.open = true; moved = true; }
+      if (kit.openTab && el.classList.contains(kit.tab) && !el.classList.contains('bd-on')) { kit.openTab(el); moved = true; }
+    }
+    if (target.classList.contains(kit.tab)) { target = target.parentElement; moved = true; }
+    if (moved) target.scrollIntoView();
+  };
+  window.addEventListener('hashchange', kit.reveal);
+  doc.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a[href]');
+    if (a && a.hash && a.href === location.href) setTimeout(kit.reveal);
+  });
+  kit.reveal();
+  return kit;
+})();
+"#

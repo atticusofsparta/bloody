@@ -42,7 +42,7 @@ $ blood run -- help
 usage: <program> <command> [options]
 
 commands:
-  dev       serve the site and reload its pages when the content changes
+  dev       serve the site and show in the open pages what you save
   build     write the site as static files
   check     look for content errors, broken links and wrong components, and write nothing
   preview   serve the files `build` wrote
@@ -63,8 +63,13 @@ An option's value can also follow `=`, as in --port=4000.
 
 ## dev
 
-Reads the pages from the disk when they are asked for, and reloads the open ones when a file of the content, `public` or the live
-views changes. It keeps the reader's place in the page. A change to `bloody.json`, or to a file that it names, counts at once too.
+Reads the pages from the disk when they are asked for, and puts what you save into those that are open. The rest of such a page stays
+as you have it: where you are, the rows you opened, the tab you chose. The page loads again, at the same place, when more than its text
+changed: a title, which is in the sidebar too, a file in `public`, or a live view. A change to `bloody.json`, or to a file
+that it names, shows at once too.
+
+Linux tells the server when a file changes. On other systems, and in a Windows folder that you use from WSL, the server looks at the
+files itself while a page is open. A new page can take a second to show there.
 
 When the content cannot be read, for a typo in a `meta.json` say, the page shows what is wrong and where until it is
 fixed. Broken links are printed in the terminal a moment after a change.
