@@ -1,0 +1,210 @@
+namespace bloody.otel
+
+priv fn to(path: str, json: bool) -> Route {
+    Route { url: "http://in.test:4318/v1/$path", json, headers: [otel.Header { name: "X-Key", value: std.Redacted.new<str>("open sesame") }] }
+}
+
+/// What a program sends to `http://in.test:4318`: a page and its build, and a line.
+priv fn told(json: bool) -> Recorder {
+    let about = otel.Resource.new([otel.Attribute.str("service.name", "My \"docs\"")])
+    let settings = Settings { traces: to("traces", json), metrics: to("metrics", json), logs: to("logs", json), resource: about }
+    let r = Recorder.new(move settings, "build", 7, at(0))
+    let whole = r.began("build", at(0))
+    let page = r.page("/docs/a", "docs/a.md", ms(1))
+    r.ended(page, ms(3))
+    r.said(.Warning, "docs/a.md:3", "odd", ms(4))
+    r.ended(whole, ms(5))
+    r
+}
+
+/// Sends what `r` holds for the last time, and answers what is said of it.
+priv fn end_words(move r: Recorder) -> Vec<str> needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    let s = new_sender(r.settings, false, 0)
+    let book = std.sync.Shared.new_mutex<Recorder>(move r)
+    defer std.sync.Shared.release_mutex(move book)
+    send_round(mut s, book, true, 2_000_000_000)
+    std.sync.Shared.with_mutex<Recorder, Vec<str>>(book, |mut r: Recorder| -> Vec<str> { closing_words(s, r) })
+}
+
+priv fn answers(status: u16) -> http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_default_reply(http.StubReply.Ok { status, headers: http.ClientHeaders.new(), body: [] })
+}
+
+priv fn body_of(r: http.ClientRequest) -> Vec<u8> {
+    match r.body {
+        .Bytes { data } => data.clone(),
+        _ => [],
+    }
+}
+
+test "each signal is one request to its own place, with the headers that were asked for" {
+    provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(answers(200)) } {
+        let words = end_words(told(false))
+        let asked = http.ClientStubCtrl.requests()
+        assert asked.len() == 3
+        assert asked[0].url == "http://in.test:4318/v1/traces" && asked[1].url == "http://in.test:4318/v1/metrics" && asked[2].url == "http://in.test:4318/v1/logs"
+        for one in asked {
+            assert one.headers.get("Content-Type") == Option.Some("application/x-protobuf") && one.headers.get("X-Key") == Option.Some("open sesame")
+        }
+        let read = otel.decode_export_trace_request(body_of(asked[0]).view_of())?
+        let spans = read.resource_spans[0].scope_spans[0].spans
+        assert spans.len() == 2 && spans[0].name == "page" && spans[1].name == "build"
+        assert words == ["sent 2 spans, 2 metrics and 1 log record to http://in.test:4318, as the trace ${spans[0].context.span.trace_id.to_hex()}"]
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}
+
+test "as JSON, each signal follows the rules of the standard" {
+    let r = told(true)
+    let about = r.settings.resource.clone()
+    let trace = r.logs[0].trace_id
+    let ids = "\"traceId\":\"${r.spans[1].context.span.trace_id.to_hex()}\",\"spanId\":\"${r.spans[1].context.span.span_id.to_hex()}\",\"flags\":3"
+    assert trace == Option.Some(r.spans[1].context.span.trace_id)
+    let start = "{\"resource\":{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"My \\\"docs\\\"\"}}]},"
+    let scope = "\"scope\":{\"name\":\"bloody.otel\",\"version\":\"$VERSION\"},"
+    let command = "{\"key\":\"bloody.command\",\"value\":{\"stringValue\":\"build\"}}"
+    let place = "{\"key\":\"code.file.path\",\"value\":{\"stringValue\":\"docs/a.md\"}},{\"key\":\"code.line.number\",\"value\":{\"intValue\":\"3\"}}"
+    let line = "{\"timeUnixNano\":\"1000004000000\",\"observedTimeUnixNano\":\"1000004000000\",\"severityNumber\":13,\"severityText\":\"WARN\",\"body\":{\"stringValue\":\"docs/a.md:3: odd\"},\"attributes\":[$command,$place],$ids}"
+    assert std.text.from_utf8(logs_json(about, teller(), r.logs))? == "{\"resourceLogs\":[$start\"scopeLogs\":[{$scope\"logRecords\":[$line]}]}]}"
+
+    let numbers = std.text.from_utf8(metrics_json(about, teller(), r.metrics(ms(9))))?
+    assert numbers.starts_with("{\"resourceMetrics\":[$start\"scopeMetrics\":[{$scope\"metrics\":[") && numbers.ends_with("]}]}]}")
+    assert numbers.contains("\"name\":\"bloody.page.render.duration\",\"description\":\"")
+    assert numbers.contains("\"unit\":\"s\",\"histogram\":{\"dataPoints\":[{\"attributes\":[$command],\"startTimeUnixNano\":\"1000000000000\",\"timeUnixNano\":\"1000009000000\",\"count\":\"1\",\"sum\":0.002,")
+    assert numbers.contains("\"bucketCounts\":[\"0\",\"0\",\"0\",\"0\",\"0\",\"1\",")
+}
+
+test "a request can be squeezed, and what is in it is the same" {
+    let r = told(true)
+    r.settings.traces.gzip = true
+    provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(answers(200)) } {
+        let _ = end_words(move r)
+        let asked = http.ClientStubCtrl.requests()
+        assert asked[0].headers.get("Content-Encoding") == Option.Some("gzip") && asked[1].headers.get("Content-Encoding") is .None
+        let whole = std.compress.gzip.decompress(body_of(asked[0]).view_of(), 100_000)?
+        assert std.text.from_utf8(whole)?.starts_with("{\"resourceSpans\":[")
+    }
+}
+
+test "a collector that does not take it costs one line, whatever it answers" {
+    let all = "so 2 spans, 2 metrics and 1 log record were not sent"
+    let off = "OTEL_TRACES_EXPORTER=none, OTEL_METRICS_EXPORTER=none and OTEL_LOGS_EXPORTER=none leave them out"
+    let cases: Vec<(u16, u64, str)> = [
+        // Busy: each is sent again three times, for as long as there is time.
+        (429, 11, "http://in.test:4318 answered with HTTP 429, $all"),
+        (503, 11, "http://in.test:4318 answered with HTTP 503, $all"),
+        (500, 3, "http://in.test:4318 answered with HTTP 500, $all"),
+        (301, 3, "http://in.test:4318 answered with HTTP 301, $all"),
+        (404, 3, "http://in.test:4318 answered with HTTP 404 at /v1/traces, /v1/metrics and /v1/logs, $all; $off"),
+    ]
+    for (status, requests, words) in cases {
+        provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(answers(status)) } {
+            assert end_words(told(false)) == [words.clone()]
+            assert http.ClientStubCtrl.request_count() == requests
+        }
+    }
+}
+
+test "when nobody is there, it is tried once" {
+    let cases: Vec<(http.RequestError, str)> = [
+        (.Connect { detail: "refused by 10.0.0.1" }, "did not take the connection"),
+        (.Dns { host: "in.test", detail: "" }, "is not a host that is known here"),
+        (.Timeout { phase: .Total }, "did not answer within 2000 ms"),
+    ]
+    for (kind, words) in cases {
+        let config = http.ClientStubConfig.empty().with_default_reply(http.StubReply.Err { kind: kind.clone() })
+        provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(move config) } {
+            assert end_words(told(false)) == ["http://in.test:4318 $words, so 2 spans, 2 metrics and 1 log record were not sent"]
+            assert http.ClientStubCtrl.request_count() == 1
+        }
+    }
+}
+
+test "what a collector leaves out is told in its words, on one line" {
+    let answer = "{\"partialSuccess\":{\"rejectedSpans\":\"1\",\"errorMessage\":\"too\\nlong\"}}"
+    let config = answers(200).with_route(http.StubRoute.text(.Post, .Exact { path: "/v1/traces" }, 200, answer))
+    provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(move config) } {
+        let words = end_words(told(true))
+        assert words.len() == 2 && words[0].starts_with("sent 1 span, 2 metrics and 1 log record to ")
+        assert words[1] == "http://in.test:4318 left some out: too long, so 1 span was not sent"
+    }
+    assert left_out(true, std.bytes.of_str("{\"partialSuccess\":{\"rejectedLogRecords\":2}}")) == Answer.Taken { refused: 2, why: "" }
+    assert left_out(true, std.bytes.of_str("<html>")) == Answer.Taken { refused: 0, why: "" }
+}
+
+test "a server keeps what it could not send, says so once, and sends it when the collector is back" {
+    let r = told(false)
+    r.command = "dev"
+    let s = new_sender(r.settings, true, 0)
+    let book = std.sync.Shared.new_mutex<Recorder>(move r)
+    defer std.sync.Shared.release_mutex(move book)
+    provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(answers(503)) } {
+        for _i in 0..5u64 {
+            send_round(mut s, book, false, 0)
+            std.sys.Clock.sleep(std.time.seconds(40))
+        }
+        let requests = http.ClientStubCtrl.request_count()
+        assert s.streams[0].held == 2 && s.streams[0].lost == 0
+        assert std.sys.Stdio.Capture.stderr_text()? == "bloody: telemetry: http://in.test:4318 answered with HTTP 503; it is tried again while this runs\n"
+        http.ClientStubCtrl.set_default_reply(Option.Some(http.StubReply.Ok { status: 200, headers: http.ClientHeaders.new(), body: [] }))
+        std.sys.Stdio.Capture.clear_stderr()
+        send_round(mut s, book, false, 0)
+        assert http.ClientStubCtrl.request_count() > requests
+        assert s.streams[0].sent == 2 && s.streams[0].held == 0
+        assert std.sys.Stdio.Capture.stderr_text()? == "bloody: telemetry: http://in.test:4318 takes it again\n"
+    }
+}
+
+test "a server leaves a collector alone for as long as that asks" {
+    let r = told(false)
+    r.command = "dev"
+    let s = new_sender(r.settings, true, 0)
+    let book = std.sync.Shared.new_mutex<Recorder>(move r)
+    defer std.sync.Shared.release_mutex(move book)
+    let headers = http.ClientHeaders.new()
+    headers.set("Retry-After", "120")?
+    let config = http.ClientStubConfig.empty().with_default_reply(http.StubReply.Ok { status: 429, headers, body: [] })
+    provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(move config) } {
+        send_round(mut s, book, false, 0)
+        let first = http.ClientStubCtrl.request_count()
+        std.sys.Clock.sleep(std.time.seconds(110))
+        send_round(mut s, book, false, 0)
+        assert http.ClientStubCtrl.request_count() == first
+        std.sys.Clock.sleep(std.time.seconds(11))
+        send_round(mut s, book, false, 0)
+        assert http.ClientStubCtrl.request_count() > first
+    }
+}
+
+test "many spans go in many requests, and what does not fit is counted" {
+    let r = told(false)
+    let one = r.spans[0].clone()
+    while r.spans.len() < 1_100 { r.spans.push(one.clone()) }
+    r.lost_spans = 7
+    provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(answers(200)) } {
+        let words = end_words(move r)
+        // 512, 512 and 76 spans, the metrics and the lines.
+        assert http.ClientStubCtrl.request_count() == 5
+        assert words[0].starts_with("sent 1100 spans, 2 metrics and 1 log record")
+        assert words[1] == "7 spans were dropped, because no more than 16384 can wait to be sent; OTEL_BSP_MAX_QUEUE_SIZE sets how many can"
+    }
+    let st = new_sender(Settings { span_queue: 10 }, true, 0).streams[0]
+    put(mut st, [1], 6)
+    put(mut st, [1], 6)
+    assert st.held == 6 && st.lost == 6
+}
+
+test "the console gets a line for each, and nothing is sent" {
+    let r = told(false)
+    let on = Route { console: true }
+    r.settings.traces = on.clone()
+    r.settings.metrics = on.clone()
+    r.settings.logs = on
+    provide { std.sys.Clock.Test, std.sys.Stdio.Capture, http.Client.Stub(answers(200)) } {
+        assert end_words(move r).len() == 0 && http.ClientStubCtrl.request_count() == 0
+        let lines = std.sys.Stdio.Capture.stdout_text()?
+        assert lines.starts_with("span page 2.0 ms trace=") && lines.contains("{bloody.page.url=/docs/a, bloody.page.file=docs/a.md}\n")
+        assert lines.contains("\nmetric bloody.page.render.duration count=1 sum=0.002 ")
+        assert lines.contains("\nlog WARN docs/a.md:3: odd trace=")
+    }
+}

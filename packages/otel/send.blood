@@ -1,0 +1,441 @@
+/// Sends what a recorder has gathered, and says in a line what could not be sent.
+namespace bloody.otel
+
+/// How long nothing is tried after a collector did not answer, at first and at most.
+priv const PAUSE_MS: u64 = 1_000
+priv const LONGEST_PAUSE_MS: u64 = 30_000
+
+/// For how many seconds at most a collector is left alone when it asks for that.
+priv const LONGEST_WAIT_S: u64 = 3_600
+
+/// How often a request is sent again at the end of a build when the collector is busy.
+priv const TRIES: u64 = 3
+
+/// What came of one request.
+@derive(Eq, Show)
+priv enum Answer {
+    /// It was taken, but for so many of the things in it, for a reason.
+    Taken { refused: u64, why: str }
+    /// The collector is busy. After so many milliseconds it may not be; 0 when it does not say.
+    Busy { why: str, wait_ms: u64 }
+    /// Nobody answered.
+    Away { why: str }
+    /// It will not be taken, however often it is sent. `never` when nothing of its kind will be.
+    Refused { why: str, never: bool }
+}
+
+/// A body that is ready to be sent, and how many things it holds.
+priv struct Parcel {
+    body: Vec<u8>
+    n: u64
+}
+
+/// One of the three signals: where it goes, what waits, and what became of the rest.
+priv struct Stream {
+    /// `spans`, `metrics` or `log records`.
+    name: str
+    /// What to set to have none of it.
+    off: str
+    route: Route
+    waiting: Vec<Parcel> = []
+    /// How many things may wait.
+    room: u64
+    held: u64 = 0
+    sent: u64 = 0
+    lost: u64 = 0
+    /// How many milliseconds the collector asked to be left alone for.
+    wait_ms: u64 = 0
+    /// Why something was lost or waits. Empty when all is well.
+    trouble: str = ""
+    /// The collector takes nothing of the kind, so nothing more is sent.
+    over: bool = false
+}
+
+/// What sends for one program.
+priv struct Sender {
+    resource: otel.Resource
+    streams: Vec<Stream>
+    /// Whether the program goes on until it is stopped.
+    serving: bool
+    batches: (u64, u64)
+    delta: bool
+    /// Nothing is tried before this time.
+    rest_until: u64 = 0
+    pause_ms: u64 = PAUSE_MS
+    /// When the metrics are due, and how often they are.
+    metrics_at: u64
+    metrics_every: u64
+    /// What was last said of a collector that a server cannot reach, and how much was lost and sent
+    /// by then.
+    told: str = ""
+    told_lost: u64 = 0
+    told_sent: u64 = 0
+}
+
+priv fn new_sender(settings: Settings, serving: bool, now: u64) -> Sender {
+    let every = settings.metric_delay_ms * 1_000_000
+    Sender {
+        resource: settings.resource.clone(),
+        streams: [
+            Stream { name: "spans", off: "OTEL_TRACES_EXPORTER=none", route: settings.traces.clone(), room: settings.span_queue },
+            Stream { name: "metrics", off: "OTEL_METRICS_EXPORTER=none", route: settings.metrics.clone(), room: 1_000 },
+            Stream { name: "log records", off: "OTEL_LOGS_EXPORTER=none", route: settings.logs.clone(), room: settings.log_queue },
+        ],
+        serving,
+        batches: (settings.span_batch, settings.log_batch),
+        delta: settings.delta,
+        metrics_at: now + every,
+        metrics_every: every,
+    }
+}
+
+/// Puts `body` with what waits to be sent, when there is room for the `n` things in it.
+priv fn put(mut st: Stream, move body: Vec<u8>, n: u64) {
+    if st.over || st.held + n > st.room {
+        st.lost += n
+        return
+    }
+    st.held += n
+    st.waiting.push(Parcel { body: move body, n })
+}
+
+/// Forgets what waits, and counts it as lost.
+priv fn give_up(mut st: Stream) {
+    st.lost += st.held
+    st.held = 0
+    st.waiting.clear()
+}
+
+/// Takes what `book` has, prints what is to be printed, and sends what can be sent. When `closing`,
+/// this is the last time: it is over by `until`, and what is not sent by then is lost.
+priv fn send_round(mut s: Sender, book: std.sync.Shared<std.sync.Mutex<Recorder>>, closing: bool, until: u64) needs { http.Client, std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    let count = closing || now >= s.metrics_at
+    if count { s.metrics_at = now + s.metrics_every }
+    let (spans, metrics, logs) = std.sync.Shared.with_mutex<Recorder, (Vec<otel.SpanData>, Vec<otel.Metric>, Vec<otel.LogRecord>)>(book, |mut r: Recorder| -> (Vec<otel.SpanData>, Vec<otel.Metric>, Vec<otel.LogRecord>) {
+        let metrics: Vec<otel.Metric> = if count && r.settings.metrics.used() { r.metrics(now) } else { [] }
+        (std.mem.take<Vec<otel.SpanData>>(mut r.spans), metrics, std.mem.take<Vec<otel.LogRecord>>(mut r.logs))
+    })
+    if s.streams[0].route.console { for one in spans { print(span_line(one)) } }
+    if s.streams[1].route.console { for one in metrics { for line in metric_lines(one) { print(line) } } }
+    if s.streams[2].route.console { for one in logs { print(log_line(one)) } }
+    pack(mut s, spans, metrics, logs)
+
+    if !closing && now < s.rest_until { return }
+    let away = ""
+    let why = ""
+    let left = false
+    let wait_ms: u64 = 0
+    for st in mut s.streams {
+        let origin = origin_of(st.route.url)
+        if away.len() > 0 && origin == away {
+            // Who did not answer for the spans will not for the rest.
+            if st.waiting.len() > 0 { st.trouble = why.clone() }
+        } else {
+            let was_over = st.over
+            if deliver_all(mut st, closing, until) {
+                away = origin
+                why = st.trouble.clone()
+            }
+            if st.over && !was_over && s.serving { tell("${origin_of(st.route.url)} ${st.trouble} at ${path_of_url(st.route.url)}, so ${st.name} are not sent; ${st.off} leaves them out") }
+        }
+        if closing || st.over { give_up(mut st) }
+        if st.waiting.len() > 0 {
+            left = true
+            wait_ms = std.num.max<u64>(wait_ms, st.wait_ms)
+        }
+    }
+    if left {
+        s.rest_until = std.sys.Clock.now() + std.num.max<u64>(s.pause_ms, wait_ms) * 1_000_000
+        s.pause_ms = std.num.min<u64>(s.pause_ms * 2, LONGEST_PAUSE_MS)
+    } else {
+        s.pause_ms = PAUSE_MS
+    }
+    if s.serving && !closing { tell_changes(mut s) }
+}
+
+/// Sends what waits in `st`, in order, for as long as that works. Answers whether nobody was there.
+priv fn deliver_all(mut st: Stream, closing: bool, until: u64) -> bool needs { http.Client, std.sys.Clock } {
+    if st.waiting.len() == 0 { return false }
+    let all = std.mem.take<Vec<Parcel>>(mut st.waiting)
+    let done: u64 = 0
+    let tries: u64 = 0
+    let away = false
+    st.trouble = ""
+    st.wait_ms = 0
+    while done < all.len() {
+        let now = std.sys.Clock.now()
+        if closing && now >= until {
+            st.trouble = "took too long"
+            break
+        }
+        let left_ms = if closing { (until - now) / 1_000_000 + 1 } else { st.route.timeout_ms }
+        let n = all[done].n
+        match post(st.route, all[done].body, std.num.min<u64>(left_ms, st.route.timeout_ms)) {
+            .Taken { refused, why } => {
+                let out = std.num.min<u64>(refused, n)
+                st.sent += n - out
+                st.lost += out
+                st.held -= n
+                if out > 0 { st.trouble = "left some out: $why" }
+                done += 1
+                tries = 0
+            },
+            .Refused { why, never } => {
+                st.trouble = why
+                st.lost += n
+                st.held -= n
+                st.over = never
+                done += 1
+                if never || closing { break }
+            },
+            .Busy { why, wait_ms } => {
+                st.trouble = why
+                st.wait_ms = wait_ms
+                let wait = if wait_ms > 0 { wait_ms } else { 100 << tries }
+                if !closing || tries == TRIES || now + wait * 1_000_000 >= until { break }
+                tries += 1
+                std.sys.Clock.sleep(std.time.millis(wait.to_i64()))
+            },
+            .Away { why } => {
+                st.trouble = why
+                away = true
+                break
+            },
+        }
+    }
+    let i: u64 = 0
+    for one in move all {
+        if i >= done { st.waiting.push(move one) }
+        i += 1
+    }
+    away
+}
+
+/// Sends one request, and says what came of it.
+priv fn post(route: Route, body: Vec<u8>, timeout_ms: u64) -> Answer needs { http.Client } {
+    let limits = http.ClientTimeout { connect_ms: timeout_ms, headers_ms: timeout_ms, total_ms: timeout_ms, idle_ms: timeout_ms }
+    let request = http.ClientRequest.post(route.url).with_timeout(limits).with_max_response_bytes(65_536)
+    let headers: Vec<(str, str)> = [("Content-Type", if route.json { "application/json" } else { "application/x-protobuf" }), ("User-Agent", "bloody.otel/$VERSION")]
+    if route.gzip { headers.push(("Content-Encoding", "gzip")) }
+    for h in route.headers {
+        if h.name.lower() == "content-type" || h.name.lower() == "content-encoding" { continue }
+        headers.push((h.name.clone(), std.Redacted.expose<str>(h.value).to_owned()))
+    }
+    for (name, value) in headers {
+        let refused = Answer.Refused { why: "cannot be sent the header `$name`, which has a character it must not have", never: true }
+        request = request.with_header(name, value) ?? return refused
+    }
+    let sent = if route.gzip {
+        let out: Vec<u8> = []
+        let scratch = std.compress.deflate.CompressScratch.new()
+        let _ = std.compress.gzip.compress_with_scratch_into(body, mut scratch, mut out)
+        out
+    } else {
+        body.clone()
+    }
+    try {
+        let reply = http.Client.execute(request.with_bytes_body(move sent))?
+        if reply.status >= 200 && reply.status < 300 { return left_out(route.json, reply.body) }
+        let why = "answered with HTTP ${reply.status}"
+        if reply.status == 429 || reply.status == 502 || reply.status == 503 || reply.status == 504 {
+            let wait = http.parse_retry_after_secs(reply.headers.get("Retry-After") ?? "") ?? 0
+            return Answer.Busy { why, wait_ms: std.num.min<u64>(wait, LONGEST_WAIT_S) * 1_000 }
+        }
+        // It wants a key, or has no such place: the next request will fare no better.
+        let never = reply.status == 401 || reply.status == 403 || reply.status == 404 || reply.status == 405
+        Answer.Refused { why, never }
+    } catch {
+        http.ClientError.Request { kind, .. } => match kind {
+            .Connect => Answer.Away { why: "did not take the connection" },
+            .Dns => Answer.Away { why: "is not a host that is known here" },
+            .Timeout => Answer.Away { why: "did not answer within $timeout_ms ms" },
+            .Transport | .BodyRead | .Cancelled => Answer.Away { why: "broke off the connection" },
+            .Tls => Answer.Away { why: "has a certificate or a version of TLS that is not accepted here" },
+            // The details of the rest may have the whole address in them, and with it a key.
+            _ => Answer.Refused { why: "is not an address that can be sent to", never: true },
+        },
+        // It was taken when the status says so, whatever follows it.
+        http.ClientError.Response { status, .. } => if status >= 200 && status < 300 {
+            Answer.Taken { refused: 0, why: "" }
+        } else {
+            Answer.Refused { why: "answered with HTTP $status", never: false }
+        },
+    }
+}
+
+/// How much of a request a collector left out, from its answer. The answers for the three signals
+/// differ in one name.
+priv fn left_out(json: bool, body: Vec<u8>) -> Answer {
+    let nothing = Answer.Taken { refused: 0, why: "" }
+    if body.len() == 0 { return nothing }
+    // An answer that cannot be read is still one that took it.
+    let said = if json {
+        let text = std.text.from_utf8_slice(body.view_of()) ?? return nothing
+        let same = text.replace("rejectedDataPoints", "rejectedSpans").replace("rejectedLogRecords", "rejectedSpans")
+        otel.decode_export_trace_response_json(same) ?? return nothing
+    } else {
+        otel.decode_export_trace_response(body.view_of()) ?? return nothing
+    }
+    match said.partial_success {
+        .Some(p) => Answer.Taken { refused: if p.rejected_spans > 0 { p.rejected_spans.to_u64() } else { 0 }, why: one_line(p.error_message) },
+        .None => nothing,
+    }
+}
+
+/// `text` from a stranger, fit for a terminal: one line of at most 200 bytes.
+priv fn one_line(text: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) >= 32 && text.byte(i) != 127 { continue }
+        out.push("${text[from..i]} ")
+        from = i + 1
+    }
+    out.push(text[from..])
+    otel.truncate_utf8(out, 200)
+}
+
+/// The path of `url`.
+priv fn path_of_url(url: str) -> str {
+    let from = url.len()
+    let slashes: u64 = 0
+    for i in 0..url.len() {
+        if url.byte(i) == '/' {
+            slashes += 1
+            if slashes == 3 { from = i; break }
+        }
+    }
+    let path = path_of(url[from..].clone())
+    if path.len() > 0 { path } else { "/" }
+}
+
+priv fn print(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+priv fn tell(line: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bloody: telemetry: $line") }
+
+/// Says once that a server's collector is away, and once that it is back.
+priv fn tell_changes(mut s: Sender) needs { std.sys.Stdio } {
+    let words = ""
+    let lost: u64 = 0
+    let sent: u64 = 0
+    let origin = ""
+    for st in s.streams {
+        sent += st.sent
+        if st.over { continue }
+        lost += st.lost
+        if origin.len() == 0 && st.route.url.len() > 0 { origin = origin_of(st.route.url) }
+        if words.len() == 0 && st.trouble.len() > 0 { words = "${origin_of(st.route.url)} ${st.trouble}" }
+    }
+    if words == s.told || words.len() == 0 && sent == s.told_sent { return }
+    if words.len() > 0 && s.told.len() == 0 {
+        tell("$words; it is tried again while this runs")
+        s.told_lost = lost
+        s.told_sent = sent
+    } else if words.len() == 0 {
+        tell(if lost > s.told_lost { "$origin takes it again; ${lost - s.told_lost} things were lost meanwhile" } else { "$origin takes it again" })
+    }
+    s.told = words
+}
+
+/// What to say when a build is over: what was sent and what was not.
+priv fn closing_words(s: Sender, r: Recorder) -> Vec<str> {
+    let out: Vec<str> = []
+    let sent: Vec<str> = []
+    let places: Vec<str> = []
+    for st in s.streams {
+        if st.sent == 0 { continue }
+        sent.push(so_many(st.sent, st.name))
+        let origin = origin_of(st.route.url)
+        if !places.contains(origin) { places.push(origin) }
+    }
+    if sent.len() > 0 {
+        let trace = if s.streams[0].sent > 0 && r.recent is .Some(c) { ", as the trace ${c.trace_id.to_hex()}" } else { "" }
+        out.push("sent ${listed(sent)} to ${listed(places)}$trace")
+    }
+    let told: Vec<str> = []
+    for st in s.streams {
+        if st.lost == 0 { continue }
+        let why = "${origin_of(st.route.url)} ${st.trouble}"
+        if told.contains(why) { continue }
+        let what: Vec<str> = []
+        let at: Vec<str> = []
+        let off: Vec<str> = []
+        let all: u64 = 0
+        for other in s.streams {
+            if other.lost == 0 || "${origin_of(other.route.url)} ${other.trouble}" != why { continue }
+            what.push(so_many(other.lost, other.name))
+            all += other.lost
+            if other.over {
+                at.push(path_of_url(other.route.url))
+                off.push(other.off.clone())
+            }
+        }
+        let where = if at.len() > 0 { " at ${listed(at)}" } else { "" }
+        let advice = if off.len() > 0 { "; ${listed(off)} ${if off.len() == 1 { "leaves" } else { "leave" }} them out" } else { "" }
+        out.push("$why$where, so ${listed(what)} ${if all == 1 { "was" } else { "were" }} not sent$advice")
+        told.push(why)
+    }
+    if r.lost_spans > 0 { out.push("${r.lost_spans} spans were dropped, because no more than ${r.settings.span_queue} can wait to be sent; OTEL_BSP_MAX_QUEUE_SIZE sets how many can") }
+    if r.lost_logs > 0 { out.push("${r.lost_logs} log records were dropped, because no more than ${r.settings.log_queue} can wait to be sent; OTEL_BLRP_MAX_QUEUE_SIZE sets how many can") }
+    out
+}
+
+/// Such as `3 spans`, or `1 span`.
+priv fn so_many(n: u64, name: str) -> str { if n == 1 { "1 ${name[0..name.len() - 1]}" } else { "$n $name" } }
+
+/// `all` as one would say it: `a, b and c`.
+priv fn listed(all: Vec<str>) -> str {
+    let out = ""
+    for i in 0..all.len() {
+        if i > 0 { out.push(if i + 1 == all.len() { " and " } else { ", " }) }
+        out.push(all[i])
+    }
+    out
+}
+
+/// Makes the bodies of the requests that `spans`, `metrics` and `logs` go in.
+priv fn pack(mut s: Sender, spans: Vec<otel.SpanData>, metrics: Vec<otel.Metric>, logs: Vec<otel.LogRecord>) {
+    let (span_batch, log_batch) = s.batches
+    let from: u64 = 0
+    while from < spans.len() && s.streams[0].route.url.len() > 0 {
+        let to = std.num.min<u64>(from + span_batch, spans.len())
+        let body = if s.streams[0].route.json {
+            let out = std.bytes.Bytes.new()
+            otel.encode_spans_json_into(s.resource, spans[from..to], mut out)
+            out.into_vec()
+        } else {
+            otel.encode_spans_proto(s.resource, spans[from..to])
+        }
+        put(mut s.streams[0], move body, to - from)
+        from = to
+    }
+    if metrics.len() > 0 && s.streams[1].route.url.len() > 0 {
+        // Metrics that count from the start say all that the ones before them did.
+        if !s.delta {
+            s.streams[1].waiting.clear()
+            s.streams[1].held = 0
+        }
+        let body = if s.streams[1].route.json {
+            metrics_json(s.resource, teller(), metrics)
+        } else {
+            let all = otel.ScopeMetrics { scope: teller(), metrics: metrics.clone() }
+            otel.encode_export_metrics_request(otel.ExportMetricsRequest { resource_metrics: [otel.ResourceMetrics { resource: s.resource.clone(), scope_metrics: [all] }] }) ?? []
+        }
+        put(mut s.streams[1], move body, metrics.len())
+    }
+    from = 0
+    while from < logs.len() && s.streams[2].route.url.len() > 0 {
+        let to = std.num.min<u64>(from + log_batch, logs.len())
+        let some: Vec<otel.LogRecord> = []
+        for i in from..to { some.push(logs[i].clone()) }
+        let body = if s.streams[2].route.json {
+            logs_json(s.resource, teller(), some)
+        } else {
+            let all = otel.ScopeLogs { scope: teller(), log_records: some }
+            otel.encode_export_logs_request(otel.ExportLogsRequest { resource_logs: [otel.ResourceLogs { resource: s.resource.clone(), scope_logs: [all] }] })
+        }
+        put(mut s.streams[2], move body, to - from)
+        from = to
+    }
+}

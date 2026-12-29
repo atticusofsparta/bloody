@@ -1,0 +1,59 @@
+/// Spans, metrics and log records as lines to read, for `console`.
+namespace bloody.otel
+
+/// `about` in braces, or nothing when there is nothing in it.
+priv fn about_line(about: Vec<otel.Attribute>) -> str {
+    let out = ""
+    for a in about {
+        out.push(if out.len() == 0 { " {" } else { ", " })
+        let value = match a.value {
+            .Str(s) => s.clone(),
+            .Int(n) => "$n",
+            .Float(x) => "$x",
+            .Bool(b) => "$b",
+            other => std.text.show(other),
+        }
+        out.push("${a.key}=$value")
+    }
+    if out.len() > 0 { out.push("}") }
+    out
+}
+
+/// Such as `span render 12.4 ms trace=4bf9… span=00f0… parent=53ce…`.
+priv fn span_line(s: otel.SpanData) -> str {
+    let us = s.duration_ns() / 1_000
+    let of = s.context.span
+    let parent = if s.parent_span_id is .Some(id) { " parent=${id.to_hex()}" } else { "" }
+    let status = match s.status {
+        .Error(why) => if why.len() > 0 { " error=\"$why\"" } else { " error" },
+        _ => "",
+    }
+    "span ${s.name} ${us / 1_000}.${us % 1_000 / 100} ms trace=${of.trace_id.to_hex()} span=${of.span_id.to_hex()}$parent$status${about_line(s.attributes)}"
+}
+
+/// Such as `metric bloody.pages 102 {page} {bloody.command=build}`, a line for each point.
+priv fn metric_lines(m: otel.Metric) -> Vec<str> {
+    let out: Vec<str> = []
+    match m.data {
+        .Gauge(g) => for p in g.data_points {
+            let value = match p.value {
+                .Some(.Int(n)) => "$n",
+                .Some(.Float(x)) => "$x",
+                .None => "none",
+            }
+            out.push("metric ${m.name} $value ${m.unit}${about_line(p.attributes)}")
+        },
+        .Histogram(h) => for p in h.data_points {
+            out.push("metric ${m.name} count=${p.count} sum=${p.sum ?? 0.0} min=${p.min ?? 0.0} max=${p.max ?? 0.0} ${m.unit}${about_line(p.attributes)}")
+        },
+        .Sum => (),
+    }
+    out
+}
+
+/// Such as `log WARN content/docs/index.md:3: did you mean …`.
+priv fn log_line(r: otel.LogRecord) -> str {
+    let said = if r.body is .Some(.Str(s)) { s.clone() } else { "" }
+    let trace = if r.trace_id is .Some(id) { " trace=${id.to_hex()}" } else { "" }
+    "log ${r.severity_text} $said$trace"
+}
