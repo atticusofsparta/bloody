@@ -1,0 +1,915 @@
+/// Taking a stylesheet apart, so that a site sends the rules it uses and a page can hold the few
+/// that its first screen needs. Nothing has to be declared for that: a rule is needed where the
+/// names in its selector are.
+///
+/// A rule is only ever left out when it cannot match. Whatever this does not know is kept.
+namespace bloody.css
+
+/// What a selector asks for, as places in `Sheet.names`.
+priv struct Need {
+    /// Names that an element has, itself or one of those around it.
+    all: Vec<u64> = []
+    /// Lists of choices, of which one each has to do: what is in `:is()` and `:where()`.
+    any: Vec<Vec<Need>> = []
+    /// Matches only once the reader points at something or moves the focus.
+    later: bool = false
+}
+
+/// One of the selectors before a block, between its commas.
+priv struct Choice {
+    text: str
+    need: Need
+}
+
+/// One declaration of a rule that sets custom properties, or all of them together where a rule sets
+/// none.
+priv struct Line {
+    text: str
+    /// The custom property it sets.
+    sets: Option<u64> = .None
+    /// Those it reads.
+    reads: Vec<u64> = []
+}
+
+priv enum Item {
+    /// `@media (..) {` and its like, up to the matching `Close`.
+    Open(Around)
+    Close
+    Rule(Rule)
+    /// Anything else, such as `@font-face` or `@keyframes`.
+    Other(Other)
+}
+
+priv struct Around {
+    text: str
+    /// The width in CSS pixels that the window has at least where this applies, or 0.
+    least: u64 = 0
+    print: bool = false
+}
+
+priv struct Rule {
+    choices: Vec<Choice>
+    lines: Vec<Line>
+}
+
+priv struct Other {
+    text: str
+    /// The name of `@keyframes`.
+    name: str = ""
+    /// Of no use in a page, such as `@page`.
+    aside: bool = false
+}
+
+/// A stylesheet in its parts.
+pub struct Sheet {
+    priv items: Vec<Item> = []
+    /// Class names as `.name`, elements as `name`, attributes as `[name` and `[name=value`,
+    /// elements without a class as `name!`.
+    priv names: Map<str, u64> = Map.new()
+    /// Custom properties.
+    priv props: Map<str, u64> = Map.new()
+    /// What a script calls an attribute or a class, with the names it stands for.
+    priv scripted: Map<str, Vec<u64>> = Map.new()
+    /// Whether a selector asks for a value of the attribute.
+    priv valued: Map<str, bool> = Map.new()
+    /// The layers, in the order they first come in.
+    priv layers: Vec<str> = []
+}
+
+/// What a document has of the names and the custom properties of one `Sheet`.
+pub struct Found {
+    priv names: Vec<bool>
+    priv props: Vec<bool>
+}
+
+/// Which words, class names among them, the documents and scripts of a site hold.
+pub struct Words {
+    /// How a class name starts that a theme calls its own, such as `bd-`.
+    priv starts: Vec<str>
+    priv known: Map<str, bool> = Map.new()
+    /// The beginnings that scripts put names together from, such as `bd-badge-`.
+    priv parts: Vec<str> = []
+}
+
+priv fn is_name(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c >= 128
+}
+
+priv fn is_digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+priv fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == 12 }
+
+/// Where the name that starts at `from` ends.
+priv fn name_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && is_name(s.byte(i)) { i += 1 }
+    i
+}
+
+/// `css` without its comments.
+pub fn without_comments(css: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(css.len())
+    let s: [u8] = css
+    let quote: u8 = 0
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s[i]
+        if quote != 0 {
+            if c == '\\' { i += 1 } else if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '/' && i + 1 < s.len() && s[i + 1] == '*' {
+            out.push_str(css[from..i])
+            from = std.num.min(bloody.html.find_or_end(css, "*/", i + 2) + 2, css.len())
+            i = from - 1
+        }
+        i += 1
+    }
+    if from < css.len() { out.push_str(css[from..css.len()]) }
+    out.to_str() ?? css
+}
+
+/// `css` as a browser needs it: without comments, and without the spaces that only a person needs.
+pub fn compact(css: str) -> str { Sheet.read(css).write() }
+
+/// The offset at or after `from` of the first of `{`, `}` and `;` that is not inside quotes or
+/// brackets.
+priv fn stop(css: str, from: u64) -> u64 {
+    let quote: u8 = 0
+    let deep: u64 = 0
+    let i = from
+    while i < css.len() {
+        let c = css.byte(i)
+        if c == '\\' {
+            i += 1
+        } else if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '(' || c == '[' {
+            deep += 1
+        } else if c == ')' || c == ']' {
+            if deep > 0 { deep -= 1 }
+        } else if deep == 0 && (c == '{' || c == '}' || c == ';') {
+            return i
+        }
+        i += 1
+    }
+    css.len()
+}
+
+/// The offset of the `}` that closes the block whose inside starts at `from`.
+priv fn block_end(css: str, from: u64) -> u64 {
+    let deep: u64 = 0
+    let i = stop(css, from)
+    while i < css.len() {
+        let c = css.byte(i)
+        if c == '{' {
+            deep += 1
+        } else if c == '}' {
+            if deep == 0 { return i }
+            deep -= 1
+        }
+        i = stop(css, i + 1)
+    }
+    css.len()
+}
+
+/// `text` without the spaces that mean nothing there. In a selector the space before a `:` means
+/// something, and in `declarations` it does not.
+priv fn squeeze(text: str, declarations: bool) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let last: u8 = if out.len() > 0 { out.byte(out.len() - 1) } else { '{' }
+        if quote != 0 {
+            out.push_byte(c)
+            if c == '\\' && i + 1 < text.len() {
+                i += 1
+                out.push_byte(text.byte(i))
+            } else if c == quote {
+                quote = 0
+            }
+        } else if c == '"' || c == '\'' {
+            quote = c
+            out.push_byte(c)
+        } else if is_space(c) {
+            while i + 1 < text.len() && is_space(text.byte(i + 1)) { i += 1 }
+            let next: u8 = if i + 1 < text.len() { text.byte(i + 1) } else { '}' }
+            if !(closes_up(last) || closes_up(next) || last == '(' || next == ')' || (declarations && last == ':')) { out.push_byte(' ') }
+        } else if c == '0' && i + 2 < text.len() && text.byte(i + 1) == '.' && is_digit(text.byte(i + 2)) && stands_alone(out.view_of()) {
+            // 0.5rem is .5rem
+        } else {
+            out.push_byte(c)
+        }
+        i += 1
+    }
+    out.to_str() ?? text
+}
+
+/// Whether a space beside `c` means nothing.
+priv fn closes_up(c: u8) -> bool { c == '{' || c == '}' || c == ';' || c == ',' || c == '>' }
+
+/// Whether a number can start after `before`, so that its zero is not a digit of a longer one or
+/// part of a name.
+priv fn stands_alone(before: [u8]) -> bool {
+    if before.len() == 0 { return true }
+    let last = before[before.len() - 1]
+    if last == '-' { return before.len() > 1 && !is_name(before[before.len() - 2]) && before[before.len() - 2] != ')' }
+    !is_name(last) && last != '.' && last != '#' && last != '%'
+}
+
+/// `list` cut at the commas that are not inside brackets or quotes.
+priv fn choices_in(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let quote: u8 = 0
+    let deep: u64 = 0
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < list.len() {
+        let c = list.byte(i)
+        if c == '\\' {
+            i += 1
+        } else if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '(' || c == '[' {
+            deep += 1
+        } else if c == ')' || c == ']' {
+            if deep > 0 { deep -= 1 }
+        } else if c == ',' && deep == 0 {
+            out.push(list[from..i].trim().clone())
+            from = i + 1
+        }
+        i += 1
+    }
+    out.push(list[std.num.min(from, list.len())..].trim().clone())
+    out
+}
+
+/// The offset after the bracket that closes the one at `from`.
+priv fn bracket_end(s: str, from: u64) -> u64 {
+    let quote: u8 = 0
+    let deep: u64 = 0
+    let i = from
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' {
+            i += 1
+        } else if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '(' || c == '[' {
+            deep += 1
+        } else if c == ')' || c == ']' {
+            deep = if deep > 0 { deep - 1 } else { 0 }
+            if deep == 0 { return i + 1 }
+        }
+        i += 1
+    }
+    s.len()
+}
+
+/// The place of `name` in `sheet`, which gets one if it has none.
+priv fn place_of(mut sheet: Sheet, name: str) -> u64 {
+    if sheet.names.get_view_str(name) is .Some(at) { return at }
+    let at = sheet.names.len()
+    sheet.names.insert(name.clone(), at)
+    // `data-theme-choice` is `themeChoice` in a script.
+    let word = if name.starts_with(".") { name[1..].clone() } else if name.starts_with("[data-") { camel(name[6..bloody.html.find_or_end(name, "=", 0)]) } else { "" }
+    if word.len() > 0 { sheet.scripted.push_entry(word, at) }
+    at
+}
+
+priv fn prop_of(mut sheet: Sheet, name: str) -> u64 {
+    if sheet.props.get_view_str(name) is .Some(at) { return at }
+    let at = sheet.props.len()
+    sheet.props.insert(name.clone(), at)
+    at
+}
+
+/// `theme-choice` as a script writes it: `themeChoice`.
+priv fn camel(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len())
+    let up = false
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c == '-' && i + 1 < name.len() && name.byte(i + 1) >= 'a' && name.byte(i + 1) <= 'z' {
+            up = true
+        } else {
+            out.push_byte(if up { c - 32 } else { c })
+            up = false
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// What `selector`, one without a comma of its own, asks for.
+priv fn need_of(mut sheet: Sheet, selector: str) -> Need {
+    let need = Need {}
+    let i: u64 = 0
+    while i < selector.len() {
+        let c = selector.byte(i)
+        if c == '\\' {
+            // An escaped name is one this does not read, so it is not asked for.
+            i = name_end(selector, std.num.min(i + 2, selector.len()))
+        } else if c == '.' {
+            let end = name_end(selector, i + 1)
+            if end > i + 1 && !(end < selector.len() && selector.byte(end) == '\\') { need.all.push(place_of(mut sheet, selector[i..end].clone())) }
+            i = std.num.max(end, i + 1)
+        } else if c == '#' {
+            i = name_end(selector, i + 1)
+        } else if c == '[' {
+            let end = bracket_end(selector, i)
+            let name_to = name_end(selector, i + 1)
+            let name = selector[i..name_to].clone()
+            let value = value_of(selector[name_to..end])
+            if name.len() < 2 {
+                // Nothing this can read.
+            } else if value is .Some(text) {
+                sheet.valued.insert(name.clone(), true)
+                need.all.push(place_of(mut sheet, "$name=$text"))
+            } else {
+                need.all.push(place_of(mut sheet, name))
+            }
+            i = end
+        } else if c == ':' {
+            let element = i + 1 < selector.len() && selector.byte(i + 1) == ':'
+            let start = if element { i + 2 } else { i + 1 }
+            let end = name_end(selector, start)
+            let name = selector[start..end]
+            let inside = ""
+            i = end
+            if end < selector.len() && selector.byte(end) == '(' {
+                i = bracket_end(selector, end)
+                inside = selector[end + 1..std.num.max(end + 1, i - 1)].clone()
+            }
+            if element { continue }
+            if name == "hover" || name == "focus" || name == "focus-visible" || name == "focus-within" || name == "active" {
+                need.later = true
+            } else if name == "is" || name == "where" {
+                let any: Vec<Need> = []
+                for one in choices_in(inside) { any.push(need_of(mut sheet, one)) }
+                need.any.push(any)
+            }
+        } else if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') {
+            let end = name_end(selector, i)
+            let name = bloody.html.lower(selector[i..end])
+            if bloody.html.starts_at(selector, end, ":not([class])") { name.push("!") }
+            need.all.push(place_of(mut sheet, name))
+            i = end
+        } else {
+            i += 1
+        }
+    }
+    need
+}
+
+/// The value in `="value"]`, when the whole value is asked for and it is a simple one.
+priv fn value_of(rest: str) -> Option<str> {
+    if !rest.starts_with("=") || !rest.ends_with("]") { return .None }
+    let text = rest[1..rest.len() - 1].trim().clone()
+    if text.len() > 1 && (text.starts_with("\"") || text.starts_with("'")) { text = text[1..text.len() - 1].clone() }
+    if text.len() == 0 || name_end(text, 0) != text.len() { return .None }
+    .Some(text)
+}
+
+/// Wider than any window.
+priv const UNKNOWN: u64 = 1000000000
+
+/// The width that `condition`, what stands after `@media` or `@container`, asks of the window at
+/// least, in pixels. A part of the window is no wider than the window.
+priv fn least_width(condition: str) -> u64 {
+    let least = UNKNOWN
+    for one in choices_in(condition) {
+        let most: u64 = 0
+        let at = bloody.html.find_or_end(one, "min-width:", 0)
+        // `not` and `or` turn it round, so those are left alone.
+        if one.contains("not ") || one.contains(" or ") { at = one.len() }
+        while at < one.len() {
+            let from = at + 10
+            let to = bloody.html.find_or_end(one, ")", from)
+            most = std.num.max(most, pixels(one[std.num.min(from, to)..to]))
+            at = bloody.html.find_or_end(one, "min-width:", to)
+        }
+        least = std.num.min(least, most)
+    }
+    if least == UNKNOWN { 0 } else { least }
+}
+
+/// `62rem` in whole pixels, at the usual 16 to a `rem`. 0 for a length this does not know.
+priv fn pixels(length: str) -> u64 {
+    let text = length.trim()
+    let digits: u64 = 0
+    while digits < text.len() && is_digit(text.byte(digits)) { digits += 1 }
+    let whole = std.num.parse_u64(text[0..digits]) ?? 0
+    let unit = digits
+    if unit < text.len() && text.byte(unit) == '.' {
+        unit += 1
+        while unit < text.len() && is_digit(text.byte(unit)) { unit += 1 }
+    }
+    if whole > 100000 { return 0 }
+    match text[unit..] {
+        "px" => whole
+        "rem" => whole * 16
+        "em" => whole * 16
+        _ => 0
+    }
+}
+
+/// The custom properties that `text` reads.
+priv fn reads_in(mut sheet: Sheet, text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at = bloody.html.find_or_end(text, "var(", 0)
+    while at < text.len() {
+        let from = at + 4
+        while from < text.len() && is_space(text.byte(from)) { from += 1 }
+        let end = name_end(text, from)
+        let prop = prop_of(mut sheet, text[from..end].clone())
+        if !out.contains(prop) { out.push(prop) }
+        at = bloody.html.find_or_end(text, "var(", end)
+    }
+    out
+}
+
+/// The declarations in `body`: each on its own when some set a custom property.
+priv fn lines_in(mut sheet: Sheet, body: str) -> Vec<Line> {
+    let text = squeeze(body.trim(), true)
+    while text.ends_with(";") { text = text[0..text.len() - 1].clone() }
+    if text.len() == 0 { return [] }
+    if !text.starts_with("--") && !text.contains(";--") { return [Line { text, reads: reads_in(mut sheet, text) }] }
+    let out: Vec<Line> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let end = stop(text, i)
+        while end < text.len() && text.byte(end) != ';' {
+            // A block inside a value or a rule inside a rule: it is part of this line.
+            end = if text.byte(end) == '{' { stop(text, std.num.min(block_end(text, end + 1) + 1, text.len())) } else { stop(text, end + 1) }
+        }
+        let line = text[i..end].clone()
+        if line.starts_with("--") {
+            let name_to = name_end(line, 0)
+            let value = std.num.min(name_to + 1, line.len())
+            let sets = prop_of(mut sheet, line[0..name_to].clone())
+            let reads = reads_in(mut sheet, line[value..])
+            // A property without a value needs a space for one.
+            if value == line.len() { line.push(" ") }
+            out.push(Line { text: line, sets: .Some(sets), reads })
+        } else if line.len() > 0 {
+            let reads = reads_in(mut sheet, line)
+            out.push(Line { text: line, reads })
+        }
+        i = end + 1
+    }
+    out
+}
+
+/// Whether what `head` opens holds rules.
+priv fn holds_rules(head: str) -> bool {
+    for word in ["@media", "@supports", "@container", "@layer", "@scope", "@starting-style"] {
+        if head.starts_with(word) && !(head.len() > word.len() && is_name(head.byte(word.len()))) { return true }
+    }
+    false
+}
+
+/// Reads `css`.
+pub fn Sheet.read(css: str) -> Sheet {
+    let text = without_comments(css)
+    let sheet = Sheet {}
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if is_space(c) || c == ';' {
+            i += 1
+            continue
+        }
+        if c == '}' {
+            sheet.items.push(.Close)
+            i += 1
+            continue
+        }
+        let end = stop(text, i)
+        let head = text[i..end].trim().clone()
+        if end == text.len() || text.byte(end) != '{' {
+            // A statement, such as `@layer a, b;`. What is cut short is left out, as in a browser.
+            if end < text.len() && text.byte(end) == ';' && head.starts_with("@") {
+                let line = squeeze(head, true)
+                if head.starts_with("@layer ") {
+                    for name in choices_in(head[7..]) { if !sheet.layers.contains(name) { sheet.layers.push(name.clone()) } }
+                }
+                sheet.items.push(.Other(Other { text: "$line;", aside: !head.starts_with("@layer") }))
+            }
+            i = if end < text.len() && text.byte(end) == ';' { end + 1 } else { end }
+            continue
+        }
+        if holds_rules(head) {
+            let line = squeeze(head, true)
+            let print = line == "@media print"
+            let sized = head.starts_with("@media") || head.starts_with("@container")
+            let rest = if head.starts_with("@container") && line.contains("(") { line[bloody.html.find_or_end(line, "(", 0)..].clone() } else { line.clone() }
+            if head.starts_with("@layer ") {
+                let name = head[7..].trim().clone()
+                if !sheet.layers.contains(name) { sheet.layers.push(name) }
+            }
+            sheet.items.push(.Open(Around { text: line, least: if sized { least_width(rest) } else { 0 }, print }))
+            i = end + 1
+            continue
+        }
+        let close = block_end(text, end + 1)
+        let body = text[end + 1..close].clone()
+        if head.starts_with("@") {
+            let line = squeeze(head, true)
+            let inside = squeeze(body, true).replace(";}", "}")
+            while inside.ends_with(";") { inside = inside[0..inside.len() - 1].clone() }
+            let name = if head.starts_with("@keyframes ") { head[11..].trim().clone() } else { "" }
+            sheet.items.push(.Other(Other { text: "$line{$inside}", name, aside: head.starts_with("@page") }))
+        } else {
+            let choices: Vec<Choice> = []
+            for one in choices_in(squeeze(head, false)) {
+                let need = need_of(mut sheet, one)
+                choices.push(Choice { text: one.clone(), need })
+            }
+            let lines = lines_in(mut sheet, body)
+            if lines.len() > 0 { sheet.items.push(.Rule(Rule { choices, lines })) }
+        }
+        i = std.num.min(close + 1, text.len())
+    }
+    sheet
+}
+
+/// What is wanted of a stylesheet.
+priv struct Wanted {
+    /// Which names there are.
+    names: Vec<bool>
+    /// Which custom properties are read.
+    props: Vec<bool>
+    /// Whether this is before the reader does anything.
+    first: bool = false
+}
+
+/// Whether `need` can be met where there are the names `has`.
+priv fn meets(need: Need, has: Vec<bool>) -> bool {
+    for name in need.all { if !has[name] { return false } }
+    for choices in need.any {
+        let some = false
+        for one in choices { if meets(one, has) { some = true } }
+        if !some { return false }
+    }
+    true
+}
+
+priv fn is_wanted(one: Choice, wanted: Wanted) -> bool {
+    !(wanted.first && one.need.later) && meets(one.need, wanted.names)
+}
+
+/// Whether `line` is something other than a custom property that nothing reads.
+priv fn is_read(line: Line, wanted: Wanted) -> bool {
+    match line.sets { .Some(prop) => wanted.props[prop], .None => true }
+}
+
+/// Adds the custom properties that the items `kept` read, and those that these read.
+priv fn follow(sheet: Sheet, kept: Vec<bool>, mut wanted: Wanted) {
+    let more = true
+    while more {
+        more = false
+        for i in 0..sheet.items.len() {
+            if !kept[i] { continue }
+            if sheet.items[i] is .Rule(rule) {
+                for line in rule.lines {
+                    if !is_read(line, wanted) { continue }
+                    for prop in line.reads {
+                        if wanted.props[prop] { continue }
+                        wanted.props[prop] = true
+                        more = true
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Appends the items `kept` to `out`, with what is `wanted` of each.
+priv fn push_items(mut out: std.bytes.Bytes, sheet: Sheet, kept: Vec<bool>, wanted: Wanted) {
+    // Where the blocks begin that are open. One goes again if nothing comes into it.
+    let open: Vec<u64> = []
+    for i in 0..sheet.items.len() {
+        if !kept[i] { continue }
+        match sheet.items[i] {
+            .Rule(rule) => push_rule(mut out, rule, wanted)
+            .Other(other) => out.push_str(other.text)
+            .Open(around) => {
+                open.push(out.len())
+                out.push_str(around.text)
+                out.push_byte('{')
+            }
+            .Close => {
+                if open.len() == 0 { continue }
+                let from = open[open.len() - 1]
+                open.truncate(open.len() - 1)
+                if out.byte(out.len() - 1) == '{' { out.truncate(from) } else { out.push_byte('}') }
+            }
+        }
+    }
+}
+
+/// `rule` with the choices and the lines that are wanted, or nothing without either.
+priv fn push_rule(mut out: std.bytes.Bytes, rule: Rule, wanted: Wanted) {
+    let from = out.len()
+    for one in rule.choices {
+        if !is_wanted(one, wanted) { continue }
+        if out.len() > from { out.push_byte(',') }
+        out.push_str(one.text)
+    }
+    if out.len() == from { return }
+    out.push_byte('{')
+    let inside = out.len()
+    for line in rule.lines {
+        if !is_read(line, wanted) { continue }
+        if out.len() > inside { out.push_byte(';') }
+        out.push_str(line.text)
+    }
+    if out.len() == inside { out.truncate(from) } else { out.push_byte('}') }
+}
+
+/// The whole stylesheet, compact.
+pub fn Sheet.write(sheet: Sheet) -> str {
+    let wanted = Wanted { names: [], props: [] }
+    for _ in 0..sheet.names.len() { wanted.names.push(true) }
+    for _ in 0..sheet.props.len() { wanted.props.push(true) }
+    let kept: Vec<bool> = []
+    for _ in 0..sheet.items.len() { kept.push(true) }
+    let out = std.bytes.Bytes.with_capacity(65536)
+    push_items(mut out, sheet, kept, wanted)
+    out.to_str() ?? ""
+}
+
+// ---- What a site uses
+
+/// Starts looking for the names that begin with one of `starts`.
+pub fn Words.new(starts: Vec<str>) -> Words { Words { starts: starts.clone() } }
+
+/// Notes the names in `text`, a document or a script.
+pub fn Words.look(mut words: Words, text: str) {
+    for start in words.starts.clone() {
+        if start.len() == 0 { continue }
+        let at = bloody.html.find_or_end(text, start, 0)
+        while at < text.len() {
+            let end = name_end(text, at)
+            // A name goes on to its left in what only holds the letters, such as `my-bd-list`, and
+            // there it is another's. A custom property is one of these with two dashes before it.
+            let name = text[at..end]
+            if name.ends_with("-") {
+                if name.len() > start.len() && !words.parts.contains(name) { words.parts.push(name.clone()) }
+            } else if !words.known.contains_str(name) {
+                words.known.insert(name.clone(), true)
+            }
+            at = bloody.html.find_or_end(text, start, end)
+        }
+    }
+}
+
+/// Notes `name` itself.
+pub fn Words.add(mut words: Words, name: str) { words.known.insert(name.clone(), true) }
+
+/// Whether `name` is some other's, or one that a document or a script holds.
+priv fn Words.knows(words: Words, name: str) -> bool {
+    let own = false
+    for start in words.starts { if name.starts_with(start) { own = true } }
+    if !own || words.known.contains_str(name) { return true }
+    for part in words.parts { if name.starts_with(part) { return true } }
+    false
+}
+
+/// The stylesheet without the rules for names that `words` does not have, and without the custom
+/// properties that nothing names or reads. Compact.
+pub fn Sheet.write_for(sheet: Sheet, words: Words) -> str {
+    let wanted = Wanted { names: [], props: [] }
+    for name in sheet.names.keys_view() { wanted.names.push(!name.starts_with(".") || words.knows(name[1..])) }
+    for name in sheet.props.keys_view() { wanted.props.push(name.len() < 2 || words.knows(name[2..])) }
+    let kept: Vec<bool> = []
+    for item in sheet.items { kept.push(if item is .Rule(rule) { rule.choices.any { one => is_wanted(one, wanted) } } else { true }) }
+    follow(sheet, kept, mut wanted)
+    let out = std.bytes.Bytes.with_capacity(65536)
+    push_items(mut out, sheet, kept, wanted)
+    out.to_str() ?? ""
+}
+
+// ---- What the first screen of a page needs
+
+/// Where the element `tag` ends whose inside starts at `from`: the offset of its end tag.
+priv fn element_end(html: str, tag: str, from: u64) -> Option<u64> {
+    let deep: u64 = 0
+    let at = from
+    loop {
+        at = bloody.html.find_or_end(html, "<", at)
+        if at >= html.len() { return .None }
+        let closes = at + 1 < html.len() && html.byte(at + 1) == '/'
+        let name = if closes { at + 2 } else { at + 1 }
+        if bloody.html.starts_at(html, name, tag) && !(name + tag.len() < html.len() && is_name(html.byte(name + tag.len()))) {
+            if closes {
+                if deep == 0 { return .Some(at) }
+                deep -= 1
+            } else {
+                deep += 1
+            }
+        }
+        at = name
+    }
+}
+
+priv fn note(sheet: Sheet, mut found: Found, name: str) {
+    if sheet.names.get_view_str(name) is .Some(at) { found.names[at] = true }
+}
+
+/// Notes what a script in the page can set before the page is painted.
+priv fn note_script(sheet: Sheet, mut found: Found, script: str) {
+    let i: u64 = 0
+    while i < script.len() {
+        if !is_name(script.byte(i)) {
+            i += 1
+            continue
+        }
+        let end = name_end(script, i)
+        let word = script[i..end]
+        if sheet.scripted.get_view_str(word) is .Some(places) {
+            for at in places { found.names[at] = true }
+        }
+        if word.starts_with("--") {
+            if sheet.props.get_view_str(word) is .Some(at) { found.props[at] = true }
+        }
+        i = end
+    }
+}
+
+/// What `html`, a document up to some point, has of the names in `sheet`. What is not shown
+/// at first is passed over: closed rows and dialogs, templates, and the inside of the elements
+/// that have one of the classes `unseen`.
+pub fn Sheet.look(sheet: Sheet, html: str, unseen: Vec<str>) -> Found {
+    let found = Found { names: [], props: [] }
+    for _ in 0..sheet.names.len() { found.names.push(false) }
+    for _ in 0..sheet.props.len() { found.props.push(false) }
+    let i: u64 = 0
+    // Where a closed row ends whose title is being read.
+    let row_end: u64 = 0
+    loop {
+        i = bloody.html.find_or_end(html, "<", i)
+        if i + 1 >= html.len() { break }
+        let c = html.byte(i + 1)
+        if c == '!' {
+            i = if bloody.html.starts_at(html, i, "<!--") { bloody.html.find_or_end(html, "-->", i) } else { i + 2 }
+            continue
+        }
+        if c == '/' {
+            if row_end > 0 && bloody.html.starts_at(html, i, "</summary") {
+                i = row_end
+                row_end = 0
+                continue
+            }
+            i += 2
+            continue
+        }
+        let end = name_end(html, i + 1)
+        if end == i + 1 {
+            i += 1
+            continue
+        }
+        let tag = bloody.html.lower(html[i + 1..end])
+        note(sheet, mut found, tag)
+        let bare = true
+        let open = false
+        let hidden = false
+        i = end
+        while i < html.len() && html.byte(i) != '>' {
+            if is_space(html.byte(i)) || html.byte(i) == '/' {
+                i += 1
+                continue
+            }
+            let from = i
+            while i < html.len() && html.byte(i) != '=' && html.byte(i) != '>' && html.byte(i) != '/' && !is_space(html.byte(i)) { i += 1 }
+            let name = html[from..i]
+            let value_from = i
+            let value_to = i
+            if i < html.len() && html.byte(i) == '=' {
+                let quote: u8 = if i + 1 < html.len() { html.byte(i + 1) } else { ' ' }
+                if quote == '"' || quote == '\'' {
+                    value_from = i + 2
+                    value_to = std.bytes.find_byte(html, value_from, html.len(), quote)
+                    i = std.num.min(value_to + 1, html.len())
+                } else {
+                    value_from = i + 1
+                    value_to = value_from
+                    while value_to < html.len() && html.byte(value_to) != '>' && !is_space(html.byte(value_to)) { value_to += 1 }
+                    i = value_to
+                }
+            }
+            if name.len() == 0 {
+                i += 1
+                continue
+            }
+            let value = html[value_from..value_to].clone()
+            let asked = "[$name"
+            note(sheet, mut found, asked)
+            if value.len() > 0 && sheet.valued.contains_str(asked) { note(sheet, mut found, "$asked=$value") }
+            if name == "open" { open = true }
+            if name == "class" {
+                bare = false
+                for class in value.split(" ") {
+                    if class.len() == 0 { continue }
+                    note(sheet, mut found, ".$class")
+                    if unseen.contains(class) { hidden = true }
+                }
+            } else if value.contains("--") {
+                note_script(sheet, mut found, value)
+            }
+        }
+        if bare { note(sheet, mut found, "$tag!") }
+        if i < html.len() { i += 1 }
+        if tag == "script" || tag == "style" || tag == "template" {
+            let to = element_end(html, tag, i) ?? html.len()
+            if tag == "script" { note_script(sheet, mut found, html[i..to]) }
+            i = to
+        } else if hidden || (tag == "dialog" && !open) {
+            i = element_end(html, tag, i) ?? i
+        } else if tag == "details" && !open {
+            row_end = element_end(html, tag, i) ?? 0
+        }
+    }
+    found
+}
+
+/// The rules that a document needs which has what is `found`, in a window narrower than `width`
+/// pixels, before the reader does anything. In the order of the stylesheet, so the page looks the
+/// same when that comes after them. `base` is the address of the folder the stylesheet is in.
+pub fn Sheet.write_first(sheet: Sheet, found: Found, width: u64, base: str) -> str {
+    let wanted = Wanted { names: found.names.clone(), props: found.props.clone(), first: true }
+    let kept: Vec<bool> = []
+    let motions: Vec<u64> = []
+    // How many blocks deep this is inside one that does not apply.
+    let shut: u64 = 0
+    for i in 0..sheet.items.len() {
+        kept.push(match sheet.items[i] {
+            .Open(around) => {
+                if shut > 0 || around.print || around.least >= width { shut += 1 }
+                shut == 0
+            }
+            .Close => {
+                let inside = shut > 0
+                if inside { shut -= 1 }
+                !inside
+            }
+            .Rule(rule) => shut == 0 && rule.choices.any { one => is_wanted(one, wanted) }
+            .Other(other) => {
+                if shut == 0 && other.name.len() > 0 { motions.push(i) }
+                shut == 0 && !other.aside && other.name.len() == 0
+            }
+        })
+    }
+    follow(sheet, kept, mut wanted)
+    let out = std.bytes.Bytes.with_capacity(20000)
+    if sheet.layers.len() > 1 {
+        for i in 0..sheet.layers.len() {
+            out.push_str(if i == 0 { "@layer " } else { "," })
+            out.push_str(sheet.layers[i])
+        }
+        out.push_byte(';')
+    }
+    push_items(mut out, sheet, kept, wanted)
+    let css = out.to_str() ?? ""
+    for i in motions {
+        if sheet.items[i] is .Other(other) { if css.contains(other.name) { css.push(other.text) } }
+    }
+    // In a page the end of a `style` element is the end, wherever it is written.
+    rebase(css, base).replace("</", "<\\/")
+}
+
+/// `css`, whose addresses are relative to the folder `base`, with addresses that work anywhere.
+priv fn rebase(css: str, base: str) -> str {
+    let at = bloody.html.find_or_end(css, "url(", 0)
+    if at == css.len() { return css.clone() }
+    let out = std.bytes.Bytes.with_capacity(css.len() + 64)
+    let from: u64 = 0
+    while at < css.len() {
+        let start = at + 4
+        if start < css.len() && (css.byte(start) == '"' || css.byte(start) == '\'') { start += 1 }
+        let rest = css[start..std.num.min(start + 12, css.len())]
+        out.push_str(css[from..start])
+        from = start
+        if !(rest.starts_with("/") || rest.starts_with("#") || rest.contains(":") || rest.starts_with("var(")) {
+            let folder = base.clone()
+            while bloody.html.starts_at(css, from, "../") {
+                folder = folder[0..folder.rfind("/") ?? 0].clone()
+                from += 3
+            }
+            out.push_str(folder)
+            out.push_byte('/')
+        }
+        at = bloody.html.find_or_end(css, "url(", from)
+    }
+    out.push_str(css[from..])
+    out.to_str() ?? css
+}
