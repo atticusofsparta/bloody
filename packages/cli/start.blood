@@ -1,0 +1,89 @@
+/// `bloody new`: starts a site that is a settings file and a folder of Markdown.
+namespace bloody.cli
+
+priv const NEW_USAGE: str = "usage: bloody new <folder> [options]
+
+Writes a docs site into <folder>, which has to be new or empty: its settings, bloody.json, and its
+first pages.
+
+options:
+  --title TEXT  the site's title (default: the folder's name)
+  --blood       write a program in Blood in place of bloody.json, for a site with components or
+                pages of its own. It needs Blood, and `bloody eject` makes one later too
+
+with --blood:
+  --repository URL  the Git repository to take Bloody from, such as a fork
+  --from FOLDER     copy Bloody's packages out of this checkout into the site instead, where you
+                    can change them"
+
+priv const SETTINGS: str = r#"{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "@TITLE@",
+  "description": "The documentation of @TITLE@.",
+  "links": [
+    { "text": "Docs", "url": "/docs" }
+  ]
+}
+"#
+
+priv const README: str = r#"# @TITLE@ docs
+
+A site made with [Bloody](https://bloodydocs.com).
+
+```console
+$ bloody dev
+```
+
+`bloody check` looks for broken links, `bloody build` writes the site to `out`, and `bloody preview`
+serves what `build` wrote. The pages are in `content/docs`, and the site's settings in `bloody.json`.
+"#
+
+/// Writes the site that `words`, what follows `new`, ask for.
+priv fn start(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args = bloody.cli.starter.parse_args(words.filter { word => word != "--blood" })
+    let in_blood = words.contains("--blood")
+    if args.help {
+        std.sys.Stdio.write_out("$NEW_USAGE\n") ?? ()
+        return 0
+    }
+    if args.bad.len() == 0 && !in_blood && args.repository.len() + args.from.len() > 0 {
+        args.bad = "`${if args.from.len() > 0 { "--from" } else { "--repository" }}` is for a site in Blood: add `--blood`"
+    }
+    if args.bad.len() > 0 {
+        std.sys.Stdio.eprintln("bloody: ${args.bad}\n\n$NEW_USAGE")
+        return 2
+    }
+    if in_blood { return bloody.cli.starter.run(words.filter { word => word != "--blood" }) }
+    try { write_site(args)? } catch {
+        bloody.cli.starter.Trouble { path, why } => {
+            std.sys.Stdio.eprintln("bloody: $path: $why")
+            return 1
+        }
+    }
+    let folder = args.folder
+    std.sys.Stdio.eprintln("bloody: wrote a site to $folder. To see it:
+
+  cd $folder
+  bloody dev
+
+Its pages are in $folder/content/docs, and its settings in $folder/${bloody.settings.FILE}.")
+    0
+}
+
+priv fn write_site(args: bloody.cli.starter.Args) needs { std.sys.Fs } fails { bloody.cli.starter.Trouble } {
+    let folder = args.folder
+    bloody.cli.starter.needs_room(folder)?
+    let title = bloody.cli.starter.title_for(args)?
+    for (name, text) in [
+        (bloody.settings.FILE, SETTINGS),
+        (".gitignore", "/out/\n"),
+        ("README.md", README),
+        ("content/docs/meta.json", bloody.cli.starter.META),
+        ("content/docs/index.md", bloody.cli.starter.INDEX),
+        ("content/docs/writing.md", bloody.cli.starter.WRITING.replace("blood run -- check", "bloody check")),
+        ("content/docs/guides/meta.json", bloody.cli.starter.GUIDE_META),
+        ("content/docs/guides/first.md", bloody.cli.starter.GUIDE),
+    ] {
+        bloody.cli.starter.write(folder, name, text.replace("@TITLE@", title))?
+    }
+}

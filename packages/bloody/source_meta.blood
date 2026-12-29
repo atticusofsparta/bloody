@@ -61,11 +61,7 @@ priv fn parse_meta(file: str, text: str) -> Meta fails { Error } {
     let value = try {
         std.json.Value.parse(text)?
     } catch {
-        std.json.Bad { at, .. } => {
-            let fault = json_fault(text) ?? Fault { at, message: "it cannot be read from here on" }
-            let line = line_at(text, fault.at)
-            fail Error { path: "$file:$line", message: "is not valid JSON at column ${column_at(text, fault.at)}: ${fault.message}" }
-        },
+        std.json.Bad { at, .. } => fail json_trouble(file, text, at),
     }
     if !value.is_object() { fail Error { path: file.clone(), message: "should be a JSON object: `{ \"title\": \"...\" }`" } }
     let unknown: Vec<str> = []
@@ -135,7 +131,7 @@ priv fn meta_flag(value: std.json.Value, key: str, usual: bool, file: str) -> bo
 }
 
 /// The number of the line that byte `at` of `text` is on.
-priv fn line_at(text: str, at: u64) -> u64 {
+pub fn line_at(text: str, at: u64) -> u64 {
     let line: u64 = 1
     let bytes: [u8] = text
     for i in 0..std.num.min(at, bytes.len()) {

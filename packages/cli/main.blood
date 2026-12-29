@@ -1,0 +1,128 @@
+/// The program `bloody`: a docs site from a settings file and a folder of Markdown, with nothing to
+/// compile. It does what a site's own program does, for the site that `bloody.json` describes.
+namespace bloody.cli
+
+priv const USAGE: str = "usage: bloody <command> [options]
+
+commands:
+  new FOLDER  start a site in a new folder
+  dev         serve the site and reload its pages when something changes
+  build       write the site as static files
+  check       look for content errors, broken links and wrong components, and write nothing
+  preview     serve the files `build` wrote
+  eject       turn bloody.json into a program in Blood, for components of your own
+  schema      write the JSON Schema of bloody.json, for editors
+  help        show this text
+
+options:
+  --port N         the port `dev` and `preview` listen on
+                   (default 3000, or the next one that is free)
+  --host           let other machines on the network reach `dev` or `preview`;
+                   --host=ADDRESS listens on that address only
+  --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --version        show which release this is
+
+`new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
+Every command but `new` runs in the folder that holds bloody.json."
+
+/// What a site's own program does too, by `bloody.run`.
+priv const SITE_COMMANDS: str = "dev build check preview"
+
+priv const COMMANDS: str = "new dev build check preview eject schema help"
+
+/// Runs the command that the program was started with. Answers the exit status: 0 when all went well,
+/// 1 when something is wrong with the site, 2 when something is wrong with the command.
+pub fn main() -> u8 needs { bloody.System } {
+    let ready = prepare(std.os.args())
+    let .Some(site) = ready.site else { return ready.status }
+    // The standard variables of OpenTelemetry in the environment make it tell a collector what it does.
+    // Without them this is `bloody.run(site)`.
+    provide { bloody.otel.Host } { bloody.otel.run(site) }
+}
+
+/// What came of the command line: a site to run the command for, or the exit status when there is
+/// nothing left to do.
+priv struct Ready {
+    site: Option<bloody.Site> = .None
+    status: u8 = 0
+}
+
+/// Does what `args` ask for that is not for a site, and otherwise reads the settings of the site.
+priv fn prepare(args: Vec<str>) -> Ready needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if args.len() == 0 {
+        std.sys.Stdio.eprintln(USAGE)
+        return Ready { status: 2 }
+    }
+    let first = args[0]
+    if first == "new" { return Ready { status: start(args[1..].to_vec()) } }
+    if first == "eject" { return Ready { status: eject(args[1..].to_vec()) } }
+    if first == "schema" {
+        std.sys.Stdio.write_out(bloody.settings.schema()) ?? ()
+        return Ready {}
+    }
+    if first == "--version" || first == "-V" || first == "version" {
+        std.sys.Stdio.write_out("bloody ${bloody.cli.starter.release()[1..]}\n") ?? ()
+        return Ready {}
+    }
+    if first == "help" || args.contains("--help") || args.contains("-h") {
+        std.sys.Stdio.write_out("$USAGE\n") ?? ()
+        return Ready {}
+    }
+    if !has_command(args) {
+        std.sys.Stdio.eprintln("bloody: ${no_command(args)}\n\nRun it with `help` to see the commands and options.")
+        return Ready { status: 2 }
+    }
+    if !bloody.cli.starter.exists(bloody.settings.FILE) {
+        std.sys.Stdio.eprintln("bloody: ${no_settings()}")
+        return Ready { status: 1 }
+    }
+    if bloody.cli.starter.exists("main.blood") {
+        std.sys.Stdio.eprintln("bloody: note: this folder has a main.blood too; what is in ${bloody.settings.FILE} counts here, and `blood run` is for the other")
+    }
+    let made = bloody.settings.load(bloody.settings.FILE)
+    if made.problems.len() > 0 {
+        for e in made.problems { std.sys.Stdio.eprintln("bloody: ${e.path}: ${e.message}") }
+        if made.problems.len() > 1 { std.sys.Stdio.eprintln("bloody: ${made.problems.len()} problems") }
+        return Ready { status: 1 }
+    }
+    Ready { site: .Some(made.site) }
+}
+
+/// Whether one of `args` is a command for a site.
+priv fn has_command(args: Vec<str>) -> bool {
+    for arg in args {
+        if SITE_COMMANDS.split(" ").contains(arg) { return true }
+    }
+    false
+}
+
+/// What to say when `args` have no command in them.
+priv fn no_command(args: Vec<str>) -> str {
+    for arg in args {
+        if arg.starts_with("-") { continue }
+        let meant = bloody.nearest(arg, COMMANDS.split(" "))
+        return if meant.len() > 0 { "unknown command `$arg`; did you mean `$meant`?" } else { "unknown command `$arg`" }
+    }
+    "say what to do, such as `bloody dev`"
+}
+
+/// What to say in a folder without a settings file.
+priv fn no_settings() -> str needs { std.sys.Fs } {
+    let file = bloody.settings.FILE
+    for name in ["main.blood", "site/main.blood", "docs/main.blood"] {
+        if !bloody.cli.starter.exists(name) { continue }
+        let folder = if name.contains("/") { "In the folder `${name[0..name.len() - 11]}`, run" } else { "Run" }
+        return "this site is a program in Blood, so there is no $file. $folder it with `blood run -- dev`, and in the same way with `build`, `check` and `preview`"
+    }
+    let up = ".."
+    for _ in 0..4 {
+        if bloody.cli.starter.exists("$up/$file") { return "there is no $file here; it is in `$up`. Run `cd $up` first" }
+        up = "$up/.."
+    }
+    let entries = try { std.sys.Fs.list(".")? } catch { std.sys.IoError { .. } => [] }
+    for entry in entries {
+        if entry.kind is .Dir && bloody.cli.starter.exists("${entry.name}/$file") { return "there is no $file here; it is in `${entry.name}`. Run `cd ${entry.name}` first" }
+    }
+    if bloody.cli.starter.exists("content/docs") { return "there is no $file here. For the pages in content/docs, a file with `{ \"title\": \"My project\" }` in it is enough" }
+    "there is no $file here. `bloody new my-docs` starts a site"
+}

@@ -1,0 +1,95 @@
+/// `bloody eject`: turns a settings file into the program in Blood that writes the same site.
+namespace bloody.cli
+
+priv const EJECT_USAGE: str = "usage: bloody eject [options]
+
+Turns the site in this folder into a program in Blood that writes the same pages, for components,
+pages and a theme of your own. It writes main.blood, which says what bloody.json says, and
+package.blood, lets Blood fetch Bloody's packages, and then deletes bloody.json. The content stays as
+it is. It needs Blood.
+
+options:
+  --repository URL  the Git repository to take Bloody from, such as a fork
+  --from FOLDER     copy Bloody's packages out of this checkout into the site instead, where you
+                    can change them"
+
+/// What Git should leave out of a site in Blood.
+priv const MADE_FOLDERS: [str; 3] = ["/.blood/", "/.bloody/", "/out/"]
+
+/// Turns the settings file of this folder into Blood. `words` are what follows `eject`.
+priv fn eject(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    // The folder is the one that the program runs in.
+    let all: Vec<str> = ["."]
+    all.append_cloned(words)
+    let args = bloody.cli.starter.parse_args(all)
+    if args.help {
+        std.sys.Stdio.write_out("$EJECT_USAGE\n") ?? ()
+        return 0
+    }
+    if args.title.len() > 0 { args.bad = "unknown option `--title`" }
+    if args.bad.len() > 0 {
+        std.sys.Stdio.eprintln("bloody: ${args.bad}\n\n$EJECT_USAGE")
+        return 2
+    }
+    let file = bloody.settings.FILE
+    if !bloody.cli.starter.exists(file) {
+        std.sys.Stdio.eprintln("bloody: ${no_settings()}")
+        return 1
+    }
+    let made = bloody.settings.load(file)
+    if made.problems.len() > 0 {
+        for e in made.problems { std.sys.Stdio.eprintln("bloody: ${e.path}: ${e.message}") }
+        return 1
+    }
+    try { write_program(args)? } catch {
+        bloody.cli.starter.Trouble { path, why } => {
+            std.sys.Stdio.eprintln("bloody: $path: $why")
+            return 1
+        }
+    }
+    std.sys.Stdio.eprintln("bloody: wrote main.blood and package.blood; Blood fetches the packages")
+    if !bloody.cli.starter.lock(".") {
+        std.sys.Stdio.eprintln("bloody: the program is there, but not its packages, so $file is still there too. When that is put
+right, run `blood pkg lock`, and delete $file")
+        return 1
+    }
+    try { std.sys.Fs.remove(file)? } catch {
+        std.sys.IoError { .. } => std.sys.Stdio.eprintln("bloody: $file could not be deleted; it is not used any more")
+    }
+    std.sys.Stdio.eprintln("bloody: ready. The site is a program now, and main.blood says what $file said:
+
+  blood run -- dev
+
+`build`, `check` and `preview` run in the same way.")
+    0
+}
+
+/// Writes the program beside the settings file, for the framework that `args` name.
+priv fn write_program(args: bloody.cli.starter.Args) needs { std.sys.Fs } fails { bloody.cli.starter.Trouble } {
+    for name in ["main.blood", "package.blood"] {
+        if bloody.cli.starter.exists(name) { fail bloody.cli.starter.Trouble { path: name.clone(), why: "is there already, and would be written over" } }
+    }
+    let from = args.from
+    if from.len() > 0 { bloody.cli.starter.needs_checkout(from)? }
+    let file = bloody.settings.FILE
+    let text = bloody.cli.starter.read(file)?
+    let made = bloody.settings.make([bloody.File { path: file.clone(), text: text.clone() }])
+    let title = if made.site.title.len() > 0 { made.site.title.clone() } else { "this project" }
+    let repository = if from.len() > 0 { "" } else if args.repository.len() > 0 { args.repository.clone() } else { bloody.cli.starter.REPOSITORY.clone() }
+    try {
+        bloody.cli.starter.write(".", "main.blood", bloody.settings.code(file, text)?)?
+        bloody.cli.starter.write(".", "package.blood", bloody.cli.starter.manifest(title.replace("\n", " "), repository, bloody.settings.uses_openapi(file, text)?))?
+    } catch {
+        bloody.Error { path, message } => fail bloody.cli.starter.Trouble { path, why: message },
+        bloody.cli.starter.Trouble { path, why } => fail bloody.cli.starter.Trouble { path, why },
+    }
+    let ignored = bloody.cli.starter.read(".gitignore") ?? ""
+    let lines = ignored.split("\n").map { line => line.trim().clone() }
+    let more = ignored.clone()
+    if more.len() > 0 && !more.ends_with("\n") { more.push("\n") }
+    for one in MADE_FOLDERS {
+        if !lines.contains(one) && !lines.contains(one[1..].clone()) { more.push("$one\n") }
+    }
+    if more != ignored { bloody.cli.starter.write(".", ".gitignore", more)? }
+    if from.len() > 0 { bloody.cli.starter.copy_framework(".", from, title.replace("\n", " "))? }
+}
