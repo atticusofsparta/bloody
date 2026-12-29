@@ -47,12 +47,12 @@ test "a site's stylesheet holds no layout but its own" {
         for part in ["bd-dock", "\"floating\"", "--bd-pane:", ".bd-notice"] { assert !css.contains(part) }
     }
     let floating = with(Options { layout: .Floating }).style
-    assert floating.contains("--bd-pane:") && floating.contains(FLOATING_STYLE) && !floating.contains(".bd-dock")
+    assert floating.contains("--bd-pane:") && floating.contains(without_comments(FLOATING_STYLE)) && !floating.contains(".bd-dock")
     let dock = with(Options { layout: .Dock }).style
-    assert dock.contains("--bd-pane:") && dock.contains(DOCK_STYLE) && !dock.contains("\"floating\"")
+    assert dock.contains("--bd-pane:") && dock.contains(without_comments(DOCK_STYLE)) && !dock.contains("\"floating\"")
     assert layout_style(.Window) == "" && layout_style(.Notebook) == ""
     // Print and forced colors have the last word.
-    assert dock.ends_with(LAST_STYLE) || in_order(dock, [DOCK_STYLE, LAST_STYLE])
+    assert dock.ends_with(without_comments(LAST_STYLE))
 }
 
 test "a site's own typeface is fetched early, shown late and stood in for until then" {
@@ -152,4 +152,15 @@ test "a palette and a neutral change only the tokens" {
     assert css.contains(" --bd-accent: light-dark(#17692d, #4cc870);")
     // A color of one's own comes after the palette's.
     assert style_of(Options { palette: .Green, accent: "#086" }).ends_with(" --bd-accent: #086; --bd-accent-fill: #086; }\n")
+}
+
+test "the stylesheet reaches readers without its comments" {
+    assert without_comments("/* one */a { b: c; }\n/* two\n * lines */\n.d { e: f; } /* to the end") == "a { b: c; }\n\n.d { e: f; } "
+    // What only looks like a comment is kept.
+    let odd = ".a::before { content: \"/* \\\" */\"; background: url('x/*y*/z'); } .b > * / .c {}"
+    assert without_comments(odd) == odd
+    let whole = theme().style
+    let style = whole[TOKENS.len()..]
+    assert !style.contains("/*") && !style.contains("*/")
+    assert style.contains(":root[data-late] .bd-prose") && style.contains(".bd-sidebar")
 }

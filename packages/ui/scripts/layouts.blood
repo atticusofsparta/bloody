@@ -3,12 +3,17 @@
 namespace bloody.ui
 
 /// Runs in `<head>` before the page paints, so nothing the reader chose flashes in late: the
-/// theme, the hidden sidebar and the closed banner.
-pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac=''})()"#
+/// theme, the hidden sidebar and the closed banner. On a phone it also lets the browser leave out
+/// the layout of what is far below the window, on a page that starts at its top. That ends within
+/// moments: see `LAYOUT_SCRIPT`. A click or a printout ends it at once, and so does a script that
+/// did not arrive.
+pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';try{if(matchMedia('(max-width: 879.98px)').matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}}catch(e){}})()"#
 
 /// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
-/// left them, and scrolls the tree to where it was.
-priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),o=JSON.parse(sessionStorage.getItem('bd-folders')||'{}'),n=b.querySelectorAll('.bd-tree details'),i,v;b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part||'',s;e;e=e.parentNode.closest('details'))s=e.firstChild,k='/'+(s.ariaLabel||s.getAttribute('aria-label')||s.textContent)+k;return p+k};for(i=0;i<n.length;i++){v=o[b.bdKey(n[i])];if(v===1)n[i].open=true;else if(v===0&&!n[i].querySelector('[aria-current]'))n[i].open=false}v=+sessionStorage.getItem('bd-scroll');if(v)b.scrollTop=v;var a=b.querySelector('.bd-tree:not(.bd-side-links) a[aria-current]');if(a){var p=b.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top+24||q.bottom>p.bottom-24)b.scrollTop+=q.top-p.top-p.height/2}}catch(e){}})()"#
+/// left them, and scrolls the tree to where it was. A closed drawer has no layout at first, so that
+/// a phone need not measure a thousand rows before it paints the page. There this waits until the
+/// browser is idle, or until the drawer opens if that is sooner.
+priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,r=d.documentElement.dataset,b=d.querySelector('.bd-side-scroll'),m=matchMedia('(max-width: 879.98px)');b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part||'',s;e;e=e.parentNode.closest('details'))s=e.firstChild,k='/'+(s.ariaLabel||s.getAttribute('aria-label')||s.textContent)+k;return p+k};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';var o={},n=b.querySelectorAll('.bd-tree details'),i,v;try{o=JSON.parse(sessionStorage.getItem('bd-folders')||'{}');v=+sessionStorage.getItem('bd-scroll')}catch(e){}for(i=0;i<n.length;i++){var w=o[b.bdKey(n[i])];if(w===1)n[i].open=true;else if(w===0&&!n[i].querySelector('[aria-current]'))n[i].open=false}if(v)b.scrollTop=v;var a=b.querySelector('.bd-tree:not(.bd-side-links) a[aria-current]');if(a){var p=b.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top+24||q.bottom>p.bottom-24)b.scrollTop+=q.top-p.top-p.height/2}};function t(){if(location.hash==='#bd-sidebar')b.bdPlace()}var k=r.layout==='dock'&&r.kind==='docs';if(k||m.matches){addEventListener('hashchange',t);if(!k)m.addEventListener('change',b.bdPlace);t()}else b.bdPlace()}catch(e){}})()"#
 
 /// Served as part of `assets/bloody.js`: the theme switch, menus, the drawer, the sidebar,
 /// the banner, copying a page, and fetching pages early.
@@ -19,6 +24,24 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   function save(store, key, value) { try { window[store].setItem(key, value); } catch (e) {} }
   function typing(e) { var t = e.target; return t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !/^(radio|checkbox|button)$/.test(t.type)); }
   requestAnimationFrame(function () { requestAnimationFrame(function () { root.dataset.ready = ''; }); });
+  function idle(f) { if (window.requestIdleCallback) requestIdleCallback(f); else setTimeout(f, 300); }
+
+  // On a phone the article paints before what is far below it has a layout. That gets one now, a few
+  // blocks in each frame, and from then on the page is like any other.
+  if ('late' in root.dataset) {
+    var late = all('.bd-prose > :nth-child(n + 9)'), next = 0;
+    root.bdLate = true;
+    var some = function () {
+      for (var began = performance.now(); next < late.length && performance.now() - began < 10; next++) {
+        late[next].style.contentVisibility = 'visible';
+        late[next].offsetHeight;
+      }
+      if (next < late.length && 'late' in root.dataset) return requestAnimationFrame(some);
+      delete root.dataset.late;
+      late.forEach(function (el) { el.style.contentVisibility = ''; if (!el.getAttribute('style')) el.removeAttribute('style'); });
+    };
+    requestAnimationFrame(some);
+  }
 
   // The theme: light, dark, or whatever the system says
   var system = matchMedia('(prefers-color-scheme: dark)');
@@ -63,7 +86,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
 
   // The sidebar as a drawer: the rest of the page is out of reach while it is open
   var sidebar = doc.getElementById('bd-sidebar');
-  var opener = doc.querySelector('.bd-drawer-open');
+  var opener = doc.querySelector('.bd-drawer-open'), tree = doc.querySelector('.bd-side-scroll');
   var narrow = matchMedia('(max-width: 879.98px)');
   if (sidebar && opener) {
     var others = all('.bd-topbar, .bd-dock, .bd-header, .bd-news, .bd-panel, .bd-route, .bd-footer, .bd-skip');
@@ -72,7 +95,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
       if (open) root.dataset.drawer = ''; else delete root.dataset.drawer;
       others.forEach(function (el) { el.inert = open; });
       opener.setAttribute('aria-expanded', String(open));
-      if (open) { sidebar.setAttribute('role', 'dialog'); sidebar.setAttribute('aria-modal', 'true'); sidebar.querySelector('.bd-drawer-close').focus({ preventScroll: true }); }
+      if (open) { if (tree) tree.bdPlace(); sidebar.setAttribute('role', 'dialog'); sidebar.setAttribute('aria-modal', 'true'); sidebar.querySelector('.bd-drawer-close').focus({ preventScroll: true }); }
       else { sidebar.removeAttribute('role'); sidebar.removeAttribute('aria-modal'); if (opener.getClientRects().length) opener.focus({ preventScroll: true }); }
     };
     opener.setAttribute('role', 'button');
@@ -204,8 +227,9 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
       }
     });
   }
-  var tree = doc.querySelector('.bd-side-scroll');
   if (tree) {
+    // A closed drawer gets its layout now that the page is there, and opens without a wait
+    if (!tree.bdPlaced) idle(function () { tree.bdPlace(); });
     tree.addEventListener('click', function (e) {
       var folder = e.target.closest('summary') && e.target.closest('.bd-tree details');
       if (!folder) return;
@@ -214,7 +238,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
       open[tree.bdKey(folder)] = folder.open ? 0 : 1;
       save('sessionStorage', 'bd-folders', JSON.stringify(open));
     });
-    window.addEventListener('pagehide', function () { save('sessionStorage', 'bd-scroll', String(Math.round(tree.scrollTop))); });
+    window.addEventListener('pagehide', function () { if (tree.bdPlaced) save('sessionStorage', 'bd-scroll', String(Math.round(tree.scrollTop))); });
   }
 
   // The banner stays closed until its text changes

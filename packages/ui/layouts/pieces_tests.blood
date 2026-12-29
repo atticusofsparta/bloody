@@ -223,3 +223,34 @@ test "the contents of another page are not followed" {
         assert CONTENTS_SCRIPT.contains(own)
     }
 }
+
+test "the page does not wait for the layout of a closed drawer" {
+    // On small screens in every layout, and at every width in the dock's.
+    for style in [SIDEBAR_STYLE, DOCK_STYLE] {
+        assert style.contains("visibility: hidden; content-visibility: hidden;")
+        assert style.contains("visibility: visible; content-visibility: visible;")
+    }
+    // The folders and the place in the tree wait too, until the browser is idle or the drawer opens.
+    // Until then there is no place to keep.
+    assert SIDEBAR_SCRIPT.contains("if(k||m.matches){") && SIDEBAR_SCRIPT.contains("else b.bdPlace()")
+    assert LAYOUT_SCRIPT.contains("if (!tree.bdPlaced) idle(function () { tree.bdPlace(); });")
+    assert LAYOUT_SCRIPT.contains("if (open) { if (tree) tree.bdPlace();")
+    assert LAYOUT_SCRIPT.contains("if (tree.bdPlaced) save('sessionStorage', 'bd-scroll'")
+}
+
+test "a phone paints an article before what is far below has a layout" {
+    // Only while `data-late` is there, and only on a page that starts at its top.
+    assert ARTICLE_STYLE.contains(":root[data-late] .bd-prose > :nth-child(n + 9) { content-visibility: auto;")
+    assert THEME_SCRIPT.contains("matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late=''")
+    // The same blocks get their layout in steps, and then nothing is left of it.
+    assert LAYOUT_SCRIPT.contains("all('.bd-prose > :nth-child(n + 9)')") && LAYOUT_SCRIPT.contains("delete root.dataset.late;")
+    // A link to a heading and a printout need the real heights, with and without the script.
+    for end in ["addEventListener('click',o,true)", "addEventListener('beforeprint',o)", "addEventListener('load',function(){if(!r.bdLate)o()})"] {
+        assert THEME_SCRIPT.contains(end)
+    }
+}
+
+test "code in a line ends with the line on paper" {
+    // On a screen every line of it has its own padding, for which a sheet has no room at its edge.
+    assert ARTICLE_STYLE.contains("box-decoration-break: clone") && LAST_STYLE.contains(".bd-prose :not(pre) > code { -webkit-box-decoration-break: slice; box-decoration-break: slice; }")
+}
