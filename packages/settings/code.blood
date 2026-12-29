@@ -1,0 +1,218 @@
+/// The Blood code that says what a settings file says, for a site that needs more than settings.
+namespace bloody.settings
+
+/// The longest line that is not broken up.
+priv const WIDE: u64 = 110
+
+/// `main.blood` for the site that `text`, the text of the settings file `file`, describes. The program
+/// it makes writes the same site.
+pub fn code(file: str, text: str) -> str fails { bloody.Error } {
+    let root = read_tree(file, text)?
+    let title = text_at(root, "title", "Docs")
+    let apis = list_at(root, "openapi")
+    let reads = apis.len() > 0 || files_named(root).len() > 0
+    let head = "/// The docs of ${title.replace("\n", " ")}: a `Site`, handed to `bloody.run`. Run this program with `dev` while
+/// you write, and with `build` to get the files to publish.
+namespace docs
+"
+    if !reads {
+        return "$head
+pub fn main() -> u8 needs { bloody.System } {
+    bloody.run(${site_code(root, 4)})
+}
+"
+    }
+    let site = site_code(root, 4)
+    let fails_too = files_named(root).len() > apis.len()
+    let body = if apis.len() == 0 { "    $site\n" } else { "    let site = $site\n" }
+    for one in apis {
+        let folder = text_at(one, "folder", "api")
+        body.push("    bloody.openapi.add(mut site, ${quoted(short_at(one, "file"))}, ${quoted(folder)}, ${struct_code("bloody.openapi.Options", fields_code(.Openapi, one, ["file", "folder"], 8), "", 4)})\n")
+    }
+    if apis.len() > 0 { body.push("    site\n") }
+    let made = if fails_too {
+        "    let site = try { docs.site()? } catch {
+        bloody.Error { path, message } => {
+            std.sys.Stdio.eprintln(\"bloody: $$path: $$message\")
+            return 1
+        },
+    }
+    bloody.run(site)
+"
+    } else { "    bloody.run(docs.site())\n" }
+    "$head
+/// The site, with what it takes from other files.
+priv fn site() -> bloody.Site needs { std.sys.Fs }${if fails_too { " fails { bloody.Error }" } else { "" }} {
+$body}
+
+pub fn main() -> u8 needs { bloody.System } {
+$made}
+"
+}
+
+/// Whether the site that `text` describes has pages from an OpenAPI file, whose package the site then
+/// needs too.
+pub fn uses_openapi(file: str, text: str) -> bool fails { bloody.Error } {
+    list_at(read_tree(file, text)?, "openapi").len() > 0
+}
+
+priv fn site_code(root: Node, indent: u64) -> str {
+    let fields: Vec<str> = []
+    let inner = indent + 4
+    for one in fields_code(.Site, root, ["openapi", "labels"], inner) {
+        fields.push(one.clone())
+    }
+    // The one field that has to be there.
+    if value_at(root, "theme") is .None { fields.push("theme: bloody.ui.theme()") }
+    let lang = text_at(root, "lang", "en")
+    let words = labels_code(value_at(root, "labels"), if lang == "en" { "" } else { "bloody.Labels.of(${quoted(lang)})" }, inner)
+    if words.len() > 0 { fields.push("labels: $words") }
+    // The usual form of a site is a field a line.
+    "bloody.Site ${broken("{", fields, "}", indent)}"
+}
+
+/// The fields that `node`, an object with the settings of `group`, sets, without those in `without`.
+priv fn fields_code(group: Group, node: Node, without: Vec<str>, indent: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for one in settings(group) {
+        if without.contains(one.name) { continue }
+        if value_at(node, one.name) is .Some(value) { out.push("${field_name(one.name)}: ${value_code(one, value, indent)}") }
+    }
+    out
+}
+
+/// The value of the setting `s` as Blood. `indent` is that of the line it is on.
+priv fn value_code(s: Setting, node: Node, indent: u64) -> str {
+    match s.kind {
+        Kind.Text => quoted(text_in(node))
+        Kind.Content { ending, .. } => {
+            let value = text_in(node)
+            if !is_file_name(value, ending) { quoted(value) } else if ending == ".svg" { "bloody.inline_svg(bloody.read_text(${quoted(value)})?)" } else { "bloody.read_text(${quoted(value)})?" }
+        }
+        Kind.Flag => if node.held is Held.Flag { value: true } { "true" } else { "false" }
+        Kind.Number => if node.held is Held.Number { raw } { raw.clone() } else { "0" }
+        Kind.Choice { .. } => ".${word_name(text_in(node))}"
+        Kind.Texts { .. } => bracketed(items_of(node).map { one => quoted(text_in(one)) }, indent)
+        Kind.Values => bracketed(pairs_of(node).map { one => "bloody.Attr { name: ${quoted(one.name)}, value: ${quoted(one.value)} }" }, indent)
+        Kind.Words { api } => if api { words_code("bloody.openapi.Labels", node, "", indent) } else { labels_code(.Some(node.clone()), "", indent) }
+        Kind.Part { group } => part_code(group, node, indent)
+        Kind.Parts { group, .. } => {
+            let parts: Vec<str> = []
+            for one in items_of(node) { parts.push(part_code(group, one, indent + 4)) }
+            if group == .Link || group == .Tab || group == .Locale { broken("[", parts, "]", indent) } else { bracketed(parts, indent) }
+        }
+    }
+}
+
+priv fn text_in(node: Node) -> str {
+    if node.held is Held.Text { value } { value.clone() } else { "" }
+}
+
+/// An object with the settings of `group`, or the text that stands for one.
+priv fn part_code(group: Group, node: Node, indent: u64) -> str {
+    match group {
+        .Theme => "bloody.ui.with(${struct_code("bloody.ui.Options", fields_code(group, node, [], indent + 4), "", indent)})"
+        .Face => face_code(node, indent)
+        .Link => struct_code("bloody.Link", fields_code(group, node, [], indent + 4), "", indent)
+        .Tab => struct_code("bloody.Tab", fields_code(group, node, [], indent + 4), "", indent)
+        .Feed => if node.held is Held.Text { value } { "bloody.Feed { path: ${quoted(value)} }" } else { struct_code("bloody.Feed", fields_code(group, node, [], indent + 4), "", indent) }
+        .Feedback => match text_at(node, "to") {
+            "issue" => "bloody.Feedback.Issue { label: ${quoted(text_at(node, "label"))} }"
+            "discussion" => "bloody.Feedback.Discussion { category: ${quoted(text_at(node, "category"))} }"
+            _ => "bloody.Feedback.Post { url: ${quoted(text_at(node, "url"))} }"
+        }
+        .Locale => {
+            let known = "bloody.Locale.of(${quoted(short_at(node, "code"))})"
+            let fields = fields_code(group, node, ["code", "labels"], indent + 4)
+            let words = labels_code(value_at(node, "labels"), "$known.labels", indent + 4)
+            if value_at(node, "labels") is .Some(_) { fields.push("labels: $words") }
+            if fields.len() == 0 { known } else { struct_code("bloody.Locale", fields, "..$known", indent) }
+        }
+        _ => struct_code("bloody.openapi.Options", fields_code(group, node, ["file", "folder"], indent + 4), "", indent)
+    }
+}
+
+priv fn face_code(node: Node, indent: u64) -> str {
+    let name = text_at(node, "name")
+    let file = quoted(text_at(node, "file"))
+    if text_at(node, "standIn").len() == 0 {
+        if name == "Geist" { return "bloody.ui.Face.geist($file)" }
+        if name == "Geist Mono" { return "bloody.ui.Face.geist_mono($file)" }
+    }
+    struct_code("bloody.ui.Face", fields_code(.Face, node, [], indent + 4), "", indent)
+}
+
+/// The words of the interface: `usual`, an expression, or empty for the English ones, with those that
+/// `given` changes. Empty when there is nothing to say.
+priv fn labels_code(given: Option<Node>, usual: str, indent: u64) -> str {
+    let .Some(node) = given else { return usual.clone() }
+    words_code("bloody.Labels", node, usual, indent)
+}
+
+priv fn words_code(name: str, node: Node, usual: str, indent: u64) -> str {
+    let fields: Vec<str> = []
+    if node.held is Held.Object { fields: own } {
+        for field in own {
+            let key = field_name(field.name)
+            fields.push(match field.node.held {
+                Held.Text { value } => "$key: ${quoted(value)}"
+                _ => {
+                    let inner = if key == "panel" { "bloody.openapi.PanelLabels" } else { "bloody.DiagramLabels" }
+                    "$key: ${words_code(inner, field.node, if usual.len() > 0 { "$usual.$key" } else { "" }, indent + 4)}"
+                }
+            })
+        }
+    }
+    struct_code(name, fields, if usual.len() > 0 { "..$usual" } else { "" }, indent)
+}
+
+/// `name { fields, rest }`, on one line when it is short.
+priv fn struct_code(name: str, fields: Vec<str>, rest: str, indent: u64) -> str {
+    let all = fields.clone()
+    if rest.len() > 0 { all.push(rest.clone()) }
+    if all.len() == 0 { return "$name {}" }
+    let line = "$name { ${std.text.join(all, ", ")} }"
+    if line.len() + indent <= WIDE && !line.contains("\n") { return line }
+    "$name ${broken("{", all, "}", indent)}"
+}
+
+/// A list, on one line when it is short.
+priv fn bracketed(items: Vec<str>, indent: u64) -> str {
+    let line = "[${std.text.join(items, ", ")}]"
+    if line.len() + indent <= WIDE && !line.contains("\n") { return line }
+    broken("[", items, "]", indent)
+}
+
+/// `items` between `open` and `close`, each on a line of its own.
+priv fn broken(open: str, items: Vec<str>, close: str, indent: u64) -> str {
+    if items.len() == 0 { return "$open$close" }
+    let inner = " ".repeat(indent + 4)
+    let out = "$open\n"
+    // Nothing may follow the rest of a struct.
+    for item in items { out.push("$inner$item${if item.starts_with("..") { "" } else { "," }}\n") }
+    out.push("${" ".repeat(indent)}$close")
+    out
+}
+
+/// `window` as the name of a variant: `Window`.
+priv fn word_name(word: str) -> str {
+    if word.len() == 0 { return "" }
+    "${word[0..1].upper()}${word[1..]}"
+}
+
+/// `text` as a literal.
+priv fn quoted(text: str) -> str {
+    // What has quotation marks in it reads better as it is.
+    if text.contains("\"") && !text.contains("\"#") && !text.contains("\r") { return "r#\"$text\"#" }
+    let out = std.bytes.Bytes.with_capacity(text.len() + 8)
+    out.push_byte('"')
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c == '"' || c == '\\' { out.push_byte('\\') }
+        if c == '\n' { out.push_str("\\n") } else if c == '\r' { out.push_str("\\r") } else if c == '\t' { out.push_str("\\t") } else { out.push_byte(c) }
+        // A dollar would begin a name.
+        if c == '$' { out.push_byte('$') }
+    }
+    out.push_byte('"')
+    out.to_str() ?? "\"\""
+}
