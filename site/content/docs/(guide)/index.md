@@ -104,7 +104,7 @@ off.
 
 ## Before you build on it
 
-- Bloody is at version 0.2.0, and names may still change.
+- Bloody is at version 0.3.0, and names may still change.
 - Blood is pre-alpha, and a new version of it can break code. Each release of Bloody is written for one version of Blood, which your
   `package.blood` names.
 - Blood has no package registry. A site takes the framework from its Git repository, at a release that `package.blood` names too, or

@@ -1,0 +1,301 @@
+/// Search for programs, in `serve`: the sections of the site that answer a question of several words.
+/// It reads what the build wrote for the browser to show, `search/<id>/t<n>.json`, which holds the text
+/// of every section. The browser's own search, in `SCRIPT`, ranks what somebody is still typing; this
+/// ranks a whole question, and says which section to read.
+namespace bloody.search
+
+/// A section of a page, or what a page starts with.
+pub struct Passage {
+    /// The page it is on.
+    pub url: str
+    pub title: str
+    /// The folders the page is in, outermost first.
+    pub trail: Vec<str>
+    /// The heading it is under, and its anchor. Both are empty for what a page starts with.
+    pub heading: str
+    pub anchor: str
+    pub text: str
+}
+
+/// A passage that a question found, by its place in `Library.passages`.
+@derive(Copy)
+pub struct Found {
+    pub at: u64
+    pub score: f64
+}
+
+/// A word in a passage: how much it counts there, by where it is and how often.
+@derive(Copy)
+priv struct Weight {
+    at: u64
+    count: f64
+}
+
+/// Every passage of a site in one language, ready to be asked.
+pub struct Library {
+    pub passages: Vec<Passage>
+    /// The words, sorted, and where each is.
+    priv words: Vec<str>
+    priv uses: Vec<Vec<Weight>>
+    /// How many words each passage has, and how many they have at the middle.
+    priv sizes: Vec<f64>
+    priv usual: f64
+    priv common: Vec<str>
+}
+
+/// What a word counts in the title of the page, in the heading, in a title that the passage only
+/// stands under, and in the text.
+priv const IN_TITLE: f64 = 6.0
+priv const IN_HEADING: f64 = 5.0
+priv const UNDER_TITLE: f64 = 1.5
+priv const IN_TEXT: f64 = 1.0
+
+/// What another form of a word that was asked for counts, and a longer word that starts with it.
+priv const OTHER_FORM: f64 = 0.85
+priv const BEGINNING: f64 = 0.45
+
+/// The passages in `texts`, the files with what results show, in their order. A file that is not one
+/// of those is left out.
+pub fn read_passages(texts: Vec<str>) -> Vec<Passage> {
+    let out: Vec<Passage> = []
+    let url = ""
+    let title = ""
+    let trail: Vec<str> = []
+    for text in texts {
+        let doc = try { std.json.Doc.parse(text)? } catch { std.json.Bad { .. } => continue }
+        let all = doc.root()
+        let items = all.elems()
+        while items.next(all) is .Some(item) {
+            // A page has its address, its title, its folders and its text, and a section three things.
+            if item.len() == 4 {
+                url = text_at(item, 0)
+                title = text_at(item, 1)
+                trail = []
+                if item.at(2) is .Some(folders) {
+                    let names = folders.elems()
+                    while names.next(folders) is .Some(name) { trail.push(name.as_str() ?? "") }
+                }
+                out.push(Passage { url: url.clone(), title: title.clone(), trail: trail.clone(), heading: "", anchor: "", text: text_at(item, 3) })
+            } else if item.len() == 3 {
+                let heading = text_at(item, 1)
+                let anchor = text_at(item, 0)
+                out.push(Passage { url: url.clone(), title: title.clone(), trail: trail.clone(), anchor: if anchor.len() > 0 { anchor } else { heading.clone() }, heading, text: text_at(item, 2) })
+            }
+        }
+    }
+    out
+}
+
+/// The text at `index` of the list `item`, or nothing.
+priv fn text_at(item: std.json.DocNode, index: u64) -> str {
+    if item.at(index) is .Some(node) { return node.as_str() ?? "" }
+    ""
+}
+
+/// A library of `passages`.
+pub fn Library.new(move passages: Vec<Passage>) -> Library {
+    let at: Map<str, u64> = Map.new()
+    let words: Vec<str> = []
+    let uses: Vec<Vec<Weight>> = []
+    let sizes: Vec<f64> = []
+    let total: f64 = 0.0
+    for i in 0..passages.len() {
+        let one = passages[i]
+        let counts: Map<str, f64> = Map.new()
+        let top = one.heading.len() == 0
+        for word in words_of(one.title) { counts.insert(word.clone(), (counts.lookup(word) ?? 0.0) + (if top { IN_TITLE } else { UNDER_TITLE })) }
+        for word in words_of(last_part(one.url)) { counts.insert(word.clone(), (counts.lookup(word) ?? 0.0) + (if top { IN_TITLE } else { 0.0 }) / 2.0) }
+        for word in words_of(one.heading) { counts.insert(word.clone(), (counts.lookup(word) ?? 0.0) + IN_HEADING) }
+        let text = words_of(one.text)
+        for word in text { counts.insert(word.clone(), (counts.lookup(word) ?? 0.0) + IN_TEXT) }
+        sizes.push(text.len().to_f64())
+        total += text.len().to_f64()
+        for word in counts.keys_view() {
+            let k = words.len()
+            if at.lookup(word) is .Some(known) {
+                k = known
+            } else {
+                at.insert(word.clone(), k)
+                words.push(word.clone())
+                uses.push([])
+            }
+            uses[k].push(Weight { at: i, count: counts.lookup(word) ?? 0.0 })
+        }
+    }
+    let order: Vec<u64> = []
+    for k in 0..words.len() { order.push(k) }
+    order.sort_by { a, b => std.text.cmp(words[a], words[b]) }
+    let usual = if passages.len() > 0 { total / passages.len().to_f64() } else { 1.0 }
+    Library {
+        words: [words[k].clone() for k in order],
+        uses: [uses[k].clone() for k in order],
+        passages,
+        sizes,
+        usual: std.num.max(usual, 1.0),
+        common: COMMON.split(" "),
+    }
+}
+
+/// The passages that answer `question`, the best first, `most` of them. `wanted` says of a page's address
+/// whether it may be among them. No page has more than two, so that one that is about it all leaves
+/// room for others.
+pub fn Library.ask(l: Library, question: str, most: u64, wanted: |str| -> bool) -> Vec<Found> {
+    let asked: Vec<str> = []
+    for word in words_of(question) {
+        if !asked.contains(word) && asked.len() < 24 { asked.push(word.clone()) }
+    }
+    let telling = asked.filter { word => !l.common.contains(word) }
+    // Some questions are of common words alone, such as `what is this for`.
+    if telling.len() > 0 { asked = telling }
+    if asked.len() == 0 || l.passages.len() == 0 { return [] }
+    let scores: Vec<f64> = Vec.filled(l.passages.len(), 0.0)
+    let hits: Vec<u64> = Vec.filled(l.passages.len(), 0)
+    for word in asked {
+        let best: Vec<f64> = Vec.filled(l.passages.len(), 0.0)
+        for (k, like) in l.forms(word) {
+            for one in l.uses[k] {
+                let size = 0.4 + 0.6 * l.sizes[one.at] / l.usual
+                let score = like * one.count * 2.2 / (one.count + 1.2 * size)
+                if score > best[one.at] { best[one.at] = score }
+            }
+        }
+        let some: f64 = 0.0
+        for score in best {
+            if score > 0.0 { some += 1.0 }
+        }
+        // All forms of a word are as rare as the word is.
+        let rare = std.f64.ln(1.0 + (l.passages.len().to_f64() - some + 0.5) / (some + 0.5))
+        for i in 0..best.len() {
+            if best[i] == 0.0 { continue }
+            scores[i] = scores[i] + best[i] * rare
+            hits[i] = hits[i] + 1
+        }
+    }
+    let found: Vec<Found> = []
+    for i in 0..scores.len() {
+        if hits[i] == 0 || !wanted(l.passages[i].url) { continue }
+        // Who asks for three things wants a passage about all three.
+        let share = hits[i].to_f64() / asked.len().to_f64()
+        found.push(Found { at: i, score: scores[i] * (0.25 + 0.75 * share * share) })
+    }
+    found.sort_by { a, b => if a.score == b.score { a.at.cmp(b.at) } else if a.score > b.score { .Less } else { .Greater } }
+    let out: Vec<Found> = []
+    let of_page: Map<str, u64> = Map.new()
+    for one in found {
+        if out.len() >= most { break }
+        let url = l.passages[one.at].url.clone()
+        let before = of_page.lookup(url) ?? 0
+        if before >= 2 { continue }
+        of_page.insert(url, before + 1)
+        out.push(one)
+    }
+    out
+}
+
+/// The words of the library that `word` can stand for, by their places, and how much each counts.
+priv fn Library.forms(l: Library, word: str) -> Vec<(u64, f64)> {
+    let out: Vec<(u64, f64)> = []
+    let root = word[0..stem(word)].clone()
+    // They all start alike, so they stand next to each other.
+    let low: u64 = 0
+    let high = l.words.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if std.text.cmp(l.words[middle], root) is .Less { low = middle + 1 } else { high = middle }
+    }
+    while low < l.words.len() && l.words[low].starts_with(root) && out.len() < 200 {
+        let other = l.words[low]
+        if other == word {
+            out.push((low, 1.0))
+        } else if stem(other) == root.len() {
+            out.push((low, OTHER_FORM))
+        } else if word.len() >= 3 && other.starts_with(word) {
+            out.push((low, BEGINNING))
+        }
+        low += 1
+    }
+    out
+}
+
+/// The words of `text` in lower case and without accents. An identifier such as `makeDir` or
+/// `std.vec.push_all` is there whole and in its parts, and a run of Chinese, Japanese or Korean as its
+/// pairs of letters.
+pub fn words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let bytes: [u8] = text
+    let whole = std.bytes.Bytes.with_capacity(32)
+    let part = std.bytes.Bytes.with_capacity(32)
+    let parts: u64 = 0
+    let before = Kind.Gap
+    let last = Char { kind: Kind.Gap, size: 1, code: 0 }
+    let at: u64 = 0
+    while at <= bytes.len() {
+        let ch = if at < bytes.len() { char_at(bytes, at) } else { Char { kind: Kind.Gap, size: 1, code: 0 } }
+        // A dot inside a name, such as `std.vec`, ends a part of it and not the name.
+        let inside = ch.code == '.' && whole.len() > 0 && before != Kind.Gap && at + 1 < bytes.len() && is_letter(char_at(bytes, at + 1).kind)
+        let next = if at + ch.size < bytes.len() { char_at(bytes, at + ch.size).kind } else { Kind.Gap }
+        let splits = ch.kind == Kind.Upper && (before == Kind.Lower || before == Kind.Digit || (before == Kind.Upper && next == Kind.Lower))
+        if !is_letter(ch.kind) || splits || ch.kind == Kind.Underscore {
+            if part.len() > 0 {
+                out.push(part.to_str() ?? "")
+                part.clear()
+                parts += 1
+            }
+        }
+        if is_letter(ch.kind) {
+            if ch.kind != Kind.Underscore { push_folded(mut part, ch) }
+            push_folded(mut whole, ch)
+        } else if inside {
+            whole.push_byte('.')
+        } else {
+            if parts > 1 { out.push(whole.to_str() ?? "") }
+            whole.clear()
+            parts = 0
+        }
+        if ch.kind == Kind.Dense {
+            let pair = std.bytes.Bytes.with_capacity(8)
+            if before == Kind.Dense { push_folded(mut pair, last) }
+            push_folded(mut pair, ch)
+            if before == Kind.Dense || next != Kind.Dense { out.push(pair.to_str() ?? "") }
+        }
+        before = ch.kind
+        last = ch
+        at += ch.size
+    }
+    out
+}
+
+/// Whether a character of this kind is part of a word.
+priv fn is_letter(kind: Kind) -> bool { kind != Kind.Gap && kind != Kind.Dense }
+
+/// The part of `text` around the first of the words of `question` in it, about `most` bytes, cut
+/// between words.
+pub fn excerpt(text: str, question: str, most: u64) -> str {
+    if text.len() <= most { return text.clone() }
+    let low = bloody.html.lower(text)
+    let from = text.len()
+    let common = COMMON.split(" ")
+    for word in words_of(question) {
+        if common.contains(word) || word.len() < 2 { continue }
+        let root = word[0..stem(word)]
+        from = std.num.min(from, bloody.html.find_or_end(low, root, 0))
+    }
+    // `lower` keeps the length of the text only for some of them.
+    if from >= text.len() || low.len() != text.len() { from = 0 }
+    from = if from < most / 4 { 0 } else { from - most / 4 }
+    if from + most > text.len() { from = text.len() - most }
+    let start = text.floor_char_boundary(from)
+    let end = text.floor_char_boundary(std.num.min(start + most, text.len()))
+    if start > 0 {
+        let space = bloody.html.find_or_end(text, " ", start)
+        if space < end { start = space + 1 }
+    }
+    if end < text.len() {
+        let cut = text[start..end].rfind(" ") ?? (end - start)
+        end = start + cut
+    }
+    let out = text[start..end].trim()
+    if start > 0 { out = "... $out" }
+    if end < text.len() { out.push(" ...") }
+    out
+}

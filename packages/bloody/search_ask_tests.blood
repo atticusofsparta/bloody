@@ -1,0 +1,53 @@
+namespace bloody.search
+
+priv fn library() -> Library {
+    let first = "[[\"/docs\",\"Welcome\",[],\"What this project is and who it is for.\"],[\"install\",\"Install\",\"Download the program and put it on your path.\"]]"
+    let second = "[[\"/docs/guide/config\",\"Configuration\",[\"Guide\"],\"Settings in a file.\"],[0,\"ports\",\"The dev server listens on port 3000. Set `port` to change it.\"],[\"dark-mode\",\"Dark mode\",\"Colors for the night, with configuring them.\"],[\"more\",\"More\",\"Configured by std.sys.makeDir and others.\"]]"
+    Library.new(read_passages([first, second, "not json", "{}"]))
+}
+
+priv fn asked(l: Library, question: str) -> Vec<str> {
+    [
+        "${l.passages[one.at].url}#${l.passages[one.at].anchor}"
+        for one in l.ask(question, 10, |_url| true)
+    ]
+}
+
+test "words are whole names and their parts" {
+    assert words_of("Set the makeDir of std.vec.push_all.") == ["set", "the", "make", "dir", "makedir", "of", "std", "vec", "push", "all", "std.vec.push_all"]
+    assert std.text.join(words_of("HTTPServer Größe"), " ") == "http server httpserver grose"
+    assert words_of("  ") == []
+    assert std.text.join(words_of("設定する。Go"), " ") == "設定 定す する go"
+}
+
+test "the files that the browser shows are passages" {
+    let l = library()
+    assert l.passages.len() == 6
+    assert l.passages[1].url == "/docs" && l.passages[1].anchor == "install" && l.passages[1].title == "Welcome"
+    // An anchor that is the heading is not written twice.
+    assert l.passages[3].anchor == "ports" && l.passages[3].trail == ["Guide"]
+}
+
+test "a question finds the section that answers it" {
+    let l = library()
+    assert asked(l, "how do I change the port of the dev server?")[0] == "/docs/guide/config#ports"
+    assert asked(l, "dark mode")[0] == "/docs/guide/config#dark-mode"
+    assert asked(l, "installing")[0] == "/docs#install"
+    assert asked(l, "makeDir")[0] == "/docs/guide/config#more"
+    assert asked(l, "conf")[0] == "/docs/guide/config#"
+    assert asked(l, "what is this for")[0] == "/docs#"
+    assert asked(l, "zebra") == [] && asked(l, "") == [] && asked(l, "?!") == []
+    // No page fills the answer alone.
+    assert asked(l, "configuration").len() == 2
+    assert l.ask("port", 10, |url| url == "/docs").len() == 0
+    assert l.ask("the docs install port", 1, |_url| true).len() == 1
+    assert Library.new([]).ask("port", 5, |_url| true).len() == 0
+}
+
+test "an excerpt is around what was asked for" {
+    let text = "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen."
+    assert excerpt(text, "twelve", 200) == text
+    let part = excerpt(text, "twelve", 40)
+    assert part.contains("twelve") && part.starts_with("... ") && part.ends_with(" ...") && part.len() < 50
+    assert excerpt(text, "nothing", 20) == "One two three four ..."
+}

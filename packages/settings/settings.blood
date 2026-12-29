@@ -18,6 +18,8 @@ pub enum Group {
     Feedback
     Locale
     Openapi
+    Serve
+    Publisher
 }
 
 /// What a setting takes.
@@ -71,6 +73,8 @@ pub fn settings(group: Group) -> Vec<Setting> {
         .Feedback => feedback_settings()
         .Locale => locale_settings()
         .Openapi => openapi_settings()
+        .Serve => serve_settings()
+        .Publisher => publisher_settings()
     }
 }
 
@@ -96,8 +100,12 @@ priv fn site_settings() -> Vec<Setting> {
         Setting { name: "labels", kind: .Words { api: false }, about: "Words of the interface to change, for a site in one language." },
         Setting { name: "locales", kind: .Parts { group: .Locale, short: "code" }, about: "The languages of a site in several, its default first: `[\"en\", \"de\"]`." },
         Setting { name: "vars", kind: .Values, about: "Values that pages read with `:var[name]` and `:::show{when=name is=value}`." },
-        Setting { name: "math", kind: .Flag, usual: "false", about: "Reads `$...$` and `$$...$$` in pages as formulas in LaTeX." },
+        Setting { name: "math", kind: .Flag, usual: "false", about: "Reads `$$...$$` and `$$$$...$$$$` in pages as formulas in LaTeX." },
         Setting { name: "feeds", kind: .Parts { group: .Feed, short: "path" }, about: "Feeds of the site's newest pages, for feed readers." },
+        Setting { name: "publisher", kind: .Part { group: .Publisher }, about: "Who publishes the site. Search engines read it as the author and the publisher of every page." },
+        Setting { name: "docsSkill", kind: .Flag, usual: "true", about: "Gives the site a skill that tells agents where its docs are and how to read them, at `/skill.md`. It needs `origin` and `description`." },
+        Setting { name: "skills", kind: .Text, about: "A folder of skills for agents, such as `skills`, that the site hands out: one folder with a `SKILL.md` for each. Everything in it is published." },
+        Setting { name: "serve", kind: .Part { group: .Serve }, about: "What `bloody serve` answers besides pages and files." },
         Setting { name: "style", kind: .Content { ending: ".css", sign: "{" }, about: "CSS after the theme's own: a file such as `style.css`, or the CSS itself." },
         Setting { name: "head", kind: .Content { ending: ".html", sign: "<" }, about: "HTML for the head of every page, such as the script of a service that counts visits." },
         Setting { name: "wholeAssets", kind: .Flag, usual: "false", about: "Gives every page all styles and scripts of the theme. Without it a built site leaves out what none of its pages use, which matters only when a script of yours adds components that no page has." },
@@ -141,6 +149,7 @@ priv fn theme_settings() -> Vec<Setting> {
         Setting { name: "width", kind: .Choice { words: "text wide" }, usual: "\"text\"", about: "The width of an article: about 90 letters in a line, or more for pages that are mostly tables and code." },
         Setting { name: "sans", kind: .Part { group: .Face }, about: "The typeface of text." },
         Setting { name: "mono", kind: .Part { group: .Face }, about: "The typeface of code." },
+        Setting { name: "lede", kind: .Choice { words: "description paragraph none" }, usual: "\"description\"", about: "What stands under a page's title in larger letters: its `description`, or its first `paragraph` for pages that open with a sentence of their own, or `none`. The description is for search engines in any case." },
         Setting { name: "banner", kind: .Choice { words: "plain dithered" }, usual: "\"plain\"", about: "The look of the site's `banner`." },
         Setting { name: "openLevel", kind: .Number, usual: "0", about: "Folders this deep in the sidebar start open: `1` opens the outermost ones." },
         Setting { name: "collapsible", kind: .Flag, usual: "true", about: "Whether the sidebar can be hidden on wide screens." },
@@ -209,9 +218,25 @@ priv fn openapi_settings() -> Vec<Setting> {
     ]
 }
 
+priv fn publisher_settings() -> Vec<Setting> {
+    [
+        Setting { name: "name", kind: .Text, needed: true, about: "The name of the organization." },
+        Setting { name: "url", kind: .Text, about: "Its own site, such as `https://example.com`." },
+        Setting { name: "logo", kind: .Text, about: "Its mark, such as `/logo.png` from the public folder." },
+    ]
+}
+
+priv fn serve_settings() -> Vec<Setting> {
+    [
+        Setting { name: "mcp", kind: .Texts { words: "" }, usual: "[\"/mcp\", \"/api/mcp\"]", about: "The addresses of the MCP server, where agents search and read the docs. Written without `root`, as every address on the site. Agents are told of the first. An empty list turns it off." },
+        Setting { name: "search", kind: .Text, usual: "\"/api/search\"", about: "The address where `?q=` searches the docs and answers JSON. Empty turns it off." },
+        Setting { name: "origins", kind: .Texts { words: "" }, about: "Other sites whose pages may ask both from a browser, such as `https://chat.example.com`, or `*` for all of them. The site's own pages may, and so may programs that are no browser." },
+    ]
+}
+
 /// Settings that other tools have and this file does not, by their names in lower case, each with what
 /// to write here. They are looked for at the top of the file.
-priv const ELSEWHERE: [(str, str); 24] = [
+priv const ELSEWHERE: [(str, str); 25] = [
     ("name", "the site's name is `title`"),
     ("tagline", "that is `description`"),
     ("url", "where the site is hosted is `origin`"),
@@ -231,6 +256,7 @@ priv const ELSEWHERE: [(str, str); 24] = [
     ("i18n", "languages are `locales`"),
     ("languages", "languages are `locales`"),
     ("api", "pages from an OpenAPI file are `openapi`"),
+    ("mcp", "that belongs in `serve`: `\"serve\": { \"mcp\": \"/mcp\" }`"),
     ("css", "that is `style`"),
     ("customcss", "that is `style`"),
     ("scripts", "a script is written into `head`, as HTML"),

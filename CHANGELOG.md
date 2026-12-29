@@ -7,6 +7,66 @@ its release until you move it to another one.
 
 Nothing yet.
 
+## 0.3.0 - 2026-12-29
+
+[All commits since 0.2.0](https://github.com/madster456/bloody/compare/v0.2.0...v0.3.0)
+
+### Added
+
+- **`bloody serve`** serves a built site in production, on a server of your own or alone in an empty container. It needs the folder that
+  `build` wrote and nothing else. It answers with Markdown at a page's own address when a program asks for that, compresses, and ends in
+  order when it is told to.
+- **An MCP server** in it, at `/mcp` and `/api/mcp`, with which agents search, read and list the docs. `llms.txt` names it.
+- `/api/search?q=words` in it answers a search as JSON.
+- `serve` in `bloody.json`, and `Site.serve`, set or leave out these addresses.
+- **Agents get Markdown at a page's own address** on Vercel, Cloudflare Pages and Netlify too, with the rules that `bloody hosting vercel`,
+  `cloudflare` or `netlify` prints. Put them where it says. `bloody serve` needs none.
+- **Skills.** Every site with an `origin` and a `description` has a `/skill.md`, which tells an agent what the docs are about and how to
+  read them. `skills` names a folder of your own ones, which are published with the site for `npx skills add`. `docsSkill: false`, or
+  `Site.docs_skill`, leaves out the first.
+- **Folders and the home page as Markdown:** `/docs/guides.md` lists the pages of a folder, and `/index.md` those of the site.
+- `404.md`, for programs that ask for Markdown that is not there. `serve`, `preview` and `dev` send it, and hosts with the rules above.
+- `/.well-known/mcp.json` in `bloody serve`, with the address of the MCP server, for a site with an `origin`.
+- Each page of the docs says what it is as JSON-LD. `publisher`, with `name`, `url` and `logo`, says whose it is.
+- "List of all pages" in the menu beside "Copy page" leads to `llms.txt`.
+- **A skill for writing docs with Bloody**, at `https://bloodydocs.com/skill.md` and in `skills/bloody` of the repository.
+- `bloody new` writes an `AGENTS.md`, which tells coding agents how to work on the site.
+- `bloody check --json` prints what it found for programs, with the file and the line.
+- `--host` takes its address after a space too: `--host 0.0.0.0`.
+- For programs of your own: `bloody.serve_built`, `bloody.serve_folder`, and `bloody.search.Library`, which answers whole questions.
+- `lede` in the theme's options says what stands under the title of a page: its `description` as before, its first
+  `paragraph`, or `none`. A page that opens with a sentence of its own no longer says it twice.
+- The title of a page has an `id`, as headings do, so a link such as `/docs/install#install-and-update` from another docs tool still
+  leads to it. A heading with the same one keeps it.
+- The tokens `--bd-heading-weight` and `--bd-heading-tight`, for headings in a typeface of your own.
+- Eleven icons: `apple`, `monitor`, `smartphone`, `panel-left`, `palette`, `puzzle`, `plug`, `life-buoy`, `settings`,
+  `history` and `import`.
+- Colors for AppleScript.
+- `install.sh` knows Macs with Apple silicon and macOS 15 or newer, for releases that have a program for them. On another Mac it says
+  what is missing.
+
+### Changed
+
+- A build writes `.bloody-site.json` to its folder, which `serve` reads. A static host does not need it.
+- Links in the published Markdown are whole addresses and lead to Markdown. Each page of it names the list of all pages in its first lines.
+- `llms.txt` says how long the text of all pages is. With more than 50,000 bytes it is split into a list for each folder, since agents cut
+  off what is longer than they read at once.
+- The address of a folder without a page has a preview of its own in chats, and names the page it leads to with a whole address.
+- `check` names the right line for a link to a heading that is not on the page of a folder.
+- A program that calls `bloody.run` from a function with its own list of services needs `std.sys.Signals` there too. With
+  `needs { bloody.System }`, as new sites have it, nothing changes.
+- The sitemap has the `date` of a page when neither Git nor `updated` tells when it changed, as in a container that
+  builds the site.
+
+### Fixed
+
+- `:::fields` takes options of a command, such as `--dry-run: bool`, and names with capitals, such as `baseUrl`. It left them out without a
+  word. A name that it cannot read is reported now, which can stop a build that lost a row before.
+- The explanation of `math` in the schema shows both ways to write a formula.
+- A table with long code in a cell stays inside the page. The code takes as many lines as it needs, and no longer
+  squeezes the columns beside it. On a phone, a table with long text in three columns or more scrolls sideways.
+- When a telemetry collector is too slow, the message names the limit that was set, and not a few milliseconds less.
+
 ## 0.2.0 - 2026-12-29
 
 [All commits since 0.1.0](https://github.com/madster456/bloody/compare/v0.1.0...v0.2.0)

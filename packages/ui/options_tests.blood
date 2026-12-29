@@ -225,6 +225,21 @@ test "the banner over the site is dithered only when asked" {
     assert css.contains(".bd-news::before, .bd-news::after") && css.contains("--bd-dither: url(")
 }
 
+test "a description is under the title, unless the first paragraph or nothing is" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let lede = "<p class=\"bd-lede\">"
+        assert drawn(Options {}).contains(lede) && !theme().style.contains(".bd-title:has(+")
+        for option in [Lede.Paragraph, Lede.None] {
+            let html = drawn(Options { lede: option })
+            // Search engines read it in any case.
+            assert !html.contains(lede) && html.contains("<meta name=\"description\" content=\"")
+        }
+        assert with(Options { lede: .Paragraph }).style.contains(".bd-title + .bd-prose > p:first-child")
+        assert !with(Options { lede: .None }).style.contains(".bd-title + .bd-prose > p:first-child")
+    }
+}
+
 test "the sidebar starts hidden only when asked, and when it can be shown again" {
     provide { std.sys.MemFs } {
         seed_site()?

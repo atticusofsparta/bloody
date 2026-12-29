@@ -64,6 +64,22 @@ test "pages are put in the index" {
 
 Serve each file under its `path`, all of them in one folder, and give the address of the first to `bloodySearch`.
 
+## In a program [#in-a-program]
+
+`bloody.search.Library` answers whole questions, for a server or a tool of your own. It is what
+[the MCP server](../(guide)/language-models.md#mcp) asks:
+
+```blood deps=bloody
+test "a question finds a section" {
+    let page = "[[\"/docs/install\", \"Install\", [], \"Get it.\"], [\"on-linux\", \"On Linux\", \"Run the script.\"]]"
+    let library = bloody.search.Library.new(bloody.search.read_passages([page]))
+    let found = library.ask("How do I install it on Linux?", 5, |_url| true)
+    assert library.passages[found[0].at].anchor == "on-linux"
+}
+```
+
+`read_passages` takes the files `t<n>.json` of a build, in their order.
+
 ### What is in the files
 
 | File | Holds |

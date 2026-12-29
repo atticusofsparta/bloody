@@ -1,0 +1,155 @@
+/// Rules for hosts that serve files. A host sends the HTML of a page to everybody, unless it is told
+/// that a program that asks for Markdown gets the file beside it. Each host is told in its own way.
+namespace bloody
+
+/// The hosts that `hosting` knows, and where a project keeps the rules for each.
+priv const HOSTS: [(str, str); 3] = [
+    ("vercel", "public/vercel.json"),
+    ("cloudflare", "public/_worker.js"),
+    ("netlify", "netlify/edge-functions/markdown.js"),
+]
+
+/// The names of the hosts, for a sentence.
+priv fn host_names() -> str {
+    let out = ""
+    for i in 0..HOSTS.len() {
+        if i > 0 { out.push(if i + 1 == HOSTS.len() { " or " } else { ", " }) }
+        out.push("`${HOSTS[i].0}`")
+    }
+    out
+}
+
+/// The rules for the host called `host`, as the text of the file it reads them from, or empty for a host
+/// that is not known: `vercel`, `cloudflare` or `netlify`. With them, a program that asks for
+/// Markdown gets the Markdown of a page at the page's own address, and one that asks for a `.md` that is
+/// not there gets a few lines and not a whole page.
+pub fn Site.hosting(site: Site, host: str) -> str {
+    match host {
+        "vercel" => vercel_rules(site)
+        "cloudflare" => CLOUDFLARE_WORKER.clone()
+        "netlify" => NETLIFY_FUNCTION.clone()
+        _ => ""
+    }
+}
+
+/// `text` for a pattern that means these letters and no others.
+priv fn literally(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if "\\.+*?()[]{}^$$|".contains(text[i..text.floor_char_boundary(i + 1)]) && c < 0x80 { out.push_byte('\\') }
+        out.push_byte(c)
+    }
+    out.to_str() ?? ""
+}
+
+/// The addresses that have Markdown beside them, as a pattern without the first slash: the docs in each
+/// language, but for what the program draws among them.
+priv fn page_pattern(site: Site) -> str {
+    let bases: Vec<str> = []
+    let codes: Vec<str> = [one.code.clone() for one in site.locales]
+    if codes.len() == 0 { codes.push(site.lang.clone()) }
+    for code in codes {
+        let here = site.in_language(code)
+        let local = here.local_path(here.docs_url())
+        bases.push(if local.len() <= 1 { "" } else { literally(local[1..]) })
+    }
+    let drawn: Vec<str> = []
+    for code in codes {
+        let here = site.in_language(code)
+        for route in site.routes {
+            let local = here.local_path(here.route_url(route.url))
+            if local.len() > 1 { drawn.push(literally(local[1..])) }
+        }
+    }
+    let not_drawn = if drawn.len() == 0 { "" } else { "(?!(?:${std.text.join(drawn, "|")})$$)" }
+    if bases.contains("") { return "$not_drawn((?:[^/]+/)*[^/.]+)" }
+    "$not_drawn((?:${std.text.join(bases, "|")})(?:/(?:[^/]+/)*[^/.]+)?)"
+}
+
+/// `vercel.json`. The rules under `routes` come before the files, where one under `rewrites` would come
+/// too late; those under `rewrites` come after them, for what is no file.
+priv fn vercel_rules(site: Site) -> str {
+    let asks = "\"has\": [{ \"type\": \"header\", \"key\": \"accept\", \"value\": \"(.*)text/markdown(.*)\" }]"
+    // A rule that names a file is the last one that counts for a request, so it has the headers with it.
+    let varies = "\"headers\": { \"Content-Type\": \"text/markdown; charset=utf-8\", \"Vary\": \"Accept\" }"
+    let routes: Vec<str> = []
+    let homes: Vec<str> = [""]
+    for i in 1..site.locales.len() { homes.push(site.locales[i].code.clone()) }
+    for home in homes {
+        let folder = if home.len() == 0 { "" } else { "/$home" }
+        routes.push("{ \"src\": \"^${if home.len() == 0 { "/" } else { folder }}$$\", $asks, \"dest\": \"$folder/index.md\", $varies }")
+    }
+    let quoted = std.bytes.Bytes.new()
+    bloody.html.push_json(mut quoted, "^/${page_pattern(site)}$$")
+    routes.push("{ \"src\": ${quoted.to_str() ?? ""}, $asks, \"dest\": \"/$$1.md\", $varies }")
+    let kept = "\"headers\": [{ \"key\": \"Cache-Control\", \"value\": \"public, max-age=31536000, immutable\" }]"
+    let headers = [
+        "{ \"source\": \"/(.*)\\\\.md\", \"headers\": [{ \"key\": \"Content-Type\", \"value\": \"text/markdown; charset=utf-8\" }] }",
+        "{ \"source\": \"/((?!assets/).*)\", \"headers\": [{ \"key\": \"Vary\", \"value\": \"Accept\" }] }",
+        "{ \"source\": \"/assets/search/(.*)\", $kept }",
+        "{ \"source\": \"/assets/(.*)\", \"has\": [{ \"type\": \"query\", \"key\": \"v\" }], $kept }",
+    ]
+    let lines = "{\n  \"$$schema\": \"https://openapi.vercel.sh/vercel.json\",\n  \"framework\": null,\n  \"buildCommand\": null,\n  \"installCommand\": null,\n  \"outputDirectory\": \".\",\n  \"trailingSlash\": false,\n"
+    lines.push("  \"routes\": [\n    ${std.text.join(routes, ",\n    ")}\n  ],\n")
+    lines.push("  \"headers\": [\n    ${std.text.join(headers.to_vec(), ",\n    ")}\n  ],\n")
+    lines.push("  \"rewrites\": [\n    { \"source\": \"/(.*)\\\\.md\", \"destination\": \"/404.md\", \"statusCode\": 404 }\n  ]\n}\n")
+    lines
+}
+
+/// What both functions below go by.
+priv const ASKS_FOR_MARKDOWN: str = "// Whether whoever asks wants Markdown. One that says `q=0` does not.
+const wantsMarkdown = (request) =>
+  /text\\/markdown(?!\\s*;\\s*q=0(\\.0*)?\\s*(,|$$))/i.test(request.headers.get(\"accept\") || \"\");
+
+// Where the Markdown of a page is, or nothing for the address of a file.
+const markdownOf = (pathname) =>
+  /\\.[^/]*$$/.test(pathname) ? undefined : (pathname.replace(/\\/$$/, \"\") || \"/index\") + \".md\";
+"
+
+/// A Worker of Cloudflare Pages.
+priv const CLOUDFLARE_WORKER: str = "// Written by `bloody hosting cloudflare`. Keep it as public/_worker.js.
+$ASKS_FOR_MARKDOWN
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const file = (path) => env.ASSETS.fetch(new Request(new URL(path, url), { method: request.method, headers: request.headers }));
+    const markdown = markdownOf(url.pathname);
+    if (markdown && wantsMarkdown(request)) {
+      const found = await file(markdown);
+      if (found.ok || found.status === 304) return varying(found);
+    }
+    const answer = await env.ASSETS.fetch(request);
+    if (answer.status === 404 && (url.pathname.endsWith(\".md\") || (markdown && wantsMarkdown(request)))) {
+      const lost = await file(\"/404.md\");
+      return varying(new Response(lost.body, { status: 404, headers: lost.headers }));
+    }
+    return markdown ? varying(answer) : answer;
+  },
+};
+
+// What depends on `Accept` says so, for whoever keeps a copy.
+const varying = (answer) => {
+  const out = new Response(answer.body, answer);
+  out.headers.append(\"Vary\", \"Accept\");
+  return out;
+};
+"
+
+/// An edge function of Netlify, which runs only for who asks for Markdown.
+priv const NETLIFY_FUNCTION: str = "// Written by `bloody hosting netlify`. Keep it as netlify/edge-functions/markdown.js.
+$ASKS_FOR_MARKDOWN
+export default async (request) => {
+  const url = new URL(request.url);
+  const markdown = markdownOf(url.pathname);
+  if (!markdown || !wantsMarkdown(request)) return;
+  const found = await fetch(new URL(markdown, url));
+  // Without Markdown, whoever asks gets the page as everybody does.
+  if (!found.ok) return;
+  return new Response(found.body, {
+    headers: { \"Content-Type\": \"text/markdown; charset=utf-8\", \"Cache-Control\": \"public, max-age=0, must-revalidate\", Vary: \"Accept\" },
+  });
+};
+
+export const config = { path: \"/*\", method: [\"GET\", \"HEAD\"], header: { accept: \"text/markdown\" } };
+"

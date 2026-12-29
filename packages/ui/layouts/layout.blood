@@ -106,6 +106,10 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloody.Site, page: bloody.P
     out.push_str(glyph("markdown"))
     out.push_str("<span>")
     esc(mut out, words.view_markdown)
+    out.push_str("</span></a><a class=\"bd-option\" href=\"${bloody.html.escape(site.route_url("/llms.txt"))}\" target=\"_blank\">")
+    out.push_str(glyph("contents"))
+    out.push_str("<span>")
+    esc(mut out, words.all_pages)
     out.push_str("</span></a>")
     if site.origin.len() > 0 && wants(site, "assistants") {
         // They fetch the page themselves, so they need its whole address.
@@ -169,16 +173,23 @@ priv fn push_neighbor(mut out: std.bytes.Bytes, page: bloody.Page, label: str, n
     out.push_str("</a>")
 }
 
-/// The head of an article: the way to it on small screens, its title and its description.
-priv fn push_article_top(mut out: std.bytes.Bytes, src: bloody.Source, page: bloody.Page, f: Frame) {
+/// The head of an article: the way to it on small screens, its title and, unless `Options.lede` says
+/// otherwise, its description.
+priv fn push_article_top(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, page: bloody.Page, f: Frame) {
     let head = std.bytes.Bytes.with_capacity(512)
     head.push_str("<header class=\"bd-title\">")
     let trail = src.breadcrumb(f.url)
     if trail.len() > 0 { push_crumbs(mut head, trail, page.title, f, "bd-crumbs-top") }
-    head.push_str("<h1>")
+    head.push_str("<h1")
+    if f.title_id.len() > 0 {
+        head.push_str(" id=\"")
+        esc(mut head, f.title_id)
+        head.push_byte('"')
+    }
+    head.push_byte('>')
     esc(mut head, page.title)
     head.push_str("</h1>")
-    if page.description.len() > 0 {
+    if page.description.len() > 0 && wants(site, "description") {
         head.push_str("<p class=\"bd-lede\">")
         esc(mut head, page.description)
         head.push_str("</p>")

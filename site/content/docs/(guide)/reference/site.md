@@ -37,6 +37,12 @@ settings file and not of code.
 
 ::type[bloody.Feed]
 
+## Serve [#serve]
+
+[What it is for](../deploy.md#serve-it-yourself).
+
+::type[bloody.Serve]
+
 ## Feedback [#feedback]
 
 [What each does](../writing/pages.md#ask-for-feedback).

@@ -44,7 +44,8 @@ To document a type of your own code, write `::type[docs.Site]` and let the
 
 ## In a page
 
-Paste the fields of a Blood struct with their `///` comments. A comment is Markdown, and an empty `///` line starts a new
+Paste the fields of a Blood struct with their `///` comments, or write what else has a name, a type and a default in the same way, such as
+`--dry-run: bool = false` for an option of a command. A comment is Markdown, and an empty `///` line starts a new
 paragraph. Every field has an address, made from the id and its name: [`#site-links`](#site-links).
 
 ### Functions

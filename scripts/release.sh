@@ -18,7 +18,8 @@ to="${1:-out/release}"
 mkdir -p "$to"
 to="$(cd "$to" && pwd)"
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+server=""
+trap '[[ -z "$server" ]] || kill "$server" 2>/dev/null; rm -rf "$work"' EXIT
 fail() { echo "release: $*" >&2; exit 1; }
 
 release="$(sed -nE 's/^priv const RELEASE: str = "v([0-9.]+)"/\1/p' packages/cli/new.blood)"
@@ -54,7 +55,13 @@ if [[ $system == linux ]] && ldd "$work/$name/bloody" >/dev/null 2>&1; then fail
 said="$("$work/$name/bloody" --version)"
 [[ "$said" == "bloody $release" ]] || fail "the program says it is $said"
 mkdir "$work/try"
-(cd "$work/try" && "$work/$name/bloody" new my-docs 2>/dev/null && cd my-docs && "$work/$name/bloody" build) || fail "the program does not build a new site"
+(cd "$work/try" && "$work/$name/bloody" new my-docs 2>/dev/null && cd my-docs && "$work/$name/bloody" check && "$work/$name/bloody" build) || fail "the program does not build a new site"
+(cd "$work/try/my-docs" && exec "$work/$name/bloody" preview --port 3380 2> "$work/served") &
+server=$!
+for _ in $(seq 100); do address="$(sed -nE 's/.*(http[^ ]+).*/\1/p' "$work/served" | head -1)"; [[ -n "$address" ]] && break; sleep 0.1; done
+[[ -n "${address:-}" ]] || fail "the program does not serve a site: $(cat "$work/served")"
+[[ "$(curl -fsSL "$address")" == *"</html>"* ]] || fail "the program serves no page at $address"
+kill "$server"; wait "$server" 2>/dev/null || true; server=""
 chroot="$(PATH="$PATH:/usr/sbin:/sbin" command -v chroot || true)"
 if [[ $system == linux && -n "$chroot" ]] && unshare -r true 2>/dev/null; then
     mkdir "$work/empty"

@@ -1,0 +1,85 @@
+namespace bloody
+
+/// What a reader makes of `text` when it arrives in pieces of `size` bytes: the requests, as their
+/// methods, targets and bodies, and `status why` for one that is refused.
+priv fn read_in_pieces(text: str, size: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let r = new_incoming()
+    let bytes: [u8] = text
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + size, bytes.len())
+        r.got.push_bytes(bytes[at..end])
+        at = end
+        while true {
+            match next_request(mut r) {
+                .Partly => break,
+                .Asks => out.push("go on"),
+                .Refused { status, .. } => {
+                    out.push("$status")
+                    return out
+                }
+                .Whole(request) => {
+                    let body = std.text.from_utf8_lossy(request.body)
+                    let keep = if request.keep { "" } else { " close" }
+                    out.push("${request.method} ${request.target} [$body]$keep")
+                }
+            }
+        }
+    }
+    if is_arriving(r) { out.push("more") }
+    out
+}
+
+priv fn read_at_once(text: str) -> Vec<str> { read_in_pieces(text, text.len()) }
+
+test "a request is read however it is cut" {
+    let two = "GET /docs?x=1 HTTP/1.1\r\nHost: a\r\n\r\nPOST /mcp HTTP/1.1\r\nhost: a\r\nContent-Length: 5\r\n\r\nhello"
+    for size in [1u64, 2, 3, 7, 1000] {
+        assert read_in_pieces(two, size) == ["GET /docs?x=1 []", "POST /mcp [hello]"]
+    }
+    let parts = "POST /mcp HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n5;note=1\r\nhello\r\nA\r\n, my world\r\n0\r\nX-Sum: 1\r\n\r\nGET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"
+    for size in [1u64, 2, 3, 7, 1000] {
+        assert read_in_pieces(parts, size) == ["POST /mcp [hello, my world]", "GET / [] close"]
+    }
+    assert read_at_once("GET / HTTP/1.1\r\nHost: a\r\n") == ["more"]
+    assert read_at_once("GET / HTTP/1.0\r\n\r\n") == ["GET / [] close"]
+    assert read_at_once("GET http://docs.example/a?b HTTP/1.1\r\nHost: a\r\n\r\n") == ["GET /a?b []"]
+    assert read_at_once("OPTIONS * HTTP/1.1\r\nHost: a\r\n\r\n") == ["OPTIONS / []"]
+}
+
+test "who waits for a word before the body gets it once" {
+    assert read_in_pieces("POST /mcp HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\nhi", 1) == ["go on", "POST /mcp [hi]"]
+}
+
+test "what is not a request is refused" {
+    let host = "Host: a\r\n"
+    assert read_at_once("\u{16}\u{3}\u{1} what\r\n\r\n") == ["400"]
+    assert read_at_once("GET /\r\n\r\n") == ["400"]
+    assert read_at_once("GET / HTTP/2.0\r\n$host\r\n") == ["505"]
+    assert read_at_once("GET docs HTTP/1.1\r\n$host\r\n") == ["400"]
+    assert read_at_once("GET / HTTP/1.1\r\n\r\n") == ["400"]
+    assert read_at_once("GET / HTTP/1.1\r\n${host}Host: b\r\n\r\n") == ["400"]
+    assert read_at_once("GET / HTTP/1.1\r\n${host}X-A : b\r\n\r\n") == ["400"]
+    assert read_at_once("GET / HTTP/1.1\r\n${host} goes on\r\n\r\n") == ["400"]
+    assert read_at_once("GET / HTTP/1.1\r\n${host}X: a\nY: b\r\n\r\n") == ["400"]
+    // Where a body ends must not be a matter of taste.
+    assert read_at_once("POST / HTTP/1.1\r\n${host}Content-Length: 1\r\nContent-Length: 2\r\n\r\nab") == ["400"]
+    assert read_at_once("POST / HTTP/1.1\r\n${host}Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n") == ["400"]
+    assert read_at_once("POST / HTTP/1.1\r\n${host}Content-Length: +1\r\n\r\na") == ["400"]
+    assert read_at_once("POST / HTTP/1.1\r\n${host}Content-Length: -1\r\n\r\na") == ["400"]
+    assert read_at_once("POST / HTTP/1.1\r\n${host}Transfer-Encoding: gzip, chunked\r\n\r\n") == ["501"]
+    assert read_at_once("POST / HTTP/1.1\r\n${host}Transfer-Encoding: chunked\r\n\r\nxyz\r\n") == ["400"]
+    assert read_at_once("POST / HTTP/1.1\r\n${host}Transfer-Encoding: chunked\r\n\r\n2\r\nabc\r\n") == ["400"]
+}
+
+test "a request has a size at which it is refused" {
+    let long = std.text.join(Vec.filled(HEAD_MOST, "a"), "")
+    assert read_in_pieces("GET /$long", 4096) == ["431"]
+    assert read_at_once("GET / HTTP/1.1\r\nHost: a\r\nX: $long\r\n\r\n") == ["431"]
+    let many = std.text.join(Vec.filled(LINES_MOST + 1, "a:b\r\n"), "")
+    assert read_at_once("GET / HTTP/1.1\r\nHost: a\r\n$many\r\n") == ["431"]
+    assert read_at_once("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: ${BODY_MOST + 1}\r\n\r\n") == ["413"]
+    assert read_at_once("POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 99999999999999999999\r\n\r\n") == ["400"]
+    assert read_at_once("POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\nFFFFFFF\r\n") == ["413"]
+}

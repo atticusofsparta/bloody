@@ -146,7 +146,7 @@ It cannot know which access a package asks for, the `--caps` of the command, so 
 | `blood` `rust` `go` `zig` `c` `cpp` `objectivec` | Systems |
 | `ts` `tsx` `js` `jsx` `python` `ruby` `php` `lua` `elixir` | The web and scripts |
 | `java` `kotlin` `csharp` `swift` `dart` | Apps |
-| `sh` `bash` `zsh` `fish` `console` `powershell` | Shells |
+| `sh` `bash` `zsh` `fish` `console` `powershell` `applescript` | Shells and scripts of a system |
 | `html` `xml` `css` `md` | Markup and styles |
 | `json` `yaml` `toml` `ini` `nix` `dockerfile` `makefile` | Settings and builds |
 | `sql` `graphql` `protobuf` `wgsl` | Queries, messages and shaders |

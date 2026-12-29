@@ -5,8 +5,8 @@ namespace bloody
 /// and address. `url` is the address the document is served at, or empty for one with none, such as
 /// the page shown for a missing address. A theme writes them into `<head>`.
 ///
-/// Addresses other sites read have to be whole, so the canonical address, the languages and the
-/// card's address and picture need `Site.origin`.
+/// Addresses other sites read have to be whole, so the canonical address, the languages, the
+/// card's address and picture, and the page as an article in JSON-LD need `Site.origin`.
 pub fn Site.head_tags(site: Site, title: str, description: str, url: str) -> str {
     let out = std.bytes.Bytes.with_capacity(1024)
     let path = neutral_path(site, url)
@@ -27,8 +27,7 @@ pub fn Site.head_tags(site: Site, title: str, description: str, url: str) -> str
     out.push_str("<meta name=\"generator\" content=\"Bloody\">\n")
     if !index { push_meta(mut out, "name", "robots", "noindex") }
 
-    // A page shown in the default language for want of a translation is that page.
-    let home = if is_page && !languages.contains(site.lang) { route_url_in(site, "", path) } else { url.clone() }
+    let home = home_of(site, url)
     if site.origin.len() > 0 && index {
         push_link(mut out, "canonical", "", site.full_url(home))
         if languages.len() > 1 {
@@ -47,16 +46,10 @@ pub fn Site.head_tags(site: Site, title: str, description: str, url: str) -> str
         out.push_str("\">\n")
     }
 
-    push_meta(mut out, "property", "og:type", if is_page { "article" } else { "website" })
-    push_meta(mut out, "property", "og:title", if title.len() > 0 { title } else { site.title })
-    push_meta(mut out, "property", "og:site_name", site.title)
-    if description.len() > 0 { push_meta(mut out, "property", "og:description", description) }
-    if site.origin.len() > 0 && url.len() > 0 { push_meta(mut out, "property", "og:url", site.full_url(home)) }
+    push_card(mut out, site, Card { title: title.clone(), description: description.clone(), url: if url.len() > 0 { home.clone() } else { "" }, image, is_page })
     if days.date.len() > 0 { push_meta(mut out, "property", "article:published_time", days.date) }
     if days.updated.len() > 0 { push_meta(mut out, "property", "article:modified_time", days.updated) }
-    let picture = image.len() > 0 && (site.origin.len() > 0 || is_external(image))
-    if picture { push_meta(mut out, "property", "og:image", if is_external(image) { image.clone() } else { site.full_url(image) }) }
-    push_meta(mut out, "name", "twitter:card", if picture { "summary_large_image" } else { "summary" })
+    if is_page && index && site.origin.len() > 0 { push_article_data(mut out, site, title, description, site.full_url(home), days) }
     let words = site.labels.for_scripts()
     if words.len() > 0 {
         out.push_str("<script type=\"application/json\" id=\"bd-words\">")
@@ -69,6 +62,54 @@ pub fn Site.head_tags(site: Site, title: str, description: str, url: str) -> str
         out.push_str(site.head.trim())
         out.push_byte('\n')
     }
+    out.to_str() ?? ""
+}
+
+/// The address of what is shown at `url`. A page shown in the default language for want of a
+/// translation is that page.
+priv fn home_of(site: Site, url: str) -> str {
+    if site.facts.lookup(url) is .Some(f) {
+        if !f.languages.contains(site.lang) { return route_url_in(site, "", neutral_path(site, url)) }
+    }
+    url.clone()
+}
+
+/// What a link preview shows.
+priv struct Card {
+    title: str
+    description: str
+    url: str
+    image: str
+    is_page: bool
+}
+
+/// Appends what chats and social networks read for the preview of a link.
+priv fn push_card(mut out: std.bytes.Bytes, site: Site, card: Card) {
+    push_meta(mut out, "property", "og:type", if card.is_page { "article" } else { "website" })
+    push_meta(mut out, "property", "og:title", if card.title.len() > 0 { card.title } else { site.title })
+    push_meta(mut out, "property", "og:site_name", site.title)
+    if card.description.len() > 0 { push_meta(mut out, "property", "og:description", card.description) }
+    if site.origin.len() > 0 && card.url.len() > 0 { push_meta(mut out, "property", "og:url", site.full_url(card.url)) }
+    let picture = card.image.len() > 0 && (site.origin.len() > 0 || is_external(card.image))
+    if picture { push_meta(mut out, "property", "og:image", if is_external(card.image) { card.image.clone() } else { site.full_url(card.image) }) }
+    push_meta(mut out, "name", "twitter:card", if picture { "summary_large_image" } else { "summary" })
+}
+
+/// The document at an address with no page of its own, such as a folder's: it sends the reader on to
+/// the page at `url`. It has the preview and the canonical address of that page, since what makes a
+/// preview or a list of addresses does not go on by itself.
+priv fn way_on(site: Site, src: Source, url: str) -> str {
+    let .Some(index) = src.find(url) else { return redirect(url) }
+    let page = src.pages[index]
+    let out = std.bytes.Bytes.with_capacity(1024)
+    let to = bloody.html.escape(url)
+    out.push_str("<!doctype html>\n<html lang=\"${bloody.html.escape(site.lang)}\"><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=$to\"><title>${bloody.html.escape(site.window_title(page.title))}</title>\n")
+    push_link(mut out, "canonical", "", site.full_url(home_of(site, url)))
+    if page.description.len() > 0 { push_meta(mut out, "name", "description", page.description) }
+    if !page.index { push_meta(mut out, "name", "robots", "noindex") }
+    let image = if page.image.len() > 0 { page.image.clone() } else { site.in_root(site.image) }
+    push_card(mut out, site, Card { title: page.title.clone(), description: page.description.clone(), url: home_of(site, url), image, is_page: true })
+    out.push_str("</head><body><a href=\"$to\">${bloody.html.escape(page.title)}</a></body></html>\n")
     out.to_str() ?? ""
 }
 

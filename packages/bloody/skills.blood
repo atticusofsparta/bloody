@@ -1,0 +1,271 @@
+/// Skills for agents, in the format of agentskills.io: a folder with a `SKILL.md` that says what it is
+/// for and how the work is done. A site hands out those in a folder of its own, and one that says how
+/// to read its docs. `/.well-known/agent-skills/index.json` lists them, where a program that installs
+/// skills looks, such as `npx skills add https://example.com`.
+namespace bloody
+
+/// Where a site has its skills.
+priv const SKILLS_AT: str = ".well-known/agent-skills"
+
+/// A skill, with its files.
+priv struct Skill {
+    name: str
+    description: str
+    /// `SKILL.md`.
+    text: str
+    /// The files beside it, each with its path in the skill's folder, in the order of their paths.
+    files: Vec<SkillFile> = []
+}
+
+priv struct SkillFile {
+    path: str
+    bytes: Vec<u8>
+}
+
+/// The skills in the folder `Site.skills`, in the order of their names, and what is wrong with them.
+priv fn read_skills(site: Site) -> (Vec<Skill>, Vec<Error>) needs { std.sys.Fs } {
+    let out: Vec<Skill> = []
+    let wrong: Vec<Error> = []
+    if site.skills.len() == 0 { return (out, wrong) }
+    let entries = try { std.sys.Fs.list(site.skills)? } catch {
+        std.sys.IoError { kind, path: _ } => {
+            wrong.push(Error { path: "Site.skills", message: "`${site.skills}`: ${io_message(kind)}" })
+            return (out, wrong)
+        }
+    }
+    let names: Vec<str> = []
+    for entry in entries {
+        if !entry.name.starts_with(".") && file_exists("${site.skills}/${entry.name}/SKILL.md") { names.push(entry.name.clone()) }
+    }
+    names.sort()
+    for name in names {
+        let file = "${site.skills}/$name/SKILL.md"
+        try {
+            let skill = read_skill(name, "${site.skills}/$name")?
+            for problem in skill_problems(name, skill) { wrong.push(Error { path: file.clone(), message: problem.clone() }) }
+            out.push(skill)
+        } catch { Error { path, message } => wrong.push(Error { path, message }) }
+    }
+    if names.len() == 0 { wrong.push(Error { path: "Site.skills", message: "`${site.skills}` has no skill in it, which is a folder with a `SKILL.md`" }) }
+    (out, wrong)
+}
+
+priv fn read_skill(name: str, dir: str) -> Skill needs { std.sys.Fs } fails { Error } {
+    let text = read_text("$dir/SKILL.md")?
+    let about = try { split_frontmatter(text)?.frontmatter } catch {
+        BadFrontmatter { line, message } => fail Error { path: "$dir/SKILL.md:$line", message },
+    }
+    let own = ""
+    for one in about.extra {
+        if one.name == "name" { own = one.value.clone() }
+    }
+    let out = Skill { name: own, description: about.description.clone(), text, files: [] }
+    read_skill_files(mut out.files, dir, "", 0)?
+    out.files.sort_by { a, b => std.text.cmp(a.path, b.path) }
+    out
+}
+
+/// Reads the files of a skill that are in its folder `inside`, but for `SKILL.md` and names that start
+/// with a dot.
+priv fn read_skill_files(mut files: Vec<SkillFile>, dir: str, inside: str, depth: u64) needs { std.sys.Fs } fails { Error } {
+    let here = join_path(dir, inside)
+    let entries = try { std.sys.Fs.list(here)? } catch {
+        std.sys.IoError { kind, path: _ } => fail io_error(here, kind, "could not list the folder"),
+    }
+    for entry in entries {
+        let path = if inside.len() == 0 { entry.name.clone() } else { "$inside/${entry.name}" }
+        if entry.name.starts_with(".") || path == "SKILL.md" || depth > 8 { continue }
+        if entry.kind is .Dir {
+            read_skill_files(mut files, dir, path, depth + 1)?
+            continue
+        }
+        let bytes = try { std.sys.Fs.read(join_path(dir, path))? } catch {
+            std.sys.IoError { kind, path: _ } => fail io_error(join_path(dir, path), kind, "could not read the file"),
+        }
+        files.push(SkillFile { path, bytes })
+    }
+}
+
+/// What is wrong with the skill in the folder `folder`. An agent that finds one of these leaves the skill
+/// out without a word.
+priv fn skill_problems(folder: str, skill: Skill) -> Vec<str> {
+    let out: Vec<str> = []
+    if skill.name.len() == 0 {
+        out.push("a skill needs a `name` at its top: `name: $folder`")
+    } else if skill.name != folder {
+        out.push("its `name` is `${skill.name}`, which has to be the name of its folder, `$folder`")
+    } else if !is_skill_name(folder) {
+        out.push("`$folder` should have at most 64 small letters, digits and single hyphens")
+    }
+    let size = skill.description.char_count()
+    if size == 0 { out.push("a skill needs a `description` at its top: what it does, and when to use it") }
+    if size > 1024 { out.push("its `description` has $size characters, and 1024 are allowed") }
+    for file in skill.files {
+        if file.path.len() > 100 { out.push("`${file.path}` is longer than the 100 bytes that a path in a skill can have") }
+    }
+    out
+}
+
+priv fn is_skill_name(name: str) -> bool {
+    if name.len() == 0 || name.len() > 64 || name.starts_with("-") || name.ends_with("-") || name.contains("--") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' { return false }
+    }
+    true
+}
+
+/// The name that agents know the docs of a site called `title` by, such as `tidy-docs`.
+priv fn docs_name(title: str, origin: str) -> str {
+    let name = file_slug(title)
+    // A title in another script leaves nothing.
+    if name == "pages" { name = file_slug(origin[bloody.html.find_or_end(origin, "://", 0)..]) }
+    if name.len() > 58 { name = file_slug(name[0..58]) }
+    if name == "docs" || name.ends_with("-docs") { name } else { "$name-docs" }
+}
+
+/// How many pages the skill for the docs names itself.
+priv const FIRST_PAGES: u64 = 8
+
+/// The skill that says how to read the docs of `site`, whose pages are `src`. `None` for a site that does
+/// not say what it is about or where it is, since nobody would know when to use it.
+priv fn docs_skill(site: Site, src: Source) -> Option<Skill> {
+    if !site.docs_skill || site.origin.len() == 0 || site.description.trim().len() == 0 { return .None }
+    let title = bloody.html.squash(site.title)
+    let subject = if title.ends_with(" docs") { title[0..title.len() - 5].clone() } else { title.clone() }
+    let about = bloody.html.squash(site.description)
+    let name = docs_name(site.title, site.origin)
+    let description = "Find and read the documentation of $subject. Use it to answer a question about $subject, or before doing something with it. $about"
+    if description.char_count() > 1024 { description = "Find and read the documentation of $subject." }
+    let quoted = std.bytes.Bytes.new()
+    bloody.html.push_json(mut quoted, description)
+    let example = src.start()
+    let one = site.full_url(site.markdown_url(if example.len() > 0 { example } else { site.docs_url() }))
+    let index = site.full_url(site.route_url("/llms.txt"))
+    let full = site.full_url(site.route_url("/llms-full.txt"))
+    // With these at hand, a question about where to start needs no list of every page.
+    let first = ""
+    let count: u64 = 0
+    for page in src.pages {
+        if count == FIRST_PAGES { break }
+        if !page.index || bloody.search.is_aside(page) { continue }
+        first.push(listed_page(site, page))
+        count += 1
+    }
+    if count > 0 { first = "\n## First pages\n\n$first" }
+    let text = "---\nname: $name\ndescription: ${quoted.to_str() ?? ""}\n---\n\n# The documentation of $subject\n\n$about\n\n1. Read $index. It lists every page with a line about it.\n2. Read the pages that the question is about, and no others. Each is Markdown at its address with `.md` at the end, such as $one.\n\n$full has the text of all guides in one file, for when much of it is needed.\n$first"
+    .Some(Skill { name, description, text })
+}
+
+/// A file that the build writes for the skills.
+priv struct SkillOutput {
+    path: str
+    bytes: Vec<u8>
+}
+
+/// The files of `skills`: each skill as it is, one with several files as an archive too, and the list
+/// of them. `front` is the one that `/skill.md` has as well, for who looks there.
+priv fn skill_outputs(site: Site, skills: Vec<Skill>, front: str) -> Vec<SkillOutput> {
+    let out: Vec<SkillOutput> = []
+    let list = std.bytes.Bytes.new()
+    list.push_str("{\n  \"$$schema\": \"https://schemas.agentskills.io/discovery/0.2.0/schema.json\",\n  \"skills\": [")
+    for i in 0..skills.len() {
+        let skill = skills[i]
+        let folder = "$SKILLS_AT/${skill.name}"
+        out.push(SkillOutput { path: "$folder/SKILL.md", bytes: std.bytes.of_str(skill.text) })
+        for file in skill.files { out.push(SkillOutput { path: "$folder/${file.path}", bytes: file.bytes.clone() }) }
+        let alone = skill.files.len() == 0
+        let whole = if alone { std.bytes.of_str(skill.text) } else { std.compress.gzip.compress_level(tar_of(skill), 9) }
+        let path = if alone { "$folder/SKILL.md" } else { "$folder.tar.gz" }
+        if i > 0 { list.push_byte(',') }
+        list.push_str("\n    {\n      \"name\": \"${skill.name}\",\n      \"type\": \"${if alone { "skill-md" } else { "archive" }}\",\n      \"description\": ")
+        bloody.html.push_json(mut list, skill.description)
+        list.push_str(",\n      \"url\": ")
+        bloody.html.push_json(mut list, site.in_root("/$path"))
+        list.push_str(",\n      \"digest\": \"${digest_of(whole)}\"\n    }")
+        if !alone { out.push(SkillOutput { path, bytes: whole }) }
+        if skill.name == front { out.push(SkillOutput { path: "skill.md", bytes: std.bytes.of_str(from_elsewhere(site, skill)) }) }
+    }
+    list.push_str("\n  ]\n}\n")
+    out.push(SkillOutput { path: "$SKILLS_AT/index.json", bytes: list.view_of().to_vec() })
+    out
+}
+
+/// The `SKILL.md` of `skill` for another address than its own: links to the files beside it are whole.
+priv fn from_elsewhere(site: Site, skill: Skill) -> str {
+    let out = skill.text.clone()
+    for file in skill.files {
+        let there = site.full_url(site.in_root("/$SKILLS_AT/${skill.name}/${file.path}"))
+        out = out.replace("](${file.path}", "]($there").replace("](./${file.path}", "]($there")
+    }
+    out
+}
+
+/// `bytes` as the list of skills names them.
+priv fn digest_of(bytes: Vec<u8>) -> str {
+    let sum = std.crypto.sha256(bytes)
+    let out = std.bytes.Bytes.new()
+    out.push_str("sha256:")
+    for i in 0..32u64 { out.push_hex(sum[i].to_u64(), 2, std.enc.Case.Lower) }
+    out.to_str() ?? ""
+}
+
+/// The files of `skill` as a tar archive with `SKILL.md` at its top. It has no days and no owner, so that
+/// the same files make the same archive.
+priv fn tar_of(skill: Skill) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_tar(mut out, "SKILL.md", std.bytes.of_str(skill.text))
+    for file in skill.files { push_tar(mut out, file.path, file.bytes) }
+    for _ in 0..1024u64 { out.push(0) }
+    out
+}
+
+/// Appends one file: a block of 512 bytes that says what it is, and its contents up to the end of a block.
+priv fn push_tar(mut out: Vec<u8>, path: str, bytes: Vec<u8>) {
+    let head: Vec<u8> = []
+    for _ in 0..512u64 { head.push(0) }
+    set_text(mut head, 0, path)
+    set_text(mut head, 100, if path.starts_with("scripts/") { "0000755" } else { "0000644" })
+    set_text(mut head, 108, "0000000")
+    set_text(mut head, 116, "0000000")
+    set_text(mut head, 124, octal(bytes.len(), 11))
+    set_text(mut head, 136, octal(0, 11))
+    // The sum of the block counts its own place as spaces.
+    set_text(mut head, 148, "        ")
+    set_text(mut head, 156, "0")
+    set_text(mut head, 257, "ustar")
+    set_text(mut head, 263, "00")
+    let sum: u64 = 0
+    for b in head { sum += b.to_u64() }
+    set_text(mut head, 148, octal(sum, 6))
+    head[154] = 0
+    out.append_cloned(head)
+    out.append_cloned(bytes)
+    while out.len() % 512 != 0 { out.push(0) }
+}
+
+priv fn set_text(mut head: Vec<u8>, at: u64, text: str) {
+    for i in 0..text.len() { head[at + i] = text.byte(i) }
+}
+
+/// `n` in octal digits, `width` of them.
+priv fn octal(n: u64, width: u64) -> str {
+    let out = ""
+    let rest = n
+    for _ in 0..width {
+        out = "${rest % 8}$out"
+        rest = rest / 8
+    }
+    out
+}
+
+/// `llms`, the text of an `llms.txt`, with the skills of the site at its end.
+priv fn with_skills(site: Site, llms: str, skills: Vec<Skill>, front: str) -> str {
+    if skills.len() == 0 { return llms.clone() }
+    let out = "$llms\n## Skills for agents\n\n"
+    for skill in skills {
+        let path = if skill.name == front { "/skill.md" } else { "/$SKILLS_AT/${skill.name}/SKILL.md" }
+        out.push("- [${skill.name}](${site.full_url(site.in_root(path))}): ${bloody.html.squash(skill.description)}\n")
+    }
+    out
+}

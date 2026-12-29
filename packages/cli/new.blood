@@ -9,7 +9,7 @@
 namespace bloody.cli.starter
 
 /// The release of Bloody that a new site takes from Git.
-priv const RELEASE: str = "v0.2.0"
+priv const RELEASE: str = "v0.3.0"
 
 /// The release of Bloody that this program is of, such as `v0.1.0`.
 pub fn release() -> str { RELEASE.clone() }
@@ -137,6 +137,77 @@ $ blood run -- dev
 `blood run -- check` looks for broken links, `blood run -- build` writes the site to `out`, and
 `blood run -- preview` serves what `build` wrote. The pages are in `content/docs`, and the site's settings
 in `main.blood`.
+"#
+
+pub const AGENTS: str = r#"# The docs of @TITLE@
+
+A site made with Bloody: Markdown in `content/docs`, and settings in `bloody.json`. This is for agents that work on it.
+
+## Before you say that it is done
+
+Run `bloody check --json`. It prints each problem with its file, its line and what is wrong. Fix all of them.
+
+`bloody build` writes the site to `out`, which nobody edits. `bloody dev` serves it on port 3000 until it is stopped, so start it in the
+background.
+
+## Pages
+
+- `content/docs/guides/first.md` is at `/docs/guides/first`. It starts with a `title` and a `description` between two `---` lines. Headings
+  in the text start at `##`.
+- Link to pages by file, such as `[text](../writing.md#code)`.
+- `pages` in the `meta.json` of a folder is the order of the sidebar. `"..."` stands for all that it does not name, and
+  `"---Label---"` puts a label over the entries after it.
+- Pages are Markdown and not MDX. Components are called with colons, and each `:::name` has a line `:::` of its own at the end:
+
+```md
+:::tip[A title]
+Or `note`, `important`, `warning`, `danger`.
+:::
+
+:::tabs
+::tab[macOS]
+One version.
+::tab[Linux]
+Another one.
+:::
+
+:::cards
+::card[Writing pages](./writing.md){icon=pencil}
+A sentence about the page.
+:::
+
+:::steps
+### Write a page
+### Look at it
+:::
+
+:::details[What most can skip]
+It opens with a click.
+:::
+
+:::fields[tidy sort]
+/// What it does.
+--by: string = "kind"
+:::
+
+:::files
+my-docs/
+  bloody.json   What it is for
+:::
+```
+
+- A code block takes a title, line numbers and marked lines after its language: `js title="a.js" lineNumbers {2,4-5}`. A block of `mermaid` is
+  drawn as a diagram: a flowchart, a sequence, states, classes or entities.
+- Icons have names, such as `book`, `rocket`, `download`, `terminal`, `code`, `list` and `globe`.
+- With `locales` in the settings, `index.de.md` beside `index.md` is its German page, and `meta.de.json` stands in for the whole `meta.json`.
+
+## Settings
+
+`bloody schema` prints all settings of `bloody.json` and what they do. `bloody help` lists the commands.
+
+## More
+
+How to write each component, page and setting: https://bloodydocs.com/skill.md. All pages of the docs: https://bloodydocs.com/llms.txt.
 "#
 
 priv const IGNORE: str = "/.blood/\n/.bloody/\n/out/\n"
@@ -299,6 +370,13 @@ $deps    ]
 "
 }
 
+/// `text` about a site with a settings file, for one that is a program in Blood.
+pub fn in_blood(text: str) -> str {
+    text.replace("settings in `bloody.json`", "a program in Blood, `main.blood`, that says what the site is")
+        .replace("`bloody schema` prints all settings of `bloody.json` and what they do. `bloody help` lists the commands.", "They are the fields of `bloody.Site` in `main.blood`: https://bloodydocs.com/docs/reference/site.md. `blood run -- help` lists the commands.")
+        .replace("`bloody ", "`blood run -- ")
+}
+
 /// The title that `args` ask for, or one made of the folder's name.
 pub fn title_for(args: Args) -> str fails { Trouble } {
     let title = if args.title.len() > 0 { args.title.clone() } else { title_of(args.folder) }
@@ -333,6 +411,7 @@ priv fn start(args: Args) needs { std.sys.Fs } fails { Trouble } {
     write(folder, "main.blood", MAIN.replace("@TITLE@", title))?
     write(folder, ".gitignore", IGNORE)?
     write(folder, "README.md", README.replace("@TITLE@", title))?
+    write(folder, "AGENTS.md", in_blood(AGENTS).replace("@TITLE@", title))?
     write(folder, "content/docs/meta.json", META)?
     write(folder, "content/docs/index.md", INDEX.replace("@TITLE@", title))?
     write(folder, "content/docs/writing.md", WRITING)?

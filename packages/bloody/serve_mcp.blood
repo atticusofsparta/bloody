@@ -1,0 +1,643 @@
+/// The questions that `serve` answers: search as JSON, and an MCP server with three tools that read.
+///
+/// MCP is spoken as its streamable HTTP transport has it, without sessions: every request brings what is
+/// needed to answer it, so any number of servers can stand side by side. An answer is a single JSON
+/// message and never a stream, since nothing here takes long. Blood's `mcp` package reads and writes the
+/// messages; the rules for headers and statuses are here.
+namespace bloody
+
+/// The longest question, in bytes, and the longest address of a page.
+priv const QUESTION_MOST: u64 = 2000
+priv const PATH_MOST: u64 = 500
+
+/// How many results there are, when nobody says and at the most.
+priv const RESULTS: u64 = 6
+priv const RESULTS_MOST: u64 = 20
+
+/// How much of a page is handed out at once, in bytes. What fetches pages for a model cuts them near
+/// here too, without a word about the rest.
+priv const PAGE_MOST: u64 = 60_000
+
+/// How many pages are listed one by one. Of more, the folders are.
+priv const LIST_MOST: u64 = 300
+
+/// The release of Bloody, which clients are told. `scripts/version.sh` sets it.
+priv const VERSION: str = "0.3.0"
+
+priv const JSON: str = "application/json; charset=utf-8"
+
+/// What a client may send that is no request header of old: a browser asks before it does.
+priv const HEADERS_ALLOWED: str = "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, Last-Event-ID"
+
+/// Whether a page from `origin` may ask. A browser names it; other programs do not, and may.
+/// Otherwise any page that somebody opens could read docs that only their network can.
+priv fn may_ask(h: Hosted, origin: str) -> bool {
+    let it = bloody.html.lower(origin)
+    if h.record.origin.len() > 0 && it == bloody.html.lower(h.record.origin) { return true }
+    for one in h.record.origins {
+        if one == "*" || it == bloody.html.lower(one) { return true }
+    }
+    for scheme in ["http://", "https://"] {
+        if !it.starts_with(scheme) { continue }
+        let host = it[scheme.len()..]
+        for own in ["localhost", "127.0.0.1", "[::1]"] {
+            if host == own || (host.starts_with("$own:") && is_number(host[own.len() + 1..])) { return true }
+        }
+    }
+    false
+}
+
+/// Header lines that let the page in a browser that asks read the answer.
+priv fn for_origin(request: Request) -> str {
+    let origin = header_of(request, "origin")
+    if origin.len() == 0 { return "" }
+    "Access-Control-Allow-Origin: $origin\r\nAccess-Control-Expose-Headers: MCP-Protocol-Version\r\n"
+}
+
+/// Answers a request for the address of the MCP server.
+priv fn answer_mcp(h: Hosted, request: Request) -> Answer needs { std.sys.Fs } {
+    if !may_ask(h, header_of(request, "origin")) && header_of(request, "origin").len() > 0 {
+        return wrong(403, "", -32600, "Pages from this origin may not ask here. The site's `serve.origins` lets them.")
+    }
+    let cors = for_origin(request)
+    if request.method == "OPTIONS" {
+        return Answer { status: 204, head: "${cors}Allow: GET, HEAD, POST, OPTIONS\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: $HEADERS_ALLOWED\r\nAccess-Control-Max-Age: 86400\r\n" }
+    }
+    let out = if request.method == "POST" {
+        answer_message(h, request)
+    } else if request.method == "GET" || request.method == "HEAD" {
+        // Clients of older versions ask for a stream of what the server says by itself. It says nothing.
+        if header_of(request, "accept").contains("text/event-stream") { not_allowed("GET, POST, OPTIONS", "There is no stream here: send each message with POST.") } else { about_mcp(h) }
+    } else {
+        not_allowed("GET, POST, OPTIONS", "Send each message with POST. There are no sessions to end.")
+    }
+    out.head.push(cors)
+    out.vary = "Origin, Accept"
+    out
+}
+
+/// What somebody reads who opens the address of the MCP server.
+priv fn about_mcp(h: Hosted) -> Answer {
+    let out = "{\"name\":"
+    out.push(json_text(h.record.title))
+    out.push(",\"protocol\":\"Model Context Protocol, streamable HTTP: send messages with POST\",\"url\":")
+    out.push(json_text("${h.record.origin}${h.record.mcp[0]}"))
+    out.push(",\"tools\":[")
+    let n: u64 = 0
+    for (name, about, schema) in tools_of(h) {
+        if n > 0 { out.push(",") }
+        n += 1
+        out.push("{\"name\":\"$name\",\"description\":${json_text(about)},\"inputSchema\":$schema}")
+    }
+    out.push("]}\n")
+    Answer { status: 200, head: "Content-Type: $JSON\r\nCache-Control: no-cache\r\n", body: std.bytes.of_str(out) }
+}
+
+/// The tools: their names, what they are for, and what they take.
+priv fn tools_of(h: Hosted) -> Vec<(str, str, str)> {
+    let title = h.record.title
+    let language = "\"language\":{\"type\":\"string\",\"description\":\"Only pages in this language: ${std.text.join(h.record.languages, ", ")}. Without it, ${h.record.languages[0]}.\"}"
+    let versions = versions_of(h)
+    let version = if versions.len() > 0 { "\"version\":{\"type\":\"string\",\"description\":\"Only pages of this version of the docs: ${std.text.join(versions, ", ")}.\"}" } else { "\"version\":{\"type\":\"string\",\"description\":\"These docs have a single version, so this changes nothing.\"}" }
+    [
+        (
+            "search_docs",
+            "Search the documentation of $title. Answers the sections that fit a question best, each with its address and an excerpt. Read one with get_doc.",
+            "{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":$QUESTION_MOST,\"description\":\"A question, or words and names to look for\"},\"limit\":{\"type\":\"integer\",\"minimum\":1,\"maximum\":$RESULTS_MOST,\"default\":$RESULTS,\"description\":\"How many sections to answer\"},$language,$version},\"required\":[\"query\"]}",
+        ),
+        (
+            "get_doc",
+            "Read a page of the documentation of $title as Markdown, or one section of it.",
+            "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":$PATH_MOST,\"description\":\"The address of the page as search_docs and list_docs name it, such as ${example_of(h)}. With #anchor at its end, only that section\"}},\"required\":[\"path\"]}",
+        ),
+        (
+            "list_docs",
+            "List the pages of the documentation of $title with their addresses and what each is about.",
+            "{\"type\":\"object\",\"properties\":{\"directory\":{\"type\":\"string\",\"maxLength\":$PATH_MOST,\"description\":\"Only pages under this address, such as ${parent_of(example_of(h))}\"},$language,$version}}",
+        ),
+    ]
+}
+
+/// The address of some page inside a folder, for descriptions.
+priv fn example_of(h: Hosted) -> str {
+    for page in h.record.pages {
+        if page.listed && parent_of(page.url).len() > h.record.docs.len() { return page.url.clone() }
+    }
+    if h.record.pages.len() > 0 { "${h.record.pages[h.record.pages.len() - 1].url}" } else { "/docs" }
+}
+
+/// The versions that the docs have, in the order of their pages.
+priv fn versions_of(h: Hosted) -> Vec<str> {
+    let out: Vec<str> = []
+    for page in h.record.pages {
+        if page.version.len() > 0 && !out.contains(page.version) { out.push(page.version.clone()) }
+    }
+    out
+}
+
+priv fn json_text(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 8)
+    std.json.push_str(mut out, text)
+    out.to_str() ?? "\"\""
+}
+
+/// An error as JSON-RPC has it. `id` is JSON, or empty when it is not known.
+priv fn wrong(status: u64, id: str, code: i64, message: str, data: str = "") -> Answer {
+    let more = if data.len() > 0 { ",\"data\":$data" } else { "" }
+    let own = if id.len() > 0 { "\"id\":$id," } else { "\"id\":null," }
+    Answer { status, head: "Content-Type: $JSON\r\nCache-Control: no-store\r\n", body: std.bytes.of_str("{\"jsonrpc\":\"2.0\",$own\"error\":{\"code\":$code,\"message\":${json_text(message)}$more}}") }
+}
+
+priv fn not_allowed(allow: str, why: str) -> Answer {
+    let out = wrong(405, "", -32000, why)
+    out.head.push("Allow: $allow\r\n")
+    out
+}
+
+/// What the HTTP side has to know of a message.
+priv struct Message {
+    method: str = ""
+    /// Its `id` as JSON, empty when it has none: then nothing is answered.
+    id: str = ""
+    /// The version that the message itself names, as clients do from 2026-07-28 on.
+    version: str = ""
+    /// The name of the tool.
+    name: str = ""
+}
+
+priv const FIRST_WITH_META: str = "2026-07-28"
+
+/// Reads that much of `body`, or nothing when it is no single message.
+priv fn message_of(body: Vec<u8>) -> Option<Message> {
+    let doc = try { std.json.Doc.parse_bytes(body)? } catch { std.json.Bad { .. } => return .None }
+    let root = doc.root()
+    if !root.is_object() { return .None }
+    let out = Message {}
+    if root.get("method") is .Some(node) { out.method = node.as_str() ?? "" }
+    if root.get("id") is .Some(node) {
+        if node.is_str() || node.is_number() { out.id = std.text.from_utf8_lossy(node.raw_bytes()) }
+    }
+    if root.get("params") is .Some(params) {
+        if params.get("name") is .Some(node) { out.name = node.as_str() ?? "" }
+        if params.get("_meta") is .Some(meta) {
+            if meta.get("io.modelcontextprotocol/protocolVersion") is .Some(node) { out.version = node.as_str() ?? "" }
+        }
+    }
+    .Some(out)
+}
+
+/// Answers a message to the MCP server.
+priv fn answer_message(h: Hosted, request: Request) -> Answer needs { std.sys.Fs } {
+    let kind = bloody.html.lower(header_of(request, "content-type"))
+    if kind.len() > 0 && !kind.starts_with("application/json") { return wrong(415, "", -32600, "A message is JSON: send it as application/json.") }
+    let .Some(message) = message_of(request.body) else { return wrong(400, "", -32700, "This is not a JSON-RPC message.") }
+    let version = header_of(request, "mcp-protocol-version")
+    let modern = message.version.len() > 0 || version >= FIRST_WITH_META
+    if modern {
+        // What stands between client and server goes by the headers, so they must say the same.
+        let bad = header_mismatch(request, message)
+        if bad.len() > 0 { return wrong(400, message.id, -32020, "Header mismatch: $bad") }
+    }
+    let asked = if modern { message.version.clone() } else { version.clone() }
+    if asked.len() > 0 && asked != "2025-03-26" && mcp.Version.parse(asked) is .None {
+        let error = mcp.unsupported_protocol_version(asked)
+        return wrong(400, message.id, error.code.to_i64(), error.message, error.data ?? "")
+    }
+    // The answer to a question that was never asked, or word that needs no answer.
+    if message.id.len() == 0 && request.body.len() > 0 && message.method.len() > 0 { return Answer { status: 202 } }
+    if message.method.len() == 0 { return if modern { wrong(400, message.id, -32600, "A message needs a method.") } else { Answer { status: 202 } } }
+
+    let session = session_for(h) ?? return wrong(500, message.id, -32603, "The tools cannot be offered.")
+    if !modern && message.method != "initialize" {
+        // Such a client agreed on a version before, with this server or one like it.
+        let agreed = if mcp.Version.parse(asked) is .Some(_) { asked } else { "2025-06-18" }
+        let hello = "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"$agreed\",\"capabilities\":{},\"clientInfo\":{\"name\":\"client\",\"version\":\"0\"}}}"
+        let _ = session.feed(std.bytes.of_str(hello))
+        let _ = session.feed(std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"))
+        let _ = session.take_outbound()
+    }
+    let called = false
+    if session.feed(request.body) is .Some(event) {
+        if event is .CallTool { call } {
+            called = true
+            let _ = session.reply_tool(call.id, call_tool(h, call.name, call.arguments_raw))
+        }
+    }
+    let said = session.take_outbound()
+    if said.len() == 0 { return Answer { status: 202 } }
+    let body = said[0].bytes.view_of().to_vec()
+    let status: u64 = if called { 200 } else { status_of(body, modern) }
+    Answer { status, head: "Content-Type: $JSON\r\nCache-Control: no-store\r\n", body }
+}
+
+/// The status for the message `body` when the tools had no part in it.
+priv fn status_of(body: Vec<u8>, modern: bool) -> u64 {
+    let doc = try { std.json.Doc.parse_bytes(body)? } catch { std.json.Bad { .. } => return 200 }
+    let .Some(error) = doc.root().get("error") else { return 200 }
+    let .Some(code) = error.get("code") else { return 200 }
+    let n = code.as_i64() ?? 0
+    if n == -32700 || n == -32600 || n == -32022 { return 400 }
+    if n == -32601 && modern { 404 } else { 200 }
+}
+
+/// What the headers say other than the message, or nothing when they agree.
+priv fn header_mismatch(request: Request, message: Message) -> str {
+    let version = header_of(request, "mcp-protocol-version")
+    if version.len() == 0 { return "the MCP-Protocol-Version header is missing" }
+    if version != message.version { return "MCP-Protocol-Version is `$version` and the message says `${message.version}`" }
+    let method = header_of(request, "mcp-method")
+    if method.len() == 0 { return "the Mcp-Method header is missing" }
+    if method != message.method { return "Mcp-Method is `$method` and the message says `${message.method}`" }
+    if message.method != "tools/call" { return "" }
+    let name = header_of(request, "mcp-name")
+    if name.len() == 0 { return "the Mcp-Name header is missing" }
+    let plain = name.clone()
+    if name.starts_with("=?base64?") && name.ends_with("?=") && name.len() >= 11 {
+        plain = std.text.from_utf8_lossy(std.enc.base64_decode_vec(name[9..name.len() - 2], .Standard) ?? [])
+    }
+    if plain != message.name { "Mcp-Name is `$plain` and the message says `${message.name}`" } else { "" }
+}
+
+/// A session that knows the tools. One is made for each message.
+priv fn session_for(h: Hosted) -> Option<mcp.Session> {
+    try {
+        let reads = mcp.Tool.Annotations { read_only_hint: .Some(true), destructive_hint: .Some(false), idempotent_hint: .Some(true), open_world_hint: .Some(false) }
+        let tools: Vec<mcp.Tool> = []
+        for (name, about, schema) in tools_of(h) {
+            tools.push(mcp.Tool.new(name.clone(), about.clone(), mcp.Schema.parse(schema)?).with_annotations(reads.clone()))
+        }
+        let config = mcp.Session.Config.new(if h.record.title.len() > 0 { h.record.title.clone() } else { "Docs" }, VERSION.clone())
+        config.instructions = .Some(instructions_of(h))
+        config.max_message_bytes = BODY_MOST
+        config.cache = mcp.CachePolicy { ttl: .Some(std.time.millis(300_000)), scope: .Public }
+        Option.Some(mcp.Session.new(config, mcp.Catalog.new(mcp.Catalog.Spec { tools })?)?)
+    } catch {
+        mcp.Error { .. } => Option.None,
+    }
+}
+
+/// What a client tells its model about the server.
+priv fn instructions_of(h: Hosted) -> str {
+    let about = if h.record.description.len() > 0 { " (${h.record.description})" } else { "" }
+    "The documentation of ${h.record.title}$about. Ask search_docs first: it answers sections with their addresses. get_doc reads a page, or with `#anchor` a section of it, as Markdown. list_docs shows what there is."
+}
+
+/// Does what the tool `name` is for.
+priv fn call_tool(h: Hosted, name: str, arguments: str) -> mcp.Tool.Result needs { std.sys.Fs } {
+    let doc = try { std.json.Doc.parse(arguments)? } catch { std.json.Bad { .. } => return mcp.Tool.Result.error("The arguments cannot be read.") }
+    let given = doc.root()
+    let chosen = match chosen_in(h, argument(given, "language"), argument(given, "version")) {
+        .Err(why) => return mcp.Tool.Result.error(why),
+        .Ok(it) => it,
+    }
+    if name == "search_docs" {
+        let query = argument(given, "query").trim()
+        let bad = question_problem(query)
+        if bad.len() > 0 { return mcp.Tool.Result.error("`query` $bad") }
+        let limit = RESULTS
+        if given.get("limit") is .Some(node) { limit = limit_in(std.text.from_utf8_lossy(node.raw_bytes()).replace("\"", "")) }
+        return mcp.Tool.Result.text(search_text(h, query, limit, chosen))
+    }
+    if name == "get_doc" {
+        let path = argument(given, "path").trim()
+        if path.len() == 0 { return mcp.Tool.Result.error("`path` is missing: name a page, such as `${example_of(h)}`") }
+        if path.len() > PATH_MOST { return mcp.Tool.Result.error("`path` is longer than $PATH_MOST characters") }
+        return match doc_text(h, path) {
+            .Ok(text) => mcp.Tool.Result.text(text),
+            .Err(why) => mcp.Tool.Result.error(why),
+        }
+    }
+    if name == "list_docs" { return mcp.Tool.Result.text(list_text(h, argument(given, "directory").trim(), chosen)) }
+    mcp.Tool.Result.error("There is no tool `$name`.")
+}
+
+priv fn argument(node: std.json.DocNode, key: str) -> str {
+    if node.get(key) is .Some(it) { return it.as_str() ?? "" }
+    ""
+}
+
+/// What is wrong with a question, or nothing.
+priv fn question_problem(query: str) -> str {
+    if query.trim().len() == 0 { return "is missing: write a question, or words to look for" }
+    if query.len() > QUESTION_MOST { return "is longer than $QUESTION_MOST characters" }
+    ""
+}
+
+/// How many results `text` asks for, between one and the most there are.
+priv fn limit_in(text: str) -> u64 {
+    if text.starts_with("-") { return 1 }
+    let n = std.num.parse_f64(text) ?? return RESULTS
+    if !(n >= 1.0) { return 1 }
+    if n >= RESULTS_MOST.to_f64() { RESULTS_MOST } else { n.to_u64() }
+}
+
+/// The part of the docs that is asked about: the place of a language in `record.languages`, and a
+/// version, or nothing for all of them.
+priv struct Chosen {
+    language: u64 = 0
+    version: str = ""
+}
+
+priv fn chosen_in(h: Hosted, language: str, version: str) -> Result<Chosen, str> {
+    let out = Chosen {}
+    if language.len() > 0 {
+        let found = false
+        for i in 0..h.record.languages.len() {
+            let own = bloody.html.lower(h.record.languages[i])
+            let it = bloody.html.lower(language)
+            // `en-US` is answered with `en`.
+            if !found && (own == it || it.starts_with("$own-")) {
+                out.language = i
+                found = true
+            }
+        }
+        if !found { return .Err("There are no pages in the language `${language[0..language.floor_char_boundary(std.num.min(language.len(), 32))]}`, only in ${std.text.join(h.record.languages, ", ")}.") }
+    }
+    let versions = versions_of(h)
+    // Who names one of docs that have a single version means that.
+    if version.len() > 0 && versions.len() > 0 {
+        for one in versions {
+            if bloody.html.lower(one) == bloody.html.lower(version) { out.version = one.clone() }
+        }
+        if out.version.len() == 0 { return .Err("There is no version `${version[0..version.floor_char_boundary(std.num.min(version.len(), 32))]}`, only ${std.text.join(versions, ", ")}.") }
+    }
+    .Ok(out)
+}
+
+/// The passages that answer `query`, with the library they are in.
+priv fn found_in(h: Hosted, query: str, limit: u64, chosen: Chosen) -> Vec<bloody.search.Found> {
+    h.libraries[chosen.language].ask(query, limit, |url| -> bool {
+        let .Some(i) = h.pages.lookup(url) else { return false }
+        let page = h.record.pages[i]
+        page.listed && (chosen.version.len() == 0 || page.version == chosen.version)
+    })
+}
+
+/// What search found, for a model to read.
+priv fn search_text(h: Hosted, query: str, limit: u64, chosen: Chosen) -> str {
+    let found = found_in(h, query, limit, chosen)
+    if found.len() == 0 { return "Nothing was found for `$query`. Try fewer or other words, or see all pages with list_docs." }
+    let out = ""
+    let n: u64 = 0
+    for one in found {
+        let it = h.libraries[chosen.language].passages[one.at]
+        n += 1
+        let version = ""
+        if h.pages.lookup(it.url) is .Some(i) { version = h.record.pages[i].version.clone() }
+        if n > 1 { out.push("\n") }
+        out.push("$n. ${it.title}${if it.heading.len() > 0 { " > ${it.heading}" } else { "" }}${if version.len() > 0 && chosen.version.len() == 0 { " ($version)" } else { "" }}\n")
+        out.push("   ${h.record.origin}${where_is(it)}\n")
+        let text = bloody.search.excerpt(it.text, query, 500)
+        if text.len() > 0 { out.push("   $text\n") }
+    }
+    out
+}
+
+priv fn where_is(it: bloody.search.Passage) -> str { if it.anchor.len() > 0 { "${it.url}#${it.anchor}" } else { it.url.clone() } }
+
+/// Answers a search over plain HTTP, `?q=words`.
+priv fn answer_search(h: Hosted, request: Request) -> Answer {
+    let origin = header_of(request, "origin")
+    if origin.len() > 0 && !may_ask(h, origin) { return search_answer(403, "{\"error\":\"Pages from this origin may not ask here.\"}\n") }
+    let cors = for_origin(request)
+    if request.method == "OPTIONS" { return Answer { status: 204, head: "${cors}Allow: GET, HEAD, OPTIONS\r\nAccess-Control-Allow-Methods: GET, OPTIONS\r\n" } }
+    let query = asked_for(request.target, "q").trim()
+    let bad = question_problem(query)
+    let out = if bad.len() > 0 { search_answer(400, "{\"error\":${json_text("`q` $bad")}}\n") } else {
+        let limit = asked_for(request.target, "limit")
+        match chosen_in(h, asked_for(request.target, "language"), asked_for(request.target, "version")) {
+            .Err(why) => search_answer(400, "{\"error\":${json_text(why)}}\n"),
+            .Ok(chosen) => search_answer(200, search_json(h, query, if limit.len() > 0 { limit_in(limit) } else { 10 }, chosen)),
+        }
+    }
+    out.head.push(cors)
+    out.vary = "Origin"
+    out
+}
+
+priv fn search_answer(status: u64, body: str) -> Answer {
+    Answer { status, head: "Content-Type: $JSON\r\nCache-Control: ${if status == 200 { "public, max-age=60" } else { "no-store" }}\r\n", body: std.bytes.of_str(body) }
+}
+
+/// What search found, for a program to read.
+priv fn search_json(h: Hosted, query: str, limit: u64, chosen: Chosen) -> str {
+    let out = "{\"results\":["
+    let n: u64 = 0
+    for one in found_in(h, query, limit, chosen) {
+        let it = h.libraries[chosen.language].passages[one.at]
+        if n > 0 { out.push(",") }
+        n += 1
+        let slug = if it.url.starts_with("${h.record.docs}/") { it.url[h.record.docs.len() + 1..].clone() } else { it.url.clone() }
+        if it.url == h.record.docs { slug = "" }
+        out.push("\n{\"title\":${json_text(it.title)},\"heading\":${json_text(it.heading)},\"url\":${json_text("${h.record.origin}${where_is(it)}")},\"slug\":${json_text(slug)},\"snippet\":${json_text(bloody.search.excerpt(it.text, query, 240))}}")
+    }
+    out.push("\n]}\n")
+    out
+}
+
+/// The value of `name` in the query of `target`, decoded.
+priv fn asked_for(target: str, name: str) -> str {
+    let from = bloody.html.find_or_end(target, "?", 0)
+    if from == target.len() { return "" }
+    let query = target[from + 1..].clone()
+    for one in query.split("&") {
+        let eq = bloody.html.find_or_end(one, "=", 0)
+        if one[0..eq] != name || eq == one.len() { continue }
+        let value = one[eq + 1..].clone()
+        return decode_address(value.replace("+", " "))
+    }
+    ""
+}
+
+/// The page that `path` means: an address on the site, a whole one, one after that of the docs, or the
+/// address of its Markdown.
+priv fn page_meant(h: Hosted, path: str) -> Option<u64> {
+    let it = path.clone()
+    if h.record.origin.len() > 0 && it.starts_with(h.record.origin) { it = it[h.record.origin.len()..].clone() }
+    let scheme = bloody.html.find_or_end(it, "://", 0)
+    if scheme < it.len() {
+        // `docs://guide/install`, or this site under another name.
+        let rest = it[scheme + 3..].clone()
+        it = if it.starts_with("http") { rest[bloody.html.find_or_end(rest, "/", 0)..].clone() } else { "/$rest" }
+    }
+    it = decode_address(it[0..bloody.html.find_or_end(it, "?", 0)].clone())
+    if !it.starts_with("/") { it = "/$it" }
+    for ending in [".md", ".mdx", "/index", "/"] {
+        if it.len() > ending.len() && it.ends_with(ending) { it = it[0..it.len() - ending.len()].clone() }
+    }
+    if it == "/index" { it = "/" }
+    for url in [it.clone(), "${h.record.root}$it", "${h.record.docs}$it", top_of(h, "${h.record.root}/")] {
+        if h.pages.lookup(url) is .Some(i) {
+            if url != h.record.root || it == "/" || it == url { return .Some(i) }
+        }
+    }
+    if h.moves.lookup(it) is .Some(to) { return h.pages.lookup(to) }
+    if h.moves.lookup("${h.record.docs}$it") is .Some(to) { return h.pages.lookup(to) }
+    .None
+}
+
+/// The Markdown of the page that `path` names, or of a section of it, or what to say when there is
+/// none.
+priv fn doc_text(h: Hosted, path: str) -> Result<str, str> needs { std.sys.Fs } {
+    let hash = bloody.html.find_or_end(path, "#", 0)
+    let anchor = if hash < path.len() { decode_address(path[hash + 1..].clone()) } else { "" }
+    let .Some(i) = page_meant(h, path[0..hash].clone()) else {
+        let near = pages_near(h, path[0..hash].clone(), 5)
+        let out = "No page is at `${path[0..hash]}`."
+        if near.len() > 0 {
+            out.push(" Pages with an address like it:\n")
+            for k in near { out.push("- ${h.record.pages[k].url} (${h.record.pages[k].title})\n") }
+        } else {
+            out.push(" Find one with search_docs or list_docs.")
+        }
+        return .Err(out)
+    }
+    let page = h.record.pages[i]
+    let .Some(file) = h.files.lookup("/${page.file}") else { return .Err("The page at `${page.url}` cannot be read.") }
+    let text = read_text(file.path) ?? return .Err("The page at `${page.url}` cannot be read.")
+    let headings = headings_of(h, page.url, text)
+    if anchor.len() > 0 {
+        for k in 0..headings.len() {
+            if headings[k].anchor != anchor { continue }
+            let end = text.len()
+            for later in headings[k + 1..] {
+                if later.depth <= headings[k].depth && end == text.len() { end = later.at }
+            }
+            let part = text[headings[k].at..end].trim()
+            return .Ok("From \"${page.title}\", ${h.record.origin}${page.url}#$anchor\n\n${cut_short(h, page, part, headings)}\n")
+        }
+        return .Err("`${page.url}` has no section `#${anchor[0..anchor.floor_char_boundary(std.num.min(anchor.len(), 100))]}`.${sections_text(page, headings)}")
+    }
+    .Ok(cut_short(h, page, text, headings))
+}
+
+/// `text`, or as much of it as is handed out at once and word of what is missing.
+priv fn cut_short(h: Hosted, page: PageRecord, text: str, headings: Vec<Heading>) -> str {
+    if text.len() <= PAGE_MOST { return text.clone() }
+    let end = text.floor_char_boundary(PAGE_MOST)
+    let line = text[0..end].rfind("\n") ?? end
+    "${text[0..line]}\n\n[The rest is cut: these are $line of ${text.len()} bytes. All of it is at ${h.record.origin}${h.record.root}/${encoded(page.file)}]${sections_text(page, headings)}"
+}
+
+/// The sections of `page` that get_doc can read alone.
+priv fn sections_text(page: PageRecord, headings: Vec<Heading>) -> str {
+    if headings.len() == 0 { return "" }
+    let out = "\nIts sections:\n"
+    let n: u64 = 0
+    for one in headings {
+        if one.anchor.len() == 0 { continue }
+        n += 1
+        if n <= 100 { out.push("- ${page.url}#${one.anchor}\n") }
+    }
+    if n > 0 { out } else { "" }
+}
+
+/// A heading in the Markdown of a page: where its line starts, how deep it is, and its anchor when
+/// search knows it.
+priv struct Heading {
+    at: u64
+    depth: u64
+    anchor: str
+}
+
+/// The headings of the page at `url`, whose Markdown is `text`. The anchors are those that search
+/// notes, in the same order.
+priv fn headings_of(h: Hosted, url: str, text: str) -> Vec<Heading> {
+    let known: Vec<(str, str)> = []
+    for library in h.libraries {
+        for one in library.passages {
+            if one.url == url && one.heading.len() > 0 { known.push((std.text.join(bloody.search.words_of(one.heading), " "), one.anchor.clone())) }
+        }
+        if known.len() > 0 { break }
+    }
+    let out: Vec<Heading> = []
+    let at: u64 = 0
+    let fence = ""
+    let next: u64 = 0
+    while at < text.len() {
+        let end = bloody.html.find_or_end(text, "\n", at)
+        let line = text[at..end].trim()
+        let ticks = leading_run(line)
+        if fence.len() > 0 {
+            if ticks.starts_with(fence) && line.len() == ticks.len() { fence = "" }
+        } else if ticks.len() >= 3 {
+            fence = ticks
+        } else if line.starts_with("#") {
+            let depth: u64 = 0
+            while depth < line.len() && line.byte(depth) == '#' { depth += 1 }
+            if depth <= 6 && depth < line.len() && line.byte(depth) == ' ' {
+                let words = line[depth + 1..].trim()
+                // `## Setting up [#setup]` names its anchor.
+                let own = words.rfind("[#") ?? words.len()
+                if own < words.len() && words.ends_with("]") { words = words[0..own].trim() }
+                let folded = std.text.join(bloody.search.words_of(words), " ")
+                let anchor = ""
+                for k in next..known.len() {
+                    if known[k].0 == folded {
+                        anchor = known[k].1.clone()
+                        next = k + 1
+                        break
+                    }
+                }
+                // The first line is the title of the page.
+                if at > 0 { out.push(Heading { at, depth, anchor }) }
+            }
+        }
+        at = end + 1
+    }
+    out
+}
+
+/// The backticks or tildes that `line` starts with.
+priv fn leading_run(line: str) -> str {
+    if line.len() == 0 { return "" }
+    let c = line.byte(0)
+    if c != '`' && c != '~' { return "" }
+    let n: u64 = 0
+    while n < line.len() && line.byte(n) == c { n += 1 }
+    line[0..n].clone()
+}
+
+/// The pages under `directory`, one in a line, or the folders when there are many.
+priv fn list_text(h: Hosted, directory: str, chosen: Chosen) -> str {
+    let lang = h.record.languages[chosen.language]
+    let under = directory.clone()
+    if h.record.origin.len() > 0 && under.starts_with(h.record.origin) { under = under[h.record.origin.len()..].clone() }
+    while under.ends_with("/") { under = under[0..under.len() - 1].clone() }
+    if under.len() > 0 && !under.starts_with("/") { under = "/$under" }
+    let pages: Vec<u64> = []
+    for within in [under.clone(), "${h.record.docs}$under", "${h.record.root}$under"] {
+        for i in 0..h.record.pages.len() {
+            let page = h.record.pages[i]
+            if !page.listed || page.lang != lang || (chosen.version.len() > 0 && page.version != chosen.version) { continue }
+            if within.len() == 0 || page.url == within || page.url.starts_with("$within/") { pages.push(i) }
+        }
+        if pages.len() > 0 { break }
+    }
+    if pages.len() == 0 { return "No page is under `${directory[0..directory.floor_char_boundary(std.num.min(directory.len(), 100))]}`. Without `directory`, list_docs shows all of them." }
+    let out = ""
+    if h.record.origin.len() > 0 { out.push("The addresses are on ${h.record.origin}\n\n") }
+    if pages.len() <= LIST_MOST {
+        for i in pages {
+            let page = h.record.pages[i]
+            out.push("- ${page.url}: ${page.title}${if page.description.len() > 0 { ". ${page.description}" } else { "" }}\n")
+        }
+        return out
+    }
+    let folders: Vec<str> = []
+    let counts: Vec<u64> = []
+    let at: Map<str, u64> = Map.new()
+    for i in pages {
+        let folder = parent_of(h.record.pages[i].url)
+        if at.lookup(folder) is .Some(k) {
+            counts[k] = counts[k] + 1
+        } else {
+            at.insert(folder.clone(), folders.len())
+            folders.push(folder)
+            counts.push(1)
+        }
+    }
+    out.push("${pages.len()} pages, too many to list at once. These are their folders: name one as `directory`, or use search_docs.\n\n")
+    for k in 0..std.num.min(folders.len(), 1000) { out.push("- ${folders[k]}: ${counts[k]} pages\n") }
+    out
+}

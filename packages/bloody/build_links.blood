@@ -131,6 +131,8 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.
         let pages: Vec<PageLinks> = []
         for i in 0..src.pages.len() {
             let links = links_in(rendered[s][i])
+            let title = rendered[s][i].title_id(src.pages[i].title)
+            if title.len() > 0 { links.ids.insert(title, true) }
             known.ids.insert(src.pages[i].url.clone(), std.mem.replace(mut links.ids, Map.new()))
             known.urls.push(src.pages[i].url.clone())
             pages.push(links)
@@ -229,6 +231,7 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.
     let asked = feedback_problem(site)
     if asked.len() > 0 { out.push(Error { path: "Site.feedback", message: asked }) }
     out.append_cloned(feed_problems(site))
+    out.append_cloned(serve_problems(site))
     for icon in site.favicon {
         let wrong = broken_media(site, known, "/", site.in_root(icon), mut files)
         if wrong.len() > 0 { out.push(Error { path: "Site.favicon", message: wrong }) }
@@ -237,7 +240,25 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.
         let wrong = broken_media(site, known, "/", site.in_root(site.image), mut files)
         if wrong.len() > 0 { out.push(Error { path: "Site.image", message: wrong }) }
     }
+    out.append_cloned(read_skills(site).1)
+    out.append_cloned(publisher_problems(site, known, mut files))
     in_its_words(site, out)
+}
+
+/// What is wrong with `Site.publisher`.
+priv fn publisher_problems(site: Site, known: Addresses, mut files: Map<str, bool>) -> Vec<Error> needs { std.sys.Fs } {
+    let who = site.publisher
+    let out: Vec<Error> = []
+    let said = who.url.len() > 0 || who.logo.len() > 0
+    if said && who.name.len() == 0 { out.push(Error { path: "Site.publisher", message: "a publisher needs a `name`" }) }
+    if who.url.len() > 0 && !who.url.starts_with("https://") && !who.url.starts_with("http://") {
+        out.push(Error { path: "Site.publisher", message: "`${who.url}` should be a whole address, such as `https://example.com`" })
+    }
+    if who.logo.len() > 0 {
+        let wrong = broken_media(site, known, "/", site.in_root(who.logo), mut files)
+        if wrong.len() > 0 { out.push(Error { path: "Site.publisher", message: wrong }) }
+    }
+    out
 }
 
 /// What is wrong with an icon called `name`, or empty.
@@ -383,6 +404,10 @@ priv fn is_made(site: Site, known: Addresses, path: str) -> bool {
         if name == "${feed.path}.xml" || name == "${feed.path}.json" { return true }
     }
     if local == "/sitemap.xml" { return site.origin.len() > 0 }
+    if local == "/skill.md" || local == "/$SKILLS_AT/index.json" {
+        return site.skills.len() > 0 || (site.docs_skill && site.origin.len() > 0 && site.description.len() > 0)
+    }
+    if path.ends_with("/index.md") && known.ids.contains(path[0..path.len() - 9]) { return true }
     path.ends_with(".md") && (local == "/index.md" || known.ids.contains(path[0..path.len() - 3]))
 }
 
@@ -438,12 +463,13 @@ priv fn written_in(file: str, page: Page) -> str needs { std.sys.Fs } {
     try { read_text(file)? } catch { Error { .. } => page.body.clone() }
 }
 
-/// The line of `text` that links to `href`: the first that holds its last part. 0 when none does.
+/// The line of `text` that links to `href`: the first that holds its last part. 0 when none does. A link
+/// to a folder can be written as its `index.md`, so the heading counts before the name of the page.
 priv fn line_of(text: str, href: str) -> u64 {
     let target = split_target(href)
     let id = target.id
     let leaf = leaf_of(target.path)
-    for needle in ["($href", "$leaf.md#$id", "$leaf#$id", "(#$id", "/$leaf.md", "$leaf.md", "/$leaf", leaf.clone()] {
+    for needle in ["($href", "$leaf.md#$id", "$leaf#$id", "(#$id", "#$id", "/$leaf.md", "$leaf.md", "/$leaf", leaf.clone()] {
         if needle.len() < 2 || (id.len() == 0 && needle.contains("#")) || (leaf.len() == 0 && !needle.contains("#")) { continue }
         let at = find_whole(text, needle)
         if at < text.len() { return line_at(text, at) }

@@ -10,25 +10,31 @@ commands:
   build       write the site as static files
   check       look for content errors, broken links and wrong components, and write nothing
   preview     serve the files `build` wrote
+  serve       serve a built site in production, with search and an MCP server:
+              `bloody serve FOLDER` needs that folder and nothing else
+  hosting HOST
+              write the rules with which a host sends Markdown to who asks for it:
+              vercel, cloudflare or netlify
   eject       turn bloody.json into a program in Blood, for components of your own
   schema      write the JSON Schema of bloody.json, for editors
   help        show this text
 
 options:
-  --port N         the port `dev` and `preview` listen on
-                   (default 3000, or the next one that is free)
-  --host           let other machines on the network reach `dev` or `preview`;
-                   --host=ADDRESS listens on that address only
+  --port N         the port to listen on (default 3000; `dev` and `preview` take
+                   the next one that is free, and `serve` minds $$PORT)
+  --host ADDRESS   listen on that address and not only for this machine;
+                   without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --json           with `check`: print what it found as JSON, for programs
   --version        show which release this is
 
 `new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
-Every command but `new` runs in the folder that holds bloody.json."
+Every command but `new` and `serve FOLDER` runs in the folder that holds bloody.json."
 
 /// What a site's own program does too, by `bloody.run`.
-priv const SITE_COMMANDS: str = "dev build check preview"
+priv const SITE_COMMANDS: str = "dev build check preview serve hosting"
 
-priv const COMMANDS: str = "new dev build check preview eject schema help"
+priv const COMMANDS: str = "new dev build check preview serve hosting eject schema help"
 
 /// Runs the command that the program was started with. Answers the exit status: 0 when all went well,
 /// 1 when something is wrong with the site, 2 when something is wrong with the command.
@@ -48,7 +54,7 @@ priv struct Ready {
 }
 
 /// Does what `args` ask for that is not for a site, and otherwise reads the settings of the site.
-priv fn prepare(args: Vec<str>) -> Ready needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+priv fn prepare(args: Vec<str>) -> Ready needs { bloody.System } {
     if args.len() == 0 {
         std.sys.Stdio.eprintln(USAGE)
         return Ready { status: 2 }
@@ -56,7 +62,11 @@ priv fn prepare(args: Vec<str>) -> Ready needs { std.sys.Fs, std.sys.Process, st
     let first = args[0]
     if first == "new" { return Ready { status: start(args[1..].to_vec()) } }
     if first == "eject" { return Ready { status: eject(args[1..].to_vec()) } }
-    if first == "schema" {
+    // What is built says all that is needed, so there may be no settings where it is served.
+    if first == "serve" && !args.contains("--help") && !args.contains("-h") && (args.len() > 1 && !args[1].starts_with("-") || !bloody.cli.starter.exists(bloody.settings.FILE)) {
+        return Ready { status: bloody.serve_folder(args) }
+    }
+    if first == "schema" && args.len() == 1 {
         std.sys.Stdio.write_out(bloody.settings.schema()) ?? ()
         return Ready {}
     }
@@ -68,18 +78,33 @@ priv fn prepare(args: Vec<str>) -> Ready needs { std.sys.Fs, std.sys.Process, st
         std.sys.Stdio.write_out("$USAGE\n") ?? ()
         return Ready {}
     }
+    if first == "schema" {
+        std.sys.Stdio.eprintln("bloody: unexpected `${args[1]}` after `schema`")
+        return Ready { status: 2 }
+    }
     if !has_command(args) {
         std.sys.Stdio.eprintln("bloody: ${no_command(args)}\n\nRun it with `help` to see the commands and options.")
         return Ready { status: 2 }
     }
+    // What is wrong with the settings is told in the same way as what is wrong with the pages.
+    let as_json = args.contains("check") && args.contains("--json")
     if !bloody.cli.starter.exists(bloody.settings.FILE) {
-        std.sys.Stdio.eprintln("bloody: ${no_settings()}")
+        let why = no_settings()
+        if as_json {
+            std.sys.Stdio.write_out(bloody.found_as_json(0, [bloody.Error { path: bloody.settings.FILE, message: why }], [])) ?? ()
+        } else {
+            std.sys.Stdio.eprintln("bloody: $why")
+        }
         return Ready { status: 1 }
     }
     if bloody.cli.starter.exists("main.blood") {
         std.sys.Stdio.eprintln("bloody: note: this folder has a main.blood too; what is in ${bloody.settings.FILE} counts here, and `blood run` is for the other")
     }
     let made = bloody.settings.load(bloody.settings.FILE)
+    if made.problems.len() > 0 && as_json {
+        std.sys.Stdio.write_out(bloody.found_as_json(0, made.problems, [])) ?? ()
+        return Ready { status: 1 }
+    }
     if made.problems.len() > 0 {
         for e in made.problems { std.sys.Stdio.eprintln("bloody: ${e.path}: ${e.message}") }
         if made.problems.len() > 1 { std.sys.Stdio.eprintln("bloody: ${made.problems.len()} problems") }

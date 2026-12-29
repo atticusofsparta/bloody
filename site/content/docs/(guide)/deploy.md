@@ -104,12 +104,18 @@ out/
     install/
       index.html          The page at /docs/install
     install.md            The same page as Markdown
+  docs.md                 The pages of the docs as a list, and so for every folder
   assets/                 Stylesheet, script and search index
   404.html
+  404.md                  The same for a program that asked for Markdown
   sitemap.xml
   robots.txt
-  llms.txt                See Pages for language models
+  llms.txt                From here on, see Pages for language models
   llms-full.txt
+  index.md
+  skill.md
+  .well-known/
+    agent-skills/
 :::
 
 Everything in `public` is copied to the top of `out`. A file there with the name of one above takes its place, such as your own
@@ -127,8 +133,94 @@ Any host that serves files will do. Two things to look for:
   `try_files $uri $uri/index.html` do.
 - `404.html` should be shown for addresses that lead nowhere.
 
+When you copy the folder, copy what starts with a dot too: programs look in `.well-known`.
+
 The addresses of the stylesheet, the script and the search index have a hash of their contents in them, so a host may let browsers keep
 `/assets` for good.
+
+### On a server of your own [#serve-it-yourself]
+
+`bloody serve` is a web server for the folder that a build wrote. Next to files it does what a static host can't:
+
+- A program that asks for Markdown, with `Accept: text/markdown`, gets the Markdown of a page at the page's own address.
+- [Agents search and read the docs](./language-models.md#mcp) over MCP, at `/mcp` and `/api/mcp`.
+- `/api/search?q=words` answers a search as JSON.
+- Addresses of folders lead on to their first page without a page in between, and an address with a slash too many to the right one.
+- An address of Markdown that leads nowhere answers a few lines with the pages that may be meant.
+
+It compresses text, answers `304` when a browser has the page already, and lets browsers keep files with a hash in their address. It
+speaks plain HTTP, so put it behind the proxy that has your certificate, such as nginx or Caddy.
+
+```console
+$ bloody serve out --port 3000
+bloody: serving 4 pages from out on http://localhost:3000/
+bloody: MCP server at /mcp
+bloody: MCP server at /api/mcp
+```
+
+The program that you download holds all that it needs, so a container needs no system around it:
+
+```dockerfile title="Dockerfile"
+FROM scratch
+COPY bloody /bloody
+COPY out /out
+EXPOSE 3000
+ENTRYPOINT ["/bloody", "serve", "/out", "--host", "0.0.0.0"]
+```
+
+When the container is told to stop, it finishes the answers it began and ends. After a new build, start it again: it reads which files
+there are when it starts.
+
+For a site with [`root`](#in-a-folder-of-a-host), hand the whole path on. With `"root": "/docs"` behind nginx:
+
+```text title="nginx.conf"
+location /docs {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+}
+```
+
+Its MCP server is then at `/docs/mcp`. [`serve`](./reference/settings.md#serve) in `bloody.json` has it elsewhere, or not at all.
+
+### Markdown at a page's own address [#hosting-rules]
+
+Some coding agents ask for a page with `Accept: text/markdown`. They can read its Markdown, which is a small part of the size of its HTML.
+`bloody serve` answers that by itself. Another host has to be told, and `bloody hosting` writes what it needs to know:
+
+| Host | Write the rules with | Then |
+|---|---|---|
+| Vercel | `bloody hosting vercel > public/vercel.json` | Build, and publish the folder `out` as it is, with `vercel deploy out` |
+| Cloudflare Pages | `bloody hosting cloudflare > public/_worker.js` | Build and publish |
+| Netlify | `bloody hosting netlify > netlify/edge-functions/markdown.js`, in a folder that you make first | Publish from the folder of the project |
+
+With a site in Blood it is `blood run -- hosting vercel`. The rules are yours from then on: add your own to them. Those for Vercel hold
+addresses of your site, so write them again after a change of `root`, `base_url`, the languages or the routes.
+
+An address of Markdown that leads nowhere gets a few lines that name the list of all pages, and not a whole page of HTML. That does not
+work on Netlify.
+
+On Cloudflare Pages the worker is asked for every file, and a plan has a number of requests a day. To leave out those that need no rule,
+write this to `public/_routes.json`:
+
+```json title="public/_routes.json"
+{ "version": 1, "include": ["/*"], "exclude": ["/assets/*"] }
+```
+
+With nginx on a server of your own, run [`bloody serve`](#serve-it-yourself) and have nginx pass everything on to it. It needs no such rules then.
+
+GitHub Pages takes no rules. Agents find the Markdown there by [`llms.txt`](./language-models.md) and by the addresses with `.md`, which
+work on every host.
+
+To see whether it works, ask for a page as an agent does:
+
+```console
+$ curl -sI -H "Accept: text/markdown" https://tidy.example.com/docs/install
+HTTP/2 200
+content-type: text/markdown; charset=utf-8
+vary: Accept
+```
+
+We test these rules against a built site with stand-ins for the hosts, so ask your site as above once it is published.
 
 ### GitHub Pages
 
@@ -169,10 +261,10 @@ one that builds:
 
 ```yaml
       - name: Get Bloody
-        run: curl -fsSL https://github.com/madster456/bloody/releases/download/v0.2.0/bloody-0.2.0-linux-x64.tar.gz | tar -xz -C /tmp
+        run: curl -fsSL https://github.com/madster456/bloody/releases/download/v0.3.0/bloody-0.3.0-linux-x64.tar.gz | tar -xz -C /tmp
       - name: Build the site
         working-directory: docs
-        run: /tmp/bloody-0.2.0-linux-x64/bloody build
+        run: /tmp/bloody-0.3.0-linux-x64/bloody build
 ```
 
 If the site is all there is in the repository, leave out the lines with `working-directory` and the `with` over the first, and write `path: out`.

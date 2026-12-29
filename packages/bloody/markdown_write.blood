@@ -560,6 +560,8 @@ priv struct Page {
     /// How many blocks that can hold headings are open.
     depth: u64
     in_link: bool
+    /// Where the last table ends that has been reached.
+    table_end: u64
     /// The depth of the open block that is marked `data-example`, or 0 outside of one. What such a
     /// block shows is not what the page says: its headings are not the page's, and search does not
     /// find its text.
@@ -600,6 +602,7 @@ priv fn write(move parsed: str, mut st: Pre, opts: Options) -> Rendered {
         steps: [],
         depth: 0,
         in_link: false,
+        table_end: 0,
         example: 0,
         listed: [],
         warnings: st.warnings.clone(),
@@ -790,7 +793,8 @@ priv fn walk(mut w: Page, html: str, from: u64, to: u64, mut st: Pre, opts: Opti
         }
         if name == "table" {
             copy_to(mut w, html, lt)
-            w.out.push_str("<div class=\"bd-table\">")
+            w.table_end = bloody.html.find_or_end(html, "</table>", lt)
+            w.out.push_str(if is_wide(html[lt..w.table_end]) { "<div class=\"bd-table\" data-wide>" } else { "<div class=\"bd-table\">" })
         } else if name == "a" {
             write_link(mut w, html, lt, gt, opts)
         } else if holds_blocks(name) {
@@ -999,7 +1003,57 @@ priv fn code_of(fence: Fence, text: str) -> bloody.highlight.Code {
     code
 }
 
-/// Highlights inline code that names its language, as in `let x = 1{:blood}`.
+/// The longest code in a table that stays on one line, in bytes. Longer code takes the room of
+/// the columns beside it.
+priv const ONE_LINE: u64 = 24
+
+/// Whether `code`, as HTML, is too long for one line of a table's cell.
+priv fn is_long(code: str) -> bool {
+    code.len() > ONE_LINE && bloody.html.unescape(code).len() > ONE_LINE
+}
+
+/// Whether `table` has three columns or more and a cell with more than a few words, in which case
+/// a phone has no room for its columns side by side.
+priv fn is_wide(table: str) -> bool {
+    let head = bloody.html.find_or_end(table, "</tr>", 0)
+    let columns: u64 = 0
+    let at = bloody.html.find_or_end(table, "<th", 0)
+    while at < head {
+        if !bloody.html.starts_at(table, at, "<thead") { columns += 1 }
+        at = bloody.html.find_or_end(table, "<th", at + 3)
+    }
+    if columns < 3 { return false }
+    let cell = bloody.html.find_or_end(table, "<td", head)
+    while cell < table.len() {
+        let end = bloody.html.find_or_end(table, "</td>", cell)
+        if end - cell > 60 { return true }
+        cell = bloody.html.find_or_end(table, "<td", end)
+    }
+    false
+}
+
+/// Writes long code of a table. It breaks at its spaces, or without any after `_`, `/` and `.`, so
+/// that a name stays readable.
+priv fn push_long_code(mut out: std.bytes.Bytes, code: str) {
+    out.push_str("<code data-long>")
+    if code.contains(" ") {
+        out.push_str(code)
+        return
+    }
+    let from = 0
+    for i in 0..code.len() {
+        let c = code.byte(i)
+        if c == '_' || c == '/' || c == '.' {
+            out.push_str(code[from..i + 1])
+            out.push_str("<wbr>")
+            from = i + 1
+        }
+    }
+    out.push_str(code[from..])
+}
+
+/// Highlights inline code that names its language, as in `let x = 1{:blood}`, and lets long code in
+/// a table take more than one line.
 priv fn write_inline_code(mut w: Page, html: str, lt: u64) -> u64 {
     let close = bloody.html.find_or_end(html, "</code>", lt)
     if close >= html.len() { return lt + 1 }
@@ -1015,10 +1069,15 @@ priv fn write_inline_code(mut w: Page, html: str, lt: u64) -> u64 {
             if w.read < close { w.read = close }
             return close + 7
         }
-        w.out.push_str("<code class=\"bd-inline-code\" data-lang=\"$lang\">")
+        let long = if lt < w.table_end && is_long(code[0..end]) { " data-long" } else { "" }
+        w.out.push_str("<code class=\"bd-inline-code\" data-lang=\"$lang\"$long>")
         bloody.highlight.push_inline(mut w.out, bloody.html.unescape(code[0..end]), lang)
         w.copied = close
         if w.read < close { w.read = close }
+    } else if lt < w.table_end && is_long(code) {
+        copy_to(mut w, html, lt)
+        push_long_code(mut w.out, code)
+        w.copied = close
     }
     close + 7
 }

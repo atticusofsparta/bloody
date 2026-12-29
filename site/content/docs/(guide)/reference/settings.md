@@ -123,6 +123,18 @@ An address is enough, together with the `origin` of the site: `{ "origin": "http
 
 ::settings[feed]
 
+## Publisher [#publisher]
+
+Search engines read it as the author and the publisher of every page, so leave it out when that isn't true. It needs the site's `origin`.
+
+::settings[publisher]
+
+## Serve [#serve]
+
+What [`bloody serve`](../deploy.md#serve-it-yourself) answers besides the pages. It counts from the next build on.
+
+::settings[serve]
+
 ## Feedback [#feedback]
 
 ::settings[feedback]
