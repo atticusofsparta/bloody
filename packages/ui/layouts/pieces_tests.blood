@@ -237,3 +237,15 @@ test "the page does not wait for the layout of a closed drawer" {
     assert LAYOUT_SCRIPT.contains("if (open) { if (tree) tree.bdPlace();")
     assert LAYOUT_SCRIPT.contains("if (tree.bdPlaced) save('sessionStorage', 'bd-scroll'")
 }
+
+test "a phone paints an article before what is far below has a layout" {
+    // Only while `data-late` is there, and only on a page that starts at its top.
+    assert ARTICLE_STYLE.contains(":root[data-late] .bd-prose > :nth-child(n + 9) { content-visibility: auto;")
+    assert THEME_SCRIPT.contains("matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late=''")
+    // The same blocks get their layout in steps, and then nothing is left of it.
+    assert LAYOUT_SCRIPT.contains("all('.bd-prose > :nth-child(n + 9)')") && LAYOUT_SCRIPT.contains("delete root.dataset.late;")
+    // A link to a heading and a printout need the real heights, with and without the script.
+    for end in ["addEventListener('click',o,true)", "addEventListener('beforeprint',o)", "addEventListener('load',function(){if(!r.bdLate)o()})"] {
+        assert THEME_SCRIPT.contains(end)
+    }
+}

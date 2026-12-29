@@ -3,8 +3,11 @@
 namespace bloody.ui
 
 /// Runs in `<head>` before the page paints, so nothing the reader chose flashes in late: the
-/// theme, the hidden sidebar and the closed banner.
-pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac=''})()"#
+/// theme, the hidden sidebar and the closed banner. On a phone it also lets the browser leave out
+/// the layout of what is far below the window, on a page that starts at its top. That ends within
+/// moments: see `LAYOUT_SCRIPT`. A click or a printout ends it at once, and so does a script that
+/// did not arrive.
+pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';try{if(matchMedia('(max-width: 879.98px)').matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}}catch(e){}})()"#
 
 /// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
 /// left them, and scrolls the tree to where it was. A closed drawer has no layout at first, so that
@@ -22,6 +25,23 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   function typing(e) { var t = e.target; return t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !/^(radio|checkbox|button)$/.test(t.type)); }
   requestAnimationFrame(function () { requestAnimationFrame(function () { root.dataset.ready = ''; }); });
   function idle(f) { if (window.requestIdleCallback) requestIdleCallback(f); else setTimeout(f, 300); }
+
+  // On a phone the article paints before what is far below it has a layout. That gets one now, a few
+  // blocks in each frame, and from then on the page is like any other.
+  if ('late' in root.dataset) {
+    var late = all('.bd-prose > :nth-child(n + 9)'), next = 0;
+    root.bdLate = true;
+    var some = function () {
+      for (var began = performance.now(); next < late.length && performance.now() - began < 10; next++) {
+        late[next].style.contentVisibility = 'visible';
+        late[next].offsetHeight;
+      }
+      if (next < late.length && 'late' in root.dataset) return requestAnimationFrame(some);
+      delete root.dataset.late;
+      late.forEach(function (el) { el.style.contentVisibility = ''; if (!el.getAttribute('style')) el.removeAttribute('style'); });
+    };
+    requestAnimationFrame(some);
+  }
 
   // The theme: light, dark, or whatever the system says
   var system = matchMedia('(prefers-color-scheme: dark)');
