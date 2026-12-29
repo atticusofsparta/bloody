@@ -345,7 +345,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
   }
 
   // The graph of the site's pages. When there are more than fit the stage, a folder of them is
-  // one square, which opens to what it holds.
+  // one dot, which opens to what it holds.
   function pathOf(url) { return new URL(url, location.href).pathname.replace(/(\/index)?(\.html)?\/*$/, ''); }
   function drawGraph(fig, stage, pages, ties) {
     var canvas = make('canvas'), pen = canvas.getContext('2d'), list = make('div', 'bd-graph-list');
@@ -507,14 +507,24 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
         pen.stroke();
       });
       nodes.forEach(function (n) {
-        var s = n.size, x = Math.round(n.sx - s / 2), y = Math.round(n.sy - s / 2);
+        var r = n.size / 2, x = n.sx, y = n.sy, shade = ink(n.here || n === hover ? 'ink' : 'muted');
+        var disc = function (radius) { pen.beginPath(); pen.arc(x, y, radius, 0, 2 * Math.PI); };
         pen.globalAlpha = close(n) ? 1 : 0.3;
-        pen.fillStyle = ink(n.here ? 'accent' : n === hover ? 'ink' : 'muted');
-        if (n.cells) {
-          // A folder is a block of small squares, on a ground that keeps the lines out
-          for (var i = 0; i < n.cells * n.cells; i++) pen.fillRect(x + i % n.cells * 5, y + Math.floor(i / n.cells) * 5, 4, 4);
-        } else pen.fillRect(x, y, s, s);
-        taken.push([x - 2, y - 2, x + s + 2, y + s + 2]);
+        // A folder is a dot in a ring, and so is the page being read, on a ground that keeps the lines out
+        var ring = n.cells ? r : n.here ? r + 3.5 : 0;
+        if (ring) {
+          pen.fillStyle = ink('inset');
+          pen.strokeStyle = shade;
+          pen.lineWidth = 1.5;
+          disc(ring);
+          pen.fill();
+          pen.stroke();
+        }
+        pen.fillStyle = shade;
+        disc(n.cells ? r - 4 : r);
+        pen.fill();
+        r = Math.max(r, ring) + 2;
+        taken.push([x - r, y - r, x + r, y + r]);
       });
       pen.font = '500 12px ' + getComputedStyle(fig).fontFamily;
       pen.textAlign = 'center';
@@ -526,8 +536,8 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
         if (!close(n)) return;
         var name = n.pages ? n.title + ' (' + n.pages.length + ')' : n.title, w = pen.measureText(name).width;
         var x = Math.max(w / 2 + 4, Math.min(width - w / 2 - 4, n.sx)), y, box;
-        // Under its square, or over it where something else is in the way
-        var free = [n.sy + n.size / 2 + 14, n.sy - n.size / 2 - 6].some(function (line) {
+        // Under its dot, or over it where something else is in the way
+        var far = n.size / 2 + (n.here ? 4 : 0), free = [n.sy + far + 14, n.sy - far - 6].some(function (line) {
           y = line;
           box = [x - w / 2 - 3, y - 11, x + w / 2 + 3, y + 4];
           return y > 12 && y < height - 4 && !taken.some(function (t) { return box[0] < t[2] && box[2] > t[0] && box[1] < t[3] && box[3] > t[1]; });
@@ -547,7 +557,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
     // A canvas cannot read `var()` or `light-dark()`. Each color is given to an element and read
     // back from it, as the browser worked it out for this theme.
     function mix() {
-      ['accent', 'ink', 'muted', 'line-strong', 'inset'].forEach(function (name) {
+      ['ink', 'muted', 'line-strong', 'inset'].forEach(function (name) {
         stage.style.color = 'var(--bd-' + name + ')';
         shades[name] = getComputedStyle(stage).color;
       });

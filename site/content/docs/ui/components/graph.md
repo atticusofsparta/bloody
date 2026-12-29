@@ -14,7 +14,7 @@ let html = bloody.ui.graph(bloody.Props {
 ```
 :::
 
-Drag a page to move it, or follow it with a click. On a site with more pages than fit, a folder is a block of small squares,
+Drag a page to move it, or follow it with a click. On a site with more pages than fit, a folder is a dot in a ring,
 and a click opens it. The folders around the page you are on start open.
 
 ## When to use it
@@ -52,7 +52,7 @@ in a page's text. The sidebar's do not.
 
 ## Restyle it
 
-The drawing takes its colors from the tokens: `--bd-muted` for a page, `--bd-accent` for the one you are on, `--bd-line-strong` for a link.
+The drawing takes its colors from the tokens: `--bd-muted` for a page, `--bd-ink` for the one you are on, `--bd-line-strong` for a link.
 
 | Class | What it is |
 |---|---|
