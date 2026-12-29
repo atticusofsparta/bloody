@@ -376,6 +376,7 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         if added is .Some(at) { ld.pages[at].listed = false }
     }
 
+    let folders = folder_starts(ld)
     let media: Map<str, str> = Map.new()
     for file in held.media { media.insert(decode_address(address_of(ld.base_url, file)), file.clone()) }
     let all: Vec<Alternate> = []
@@ -389,6 +390,7 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         pages: ld.pages,
         tree: loaded.nodes,
         roots: ld.roots,
+        folders,
         media,
         included: held.included.clone(),
         lang,
@@ -399,6 +401,23 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         notes: ld.notes,
         icons: ld.icons,
     }
+}
+
+/// `Source.folders`: the addresses that are the start of a page's and lead to no page themselves.
+priv fn folder_starts(ld: Loader) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let top = address_of(ld.base_url, "")
+    // The pages are in reading order, so the first one met in a folder is where it starts.
+    for page in ld.pages {
+        if !page.listed { continue }
+        let folder = parent_of(page.path)
+        while folder.len() > 0 {
+            let url = address_of(ld.base_url, folder)
+            if url != top && !ld.by_url.contains(url) && !out.contains(url) { out.insert(url, page.url.clone()) }
+            folder = parent_of(folder)
+        }
+    }
+    out
 }
 
 /// Where one of `Site.tabs` leads in the site's current language.

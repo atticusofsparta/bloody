@@ -220,6 +220,34 @@ test "a group folder adds nothing to addresses" {
     }
 }
 
+/// Every folder's address and where it leads.
+priv fn folders_of(src: Source) -> str {
+    let all: Vec<str> = []
+    for url in src.folders.keys_view() { all.push("$url ${src.folders.lookup(url) ?? ""}") }
+    all.sort()
+    std.text.join(all, "; ")
+}
+
+test "the address of a folder without a page leads to the first page in it" {
+    provide { std.sys.MemFs } {
+        let site = made_of([
+            page_file("index.md"), page_file("api/index.md"), page_file("api/a.md"), page_file("(more)/writing/b.md"), page_file("(more)/writing/a.md"),
+            meta_file("(more)/writing/meta.json", "{\"pages\":[\"b\",\"!a\",\"in depth\"]}"), page_file("(more)/writing/in depth/deep/x.md"),
+        ])
+        let src = site.load()?
+        // A folder with a page, and one in parentheses, has nothing to add. The rest follow the sidebar's order.
+        assert folders_of(src) == "/docs/writing /docs/writing/b; /docs/writing/in%20depth /docs/writing/in%20depth/deep/x; /docs/writing/in%20depth/deep /docs/writing/in%20depth/deep/x"
+        site.files = [page_file("guide/a.md")]
+        // The docs' own address is `Source.start`'s to answer.
+        assert folders_of(site.load()?) == "/docs/guide /docs/guide/a"
+        site.base_url = "/"
+        assert folders_of(site.load()?) == "/guide /guide/a"
+        // A folder with only pages that no `meta.json` lists stays out of sight.
+        site.files.push(meta_file("meta.json", "{\"pages\":[\"!guide\"]}"))
+        assert folders_of(site.load()?) == ""
+    }
+}
+
 test "two pages with one address are an error that names both" {
     provide { std.sys.MemFs } {
         let why = load_error(made_of([page_file("(a)/x.md"), page_file("(b)/x.md")]))
