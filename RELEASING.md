@@ -1,9 +1,12 @@
 # Releasing Bloody
 
-A release is a Git tag, `v0.1.0`, and nothing else. Blood has no registry: a site names this repository and
-a tag in its `package.blood`, and `blood pkg lock` fetches the packages at that tag. People start a site with
-`new.blood`, at an address that has the tag in it, and that file names the same tag. The program `bloody`, for
-sites with a `bloody.json`, is a file of the release on GitHub, which has to be built and uploaded.
+A release has two parts:
+
+- **The Git tag**, such as `v0.1.0`, for sites that are programs in Blood. Blood has no registry: a site names this
+  repository and a tag in its `package.blood`, and `blood pkg lock` fetches the packages at that tag. People start
+  such a site with `new.blood`, at an address that has the tag in it, and that file names the same tag.
+- **The program `bloody`**, for sites with a `bloody.json`. It is a file of the release on GitHub, which has to be
+  built and uploaded. `install.sh` downloads it.
 
 ## The steps
 
