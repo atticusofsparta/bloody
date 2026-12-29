@@ -1,0 +1,410 @@
+/// `serve`: a built site on the network, for as long as the system lets it. It stands behind a proxy or
+/// alone in a container, so it is one program that needs nothing but the folder a build wrote, takes
+/// what anybody may send, and ends in order when it is told to.
+///
+/// One loop answers all connections, each as it is ready, so a slow one holds up no other.
+namespace bloody
+
+/// A connection to somebody.
+priv struct Caller {
+    fd: i32
+    came: Incoming
+    /// What is being sent, and how much of it has been.
+    reply: std.bytes.Bytes
+    sent: u64 = 0
+    /// The rest of the answer, in a file that is too big to hold: where it is, and what of it is left.
+    file: str = ""
+    from: u64 = 0
+    left: u64 = 0
+    /// Whether the connection is closed after the next answer, and whether that is being sent.
+    last: bool = false
+    closes: bool = false
+    /// Whether the caller sends nothing more.
+    ended: bool = false
+    done: bool = false
+    /// When something last arrived or left.
+    active: u64
+    /// When the request that is arriving began, or 0.
+    began: u64 = 0
+    /// Whether the system tells of room for more of the reply, and not of requests.
+    waits: bool = false
+}
+
+/// How long a connection may do nothing between two requests: longer than the proxies in front keep
+/// theirs, which is a minute with nginx, so that they do not send into one that is just being closed.
+priv const REST_NS: u64 = 75_000_000_000
+
+/// How long a request may take to arrive, however it is dripped, and how long a caller may take nothing
+/// of its answer.
+priv const ARRIVE_NS: u64 = 20_000_000_000
+priv const STALL_NS: u64 = 30_000_000_000
+
+/// How long open answers have to end when the program is told to. Docker waits 10 seconds, and then
+/// stops it by force.
+priv const FAREWELL_NS: u64 = 5_000_000_000
+
+/// How many connections there are at the most. Beyond them, the one that has rested longest makes room.
+priv const CALLERS: u64 = 1000
+
+/// How long the server takes no new connections when there is no room for one.
+priv const FULL_NS: u64 = 100_000_000
+
+/// How much of a big file is read at a time.
+priv const PIECE: u64 = 262_144
+
+// Whom the system says something is ready for. A connection is its descriptor and `FIRST`.
+priv const ENDING: u64 = 1
+
+/// Serves the site that `build` wrote to `dir`, until the program is told to stop with the signal `TERM`
+/// or `INT`. It answers with the pages and their Markdown, and with search and an MCP server at the
+/// addresses in `Site.serve`. The site's sources and settings are not needed.
+pub fn serve_built(dir: str, at: Listen) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, bloody.Watch } fails { Error } {
+    // First, so that nothing is missed that comes while the site is read.
+    let signals = std.sys.Signals.open([.Term, .Int]) ?? fail Error { path: "", message: "the system does not tell when to stop" }
+    try {
+        let h = open_hosted(dir)?
+        let (listener, port) = open_port(at)?
+        let shown = if at.host == "0.0.0.0" || at.host == "127.0.0.1" { "localhost" } else { at.host.clone() }
+        say(.Info, "", "serving ${h.record.pages.len()} pages from $dir on http://$shown:$port${if h.record.root.len() > 0 { h.record.root.clone() } else { "/" }}")
+        for url in h.record.mcp { std.sys.Stdio.eprintln("bloody: MCP server at $url") }
+        answer_callers(std.os.into_raw(move listener), signals, mut h)?
+    } catch {
+        e => {
+            signals.close() ?? ()
+            fail e
+        }
+    }
+    signals.close() ?? ()
+}
+
+/// Answers every connection to `listener` until there is a signal, and then ends what is open.
+priv fn answer_callers(listener: i32, signals: std.sys.SignalWatcher, mut h: Hosted) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, bloody.Watch } fails { Error } {
+    let queue = std.sys.Poll.open() ?? fail Error { path: "", message: "the system gives no way to wait for connections" }
+    let readable = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register(mut queue, listener, std.sys.Token { raw: LISTENER }, readable) ?? fail Error { path: "", message: "the system does not tell of connections" }
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) {
+        std.sys.Poll.register_fd(mut queue, fd, std.sys.Token { raw: ENDING }, readable) ?? fail Error { path: "", message: "the system does not tell when to stop" }
+    }
+    let ready: Vec<std.sys.PollEvent> = []
+    let callers: Vec<Caller> = []
+    let until: u64 = 0
+    // When new connections are taken again, or 0 when they are.
+    let full: u64 = 0
+    while true {
+        let now = std.sys.Clock.now()
+        let next = if until > 0 { until } else if full > 0 { full } else { u64.MAX }
+        for c in callers { next = std.num.min(next, due(c)) }
+        let _ = std.sys.Poll.wait(mut queue, mut ready, if next == u64.MAX { .None } else { .Some(next.saturating_sub(now)) }) ?? 0
+        now = std.sys.Clock.now()
+        let new = false
+        let stop = false
+        for one in ready {
+            if one.token.raw == LISTENER {
+                new = true
+            } else if one.token.raw == ENDING {
+                while (std.sys.Signals.try_recv(signals) ?? .None) is .Some(_) { stop = true }
+            } else {
+                let fd = (one.token.raw - FIRST).to_i32()
+                for c in mut callers {
+                    if c.fd != fd || c.done { continue }
+                    attend(mut queue, mut h, mut c, one.error || one.hangup, now)
+                    break
+                }
+            }
+        }
+        // After those that are here, since closing one frees a descriptor that the next may get.
+        close_done(mut queue, mut callers, now)
+        if full > 0 && now >= full && until == 0 {
+            full = 0
+            std.sys.Poll.modify(mut queue, listener, std.sys.Token { raw: LISTENER }, readable) ?? ()
+            new = true
+        }
+        if new && until == 0 && !take_callers(mut queue, mut h, listener, mut callers, now) {
+            // The system would say again and again that somebody waits.
+            full = now + FULL_NS
+            std.sys.Poll.modify(mut queue, listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.empty()) ?? ()
+        }
+        if stop && until == 0 {
+            until = now + FAREWELL_NS
+            std.sys.Poll.deregister(mut queue, listener) ?? ()
+            std.sys.Net.close(std.os.from_raw(listener)) ?? ()
+            // Who waits for an answer still gets it. The others are only resting.
+            for c in mut callers {
+                c.last = true
+                if !is_sending(c) && !is_arriving(c.came) { c.done = true }
+            }
+        }
+        close_done(mut queue, mut callers, now)
+        if until > 0 && (callers.len() == 0 || now >= until) {
+            for c in mut callers { c.done = true }
+            close_done(mut queue, mut callers, now)
+            say(.Info, "", "stopped")
+            return
+        }
+    }
+}
+
+/// Whether an answer is on its way to `c`.
+priv fn is_sending(c: Caller) -> bool { c.sent < c.reply.len() || c.left > 0 }
+
+/// When `c` has had its time.
+priv fn due(c: Caller) -> u64 {
+    if is_sending(c) { return c.active + STALL_NS }
+    if c.began > 0 { c.began + ARRIVE_NS } else { c.active + REST_NS }
+}
+
+/// Reads what `c` sent, answers it, and sends what there is room for.
+priv fn attend(mut queue: std.sys.Poller, mut h: Hosted, mut c: Caller, broken: bool, now: u64) needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    // While it is told of an answer it is not read from, so nobody can pile up requests.
+    if !is_sending(c) {
+        take_bytes(mut c, now)
+    } else if broken {
+        c.done = true
+    }
+    while !c.done {
+        if is_sending(c) && !push_out(mut c, now) { break }
+        if c.done { break }
+        if c.closes {
+            c.done = true
+            break
+        }
+        if !take_request(mut h, mut c, now) { break }
+    }
+    if c.done { return }
+    if c.ended && !is_sending(c) {
+        c.done = true
+        return
+    }
+    let waits = is_sending(c)
+    if waits == c.waits { return }
+    c.waits = waits
+    let interest = std.sys.Interest.of(if waits { .Writable } else { .Readable })
+    std.sys.Poll.modify(mut queue, c.fd, std.sys.Token { raw: c.fd.to_u64() + FIRST }, interest) ?? { c.done = true }
+    // What had arrived meanwhile is told of again, since the system tells of what is there.
+}
+
+/// Reads what has arrived from `c`, as much as one request may have.
+priv fn take_bytes(mut c: Caller, now: u64) needs { std.sys.Net } {
+    let most = HEAD_MOST + BODY_MOST
+    while !c.done && !c.ended && c.came.got.len() < most {
+        let fd = std.os.from_raw(c.fd)
+        let more = try {
+            let n = std.sys.Net.recv_upto(fd, mut c.came.got, 65536)?
+            if n == 0 { c.ended = true }
+            n > 0
+        } catch {
+            std.sys.IoError { kind, path: _ } => {
+                if !(kind is .WouldBlock) { c.done = true }
+                false
+            }
+        }
+        let _ = std.os.into_raw(move fd)
+        if !more { return }
+        c.active = now
+        if c.began == 0 { c.began = now }
+    }
+}
+
+/// Answers the next request that has arrived whole from `c`. Answers whether there was something to
+/// send.
+priv fn take_request(mut h: Hosted, mut c: Caller, now: u64) -> bool needs { std.sys.Fs } {
+    match next_request(mut c.came) {
+        .Partly => {
+            if !is_arriving(c.came) { c.began = 0 }
+            false
+        }
+        .Asks => {
+            c.reply.clear()
+            c.reply.push_str("HTTP/1.1 100 Continue\r\n\r\n")
+            c.sent = 0
+            true
+        }
+        .Refused { status, why } => {
+            // Nothing after it can be told apart.
+            c.last = true
+            reply_with(mut c, Answer { status, head: "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n", body: std.bytes.of_str("$why\n") }, false)
+            true
+        }
+        .Whole(request) => {
+            c.began = if c.came.got.len() > 0 { now } else { 0 }
+            if !request.keep { c.last = true }
+            reply_with(mut c, answer_request(mut h, request), request.method == "HEAD")
+            true
+        }
+    }
+}
+
+/// The answer to `request`.
+priv fn answer_request(mut h: Hosted, request: Request) -> Answer needs { std.sys.Fs } {
+    let path = decode_address(request.target[0..bloody.html.find_or_end(request.target, "?", 0)].clone())
+    if path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    // A page of the docs that has the same address goes before what is said of the server.
+    let is_page = h.pages.contains(path) && request.method != "POST" && request.method != "OPTIONS" && !header_of(request, "accept").contains("text/event-stream")
+    if h.record.mcp.contains(path) && !is_page { return answer_mcp(h, request) }
+    if request.method != "GET" && request.method != "HEAD" && !(h.record.search == path && request.method == "OPTIONS") {
+        return Answer { status: 405, head: "Allow: GET, HEAD\r\nContent-Type: text/plain; charset=utf-8\r\n", body: std.bytes.of_str("Only GET is answered here.\n") }
+    }
+    if path == h.record.search && !is_page && path.len() > 0 { return answer_search(h, request) }
+    answer_file(mut h, request)
+}
+
+/// Puts `answer` in the way of `c`.
+priv fn reply_with(mut c: Caller, answer: Answer, head_only: bool) {
+    let out = std.bytes.Bytes.with_capacity((if head_only { 0 } else { answer.body.len() }) + answer.head.len() + 200)
+    out.push_str("HTTP/1.1 ")
+    out.push_u64(answer.status)
+    out.push_byte(' ')
+    out.push_str(reason_of(answer.status))
+    out.push_str("\r\n")
+    out.push_str(answer.head)
+    if answer.vary.len() > 0 {
+        out.push_str("Vary: ")
+        out.push_str(answer.vary)
+        out.push_str("\r\n")
+    }
+    out.push_str("X-Content-Type-Options: nosniff\r\n")
+    let size = if answer.file.len() > 0 { answer.size } else { answer.body.len() }
+    // These two have no body by themselves, and a length would be that of the file.
+    if answer.status != 304 && answer.status != 204 {
+        out.push_str("Content-Length: ")
+        out.push_u64(size)
+        out.push_str("\r\n")
+    }
+    c.closes = c.last
+    if c.last { out.push_str("Connection: close\r\n") }
+    out.push_str("\r\n")
+    if !head_only { out.push_bytes(answer.body) }
+    c.reply = out
+    c.sent = 0
+    c.file = ""
+    c.left = 0
+    if !head_only && answer.file.len() > 0 {
+        c.file = answer.file.clone()
+        c.from = answer.from
+        c.left = answer.size
+    }
+}
+
+priv fn reason_of(status: u64) -> str {
+    for (code, text) in [(202u64, "Accepted"), (204, "No Content"), (206, "Partial Content"), (304, "Not Modified"), (307, "Temporary Redirect"), (308, "Permanent Redirect"), (403, "Forbidden"), (408, "Request Timeout"), (413, "Content Too Large"), (415, "Unsupported Media Type"), (416, "Range Not Satisfiable"), (431, "Request Header Fields Too Large"), (501, "Not Implemented"), (505, "HTTP Version Not Supported")] {
+        if code == status { return text.clone() }
+    }
+    status_text(status)
+}
+
+/// Sends `c` as much as it takes. Answers whether all of it has left.
+priv fn push_out(mut c: Caller, now: u64) -> bool needs { std.sys.Fs, std.sys.Net } {
+    while !c.done && is_sending(c) {
+        if c.sent == c.reply.len() && !read_on(mut c) { return false }
+        let fd = std.os.from_raw(c.fd)
+        let took = try { std.sys.Net.send_from(fd, c.reply, c.sent)? } catch {
+            std.sys.IoError { kind, path: _ } => {
+                // Whoever hangs up half way does not want the rest.
+                if !(kind is .WouldBlock) { c.done = true }
+                0
+            }
+        }
+        let _ = std.os.into_raw(move fd)
+        if took == 0 { return false }
+        c.sent += took
+        c.active = now
+    }
+    if !c.done {
+        // An open connection that rests should cost little.
+        c.reply = std.bytes.Bytes.new()
+        c.sent = 0
+    }
+    !c.done
+}
+
+/// Reads the next piece of the file that `c` gets. Answers whether there was one.
+priv fn read_on(mut c: Caller) -> bool needs { std.sys.Fs } {
+    let piece = std.num.min(c.left, PIECE)
+    let got = try {
+        let fd = std.sys.Fs.open(c.file, .Read)?
+        let bytes = std.bytes.Bytes.with_capacity(piece)
+        let n = std.sys.Fs.read_at(fd, c.from, piece, mut bytes) ?? 0
+        std.sys.Fs.close(move fd) ?? ()
+        if n == 0 { bytes.clear() }
+        bytes
+    } catch { std.sys.IoError { .. } => std.bytes.Bytes.new() }
+    if got.len() == 0 {
+        // The file got shorter than was promised, which only ending the connection can say.
+        c.done = true
+        return false
+    }
+    c.from += got.len()
+    c.left -= got.len()
+    c.reply = got
+    c.sent = 0
+    true
+}
+
+/// Takes the connections that wait. Answers whether there was room for all of them.
+priv fn take_callers(mut queue: std.sys.Poller, mut h: Hosted, listener: i32, mut callers: Vec<Caller>, now: u64) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
+    loop {
+        if callers.len() >= CALLERS && !make_room(mut queue, mut callers, now) { return false }
+        let from = std.os.from_raw(listener)
+        let more = true
+        let fd = try { std.os.into_raw(std.sys.Net.accept_nonblocking(from)?) } catch {
+            std.sys.IoError { kind, path: _ } => {
+                if kind is .WouldBlock { more = false }
+                -1
+            }
+        }
+        let _ = std.os.into_raw(move from)
+        if !more { return true }
+        if fd < 0 {
+            // A program may have only so many files and connections open, which is less than thought.
+            if !make_room(mut queue, mut callers, now) { return false }
+            continue
+        }
+        let c = Caller { fd, came: new_incoming(), reply: std.bytes.Bytes.new(), active: now }
+        std.sys.Poll.register(mut queue, fd, std.sys.Token { raw: fd.to_u64() + FIRST }, std.sys.Interest.of(.Readable)) ?? { c.done = true }
+        // What a client sends first is mostly here already.
+        if !c.done { attend(mut queue, mut h, mut c, false, now) }
+        callers.push(c)
+        if callers[callers.len() - 1].done { close_done(mut queue, mut callers, now) }
+    }
+}
+
+/// Closes the connection that has rested longest. Answers whether there was one.
+priv fn make_room(mut queue: std.sys.Poller, mut callers: Vec<Caller>, now: u64) -> bool needs { std.sys.Net, std.sys.Poll } {
+    let oldest: Option<u64> = .None
+    for i in 0..callers.len() {
+        if is_sending(callers[i]) || callers[i].began > 0 { continue }
+        let first = oldest ?? i
+        if callers[i].active <= callers[first].active { oldest = .Some(i) }
+    }
+    let .Some(i) = oldest else { return false }
+    callers[i].done = true
+    close_done(mut queue, mut callers, now)
+    true
+}
+
+/// Closes the connections that are done, and those whose time is over.
+priv fn close_done(mut queue: std.sys.Poller, mut callers: Vec<Caller>, now: u64) needs { std.sys.Net, std.sys.Poll } {
+    let i: u64 = 0
+    while i < callers.len() {
+        if !callers[i].done && now >= due(callers[i]) {
+            callers[i].done = true
+            if callers[i].began > 0 && !is_sending(callers[i]) { send_word(callers[i].fd, "HTTP/1.1 408 Request Timeout\r\nContent-Length: 0\r\nConnection: close\r\n\r\n") }
+        }
+        if callers[i].done {
+            std.sys.Poll.deregister(mut queue, callers[i].fd) ?? ()
+            std.sys.Net.close(std.os.from_raw(callers[i].fd)) ?? ()
+            let _ = callers.try_remove(i)
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// Sends a few words to who may not listen any more.
+priv fn send_word(raw: i32, text: str) needs { std.sys.Net } {
+    let fd = std.os.from_raw(raw)
+    let bytes = std.bytes.Bytes.with_capacity(text.len())
+    bytes.push_str(text)
+    let _ = std.sys.Net.send_from(fd, bytes, 0) ?? 0
+    let _ = std.os.into_raw(move fd)
+}

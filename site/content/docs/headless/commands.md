@@ -13,7 +13,8 @@ icon: terminal
 | `site.problems(sources, rendered)` | What `check` finds |
 | `bloody.build(site)` | Checks everything and writes the site |
 | `bloody.serve(site, at)` | Serves it as `dev` does |
-| `bloody.preview(site, at)` | Serves the built files |
+| `bloody.preview(site, at)` | Serves the built files, to look at them |
+| `bloody.serve_built(folder, at)` | Serves a built site in production, as `serve` does |
 | `site.respond(path)` | The answer of the dev server for one address |
 
 [The API](/docs/api/run) has the rest.

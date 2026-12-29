@@ -64,6 +64,7 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/changelog.sh` | That `CHANGELOG.md` is in order. Lists the commits to the packages that came after its last change |
 | `scripts/version.sh` | That every file names the same release and the same Blood |
 | `scripts/reference.sh --check site` | That the captured API files match the code |
+| `python3 scripts/serve-test.py PROGRAM site/out` | `serve` over the network: with callers that are slow, broken or up to no good, with few open files, and alone in an empty system. Needs Python 3 |
 | `node scripts/search-test.mjs` | The part of search that runs in the browser |
 | `node scripts/dev-test.mjs http://localhost:3000/docs [<its file>]` | How a running dev server treats slow and idle connections and, with the file of the page, how it tells an open page of edits |
 

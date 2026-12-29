@@ -123,6 +123,12 @@ An address is enough, together with the `origin` of the site: `{ "origin": "http
 
 ::settings[feed]
 
+## Serve [#serve]
+
+What [`bloody serve`](../deploy.md#serve-it-yourself) answers besides the pages. It counts from the next build on.
+
+::settings[serve]
+
 ## Feedback [#feedback]
 
 ::settings[feedback]

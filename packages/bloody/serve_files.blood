@@ -1,0 +1,486 @@
+/// What `serve` answers with a file of the built site: which one an address and an `Accept` header ask
+/// for, how long whoever gets it may keep it, and the answer when there is none.
+///
+/// The folder is read once, when `serve` starts. An address is looked up among the files found then, so
+/// none can lead out of the folder.
+namespace bloody
+
+/// What a request is answered with.
+priv struct Answer {
+    status: u64
+    /// The header lines that are not the same for every answer, each ending in `\r\n`.
+    head: str = ""
+    /// Which headers of the request the answer depends on.
+    vary: str = ""
+    body: Vec<u8> = []
+    /// A file that is sent piece by piece, too big to hold: where it is, and which part of it.
+    file: str = ""
+    from: u64 = 0
+    size: u64 = 0
+}
+
+/// A file of the built site.
+priv struct Shelved {
+    path: str
+    size: u64
+    modified: i64
+}
+
+/// A small file as it is sent, with its tag, and once more compressed when that pays.
+priv struct Handy {
+    tag: str
+    plain: Vec<u8>
+    /// Empty when the file is not worth compressing.
+    packed: Vec<u8>
+}
+
+/// A built site, ready to be served.
+priv struct Hosted {
+    record: SiteRecord
+    /// The files by their addresses after `root`, such as `/docs/index.html`.
+    files: Map<str, Shelved>
+    /// The place in `record.pages` of the page at each address.
+    pages: Map<str, u64>
+    moves: Map<str, str>
+    /// The small files that were asked for, how many bytes they are together, and in which order they
+    /// came.
+    loaded: Map<str, Handy>
+    held: u64 = 0
+    order: Vec<str> = []
+    /// Files that `serve` has a word to add to, by their addresses after `root`.
+    changed: Map<str, str>
+    /// Search, for each of the languages.
+    libraries: Vec<bloody.search.Library>
+}
+
+/// Files up to this size are held in memory once they were asked for, this much of them together.
+priv const SMALL: u64 = 8_000_000
+priv const HELD_MOST: u64 = 64_000_000
+
+/// What is smaller does not get smaller by enough.
+priv const WORTH_PACKING: u64 = 700
+
+/// How long a browser may keep what an address with a hash in it leads to, what else a page is made of,
+/// and what may change with the next build: that is asked for again each time, and mostly answered with
+/// `304`.
+priv const FOREVER: str = "public, max-age=31536000, immutable"
+priv const AN_HOUR: str = "public, max-age=3600"
+priv const ASK_AGAIN: str = "public, max-age=0, must-revalidate"
+
+priv const MARKDOWN: str = "text/markdown; charset=utf-8"
+
+/// Reads which files there are in the built site at `dir`.
+priv fn open_hosted(dir: str) -> Hosted needs { std.sys.Fs } fails { Error } {
+    let note = join_path(dir, RECORD)
+    if !file_exists(note) {
+        let why = if file_exists(join_path(dir, MANIFEST)) { "was built by a release without `serve`: run `build` again" } else { "holds no built site: run `build` first, or name the folder that it wrote" }
+        fail Error { path: dir.clone(), message: why }
+    }
+    let record = try { std.json.decode<SiteRecord>(read_text(note)?)? } catch {
+        std.json.Bad { .. } => fail Error { path: note, message: "cannot be read by this release: run `build` again with it" },
+        Error { path, message } => fail Error { path, message },
+    }
+    if record.form != RECORD_FORM { fail Error { path: note, message: "was written by another release: run `build` again with this one" } }
+    let h = Hosted { record, files: Map.new(), pages: Map.new(), moves: Map.new(), loaded: Map.new(), changed: Map.new(), libraries: [] }
+    shelve(mut h, dir, "", 0)?
+    for i in 0..h.record.pages.len() { h.pages.insert(h.record.pages[i].url.clone(), i) }
+    for one in h.record.moves { h.moves.insert(one.url.clone(), one.to.clone()) }
+    for lang in h.record.languages { h.libraries.push(library_of(h, lang)) }
+    tell_of_server(mut h)
+    h
+}
+
+/// Notes the files in the folder `dir`, which are served under `at`.
+priv fn shelve(mut h: Hosted, dir: str, at: str, depth: u64) needs { std.sys.Fs } fails { Error } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { kind, path: _ } => fail io_error(dir, kind, "could not list the folder") }
+    for entry in entries {
+        let name = entry.name
+        // What a build, Git or an editor keeps for itself is nobody else's business.
+        if name.starts_with(".") && name != ".well-known" { continue }
+        let path = join_path(dir, name)
+        // This looks at what a link leads to.
+        let stat = try { std.sys.Fs.stat(path)? } catch { std.sys.IoError { .. } => continue }
+        if stat.kind is .Dir {
+            if depth < 32 { shelve(mut h, path, "$at/$name", depth + 1)? }
+        } else if stat.kind is .File {
+            h.files.insert("$at/$name", Shelved { path, size: stat.len, modified: stat.modified.ns })
+        }
+    }
+}
+
+/// Search in the pages of `lang`.
+priv fn library_of(h: Hosted, lang: str) -> bloody.search.Library needs { std.sys.Fs } {
+    let texts: Vec<str> = []
+    let name = if lang == h.record.languages[0] { "search.json" } else { "search.$lang.json" }
+    if h.files.lookup("/assets/$name") is .Some(file) {
+        let directory = read_text(file.path) ?? ""
+        let id = between(directory, "\"id\":\"", "\"")
+        let n: u64 = 0
+        while h.files.lookup("/assets/search/$id/t$n.json") is .Some(part) {
+            texts.push(read_text(part.path) ?? "")
+            n += 1
+        }
+    }
+    bloody.search.Library.new(bloody.search.read_passages(texts))
+}
+
+priv fn between(text: str, before: str, after: str) -> str {
+    let at = bloody.html.find_or_end(text, before, 0)
+    if at == text.len() { return "" }
+    let from = at + before.len()
+    text[from..bloody.html.find_or_end(text, after, from)].clone()
+}
+
+/// Names the MCP server and search in `llms.txt`. The build does not, since a static host has neither.
+priv fn tell_of_server(mut h: Hosted) needs { std.sys.Fs } {
+    if h.record.mcp.len() == 0 && h.record.search.len() == 0 { return }
+    let said = ""
+    if h.record.mcp.len() > 0 { said.push("To search these docs and read single pages, there is an MCP server at ${h.record.origin}${h.record.mcp[0]} (streamable HTTP, no sign-in).") }
+    if h.record.search.len() > 0 {
+        if said.len() > 0 { said.push(" ") }
+        said.push("`GET ${h.record.origin}${h.record.search}?q=words` answers a search as JSON.")
+    }
+    for url in h.record.told.clone() {
+        let local = local_to(h, url)
+        let .Some(file) = h.files.lookup(local) else { continue }
+        let text = read_text(file.path) ?? continue
+        // After what the site is, and before the first list.
+        let at = bloody.html.find_or_end(text, "\n## ", 0)
+        if at == text.len() { continue }
+        h.changed.insert(local, "${text[0..at]}\n$said\n${text[at..]}")
+    }
+}
+
+/// `path` without the site's `root`.
+priv fn local_to(h: Hosted, path: str) -> str {
+    let root = h.record.root
+    if root.len() > 0 && path == root { return "/" }
+    if root.len() > 0 && path.starts_with("$root/") { return path[root.len()..].clone() }
+    path.clone()
+}
+
+/// Answers a `GET` or `HEAD` for a file or a page.
+priv fn answer_file(mut h: Hosted, request: Request) -> Answer needs { std.sys.Fs } {
+    let query = bloody.html.find_or_end(request.target, "?", 0)
+    let path = decode_address(request.target[0..query].clone())
+    let asked = request.target[query..].clone()
+    let root = h.record.root
+    let markdown = wants_markdown(header_of(request, "accept"))
+    if root.len() > 0 && path != root && !path.starts_with("$root/") {
+        // Whoever opens the server itself, such as when trying it out, means the site.
+        return if path == "/" { sent_on(307, "$root") } else { nothing_at(h, path, markdown) }
+    }
+    let local = local_to(h, path)
+    if h.files.contains(local) { return file_or_page(mut h, request, local, asked) }
+
+    let url = if path.len() > root.len() + 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else if path.len() == 0 { "/" } else { path.clone() }
+    let at = if local.ends_with("/") { local[0..local.len() - 1].clone() } else { local.clone() }
+    if h.moves.lookup(top_of(h, url)) is .Some(to) { return sent_on(307, "$to$asked") }
+    // The top of the site answers with and without its slash, since some proxies add one.
+    if h.files.contains("$at/index.html") {
+        if path != url && at.len() > 0 { return sent_on(308, "${encoded(url)}$asked") }
+        return page_answer(mut h, request, top_of(h, url), "$at/index.html", markdown)
+    }
+    nothing_at(h, path, markdown)
+}
+
+/// `url` as the pages of the site are noted: the top of a site under a root has no slash.
+priv fn top_of(h: Hosted, url: str) -> str {
+    let root = h.record.root
+    if root.len() > 0 && url == "$root/" { root.clone() } else { url.clone() }
+}
+
+/// Answers with the file at `local`, or sends whoever names the file of a page to the page.
+priv fn file_or_page(mut h: Hosted, request: Request, local: str, asked: str) -> Answer needs { std.sys.Fs } {
+    if local.ends_with("/index.html") {
+        let folder = local[0..local.len() - 11].clone()
+        let url = "${h.record.root}$folder"
+        return sent_on(308, "${encoded(if url.len() == 0 { "/" } else { url })}$asked")
+    }
+    let kind = content_type(local)
+    let keep = if local.starts_with("/assets/search/") || asked.contains("v=") && local.starts_with("/assets/") || has_hash(leaf_of(local)) {
+        FOREVER
+    } else if kind.starts_with("image/") || kind.starts_with("font/") || kind.starts_with("video/") {
+        AN_HOUR
+    } else {
+        ASK_AGAIN
+    }
+    let more = ""
+    // The Markdown of a page is the page once more.
+    if local.ends_with(".md") && h.record.origin.len() > 0 {
+        for page in h.record.pages {
+            if "/${page.file}" == local { more = "Link: <${h.record.origin}${encoded(page.url)}>; rel=\"canonical\"\r\n" }
+        }
+    }
+    give(mut h, request, local, Manner { kind, keep, more })
+}
+
+/// Answers with the page at `url`, whose HTML is the file at `local`: as Markdown for who asks for that.
+priv fn page_answer(mut h: Hosted, request: Request, url: str, local: str, markdown: bool) -> Answer needs { std.sys.Fs } {
+    let llms = "/llms.txt"
+    let twin = ""
+    if h.pages.lookup(url) is .Some(i) { twin = "/${h.record.pages[i].file}" }
+    let more = ""
+    if h.files.contains(llms) {
+        more.push("Link: <${h.record.root}$llms>; rel=\"describedby\"; type=\"text/markdown\"")
+        if twin.len() > 0 { more.push(", <${h.record.root}${encoded(twin)}>; rel=\"alternate\"; type=\"text/markdown\"") }
+        more.push("\r\n")
+    }
+    if markdown {
+        // A page that is drawn has no Markdown. What it says to an agent is what the site is.
+        let instead = if twin.len() > 0 { twin } else if h.files.contains(llms) { llms.clone() } else { "" }
+        if h.files.contains(instead) {
+            more.push("Content-Location: ${h.record.root}${encoded(instead)}\r\n")
+            return by_kind(give(mut h, request, instead, Manner { kind: MARKDOWN.clone(), keep: ASK_AGAIN.clone(), more }))
+        }
+    }
+    by_kind(give(mut h, request, local, Manner { kind: HTML.clone(), keep: ASK_AGAIN.clone(), more }))
+}
+
+/// `answer`, which another `Accept` would have got something else instead of.
+priv fn by_kind(move answer: Answer) -> Answer {
+    let out = answer
+    out.vary = if out.vary.len() > 0 { "Accept, ${out.vary}" } else { "Accept" }
+    out
+}
+
+/// Whether `accept` asks for Markdown rather than HTML: it names it, and wants it at least as much.
+priv fn wants_markdown(accept: str) -> bool {
+    let markdown = wish_for(accept, "text/markdown", false)
+    markdown > 0.0 && markdown >= wish_for(accept, "text/html", true)
+}
+
+/// How much `accept` wants `kind`, from 0 to 1. With `any`, what it says of a whole group counts when it
+/// says nothing of the kind.
+priv fn wish_for(accept: str, kind: str, any: bool) -> f64 {
+    let group = "${kind[0..bloody.html.find_or_end(kind, "/", 0)]}/*"
+    let best: f64 = 0.0
+    let told: u64 = 0
+    for one in accept.split(",") {
+        let parts = one.split(";")
+        let name = bloody.html.lower(parts[0].trim())
+        let close: u64 = if name == kind { 3 } else if !any { 0 } else if name == group { 2 } else if name == "*/*" { 1 } else { 0 }
+        if close <= told { continue }
+        told = close
+        best = 1.0
+        for i in 1..parts.len() {
+            let part = bloody.html.lower(parts[i].trim())
+            if part.starts_with("q=") { best = std.num.parse_f64(part[2..].trim()) ?? 0.0 }
+        }
+    }
+    best
+}
+
+/// Whether `name` ends with a hash of what the file holds, such as `inter-3f9a1c07.woff2`.
+priv fn has_hash(name: str) -> bool {
+    let stem = name[0..name.rfind(".") ?? name.len()]
+    let from = stem.len()
+    let digits: u64 = 0
+    while from > 0 {
+        let c = stem.byte(from - 1)
+        if c >= '0' && c <= '9' { digits += 1 } else if c < 'a' || c > 'f' { break }
+        from -= 1
+    }
+    let split = from > 0 && (stem.byte(from - 1) == '-' || stem.byte(from - 1) == '.' || stem.byte(from - 1) == '_')
+    split && digits > 0 && stem.len() - from >= 8
+}
+
+/// Sends whoever asks on to `url`.
+priv fn sent_on(status: u64, url: str) -> Answer {
+    Answer { status, head: "Location: $url\r\nCache-Control: $ASK_AGAIN\r\n" }
+}
+
+/// `path` as it stands in an address: what an address or a header cannot hold as `%` and its number.
+priv fn encoded(path: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(path.len() + 8)
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if plain || (c > ' ' && c < 0x7F && "/-_.~!$$&'()*+,;=:@".contains(path[i..path.floor_char_boundary(i + 1)])) {
+            out.push_byte(c)
+        } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, std.enc.Case.Upper)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// How a file is sent: its type, how long it may be kept, and header lines besides.
+priv struct Manner {
+    kind: str
+    keep: str
+    more: str = ""
+}
+
+/// Answers with the file at `local`: whole, a part of it, compressed, or with word that whoever asks
+/// has it already.
+priv fn give(mut h: Hosted, request: Request, local: str, manner: Manner) -> Answer needs { std.sys.Fs } {
+    let .Some(file) = h.files.lookup(local) else { return Answer { status: 404 } }
+    let head = "Content-Type: ${manner.kind}\r\nCache-Control: ${manner.keep}\r\n${manner.more}"
+    if file.size > SMALL { return give_big(request, file, head) }
+    if !h.loaded.contains(local) {
+        let text: Vec<u8> = if h.changed.lookup(local) is .Some(own) { std.bytes.of_str(own) } else {
+            // It was there when the server started.
+            file_bytes(file.path) ?? return Answer { status: 500, head: "Content-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n", body: std.bytes.of_str("This file cannot be read.\n") }
+        }
+        let packed = if text.len() >= WORTH_PACKING && packs(manner.kind) { std.compress.gzip.compress_level(text, 6) } else { [] }
+        if packed.len() + 100 > text.len() { packed = [] }
+        h.held += text.len() + packed.len()
+        while h.held > HELD_MOST && h.order.len() > 0 {
+            let first = h.order.try_remove(0) ?? ""
+            if h.loaded.remove(first) is .Some(gone) { h.held -= gone.plain.len() + gone.packed.len() }
+        }
+        h.order.push(local.clone())
+        h.loaded.insert(local.clone(), Handy { tag: hash_bytes(text), plain: text, packed })
+    }
+    let .Some(it) = h.loaded.get_view(local) else { return Answer { status: 500 } }
+    let packed = it.packed.len() > 0 && takes_gzip(header_of(request, "accept-encoding")) && header_of(request, "range").len() == 0
+    let tag = if packed { "\"${it.tag}-gz\"" } else { "\"${it.tag}\"" }
+    let vary = if it.packed.len() > 0 { "Accept-Encoding" } else { "" }
+    head.push("ETag: $tag\r\n")
+    if knows(header_of(request, "if-none-match"), it.tag) { return Answer { status: 304, head, vary } }
+    if packed { return Answer { status: 200, vary, head: "${head}Content-Encoding: gzip\r\n", body: it.packed.clone() } }
+    match part_of(request, it.plain.len(), tag) {
+        .Whole => Answer { status: 200, vary, head: "${head}Accept-Ranges: bytes\r\n", body: it.plain.clone() },
+        .Some { from, to } => Answer { status: 206, vary, head: "${head}Content-Range: bytes $from-${to - 1}/${it.plain.len()}\r\n", body: it.plain.slice(from, to) },
+        .Nowhere => Answer { status: 416, head: "Content-Range: bytes */${it.plain.len()}\r\n" },
+    }
+}
+
+/// Answers with a file that is read while it is sent, such as a film.
+priv fn give_big(request: Request, file: Shelved, head: str) -> Answer {
+    let tag = "\"${file.size}-${file.modified}\""
+    let lines = "${head}ETag: $tag\r\n"
+    if knows(header_of(request, "if-none-match"), tag[1..tag.len() - 1]) { return Answer { status: 304, head: lines } }
+    match part_of(request, file.size, tag) {
+        .Whole => Answer { status: 200, head: "${lines}Accept-Ranges: bytes\r\n", file: file.path.clone(), size: file.size },
+        .Some { from, to } => Answer { status: 206, head: "${lines}Content-Range: bytes $from-${to - 1}/${file.size}\r\n", file: file.path.clone(), from, size: to - from },
+        .Nowhere => Answer { status: 416, head: "Content-Range: bytes */${file.size}\r\n" },
+    }
+}
+
+/// Which part of a file a request asks for.
+@derive(Copy)
+priv enum Portion {
+    Whole
+    Some { from: u64, to: u64 }
+    Nowhere
+}
+
+/// The part of a file of `size` bytes with the tag `tag` that `request` asks for. Several parts at once,
+/// and a header that is not understood, get the whole.
+priv fn part_of(request: Request, size: u64, tag: str) -> Portion {
+    let range = header_of(request, "range")
+    let still = header_of(request, "if-range")
+    if !range.starts_with("bytes=") || range.contains(",") || (still.len() > 0 && still != tag) { return .Whole }
+    let dash = bloody.html.find_or_end(range, "-", 0)
+    if dash == range.len() { return .Whole }
+    let first = range[6..dash].trim()
+    let last = range[dash + 1..].trim()
+    if first.len() == 0 {
+        let n = std.num.parse_u64(last) ?? return .Whole
+        return if n == 0 || size == 0 { .Nowhere } else { .Some { from: size - std.num.min(n, size), to: size } }
+    }
+    let from = std.num.parse_u64(first) ?? return .Whole
+    let to = if last.len() == 0 { size } else { std.num.min(size, (std.num.parse_u64(last) ?? return .Whole).saturating_add(1)) }
+    if from >= size { return .Nowhere }
+    if to <= from { return .Whole }
+    .Some { from, to }
+}
+
+/// Whether files of this kind get smaller when they are compressed.
+priv fn packs(kind: str) -> bool {
+    kind.starts_with("text/") || kind.starts_with("application/json") || kind.starts_with("application/xml") || kind.starts_with("image/svg") || kind.contains("+json") || kind.contains("+xml") || kind == "application/wasm" || kind == "font/ttf" || kind == "font/otf"
+}
+
+priv fn takes_gzip(accept: str) -> bool {
+    for one in accept.split(",") {
+        let parts = one.split(";")
+        let name = bloody.html.lower(parts[0].trim())
+        if name != "gzip" && name != "*" { continue }
+        for i in 1..parts.len() {
+            let part = parts[i].trim()
+            if part.starts_with("q=") && (std.num.parse_f64(part[2..].trim()) ?? 0.0) == 0.0 { return false }
+        }
+        return true
+    }
+    false
+}
+
+/// Whether the tags in `header` say that whoever asks has the file with the tag `tag`, compressed or not.
+priv fn knows(header: str, tag: str) -> bool {
+    for one in header.split(",") {
+        let it = one.trim()
+        if it == "*" { return true }
+        if it.starts_with("W/") { it = it[2..].clone() }
+        if it == "\"$tag\"" || it == "\"$tag-gz\"" { return true }
+    }
+    false
+}
+
+/// A short name for `bytes` that changes when they do.
+priv fn hash_bytes(bytes: [u8]) -> str {
+    let hash = std.hash.Xxh64.new(0)
+    hash.update(bytes)
+    let out = std.bytes.Bytes.with_capacity(16)
+    out.push_hex(hash.finish(), 16, std.enc.Case.Lower)
+    out.to_str() ?? ""
+}
+
+/// The answer when nothing is at `path`: the site's own page for people, and for a program a few lines
+/// that say where to go on.
+priv fn nothing_at(h: Hosted, path: str, markdown: bool) -> Answer needs { std.sys.Fs } {
+    let more = "Cache-Control: no-cache\r\n"
+    let leaf = leaf_of(path)
+    let text = markdown || leaf.ends_with(".md") || leaf.ends_with(".mdx") || leaf.ends_with(".txt")
+    if !text && h.files.lookup("/404.html") is .Some(page) {
+        // Few read more than one of these, so it is not kept.
+        return Answer { status: 404, vary: "Accept", head: "Content-Type: $HTML\r\n$more", body: file_bytes(page.path) ?? [] }
+    }
+    Answer { status: 404, vary: "Accept", head: "Content-Type: $MARKDOWN\r\n$more", body: std.bytes.of_str(lost(h, path)) }
+}
+
+/// What a program is told that asked for `path`, where nothing is.
+priv fn lost(h: Hosted, path: str) -> str {
+    // Only what can be an address is said again.
+    let out = "# Not found\n\nNo page is at `${encoded(path)}`.\n"
+    let near = pages_near(h, path, 5)
+    if near.len() > 0 {
+        out.push("\nPages with an address like it:\n\n")
+        for i in near {
+            let page = h.record.pages[i]
+            out.push("- [${page.title}](${h.record.origin}${h.record.root}/${encoded(page.file)})\n")
+        }
+    }
+    if h.files.contains("/llms.txt") { out.push("\nEvery page is listed in ${h.record.origin}${h.record.root}/llms.txt\n") }
+    out
+}
+
+/// The pages whose addresses are most like `path`: in the same place, or with the same words.
+priv fn pages_near(h: Hosted, path: str, most: u64) -> Vec<u64> {
+    let bare = path.clone()
+    for ending in [".md", ".mdx", ".html", ".txt", "/", "/index"] {
+        if bare.ends_with(ending) { bare = bare[0..bare.len() - ending.len()].clone() }
+    }
+    let words = bloody.search.words_of(leaf_of(bare))
+    let scores: Vec<(u64, f64)> = []
+    for i in 0..h.record.pages.len() {
+        let page = h.record.pages[i]
+        if !page.listed { continue }
+        let score: f64 = 0.0
+        if page.url == bare { score += 8.0 }
+        if leaf_of(page.url) == leaf_of(bare) { score += 4.0 }
+        if bare.len() > 1 && page.url.starts_with("$bare/") { score += 2.0 }
+        let own = bloody.search.words_of("${leaf_of(page.url)} ${page.title}")
+        for word in words {
+            if word.len() > 1 && own.contains(word) { score += 2.0 }
+        }
+        if std.text.damerau_levenshtein(leaf_of(bare), leaf_of(page.url), 2) is .Some(_) { score += 3.0 }
+        if score > 0.0 && parent_of(page.url) == parent_of(bare) { score += 1.0 }
+        if score > 0.0 { scores.push((i, score)) }
+    }
+    scores.sort_by { a, b => if a.1 == b.1 { a.0.cmp(b.0) } else if a.1 > b.1 { .Less } else { .Greater } }
+    scores.truncate(std.num.min(scores.len(), most))
+    [one.0 for one in scores]
+}

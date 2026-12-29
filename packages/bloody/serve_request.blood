@@ -1,0 +1,257 @@
+/// Reading a request as `serve` gets it: from anybody, in pieces of any size, right or wrong. What is
+/// not plain HTTP/1.1 is refused rather than guessed at, so that a proxy in front never reads it as
+/// something else than this does.
+namespace bloody
+
+/// How big the lines before the body are at most, in bytes, and how many there are.
+priv const HEAD_MOST: u64 = 16384
+priv const LINES_MOST: u64 = 100
+
+/// How big a body is at most, in bytes. A question to the MCP server has a few hundred.
+priv const BODY_MOST: u64 = 262144
+
+/// A request that has arrived whole.
+priv struct Request {
+    method: str
+    /// The path and query, as they were sent.
+    target: str
+    /// The headers, their names in lower case.
+    headers: Vec<Attr>
+    body: Vec<u8> = []
+    /// Whether the connection stays open for another one.
+    keep: bool = true
+}
+
+/// The value of the header `name`, in lower case, or nothing. Of several with one name, the first.
+priv fn header_of(r: Request, name: str) -> str {
+    for h in r.headers {
+        if h.name == name { return h.value.clone() }
+    }
+    ""
+}
+
+/// How far a request has arrived.
+priv enum Arrived {
+    /// Not all of it.
+    Partly
+    /// The lines before the body, whose sender waits for a word before it sends the rest.
+    Asks
+    Whole(Request)
+    /// It is not one: what to answer, and why. The connection is closed after that.
+    Refused { status: u64, why: str }
+}
+
+/// What reads the requests of one connection.
+priv struct Incoming {
+    /// What was sent and not read yet.
+    got: std.bytes.Bytes
+    /// How far the end of the head was looked for.
+    looked: u64 = 0
+    /// The request whose body is still arriving.
+    open: Option<Request> = .None
+    /// How much of the body, or of the part of it that comes next, is missing.
+    left: u64 = 0
+    /// Whether the body comes in parts that each say how long they are, and whether the last came.
+    parts: bool = false
+    ending: bool = false
+    /// Whether the sender was told to go on.
+    told: bool = false
+}
+
+priv fn new_incoming() -> Incoming { Incoming { got: std.bytes.Bytes.with_capacity(2048) } }
+
+/// Whether a request has begun and is not whole.
+priv fn is_arriving(r: Incoming) -> bool { r.open.is_some() || r.got.len() > 0 }
+
+/// Reads on in what was sent.
+priv fn next_request(mut r: Incoming) -> Arrived {
+    if r.open is .None {
+        // Some send an empty line after a body.
+        while r.looked == 0 && r.got.len() >= 2 && r.got.view_of()[0] == '\r' && r.got.view_of()[1] == '\n' { r.got.consume(2) }
+        let end = end_of_head(r.got.view_of(), r.looked)
+        if end is .None {
+            if r.got.len() > HEAD_MOST { return refused(431, "The headers are longer than ${HEAD_MOST} bytes.") }
+            r.looked = if r.got.len() > 3 { r.got.len() - 3 } else { 0 }
+            return .Partly
+        }
+        let size = end ?? 0
+        if size > HEAD_MOST { return refused(431, "The headers are longer than ${HEAD_MOST} bytes.") }
+        let head = std.text.from_utf8_lossy(r.got.view_of()[0..size - 4])
+        r.got.consume(size)
+        r.looked = 0
+        match read_head(head) {
+            .Err((status, why)) => return refused(status, why),
+            .Ok(request) => {
+                r.told = false
+                r.ending = false
+                r.parts = header_of(request, "transfer-encoding").len() > 0
+                r.left = 0
+                if !r.parts && header_of(request, "content-length").len() > 0 {
+                    r.left = std.num.parse_u64(header_of(request, "content-length")) ?? std.u64.MAX
+                    if r.left > BODY_MOST { return refused(413, "The body is longer than ${BODY_MOST} bytes.") }
+                }
+                r.open = .Some(request)
+            }
+        }
+    }
+    let .Some(request) = std.mem.take(mut r.open) else { return .Partly }
+    if r.parts {
+        match read_parts(mut r, mut request) {
+            .Err((status, why)) => return refused(status, why),
+            .Ok(whole) => {
+                if whole { return .Whole(request) }
+            }
+        }
+    } else if r.got.len() >= r.left {
+        request.body = r.got.view_of()[0..r.left].to_vec()
+        r.got.consume(r.left)
+        return .Whole(request)
+    }
+    let waits = !r.told && bloody.html.lower(header_of(request, "expect")) == "100-continue"
+    r.told = true
+    r.open = .Some(request)
+    if waits { .Asks } else { .Partly }
+}
+
+priv fn refused(status: u64, why: str) -> Arrived { .Refused { status, why: why.clone() } }
+
+/// Where the empty line that ends the headers ends, looked for from `from`.
+priv fn end_of_head(bytes: [u8], from: u64) -> Option<u64> {
+    let at = from
+    while at + 4 <= bytes.len() {
+        if bytes[at] == '\r' && bytes[at + 1] == '\n' && bytes[at + 2] == '\r' && bytes[at + 3] == '\n' { return .Some(at + 4) }
+        at += 1
+    }
+    .None
+}
+
+/// The request whose lines before the body are `head`, or what to answer instead, and why.
+priv fn read_head(head: str) -> Result<Request, (u64, str)> {
+    let lines = head.split("\r\n")
+    let first = lines[0].split(" ")
+    if first.len() != 3 || !is_name(first[0]) { return .Err((400, "The first line is not that of a request.")) }
+    if first[2] != "HTTP/1.1" && first[2] != "HTTP/1.0" { return .Err((505, "Only HTTP/1.1 is spoken here.")) }
+    if lines.len() - 1 > LINES_MOST { return .Err((431, "There are more than ${LINES_MOST} headers.")) }
+    let request = Request { method: first[0].clone(), target: path_in(first[1]), headers: [] }
+    if request.target.len() == 0 { return .Err((400, "The address should start with a slash.")) }
+    for i in 1..lines.len() {
+        let line = lines[i]
+        let colon = bloody.html.find_or_end(line, ":", 0)
+        // A line that goes on in the next one starts with a space there.
+        if colon == line.len() || !is_name(line[0..colon]) || has_control(line) { return .Err((400, "A header cannot be read.")) }
+        request.headers.push(Attr { name: bloody.html.lower(line[0..colon]), value: line[colon + 1..].trim() })
+    }
+    // Two answers to where the request ends would let one hide in the other.
+    let hosts: u64 = 0
+    let lengths: u64 = 0
+    let codings: u64 = 0
+    for h in request.headers {
+        if h.name == "host" { hosts += 1 }
+        if h.name == "content-length" {
+            lengths += 1
+            if !is_number(h.value) { return .Err((400, "The length of the body is not a number.")) }
+        }
+        if h.name == "transfer-encoding" {
+            codings += 1
+            if bloody.html.lower(h.value) != "chunked" { return .Err((501, "This way of sending a body is not known here.")) }
+        }
+    }
+    if hosts > 1 || (hosts == 0 && first[2] == "HTTP/1.1") { return .Err((400, "There should be one Host header.")) }
+    if lengths > 1 || codings > 1 || (lengths > 0 && codings > 0) { return .Err((400, "The length of the body is given twice.")) }
+    let wish = bloody.html.lower(header_of(request, "connection"))
+    request.keep = if first[2] == "HTTP/1.0" { wish.contains("keep-alive") } else { !wish.contains("close") }
+    .Ok(request)
+}
+
+/// The path and query of `target`, which may be a whole address. Empty when there is none.
+priv fn path_in(target: str) -> str {
+    let out = target.clone()
+    if has_control(target) { return "" }
+    let lower = bloody.html.lower(target)
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let slash = bloody.html.find_or_end(target, "/", bloody.html.find_or_end(target, "//", 0) + 2)
+        out = if slash < target.len() { target[slash..].clone() } else { "/" }
+    }
+    // Asked with OPTIONS, a star is the whole server.
+    if out == "*" { return "/" }
+    if out.starts_with("/") { out[0..bloody.html.find_or_end(out, "#", 0)].clone() } else { "" }
+}
+
+/// Whether `text` can be a method or the name of a header.
+priv fn is_name(text: str) -> bool {
+    if text.len() == 0 { return false }
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !plain && !"!#$$%&'*+-.^_`|~".contains(text[i..text.floor_char_boundary(i + 1)]) { return false }
+        if c >= 0x80 { return false }
+    }
+    true
+}
+
+priv fn is_number(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < '0' || text.byte(i) > '9' { return false }
+    }
+    text.len() > 0 && text.len() < 16
+}
+
+/// Whether `text` holds a character that would end a line, or another that nobody sees.
+priv fn has_control(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if (c < ' ' && c != '\t') || c == 0x7F { return true }
+    }
+    false
+}
+
+/// Reads on in a body that comes in parts. Answers whether all of it is there.
+priv fn read_parts(mut r: Incoming, mut request: Request) -> Result<bool, (u64, str)> {
+    let at: u64 = 0
+    let bytes = r.got.view_of().to_vec()
+    let whole = false
+    while true {
+        if r.left > 0 {
+            // A part, and the line end after it.
+            if bytes.len() < at + r.left + 2 { break }
+            request.body.push_bytes(bytes[at..at + r.left])
+            at += r.left
+            if bytes[at] != '\r' || bytes[at + 1] != '\n' { return .Err((400, "A part of the body is longer than it says.")) }
+            at += 2
+            r.left = 0
+            continue
+        }
+        let end = at
+        while end + 1 < bytes.len() && !(bytes[end] == '\r' && bytes[end + 1] == '\n') { end += 1 }
+        if end - at > 256 { return .Err((400, "A part of the body does not say how long it is.")) }
+        if end + 1 >= bytes.len() { break }
+        let line = std.text.from_utf8_lossy(bytes[at..end])
+        at = end + 2
+        if r.ending {
+            // Headers may follow the last part. Nothing here wants them.
+            if line.len() == 0 {
+                whole = true
+                break
+            }
+            continue
+        }
+        let digits = line[0..bloody.html.find_or_end(line, ";", 0)].trim()
+        let .Some(size) = hex_number(digits) else { return .Err((400, "A part of the body does not say how long it is.")) }
+        if request.body.len() + size > BODY_MOST { return .Err((413, "The body is longer than ${BODY_MOST} bytes.")) }
+        r.left = size
+        r.ending = size == 0
+    }
+    r.got.consume(at)
+    .Ok(whole)
+}
+
+priv fn hex_number(text: str) -> Option<u64> {
+    if text.len() == 0 || text.len() > 8 { return .None }
+    let out: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let digit = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        out = out * 16 + digit.to_u64()
+    }
+    .Some(out)
+}

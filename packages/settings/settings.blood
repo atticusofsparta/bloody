@@ -18,6 +18,7 @@ pub enum Group {
     Feedback
     Locale
     Openapi
+    Serve
 }
 
 /// What a setting takes.
@@ -71,6 +72,7 @@ pub fn settings(group: Group) -> Vec<Setting> {
         .Feedback => feedback_settings()
         .Locale => locale_settings()
         .Openapi => openapi_settings()
+        .Serve => serve_settings()
     }
 }
 
@@ -98,6 +100,7 @@ priv fn site_settings() -> Vec<Setting> {
         Setting { name: "vars", kind: .Values, about: "Values that pages read with `:var[name]` and `:::show{when=name is=value}`." },
         Setting { name: "math", kind: .Flag, usual: "false", about: "Reads `$...$` and `$$...$$` in pages as formulas in LaTeX." },
         Setting { name: "feeds", kind: .Parts { group: .Feed, short: "path" }, about: "Feeds of the site's newest pages, for feed readers." },
+        Setting { name: "serve", kind: .Part { group: .Serve }, about: "What `bloody serve` answers besides pages and files." },
         Setting { name: "style", kind: .Content { ending: ".css", sign: "{" }, about: "CSS after the theme's own: a file such as `style.css`, or the CSS itself." },
         Setting { name: "head", kind: .Content { ending: ".html", sign: "<" }, about: "HTML for the head of every page, such as the script of a service that counts visits." },
         Setting { name: "wholeAssets", kind: .Flag, usual: "false", about: "Gives every page all styles and scripts of the theme. Without it a built site leaves out what none of its pages use, which matters only when a script of yours adds components that no page has." },
@@ -210,9 +213,17 @@ priv fn openapi_settings() -> Vec<Setting> {
     ]
 }
 
+priv fn serve_settings() -> Vec<Setting> {
+    [
+        Setting { name: "mcp", kind: .Texts { words: "" }, usual: "[\"/mcp\", \"/api/mcp\"]", about: "The addresses of the MCP server, where agents search and read the docs. Written without `root`, as every address on the site. Agents are told of the first. An empty list turns it off." },
+        Setting { name: "search", kind: .Text, usual: "\"/api/search\"", about: "The address where `?q=` searches the docs and answers JSON. Empty turns it off." },
+        Setting { name: "origins", kind: .Texts { words: "" }, about: "Other sites whose pages may ask both from a browser, such as `https://chat.example.com`, or `*` for all of them. The site's own pages may, and so may programs that are no browser." },
+    ]
+}
+
 /// Settings that other tools have and this file does not, by their names in lower case, each with what
 /// to write here. They are looked for at the top of the file.
-priv const ELSEWHERE: [(str, str); 24] = [
+priv const ELSEWHERE: [(str, str); 25] = [
     ("name", "the site's name is `title`"),
     ("tagline", "that is `description`"),
     ("url", "where the site is hosted is `origin`"),
@@ -232,6 +243,7 @@ priv const ELSEWHERE: [(str, str); 24] = [
     ("i18n", "languages are `locales`"),
     ("languages", "languages are `locales`"),
     ("api", "pages from an OpenAPI file are `openapi`"),
+    ("mcp", "that belongs in `serve`: `\"serve\": { \"mcp\": \"/mcp\" }`"),
     ("css", "that is `style`"),
     ("customcss", "that is `style`"),
     ("scripts", "a script is written into `head`, as HTML"),

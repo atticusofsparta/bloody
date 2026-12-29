@@ -13,6 +13,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 starter=packages/cli/new.blood
 telemetry=packages/otel/settings.blood
+server=packages/bloody/serve_mcp.blood
 installer=site/public/install.sh
 # An address or a dependency that names a release, up to its number.
 named='(madster456/bloody(\.git", tag: "|/|/blob/|/releases/download/|@)|git clone --branch )v'
@@ -29,7 +30,7 @@ if [[ $# -gt 0 ]]; then
     grep -q "^## $1 - " CHANGELOG.md || bash scripts/changelog.sh --close "$1"
     sed -i -E "s/^(priv const RELEASE: str = \"v)$number\"/\1$1\"/" "$starter"
     sed -i -E "s/^(    version: \")$number\"/\1$1\"/" packages/*/package.blood
-    sed -i -E "s/^(priv const VERSION: str = \")$number\"/\1$1\"/" "$telemetry"
+    sed -i -E "s/^(priv const VERSION: str = \")$number\"/\1$1\"/" "$telemetry" "$server"
     sed -i -E "s/^version=$number\$/version=$1/; s/(--version )$number( --to)/\1$1\2/" "$installer" "site/content/docs/(guide)/quick-start.md"
     pages | while IFS= read -r page; do sed -i -E "s#($named)$number#\1$1#g; s#$files$number(-[a-z]+-(x64|arm64))#\1$1\2#g; s#$stated$number#\1$1#g" "$page"; done
 fi
@@ -47,6 +48,7 @@ say() { echo "version: $*" >&2; wrong=1; }
 grep -q "^priv const TOOLCHAIN: str = \"$blood\"" "$starter" || say "$starter: names another Blood than $blood, the one in workspace.blood"
 cmp -s "$starter" new.blood || say "new.blood: differs from $starter; copy that over it"
 grep -q "^priv const VERSION: str = \"$release\"" "$telemetry" || say "$telemetry: tells collectors another version than $release"
+grep -q "^priv const VERSION: str = \"$release\"" "$server" || say "$server: tells clients another version than $release"
 grep -q "^version=$release\$" "$installer" || say "$installer: installs another release than $release"
 for package in packages/*/package.blood; do
     grep -q "^    version: \"$release\"" "$package" || say "$package: is not version $release"
