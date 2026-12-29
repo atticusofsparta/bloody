@@ -21,7 +21,7 @@ It stands over the pages of [the home layout](./home.md) and, with the parts of 
 |---|---|
 | `title` `logo` | The name and an inline SVG before it |
 | `links` | Words, menus, icons and buttons |
-| `github` | The mark, as a link to the repository |
+| `github` | The mark, as a link to the repository. Where [the page actions](./page-actions.md) have that button it is left out here |
 | `locales` | [The language menu](./language-menu.md), when there are two or more |
 
 A link takes its shape from its fields:
