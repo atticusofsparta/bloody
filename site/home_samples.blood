@@ -22,23 +22,20 @@ Press :kbd[Ctrl+C] to stop.
 Start with a copy of the folder.
 :::"#
 
-/// What `bloody new` writes, but for the lock file and the README.
+/// What `new.blood` writes, but for the list of what Git leaves out.
 priv const FILES: str = r#":::files
 my-docs/
-  workspace.blood
-  docs/
-    main.blood  Your site {highlight}
-    package.blood
-    content/docs/
-      index.md
-      writing.md
-      guides/
-        first.md
-  packages/  The framework
-    bloody/
-    openapi/
-    reference/
-    ui/
+  main.blood  Your site {highlight}
+  package.blood
+  package.lock
+  README.md
+  content/docs/
+    index.md
+    writing.md
+    meta.json
+    guides/
+      first.md
+      meta.json
 :::"#
 
 priv const TABS: str = r#":::tabs
@@ -46,19 +43,19 @@ priv const TABS: str = r#":::tabs
 `dev` serves the site, and pages reload when you save them.
 
 ```sh
-./docs dev
+blood run -- dev
 ```
 ::tab[Check]{icon=search}
 `check` looks for broken links and wrong components, and writes nothing.
 
 ```sh
-./docs check
+blood run -- check
 ```
 ::tab[Publish]{icon=globe}
 `build` writes a folder of plain files, ready for any static host.
 
 ```sh
-./docs build
+blood run -- build
 ```
 :::"#
 
@@ -69,7 +66,7 @@ Link to `../index.md` and the reader gets the page's address.
 Link previews and the sitemap need `origin` in your `Site`.
 :::
 :::important[Blood is pre-alpha]
-A site stays on the version its workspace names.
+A site stays on the version its `package.blood` names.
 :::"#
 
 priv const QUESTIONS: str = r#":::accordion{single}
@@ -135,10 +132,10 @@ priv const PLACE_CODE: str = r#"enum LinkPlace {
 }"#
 
 /// What `build` says of a link that leads nowhere, and what it says when that is mended.
-priv const BROKEN: str = "bloody: content/docs/guides/first.md:7: links to `/docs/writting`, but there is no page or file at `/docs/writting`; did you mean `/docs/writing`?"
-priv const MENDED: str = "bloody: wrote 3 pages and 7 search records to out/ in 3 ms"
-priv const LINK_OLD: str = "[writing pages](/docs/writting)"
-priv const LINK_NEW: str = "[writing pages](/docs/writing#code)"
+priv const BROKEN: str = "bloody: content/docs/guides/first.md:7: links to `/docs/writting#code`, but there is no page or file at `/docs/writting`; did you mean `/docs/writing`?"
+priv const MENDED: str = "bloody: wrote 3 pages and 7 search records to out/ in 5 ms"
+priv const LINK_OLD: str = "[a part of another page](../writting.md#code)"
+priv const LINK_NEW: str = "[a part of another page](../writing.md#code)"
 
 /// A docs program that draws its pages itself. `home_tests.blood` holds the same function.
 priv const OWN_UI: str = r#"/// One page of the docs, in your own HTML.
@@ -177,16 +174,14 @@ pub fn main() -> u8 needs { bloody.System } {
         ],
     })
 }"#
-/// The commands that make a new site and show it, with what they print. The first is run in a copy
-/// of the Bloody repository.
+/// The commands that make a new site and show it, with what they print.
 priv fn first_session() -> str {
-    "$$ cd bloody\n$$ $NEW_SITE\n$NEW_SITE_SAYS"
+    let typed = NEW_SITE.replace("\n", "\n$$ ")
+    "$$ $typed\n$NEW_SITE_SAYS"
 }
-priv const NEW_SITE_SAYS: str = r#"bloody: wrote a site to ../my-docs/.
-$ cd ../my-docs
-$ blood build docs.main -o docs/docs
-ok: built docs.main -> docs/docs
-$ cd docs
-$ ./docs dev
+priv const NEW_SITE_SAYS: str = r#"bloody: wrote a site to my-docs; Blood fetches its packages
+pkg: 9 verified dependencies
+$ cd my-docs
+$ blood run -- dev
 bloody: serving http://localhost:3000/docs
 bloody: pages reload when content changes; press Ctrl+C to stop"#

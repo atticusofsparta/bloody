@@ -8,7 +8,7 @@ Nothing here needs setting up.
 
 | Address | Holds |
 |---|---|
-| `/llms.txt` | The title and the description of the site, and a list of its pages under a heading for each folder, linked as Markdown |
+| `/llms.txt` | The title and the description of the site, and a list of its pages under a heading for each folder, linked as Markdown. The pages of [`routes`](./customize/pages.md) come last |
 | `/llms-full.txt` | The text of all pages in one file |
 | `/docs/install.md` | One page: the address of any page with `.md` after it |
 

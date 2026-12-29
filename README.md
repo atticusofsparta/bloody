@@ -1,6 +1,9 @@
-# Bloody
-
-![The word Bloody over a red horizon drawn in square pixels](site/public/card.png)
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/public/logo-dark.svg">
+    <img src="site/public/logo-light.svg" alt="Bloody" height="56">
+  </picture>
+</h1>
 
 Bloody is the docs framework built on [Blood](https://github.com/anomalyco/blood): a headless core, and a docs UI that you can take, change
 or replace. You write Markdown and state what your site is in a few lines of Blood, and it builds a folder of static files.

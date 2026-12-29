@@ -59,7 +59,8 @@ pub fn Site.robots(site: Site) -> str {
 }
 
 /// `llms.txt`: the pages of `src` as a list a language model can read, under a heading for each
-/// part of the site, each linked as Markdown; pages that are looked up rather than read come last.
+/// part of the site, each linked as Markdown; pages that are looked up rather than read come after
+/// them, and the pages that the program draws come last.
 /// With `full`, the text of every page follows instead, but for those.
 pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
     let out = std.bytes.Bytes.with_capacity(16384)
@@ -128,7 +129,22 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
         out.push_str("\n\n")
         out.push_bytes(lists[k].view_of())
     }
+    push_routes(mut out, site)
     out.to_str() ?? ""
+}
+
+/// The pages the program draws, for `llms.txt`. The home page is what the top of the file is about,
+/// and a route without a title has nothing to be listed as.
+priv fn push_routes(mut out: std.bytes.Bytes, site: Site) {
+    let first = true
+    for route in site.routes {
+        if route.url == "/" || route.title.len() == 0 { continue }
+        if first { out.push_str("\n## Other pages\n\n") }
+        first = false
+        out.push_str("- [${route.title}](${site.full_url(site.route_url(route.url))})")
+        if route.description.len() > 0 { out.push_str(": ${bloody.html.squash(route.description)}") }
+        out.push_byte('\n')
+    }
 }
 
 /// The page at `index` as Markdown: its title, its address, its description and its text, with

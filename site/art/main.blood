@@ -1,8 +1,8 @@
-/// Draws the site's pictures. The fields of the homepage go to `public/art`, one pixel for every
+/// Draws the site's pictures. The fields of the pages go to `public/art`, one pixel for every
 /// visible cell, so the files stay small and the page scales them up without smoothing. Beside each picture goes
 /// what a browser needs to carry on from it: the WGSL module of its scene, and in `pictures.json`
-/// its size and the bytes of its `Params`. The card other sites show for a link and the icons are
-/// drawn the same way and go to `public`.
+/// its size and the bytes of its `Params`. What shows the logo is made from the package `logo`, and
+/// goes to `public`: the icons, the card other sites show for a link, and the pictures for the README.
 ///
 /// Run it from the site's folder: `blood run art.main`. Names after `--` draw only those pictures.
 namespace art
@@ -23,16 +23,16 @@ pub struct Picture {
     /// Values for the scene's `Params`. One left out keeps the scene's default.
     pub settings: Vec<shader.Setting> = []
     /// Whether it is one of the homepage's fields, which a browser may animate: its scene and
-    /// `Params` are written out too. The others are files of their own in `public`.
+    /// `Params` are written out too.
     pub live: bool = true
 }
 
-/// What the social card says under its horizon: the headline of the homepage. A letter it needs has
+/// What the social card says under the logo: the headline of the homepage. A letter it needs has
 /// to be in `letters.blood`.
 pub const CARD_LINE: str = "The docs framework built on Blood."
 
 /// The sizes inside `favicon.ico`.
-const ICONS: [u64; 3] = [16, 32, 48]
+const ICONS: [u64; 2] = [16, 32]
 
 priv fn set(name: str, value: str) -> shader.Setting {
     shader.Setting { name: name.clone(), value: value.clone() }
@@ -65,8 +65,14 @@ pub fn pictures() -> Vec<Picture> {
             name: "field-theme", scene: "field", w: 220, h: 140,
             settings: [set("angle", "-2.3"), set("start", "-0.45"), set("reach", "1.25"), set("drift", "0.28"), set("strays", "0.012")],
         },
-        Picture { name: "card", scene: "card", w: 1200, h: 630, live: false },
-        Picture { name: "apple-touch-icon", scene: "mark", w: 180, h: 180, live: false, settings: [set("cell", "13"), set("ground", "true")] },
+        Picture {
+            name: "compare", scene: "field", w: 240, h: 110, live: false,
+            settings: [set("angle", "-2.3"), set("start", "-0.75"), set("reach", "1.0"), set("drift", "0.28"), set("strays", "0.006"), set("tail", "0.12"), set("embers", "0")],
+        },
+        Picture {
+            name: "compare-small", scene: "field", w: 88, h: 24, live: false,
+            settings: [set("angle", "-2.9"), set("start", "-0.45"), set("reach", "1.0"), set("drift", "0.4"), set("strays", "0"), set("embers", "0")],
+        },
     ]
 }
 
@@ -129,7 +135,7 @@ pub fn describe(sh: shader.Shader, picture: Picture) -> str fails { shader.Error
     "\"$name\":{\"scene\":\"$scene\",\"w\":$w,\"h\":$h,\"params\":[$words],$layout}"
 }
 
-priv fn run(only: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, shader.Error, image.Error } {
+priv fn run(only: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, shader.Error, svg.Error, image.Error } {
     std.sys.Fs.make_dir_all(OUT)?
     let all = pictures()
     let entries: Vec<str> = []
@@ -147,25 +153,36 @@ priv fn run(only: Vec<str>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } f
         if only.len() > 0 && !only.contains(picture.name) { continue }
         let started = std.sys.Clock.now()
         let drawn = draw(sh, picture, 0.0)?
-        if picture.name == "card" { write_line(mut drawn, CARD_LINE, 91, 6) }
         let png = image.png_encode(drawn)?
         let name = picture.name
         let size = png.len()
-        let dir = if picture.live { OUT } else { "public" }
-        std.sys.Fs.write("$dir/$name.png", png)?
+        std.sys.Fs.write("$OUT/$name.png", png)?
         let ms = (std.sys.Clock.now() - started) / 1_000_000
         std.sys.Stdio.eprintln("art: $name.png, $size bytes, $ms ms")
     }
-    let mark = load("mark")?
-    let pngs: Vec<Vec<u8>> = []
-    for side in ICONS {
-        let cell = side / 8
-        let icon = Picture { name: "favicon", scene: "mark", w: side, h: side, live: false, settings: [set("cell", "$cell")] }
-        pngs.push(image.png_encode(draw(mark, icon, 0.0)?)?)
-    }
-    std.sys.Fs.write("public/favicon.ico", icon_file(ICONS, pngs))?
     let table = std.text.join(entries, ",\n")
     std.sys.write_text("$OUT/pictures.json", "{$table}\n")?
+    write_logo()?
+}
+
+/// Every file that shows the logo.
+priv fn write_logo() needs { std.sys.Fs } fails { std.sys.IoError, svg.Error, image.Error } {
+    let pngs: Vec<Vec<u8>> = []
+    for side in ICONS { pngs.push(image.png_encode(raster(logo.plain_icon(), side)?)?) }
+    std.sys.Fs.write("public/favicon.ico", icon_file(ICONS, pngs))?
+    std.sys.write_text("public/favicon.svg", logo.tab_icon())?
+    std.sys.Fs.write("public/apple-touch-icon.png", image.png_encode(raster(logo.app_icon(180, 2), 180)?)?)?
+    std.sys.write_text("public/logo-dark.svg", logo.with_name(.Dark))?
+    std.sys.write_text("public/logo-light.svg", logo.with_name(.Light))?
+    let card = raster(logo.card(), 1200)?
+    write_line(mut card, CARD_LINE, 95, 5)
+    std.sys.Fs.write("public/card.png", image.png_encode(card)?)?
+}
+
+/// The drawing `text`, an SVG file, as pixels `wide` across.
+pub fn raster(text: str, wide: u64) -> image.Image fails { svg.Error } {
+    let drawn = svg.render(std.bytes.of_str(text), wide, 0)?
+    image.Image { w: drawn.width.to_u32(), h: drawn.height.to_u32(), pixels: move drawn.pixels }
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.Env } {
@@ -176,6 +193,10 @@ pub fn main() -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio, std.sys.En
         }
         std.Malformed { .. } => {
             std.sys.Stdio.eprintln("art: a scene is not UTF-8 text")
+            return 1
+        }
+        svg.Error.CanvasTooLarge { .. } | svg.Error.InvalidDimension | svg.Error.LimitExceeded => {
+            std.sys.Stdio.eprintln("art: the logo could not be drawn")
             return 1
         }
         shader.Error { msg, line } => {

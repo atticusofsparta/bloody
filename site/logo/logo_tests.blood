@@ -1,0 +1,37 @@
+namespace logo
+
+test "the mark takes the colors of the ground it stands on" {
+    let text = mark()
+    assert text.starts_with("<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\"")
+    assert text.contains("fill=\"light-dark(#d3001f, #ff3b41)\" d=\"M1.8 10.8a8.2 8.2 0 1 1 16.4 0a8.2 8.2 0 1 1-16.4 0zM3.3 12.2a6.7")
+    assert text.split("<path").len() == 4
+    // It is on every page more than once.
+    assert text.len() < 700
+}
+
+test "a line goes around the cells of a step once, with a hole for what is inside" {
+    let steps: Vec<u64> = []
+    for _ in 0..CELLS * CELLS { steps.push(0) }
+    // A ring of three by three, and one cell that touches its corner.
+    for at in [1u64, 2, 3, CELLS + 1, CELLS + 3, CELLS * 2 + 1, CELLS * 2 + 2, CELLS * 2 + 3, CELLS * 3 + 4] { steps[at] = 1 }
+    assert outline(steps, 0) == "M1 0h3v3h-3zM2 1v1h1v-1zM4 3h1v1h-1z"
+    assert outline(steps, 1) == ""
+}
+
+test "the light is the same on both sides, brightest at the disc and strongest over it" {
+    for j in 0..CELLS {
+        for i in 0..CELLS / 2 { assert steps_at(i, j) == steps_at(CELLS - 1 - i, j) }
+    }
+    assert steps_at(28, 35) == 0
+    assert steps_at(28, 16) == 6
+    assert steps_at(28, 3) > 0 && steps_at(28, 3) < 3
+    assert steps_at(28, 55) < 6
+}
+
+test "a file has the name in the ink of its ground, and cuts the disc out" {
+    let light = with_name(.Light)
+    assert light.contains("fill=\"#141414\"") && light.contains("clip-path=\"url(#disc)\"")
+    assert with_name(.Dark).contains("fill=\"#ededed\"")
+    assert !card().contains("clipPath") && !app_icon(180, 2).contains("clipPath")
+    assert app_icon(180, 2).contains("translate(34 34) scale(2)")
+}

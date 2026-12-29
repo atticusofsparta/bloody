@@ -1,0 +1,111 @@
+/// The logo of Bloody: the light around a dark disc, as in an eclipse, strongest at the top.
+///
+/// It is drawn twice. Where it is small it is three plain rings, and where it is large the light is
+/// dithered in square cells, like the horizon of the homepage. To give the site another logo, change
+/// this file, then run `blood run art.main` in `site/`, which writes the icons, the social card and
+/// the pictures for the README.
+namespace logo
+
+/// What the logo stands on.
+@derive(Copy)
+pub enum Ground { Dark, Light }
+
+/// The colors of the small rings, from the outside to the disc: the light grows towards it on a dark
+/// ground, and the ink does on a light one.
+priv const ON_DARK: [str; 3] = ["#b00d25", "#ff3b41", "#ffb9ae"]
+priv const ON_LIGHT: [str; 3] = ["#ff8f80", "#d3001f", "#7d0718"]
+/// For a file that cannot know its ground, such as `favicon.ico`.
+priv const ON_BOTH: [str; 3] = ["#b00d25", "#ff3b41", "#ff8a7a"]
+
+/// The steps of the dithered light, from the outside to the disc.
+priv const GLOW_ON_DARK: [str; 6] = ["#4a0410", "#8f0a1c", "#d3001f", "#ff3b41", "#ff8a7a", "#ffe3dc"]
+priv const GLOW_ON_LIGHT: [str; 6] = ["#ffc9c4", "#ff8a7a", "#ff3b41", "#d3001f", "#a80a1c", "#6d0614"]
+
+/// The circles of the small mark in a box of 20 and in one of 16: the height of each one's middle,
+/// and its radius. A ring lies between a circle and the last one, which is the disc.
+priv const CIRCLES_20: [(f64, f64); 4] = [(10.0, 9.0), (10.8, 8.2), (11.6, 7.4), (12.2, 6.7)]
+priv const CIRCLES_16: [(f64, f64); 4] = [(8.0, 7.0), (8.6, 6.4), (9.2, 5.8), (9.7, 5.2)]
+
+const XMLNS: str = "xmlns=\"http://www.w3.org/2000/svg\""
+
+/// The mark beside the site's name: 20 pixels, in the colors of the ground it is on.
+pub fn mark() -> str {
+    let fills: Vec<str> = []
+    for i in 0..3 { fills.push("fill=\"light-dark(${ON_LIGHT[i]}, ${ON_DARK[i]})\"") }
+    "<svg width=\"20\" height=\"20\" viewBox=\"0 0 20 20\" fill-rule=\"evenodd\" aria-hidden=\"true\">${rings(CIRCLES_20, fills)}</svg>"
+}
+
+/// The icon of a browser tab, as a file that follows the browser's colors.
+pub fn tab_icon() -> str {
+    let light = ""
+    let dark = ""
+    let fills: Vec<str> = []
+    for i in 0..3 {
+        light.push(".c$i{fill:${ON_LIGHT[i]}}")
+        dark.push(".c$i{fill:${ON_DARK[i]}}")
+        fills.push("class=\"c$i\"")
+    }
+    "<svg $XMLNS viewBox=\"0 0 16 16\" fill-rule=\"evenodd\"><style>$light@media (prefers-color-scheme:dark){$dark}</style>${rings(CIRCLES_16, fills)}</svg>\n"
+}
+
+/// The same icon in colors that show on any ground.
+pub fn plain_icon() -> str {
+    let fills: Vec<str> = []
+    for color in ON_BOTH { fills.push("fill=\"$color\"") }
+    "<svg $XMLNS viewBox=\"0 0 16 16\">${rings(CIRCLES_16, fills).replace("<path ", "<path fill-rule=\"evenodd\" ")}</svg>"
+}
+
+/// The mark and the name, 56 cells high, for a page of another site such as the README on GitHub.
+pub fn with_name(on: Ground) -> str {
+    let wide = number(NAME_AT + WORD_WIDTH * NAME_SCALE)
+    "<svg $XMLNS width=\"$wide\" height=\"56\" viewBox=\"0 0 $wide 56\"><title>Bloody</title>${glow(on, "")}${name(on)}</svg>\n"
+}
+
+/// The dithered mark in the middle of a square of `side` pixels, `cell` pixels to a cell, on black.
+pub fn app_icon(side: u64, cell: u64) -> str {
+    let at = (side - CELLS * cell) / 2
+    "<svg $XMLNS width=\"$side\" height=\"$side\"><path fill=\"#000\" d=\"M0 0h${side}v${side}H0z\"/><g transform=\"translate($at $at) scale($cell)\">${glow(.Dark, "#000")}</g></svg>"
+}
+
+/// The ground of the social card, 1200 by 630, with the mark and the name on it.
+pub fn card() -> str {
+    "<svg $XMLNS width=\"1200\" height=\"630\"><path fill=\"#080808\" d=\"M0 0h1200v630H0z\"/><g transform=\"translate(138 116) scale(5)\">${glow(.Dark, "#080808")}${name(.Dark)}</g></svg>"
+}
+
+/// Where the name starts beside a mark of 56 cells, the line it stands on, and its size.
+priv const NAME_AT: f64 = 64.0
+priv const NAME_LINE: f64 = 41.963
+priv const NAME_SCALE: f64 = 0.039333
+
+priv fn name(on: Ground) -> str {
+    let ink = match on { .Dark => "#ededed", .Light => "#141414" }
+    "<path fill=\"$ink\" transform=\"translate($NAME_AT $NAME_LINE) scale($NAME_SCALE)\" d=\"$WORD\"/>"
+}
+
+/// The rings between `circles`, each with one of `fills` on its path. Each reaches to the disc, under
+/// the ones inside it, so that no ground shows between two of them.
+priv fn rings(circles: [(f64, f64); 4], fills: Vec<str>) -> str {
+    let middle = circles[0].0
+    let (disc_y, disc_r) = circles[3]
+    let out = ""
+    for i in 0..3 {
+        let (y, r) = circles[i]
+        out.push("<path ${fills[i]} d=\"${circle(middle, y, r)}${circle(middle, disc_y, disc_r)}\"/>")
+    }
+    out
+}
+
+priv fn circle(x: f64, y: f64, r: f64) -> str {
+    let side = number(r)
+    let across = number(r * 2.0)
+    "M${number(x - r)} ${number(y)}a$side $side 0 1 1 $across 0a$side $side 0 1 1-$across 0z"
+}
+
+/// `x` with at most three decimals.
+priv fn number(x: f64) -> str {
+    let text = std.text.fmt_f64_fixed(x, 3)
+    let end = text.len()
+    while end > 1 && text.byte(end - 1) == '0' { end -= 1 }
+    if text.byte(end - 1) == '.' { end -= 1 }
+    text[..end].clone()
+}

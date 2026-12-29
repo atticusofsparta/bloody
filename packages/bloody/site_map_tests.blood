@@ -1,0 +1,23 @@
+namespace bloody
+
+test "llms.txt ends with the pages the program draws, but for the home page" {
+    let site = Site {
+        title: "Tidy",
+        theme: Theme.plain(),
+        origin: "https://example.com",
+        root: "/tidy",
+        routes: [
+            Route { url: "/", title: "Home", render: empty_page },
+            Route { url: "/speed", title: "Speed", description: "How fast\nit is.", render: empty_page },
+            Route { url: "/hidden", render: empty_page },
+        ],
+    }
+    let src = Source { base_url: "/docs", pages: [], tree: [] }
+    let llms = site.llms(src, false)
+    assert llms.ends_with("\n## Other pages\n\n- [Speed](https://example.com/tidy/speed): How fast it is.\n")
+    assert !llms.contains("[Home]") && !llms.contains("hidden")
+    site.routes = []
+    assert !site.llms(src, false).contains("Other pages")
+}
+
+priv fn empty_page(_site: Site, _src: Source) -> str { "" }
