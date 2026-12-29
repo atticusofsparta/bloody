@@ -12,7 +12,7 @@ test "a note stands at the end and leads back" {
     assert notes.contains("<li id=\"fn-2\">\n<p>Second <em>note</em>. <a")
     assert notes.split("<li").len() == 3
     assert page.sections[0].text == "One and two, one again. Last. First. Second note."
-    for id in ["fnref-1", "fnref-2", "fnref-1-2", "fn-1", "fn-2"] { assert contains_str(page.anchors, id) }
+    for id in ["fnref-1", "fnref-2", "fnref-1-2", "fn-1", "fn-2"] { assert page.anchors.contains(id) }
 }
 
 test "a note can go on for lines and hold blocks" {
@@ -54,4 +54,18 @@ test "notes come last in Markdown for programs" {
 
 test "a note holds no notes of its own" {
     assert plainly("A[^a].\n\n${"[^a]: ".repeat(300)}x\n") == "A[^a].\n\n${"[^a]: ".repeat(300)}x\n"
+}
+
+test "notes are numbered as the text comes to them, however many there are" {
+    let src = ""
+    for i in 0..300 { src.push("Text[^n${299 - i}] and[^n0].\n\n") }
+    for i in 0..300 { src.push("[^n$i]: Note $i.\n") }
+    let page = page_of(src)
+    assert page.problems.len() == 0
+    let ids: Set<str> = Set.new()
+    for id in page.anchors { ids.insert(id.clone()) }
+    assert ids.len() == page.anchors.len()
+    // `n299` is met first and `n0` second, and again on each line and as the last of the others.
+    assert page.html.contains("<li id=\"fn-1\">\n<p>Note 299.") && page.html.contains("<li id=\"fn-2\">\n<p>Note 0.") && page.html.contains("<li id=\"fn-300\">\n<p>Note 1.")
+    assert ids.contains("fnref-2-301") && !ids.contains("fnref-2-302") && !ids.contains("fn-301")
 }

@@ -38,17 +38,12 @@ priv fn note_start(text: str) -> u64 {
     if end > 0 && end < text.len() && text.byte(end) == ':' { end + 1 } else { 0 }
 }
 
-priv fn find_note(notes: Vec<Note>, name: str) -> u64 {
-    for i in 0..notes.len() {
-        if notes[i].name == name { return i }
-    }
-    notes.len()
-}
-
 /// The place in `st.notes` of the note called `name`, which is added when it is new.
 priv fn note_called(mut st: Pre, name: str) -> u64 {
-    let at = find_note(st.notes, name)
-    if at == st.notes.len() { st.notes.push(Note { name: name.clone(), lines: [] }) }
+    if st.note_at.lookup(name) is .Some(at) { return at }
+    let at = st.notes.len()
+    st.notes.push(Note { name: name.clone(), lines: [] })
+    st.note_at.insert(name.clone(), at)
     at
 }
 
@@ -58,11 +53,8 @@ priv fn refer(mut st: Pre, name: str) {
     st.notes[at].refs += 1
     let nth = st.notes[at].refs
     if nth == 1 {
-        let number: u64 = 1
-        for note in st.notes {
-            if note.number >= number { number = note.number + 1 }
-        }
-        st.notes[at].number = number
+        st.numbered.push(at)
+        st.notes[at].number = st.numbered.len()
         st.notes[at].ref_line = st.line
     }
     let id = st.uses.len()
@@ -114,12 +106,10 @@ priv fn note_line(lines: Vec<str>, text: str) -> Option<str> {
 priv fn write_notes(mut st: Pre, opts: Options) {
     let list: u64 = 0
     let listed = false
-    let number: u64 = 1
-    while true {
-        let at: u64 = 0
-        while at < st.notes.len() && st.notes[at].number != number { at += 1 }
-        if at >= st.notes.len() { break }
-        number += 1
+    let next: u64 = 0
+    while next < st.numbered.len() {
+        let at = st.numbered[next]
+        next += 1
         let note = st.notes[at].clone()
         if note.line == 0 {
             let name = note.name
