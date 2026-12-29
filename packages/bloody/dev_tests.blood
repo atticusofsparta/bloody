@@ -27,9 +27,31 @@ test "the dev server answers pages, twins, assets and files" {
         assert text_of(server.respond("/robot.txt")) == "beep"
         assert server.respond("/../docs/one.md").status == 404
         assert server.respond("/nope").status == 404
-        assert text_of(server.respond("/assets/search.json")).contains("\"One\"")
-        assert text_of(server.respond("/assets/search-text.json")).contains("First text.")
         assert text_of(server.respond("/llms.txt")).contains("[One]")
+    }
+}
+
+/// Where the dev server has the first file with what results show.
+priv fn texts_at(mut server: Server) -> str needs { std.sys.Fs } {
+    let directory = text_of(server.respond("/assets/search.json"))
+    let id = (directory.find("\"id\":\"") ?? 0) + 6
+    "/assets/search/${directory[id..id + 16]}/t0.json"
+}
+
+test "the dev server searches what the files say now" {
+    provide { std.sys.MemFs } {
+        let server = Server.new(dev_site()?)
+        let _ = server.refresh()
+        let before = texts_at(mut server)
+        assert text_of(server.respond(before)).contains("First text.")
+        std.sys.write_text("/dev/docs/one.md", "---\ntitle: One\n---\n\nA longer second text.\n")?
+        assert server.refresh()
+        // Who has the site open asks for the files that were there, is told that they are gone, and
+        // looks at the directory again.
+        assert server.respond(before).status == 404
+        let after = texts_at(mut server)
+        assert after != before && text_of(server.respond(after)).contains("A longer second text.")
+        assert server.respond(before).status == 404
     }
 }
 
@@ -132,6 +154,8 @@ test "preview serves the built files as a static host does" {
         assert respond_built("/dev/out", "", "/docs/one.md").kind == "text/markdown; charset=utf-8"
         assert respond_built("/dev/out", "", "/assets/bloody.css?v=1").cache.contains("immutable")
         assert respond_built("/dev/out", "", "/assets/search.json").cache == "no-cache"
+        let id = std.sys.Fs.list("/dev/out/assets/search")?[0].name
+        assert respond_built("/dev/out", "", "/assets/search/$id/0.json").cache.contains("immutable")
         let missing = respond_built("/dev/out", "", "/nope")
         assert missing.status == 404 && text_of(missing).contains("Page not found")
         assert respond_built("/dev/out", "", "/../docs/one.md").status == 404

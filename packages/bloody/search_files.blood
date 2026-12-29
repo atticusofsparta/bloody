@@ -1,0 +1,403 @@
+/// The files of a search index, each of a bounded size: a query fetches the directory, the one or
+/// two files with the words that start as the typed one does, and the text of the pages it shows.
+///
+/// `search.json` is the directory. `search/<id>/<n>.json` has words that follow each other, each
+/// with its places, and `search/<id>/t<n>.json` what results show of the pages. `id` is a hash of
+/// all that the index holds, so files of two indexes never mix and a browser may keep them. Unless it
+/// is very big, all of them are once more in a few files, `search/<id>/all<n>.json`, which a browser
+/// fetches in the background once it has shown the first answer.
+///
+/// The words are sorted. Before the plain ones, whose first character is a letter or a digit, come
+/// others, each kind with a mark in front:
+///
+/// - `!` common words, which are in titles and headings only.
+/// - `#` names with a `.` or a `_` in them.
+/// - `*` what the beginning of a word finds, when the words that start with it are in many files.
+/// - `-` the plain words alone, for typing errors.
+/// - `/` the same without their first letter, each with the letters it goes with.
+namespace bloody.search
+
+/// How big a file of words is at most, in bytes, unless one word fills more.
+priv const PART: u64 = 8000
+
+/// A beginning whose words are in more files than this has its answer written down.
+priv const WIDE: u64 = 2
+
+/// How big an index is at most, in bytes, for its files to be there together too: that of a site of
+/// about a thousand pages.
+priv const ALL: u64 = 8000000
+
+/// How big a file with many others in it is, in bytes. A browser reads one between two frames.
+priv const TOGETHER: u64 = 500000
+
+/// What the hits of a page that is looked up count for, next to those of others.
+priv const ASIDE_WEIGHT: f64 = 0.05
+
+/// A file of words being written.
+priv struct Part {
+    /// The first key of the file, or as much of it as tells it from the one before.
+    key: str
+    words: std.bytes.Bytes
+    places: std.bytes.Bytes
+    first: str
+    last: str
+}
+
+/// The files of the index, the directory first, by their paths under `assets/`.
+pub fn Index.files(move ix: Index) -> Vec<bloody.File> { cut(move ix, PART) }
+
+/// The files of the index, with `most` bytes of words in each.
+priv fn cut(move ix: Index, most: u64) -> Vec<bloody.File> {
+    let ix = ix
+    add_waiting(mut ix)
+    weigh(mut ix)
+    let words = ix.terms.keys()
+    words.sort()
+    let common: Vec<Part> = []
+    let names: Vec<Part> = []
+    let plain: Vec<Part> = []
+    let vocabulary: Vec<Part> = []
+    let ends: Vec<str> = []
+    for word in words {
+        let .Some(id) = ix.terms.lookup(word) else { continue }
+        let places = ix.postings[id].out.view_of()
+        if ix.common.contains(word) {
+            put_word(mut common, "!", word, places, most)
+        } else if word.contains(".") || word.contains("_") {
+            put_word(mut names, "#", word, places, most)
+        } else {
+            put_word(mut plain, "", word, places, most)
+            let first = char_at(word, 0)
+            if first.code >= 0x2c00 || letters(word) < 3 { continue }
+            put_word(mut vocabulary, "-", word, "", most)
+            let rest: view str = word[first.size..]
+            let start: view str = word[0..first.size]
+            // Sorted, words with the same rest stand together.
+            ends.push("$rest $start")
+        }
+    }
+    let answers: Vec<Part> = []
+    let beginnings = wide_beginnings(plain)
+    if beginnings.len() > 0 {
+        let terms = plain_terms(ix, words)
+        let room = room_for(ix)
+        for beginning in beginnings {
+            let answer = answer_of(ix, terms, mut room, beginning)
+            put_word(mut answers, "*", beginning, answer.view_of(), most)
+        }
+    }
+    let rests: Vec<Part> = []
+    ends.sort()
+    let rest = ""
+    let starts = ""
+    for end in ends {
+        let at = end.find(" ") ?? 0
+        if end[0..at] != rest {
+            if starts.len() > 0 { put_word(mut rests, "/", rest, starts, most) }
+            rest = end[0..at].clone()
+            starts = ""
+        }
+        starts.push(end[at + 1..])
+    }
+    if starts.len() > 0 { put_word(mut rests, "/", rest, starts, most) }
+
+    let parts = common
+    parts.append_move(move names)
+    parts.append_move(move answers)
+    parts.append_move(move vocabulary)
+    parts.append_move(move rests)
+    parts.append_move(move plain)
+    write_files(ix, parts)
+}
+
+/// Adds `word` with its `places` to the last of `parts`, or to a new one when that would hold more
+/// than `most` bytes.
+priv fn put_word(mut parts: Vec<Part>, mark: str, word: str, places: [u8], most: u64) {
+    let key = "$mark$word"
+    let at = parts.len()
+    if at == 0 {
+        parts.push(new_part(if mark.len() > 0 { mark.clone() } else { "0" }))
+    } else if parts[at - 1].words.len() + parts[at - 1].places.len() + key.len() + places.len() > most {
+        let end = shared(parts[at - 1].last, key)
+        end += char_at(key, end).size
+        parts.push(new_part(key[0..end].clone()))
+    } else {
+        at -= 1
+    }
+    let before = std.mem.replace(mut parts[at].last, "")
+    push_front(mut parts[at].words, before, key)
+    if places.len() > 0 {
+        if parts[at].places.len() > 0 { parts[at].places.push_byte(' ') }
+        parts[at].places.push_bytes(places)
+    }
+    if parts[at].first.len() == 0 { parts[at].first = key.clone() }
+    parts[at].last = key
+}
+
+priv fn new_part(move key: str) -> Part {
+    Part { key, words: std.bytes.Bytes.with_capacity(1024), places: std.bytes.Bytes.with_capacity(PART), first: "", last: "" }
+}
+
+/// How many bytes `a` and `b` have in common at their beginning, in whole characters.
+priv fn shared(a: str, b: str) -> u64 {
+    let most = std.num.min(a.len(), b.len())
+    let n: u64 = 0
+    while n < most && a.byte(n) == b.byte(n) { n += 1 }
+    while !b.is_char_boundary(n) { n -= 1 }
+    n
+}
+
+/// Appends `word`, which comes after `before`: a capital letter for how many letters they share, A
+/// for none to Z for 25, and the rest of it. Words have no capital letters of their own.
+priv fn push_front(mut out: std.bytes.Bytes, before: str, word: str) {
+    let end = shared(before, word)
+    let count = letters(word[0..end])
+    while count > 25 {
+        end -= 1
+        while !word.is_char_boundary(end) { end -= 1 }
+        count -= 1
+    }
+    out.push_byte('A' + count.to_u8())
+    out.push_str(word[end..])
+}
+
+/// How many characters `text` has.
+priv fn letters(text: str) -> u64 {
+    let n: u64 = 0
+    // The bytes of a character after its first are 10xxxxxx.
+    for i in 0..text.len() {
+        if text.byte(i) & 0xC0 != 0x80 { n += 1 }
+    }
+    n
+}
+
+/// Which of the sorted `parts` holds `key`, or would.
+priv fn part_of(parts: Vec<Part>, key: str) -> u64 {
+    let low: u64 = 0
+    let high = parts.len()
+    while low < high {
+        let mid = (low + high) / 2
+        if std.text.cmp(parts[mid].key, key) == std.Ordering.Greater { high = mid } else { low = mid + 1 }
+    }
+    if low > 0 { low - 1 } else { 0 }
+}
+
+/// The beginnings of words that are in more than `WIDE` of the files.
+priv fn wide_beginnings(parts: Vec<Part>) -> Vec<str> {
+    let out: Vec<str> = []
+    let had: Map<str, bool> = Map.new()
+    for part in parts {
+        for k in 0..2 {
+            let word: view str = if k == 0 { part.first } else { part.last }
+            let at: u64 = 0
+            while at < word.len() {
+                at += char_at(word, at).size
+                if at >= word.len() { break }
+                let start = word[0..at].clone()
+                if part_of(parts, "$start\u{ffff}") - part_of(parts, start) < WIDE { break }
+                if had.contains(start) { continue }
+                had.insert(start.clone(), true)
+                out.push(start)
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+/// Writes the parts and what results show as files, with a directory that says what is where.
+priv fn write_files(ix: Index, parts: Vec<Part>) -> Vec<bloody.File> {
+    let texts: Vec<str> = []
+    for part in parts {
+        let out = std.bytes.Bytes.with_capacity(part.words.len() + part.places.len() + 32)
+        out.push_str("{\"words\":\"")
+        out.push_bytes(part.words.view_of())
+        out.push_str("\",\"places\":\"")
+        out.push_bytes(part.places.view_of())
+        out.push_str("\"}")
+        texts.push(out.into_str() ?? "{}")
+    }
+    let word_files = texts.len()
+    for page in ix.shown {
+        let out = std.bytes.Bytes.with_capacity(page.len() + 2)
+        out.push_byte('[')
+        out.push_bytes(page.view_of())
+        out.push_byte(']')
+        texts.push(out.into_str() ?? "[]")
+    }
+    let size: u64 = 0
+    let hash = std.hash.Xxh64.new(0)
+    for text in texts {
+        size += text.len()
+        hash.update(text)
+    }
+    let whole = if size <= ALL { put_together(texts, word_files) } else { [] }
+
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str(",\"pages\":[")
+    out.push_u64(ix.guides)
+    out.push_byte(',')
+    out.push_u64(ix.first.len() - ix.guides)
+    out.push_str("],\"docs\":\"")
+    for i in 0..ix.first.len() {
+        let next = if i + 1 < ix.first.len() { ix.first[i + 1] } else { ix.lengths.len() }
+        push_number(mut out, next - ix.first[i] - 1)
+    }
+    out.push_str("\",\"all\":")
+    out.push_u64(whole.len())
+    out.push_str(",\"tags\":[")
+    out.push_bytes(ix.tags.view_of())
+    out.push_str("],\"tagged\":\"")
+    let from: u64 = 0
+    for i in 0..ix.page_tags.len() {
+        if i + 1 < ix.page_tags.len() && ix.page_tags[i + 1] == ix.page_tags[i] { continue }
+        push_number(mut out, ix.page_tags[i])
+        push_number(mut out, i + 1 - from)
+        from = i + 1
+    }
+    out.push_str("\",\"words\":\"")
+    let before = ""
+    for part in parts {
+        push_front(mut out, before, part.key)
+        before = part.key.clone()
+    }
+    out.push_str("\",\"texts\":\"")
+    let last: u64 = 0
+    for doc in ix.shown_from {
+        push_number(mut out, doc - last)
+        last = doc
+    }
+    out.push_str("\"}\n")
+    let rest = out.into_str() ?? "}"
+    hash.update(rest)
+    let digits = std.bytes.Bytes.with_capacity(16)
+    digits.push_hex(hash.finish(), 16, std.enc.Case.Lower)
+    let id = digits.into_str() ?? ""
+
+    let files = [bloody.File { path: "search.json", text: "{\"version\":2,\"id\":\"$id\"$rest" }]
+    for i in 0..whole.len() {
+        files.push(bloody.File { path: "search/$id/all$i.json", text: std.mem.replace(mut whole[i], "") })
+    }
+    for i in 0..texts.len() {
+        let name = if i < word_files { "$i" } else { "t${i - word_files}" }
+        files.push(bloody.File { path: "search/$id/$name.json", text: std.mem.replace(mut texts[i], "") })
+    }
+    files
+}
+
+/// The `texts`, of which the first `word_files` have words, in files of about `TOGETHER` bytes. Each
+/// says which of the words and which of the others are the first in it.
+priv fn put_together(texts: Vec<str>, word_files: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    while from < texts.len() {
+        let end = from
+        let size: u64 = 0
+        while end < texts.len() && (end == from || size + texts[end].len() <= TOGETHER) {
+            size += texts[end].len()
+            end += 1
+        }
+        let words = std.num.clamp(word_files, from, end)
+        let file = std.bytes.Bytes.with_capacity(size + (end - from) * 2 + 64)
+        file.push_str("{\"from\":[")
+        file.push_u64(from)
+        file.push_byte(',')
+        file.push_u64(words - std.num.min(words, word_files))
+        file.push_str("],\"words\":[")
+        for i in from..words {
+            if i > from { file.push_str(",\n") }
+            file.push_str(texts[i])
+        }
+        file.push_str("],\n\"texts\":[")
+        for i in words..end {
+            if i > words { file.push_str(",\n") }
+            file.push_str(texts[i])
+        }
+        file.push_str("]}")
+        out.push(file.into_str() ?? "{}")
+        from = end
+    }
+    out
+}
+
+/// The value of a letter of `DIGITS`.
+priv fn digit(c: u8) -> u64 {
+    if c >= 'a' { return (c - 'a').to_u64() + 26 }
+    if c == '_' { return 63 }
+    if c >= 'A' { return (c - 'A').to_u64() }
+    if c == '-' { return 62 }
+    (c - '0').to_u64() + 52
+}
+
+/// Reads the number at `at`, which `push_number` wrote.
+priv fn read_number(bytes: [u8], mut at: u64) -> u64 {
+    let n: u64 = 0
+    let unit: u64 = 1
+    while true {
+        let value = digit(bytes[at])
+        at += 1
+        if value < 32 { return n + value * unit }
+        n += (value - 32) * unit
+        unit = unit * 32
+    }
+    n
+}
+
+/// One document that a word is in, as its posting says.
+@derive(Copy)
+priv struct Place {
+    doc: u64
+    title: bool
+    heading: bool
+    /// Where in the posting it is written what its uses in the text count, or 0 when it has none.
+    count_at: u64
+    /// Whether it is known where in the title or the heading the word is, and what that is like.
+    named: bool
+    place: u64
+    name: Name
+}
+
+/// Reads the document at `at` of a posting. `next` is the number after that of the one before.
+priv fn read_place(posting: [u8], mut at: u64, mut next: u64) -> Place {
+    let gap = read_number(posting, mut at)
+    let flags: u64 = if gap % 2 == 1 { read_number(posting, mut at) } else { 4 }
+    let out = Place { doc: next + gap / 2, title: flags & 1 > 0, heading: flags & 2 > 0, count_at: 0, named: flags & 8 > 0, place: 0, name: Name { size: 0, common: 0, single: false, capital: false } }
+    next = out.doc + 1
+    if out.named {
+        let where = read_number(posting, mut at)
+        let size = read_number(posting, mut at)
+        out.place = where / 4
+        out.name = Name { size: size / 4, common: size % 4, single: where & 2 > 0, capital: where & 1 > 0 }
+    }
+    if flags & 4 > 0 {
+        out.count_at = at
+        at += 1
+        while read_number(posting, mut at) % 2 == 1 {}
+    }
+    out
+}
+
+/// Puts in the place of every count what so many uses say about a document of its length: the first
+/// ones the most, and in a long document less than in a short one.
+priv fn weigh(mut ix: Index) {
+    let half = if ix.guides < ix.first.len() { ix.first[ix.guides] } else { ix.lengths.len() }
+    let damps: Vec<f64> = []
+    for (from, to) in [(0u64, half), (half, ix.lengths.len())] {
+        let total: u64 = 0
+        for doc in from..to { total += ix.lengths[doc] }
+        let mean = if total > 0 { total.to_f64() / (to - from).to_f64() } else { 1.0 }
+        for doc in from..to { damps.push(1.2 * (0.3 + 0.7 * ix.lengths[doc].to_f64() / mean)) }
+    }
+    for id in 0..ix.postings.len() {
+        let at: u64 = 0
+        let next: u64 = 0
+        while at < ix.postings[id].out.len() {
+            let place = read_place(ix.postings[id].out.view_of(), mut at, mut next)
+            if place.doc < half { ix.postings[id].guides += 1 } else { ix.postings[id].others += 1 }
+            if place.count_at == 0 { continue }
+            let count = digit(ix.postings[id].out.byte(place.count_at)).to_f64()
+            let value = std.f64.round(count * 2.2 / (count + damps[place.doc]) / 2.2 * 63.0).to_u64()
+            ix.postings[id].out.set(place.count_at, DIGITS.byte(std.num.max(value, 1)))
+        }
+    }
+}

@@ -89,6 +89,7 @@ It is one file. To remove it, delete that file.
 - Blood is pre-alpha. Each version of Bloody is written for one version of Blood, and names may still change.
 - [Coming from Fumadocs](https://bloodydocs.com/docs/coming-from-fumadocs) lists what there is not.
 
+The [changelog](CHANGELOG.md) says what each release changed, and
 [Working on Bloody](CONTRIBUTING.md) explains how to build and test this repository.
 
 ## License

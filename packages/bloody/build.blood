@@ -239,32 +239,17 @@ pub fn Site.draw_route(site: Site, src: Source, index: u64, dev: bool) -> str {
     html.clone()
 }
 
-/// The files that search in `src`, whose pages are rendered in `bodies`, needs: the index, the text
-/// of its pages and, when there are any, the index of those that are looked up rather than read.
-/// With `versioned`, they name each other by their contents. The first is the index.
-priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>, versioned: bool) -> Vec<File> {
-    let main = bloody.search.Index.new()
-    let aside = bloody.search.Index.new_brief()
-    for root in src.roots {
-        main.add_tag(root.tag, root.title, root.parent)
-        aside.add_tag(root.tag, root.title, root.parent)
-    }
+/// The files that search in `src`, whose pages are rendered in `bodies`, needs. The first is the one
+/// that says what is in the others.
+priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>) -> Vec<File> {
+    let ix = bloody.search.Index.new()
+    for root in src.roots { ix.add_tag(root.tag, root.title, root.parent) }
     for i in 0..src.pages.len() {
-        if !src.pages[i].index { continue }
-        if bloody.search.is_aside(src.pages[i]) { aside.add(src.pages[i], bodies[i]) } else { main.add(src.pages[i], bodies[i]) }
+        if src.pages[i].index { ix.add(src.pages[i], bodies[i]) }
     }
-    let more = File { path: asset_file(site, "search-more.json"), text: aside.finish("") }
-    let more_name = if aside.len() > 0 { name_of(more, versioned) } else { "" }
-    let text = File { path: asset_file(site, "search-text.json"), text: main.text() }
-    let out = [File { path: asset_file(site, "search.json"), text: main.finish(name_of(text, versioned), more_name) }, text]
-    if aside.len() > 0 { out.push(more) }
-    out
-}
-
-/// The name of an asset, with a hash of its contents when `versioned`.
-priv fn name_of(file: File, versioned: bool) -> str {
-    let path = file.path
-    if versioned { "$path?v=${content_hash(file.text)}" } else { path.clone() }
+    let files = ix.files()
+    files[0].path = asset_file(site, files[0].path)
+    files
 }
 
 /// How many sections of the pages search holds.
@@ -345,7 +330,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     for s in 0..sources.len() {
         let here = known.in_language(sources[s].lang)
         records += count_records(sources[s], rendered[s])
-        let files = search_files(here, sources[s], rendered[s], true)
+        let files = search_files(here, sources[s], rendered[s])
         known.versions.push(Attr { name: files[0].path.clone(), value: content_hash(files[0].text) })
         for file in files { put(mut out, "assets/${file.path}", file.text)? }
     }

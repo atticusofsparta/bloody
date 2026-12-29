@@ -54,8 +54,19 @@ test "every page is also Markdown, and the site has its maps" {
         let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
         assert llms.contains("## Guide") && llms.contains("[One](https://example.com/docs/guide/one.md)") && !llms.contains("Secret")
         assert std.sys.Fs.read_text("/work/out/llms-full.txt")?.contains("First.")
-        assert !std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("Secret")
+        assert index_in("/work/out/assets/search.json")?.contains("\"One\"") && !index_in("/work/out/assets/search.json")?.contains("Secret")
     }
+}
+
+/// The search index whose directory is the file `path`: that, and the file with all the others, each
+/// after a line with its path under the folder of the first.
+priv fn index_in(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let assets = path[0..path.rfind("/") ?? 0]
+    let name = path[assets.len() + 1..]
+    let directory = std.sys.Fs.read_text(path)?
+    let id = (directory.find("\"id\":\"") ?? 0) + 6
+    let all = "search/${directory[id..id + 16]}/all0.json"
+    "== $name\n${directory.trim_end()}\n== $all\n${std.sys.Fs.read_text("$assets/$all")?.trim_end()}\n"
 }
 
 test "assets are addressed by their contents" {
@@ -85,9 +96,13 @@ test "a build removes what the last one wrote and nothing else" {
         std.sys.write_text("/work/outside.txt", "keep me too")?
         let list = std.sys.Fs.read_text("/work/out/.bloody-files")?
         std.sys.write_text("/work/out/.bloody-files", "$list../outside.txt\n/work/outside.txt\n")?
+        let index = std.sys.Fs.list("/work/out/assets/search")?
+        let files = std.sys.Fs.list("/work/out/assets/search/${index[0].name}")?.len()
         let second = build(site)?
-        // The page, its Markdown, and the way to it from the address of its folder.
-        assert second.removed == 3
+        // The page, its Markdown, the way to it from the address of its folder, and the files of the
+        // search index, which are in another folder now.
+        assert second.removed == 3 + files
+        assert std.sys.Fs.list("/work/out/assets/search")?.len() == 1
         assert !std.sys.Fs.exists("/work/out/docs/old/index.html")?
         assert !std.sys.Fs.exists("/work/out/docs/old/page/index.html")?
         assert !std.sys.Fs.exists("/work/out/docs/old/page")?
@@ -176,8 +191,8 @@ test "a site in two languages is built under two addresses" {
         let german = std.sys.Fs.read_text("/work/out/de/docs/index.html")?
         assert german.contains("Willkommen") && german.contains("href=\"/de/docs/one\"")
         assert std.sys.Fs.exists("/work/out/de/docs/one/index.html")?
-        assert std.sys.Fs.read_text("/work/out/assets/search.de.json")?.contains("Willkommen")
-        assert !std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("Willkommen")
+        assert index_in("/work/out/assets/search.de.json")?.contains("Willkommen")
+        assert !index_in("/work/out/assets/search.json")?.contains("Willkommen")
         assert std.sys.Fs.exists("/work/out/de/llms.txt")?
         assert std.sys.Fs.read_text("/work/out/sitemap.xml")?.contains("hreflang=\"de\"")
     }
@@ -204,31 +219,24 @@ test "the head of a page names its address, card and languages" {
     }
 }
 
-test "pages that are looked up have an index of their own" {
+test "of pages that are looked up, the index has what they are about" {
     provide { std.sys.MemFs } {
         let site = site_with([
             File { path: "index.md", text: "---\ntitle: Welcome\n---\n\nHello.\n" },
             File { path: "api.md", text: "---\ntitle: std.vec\ntags: reference\n---\n\nA list. It grows.\n" },
         ])?
         let _ = build(site)?
-        let first = std.sys.Fs.read_text("/work/out/assets/search.json")?
-        assert first.contains("Welcome") && !first.contains("std.vec") && first.contains("\"more\":\"search-more.json?v=")
-        let more = std.sys.Fs.read_text("/work/out/assets/search-more.json")?
-        assert more.contains("std.vec") && more.contains("\"weight\":0.05")
-        assert more.contains("A list.") && !more.contains("It grows.")
-        assert std.text.from_utf8_lossy(site.respond("/assets/search-more.json").body).contains("std.vec")
+        let index = index_in("/work/out/assets/search.json")?
+        // One page that is read, and after it one that is looked up.
+        assert index.contains("\"pages\":[1,1]")
+        assert (index.find("Welcome") ?? 0) < (index.find("\"std.vec\"") ?? 0)
+        assert index.contains("A list.") && !index.contains("It grows.")
 
         // Language models are told where the reference is, and are not sent all of it.
         let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
         assert llms.contains("## Pages\n\n- [Welcome](/docs.md)\n\n## Reference\n\n- [std.vec](/docs/api.md)")
         let full = std.sys.Fs.read_text("/work/out/llms-full.txt")?
         assert full.contains("Hello.") && !full.contains("It grows.") && full.contains("/llms.txt lists each of them")
-
-        // Without such pages there is no second index.
-        std.sys.Fs.remove("/work/content/docs/api.md")?
-        let _ = build(site)?
-        assert !std.sys.Fs.read_text("/work/out/assets/search.json")?.contains("\"more\"")
-        assert !std.sys.Fs.exists("/work/out/assets/search-more.json")?
     }
 }
 
@@ -386,7 +394,7 @@ test "a folder without a page is built as a way to its first page, and is no pag
         }
         assert std.sys.Fs.read_text("/work/out/docs/news/index.html")?.contains("All news")
         for file in ["sitemap.xml", "llms.txt", "assets/search.json", "assets/graph.json"] {
-            let text = std.sys.Fs.read_text("/work/out/$file")?
+            let text = if file == "assets/search.json" { index_in("/work/out/$file")? } else { std.sys.Fs.read_text("/work/out/$file")? }
             assert text.contains("/docs/guide/deep/one") && !text.contains("/docs/guide<") && !text.contains("/docs/guide\"") && !text.contains("/docs/guide/deep\"") && !text.contains("/docs/guide/deep<")
         }
         // A heading is looked for on the page itself.

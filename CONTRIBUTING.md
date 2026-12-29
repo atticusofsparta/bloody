@@ -60,6 +60,7 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/settings-test.sh` | The program `bloody` from `new` to `build`, and that `eject` changes no file of a site. Needs Python 3 and curl |
 | `scripts/release.sh` | That the ready-made program builds and runs in a system with nothing else in it. Leaves it in `out/release` |
 | `scripts/new-test.sh` | That a stranger can start a site: from a tagged copy of this folder, with empty caches |
+| `scripts/changelog.sh` | That `CHANGELOG.md` is in order. Lists the commits to the packages that came after its last change |
 | `scripts/version.sh` | That every file names the same release and the same Blood |
 | `scripts/reference.sh --check site` | That the captured API files match the code |
 | `node scripts/search-test.mjs` | The part of search that runs in the browser |
@@ -73,6 +74,8 @@ Only the last two need Node.js. No test runs by itself on a server yet.
 - A feature or a fix has a test beside it, in the `_tests.blood` file of what it changes.
 - A change to a public name or its comment needs `scripts/reference.sh site`, which writes the API pages again.
 - A change that an author or a reader can see has a sentence in `site/content/docs`.
+- The same change has a line under `Unreleased` in [CHANGELOG.md](CHANGELOG.md), in the words of someone who uses Bloody. Say what they
+  have to do when a site must change. A fault that no release had needs no line.
 - After a change to `packages/cli/new.blood`, copy it to `new.blood`.
 
 [Releasing Bloody](RELEASING.md) has the steps of a release.

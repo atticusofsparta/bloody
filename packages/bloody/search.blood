@@ -2,9 +2,9 @@
 /// Blood builds the index; `SCRIPT`, in `search_script.blood`, ranks and shows results in the
 /// browser. The two divide text into words the same way: a change to one is a change to both.
 ///
-/// `assets/search.json` holds what a query needs; `assets/search-text.json` holds the text itself,
-/// which only the excerpts under the results need, so it can arrive later. `assets/search-more.json`
-/// holds the pages that are looked up rather than read, see `Index.new_brief`.
+/// A browser fetches `assets/search.json`, which says what is where, and of the files beside it
+/// only those with the words that were typed and the pages that are shown. `Index.files`, in
+/// `search_files.blood`, makes them.
 namespace bloody.search
 
 /// Words too common to find anything by. They count in titles and headings only.
@@ -22,6 +22,8 @@ priv enum Field {
     /// like those of a heading.
     Lead
     Text
+    /// The title or the heading once more, for the place of each word in it.
+    Name
 }
 
 /// How often a word is in the document being added, and in which of its fields.
@@ -31,37 +33,75 @@ priv struct Uses {
     text: u64
     title: bool
     heading: bool
+    /// Which word of the title or the heading it is, or `NOWHERE`.
+    place: u64
+    /// Where in the posting the count of its uses in the text is written.
+    count_at: u64
+    /// The place in the text of the last use, and how far that is from the one before.
+    last: u64
+    step: u64
 }
+
+priv const NOWHERE: u64 = std.u64.MAX
 
 /// The documents a word is in, written as they are found.
 priv struct Posting {
     out: std.bytes.Bytes
     /// The number after that of the last document written.
     next: u64
+    /// In how many documents it is, of pages that are read and of others.
+    guides: u64
+    others: u64
+}
+
+/// What a title or a heading is like, for the words in it.
+@derive(Copy)
+priv struct Name {
+    size: u64
+    /// How many of its words are common ones.
+    common: u64
+    /// Whether all of it is one name, such as `std.vec.push`.
+    single: bool
+    capital: bool
+}
+
+/// A page that is looked up rather than read. It is added after all the others.
+priv struct Waiting {
+    url: str
+    title: str
+    trail: Vec<str>
+    tag: u64
+    lead: str
+    sections: Vec<bloody.markdown.Section>
 }
 
 /// A search index being built.
 pub struct Index {
-    /// Whether only headings and the first sentence under each are held.
-    priv brief: bool
     priv tags: std.bytes.Bytes
     priv tag_count: u64
     priv tag_at: Map<str, u64>
-    priv trails: std.bytes.Bytes
-    priv trail_at: Map<str, u64>
-    priv pages: std.bytes.Bytes
-    priv heads: std.bytes.Bytes
-    priv lengths: std.bytes.Bytes
-    priv texts: std.bytes.Bytes
-    priv page_count: u64
-    /// How many documents the index holds.
-    priv count: u64
+    /// The tag of every page, counted from 1, or 0 for none.
+    priv page_tags: Vec<u64>
+    /// The number of every page's first document.
+    priv first: Vec<u64>
+    /// What results show of the pages, a file each.
+    priv shown: Vec<std.bytes.Bytes>
+    /// The number of the first document in every one of those.
+    priv shown_from: Vec<u64>
+    /// How many words every document has.
+    priv lengths: Vec<u64>
     priv terms: Map<str, u64>
     priv uses: Vec<Uses>
     priv postings: Vec<Posting>
     /// The words of the document being added.
     priv touched: Vec<u64>
     priv length: u64
+    /// How far into its text that document is, in words that are not common ones and ends of sentences.
+    priv place: u64
+    priv name: Name
+    priv waiting: Vec<Waiting>
+    /// How many of the pages are read rather than looked up, once `waiting` is empty.
+    priv guides: u64
     priv common: Map<str, bool>
     /// How long the longest of those is.
     priv common_most: u64
@@ -70,8 +110,8 @@ pub struct Index {
     priv whole: std.bytes.Bytes
 }
 
-/// An empty index, for `Index.add` to fill page by page. `Index.finish` and `Index.text` give the
-/// files the browser loads.
+/// An empty index, for `Index.add` to fill page by page. `Index.files` gives the files the browser
+/// loads.
 pub fn Index.new() -> Index {
     let common: Map<str, bool> = Map.new()
     let common_most: u64 = 0
@@ -80,23 +120,23 @@ pub fn Index.new() -> Index {
         common_most = std.num.max(common_most, word.len())
     }
     Index {
-        brief: false,
         tags: std.bytes.Bytes.new(),
         tag_count: 0,
         tag_at: Map.new(),
-        trails: std.bytes.Bytes.new(),
-        trail_at: Map.new(),
-        pages: std.bytes.Bytes.with_capacity(4096),
-        heads: std.bytes.Bytes.with_capacity(4096),
-        lengths: std.bytes.Bytes.with_capacity(1024),
-        texts: std.bytes.Bytes.with_capacity(16384),
-        page_count: 0,
-        count: 0,
+        page_tags: [],
+        first: [],
+        shown: [],
+        shown_from: [],
+        lengths: [],
         terms: Map.new(),
         uses: [],
         postings: [],
         touched: [],
         length: 0,
+        place: 0,
+        name: Name { size: 0, common: 0, single: false, capital: false },
+        waiting: [],
+        guides: 0,
         common,
         common_most,
         word: std.bytes.Bytes.with_capacity(64),
@@ -104,33 +144,24 @@ pub fn Index.new() -> Index {
     }
 }
 
-/// An index for pages that are looked up rather than read, such as an API reference: it holds their
-/// headings and the first sentence under each, and the browser finds the words in those itself, which
-/// is less to fetch than an index of them. Its hits count for `ASIDE_WEIGHT` of others, unless a
-/// whole name such as `std.vec.push` was asked for and they have it.
-pub fn Index.new_brief() -> Index {
-    let ix = Index.new()
-    ix.brief = true
-    ix
-}
-
-/// A page with this tag is held in an index of its own, which the browser loads when a reader first
-/// searches, after the first one has answered.
+/// A page with this tag is looked up rather than read, such as an API reference. The index holds its
+/// headings and the first sentence under each, and its hits count for `ASIDE_WEIGHT` of others,
+/// unless a whole name such as `std.vec.push` was asked for and they have it.
 pub const ASIDE: str = "reference"
 
-priv const ASIDE_WEIGHT: str = "0.05"
-
-/// How much of the text under a heading a brief index holds at most, in bytes.
+/// How much of the text under a heading the index holds at most of such a page, in bytes.
 priv const BRIEF: u64 = 120
 
-/// Whether `page` belongs in the index that loads later.
+/// Whether `page` is looked up rather than read.
 pub fn is_aside(page: bloody.Page) -> bool {
     page.tags.contains(ASIDE)
 }
 
 /// How many sections the index holds.
 pub fn Index.len(ix: Index) -> u64 {
-    ix.count
+    let count = ix.lengths.len()
+    for page in ix.waiting { count += 1 + page.sections.len() }
+    count
 }
 
 /// Names a part of the site that can be searched alone: a root folder, inside `parent` or, when
@@ -152,67 +183,125 @@ pub fn Index.add_tag(mut ix: Index, tag: str, title: str, parent: str) {
 /// Adds `page`, whose rendered Markdown is `body`: a document for the page and its opening text,
 /// then one for each heading and the text under it.
 pub fn Index.add(mut ix: Index, page: bloody.Page, body: bloody.markdown.Rendered) {
+    let aside = is_aside(page)
     let lead = page.description.clone()
     let opening = ""
-    let sections: u64 = 0
+    let brief: Vec<bloody.markdown.Section> = []
     for section in body.sections {
         if section.heading.len() == 0 {
-            if ix.brief && lead.len() > 0 { continue }
-            opening = if ix.brief { first_sentence(section.text) } else { section.text.clone() }
+            if aside && lead.len() > 0 { continue }
+            opening = if aside { first_sentence(section.text) } else { section.text.clone() }
             if lead.len() > 0 { lead.push(" ") }
             lead.push(opening)
-        } else {
-            sections += 1
+        } else if aside {
+            brief.push(bloody.markdown.Section { id: section.id.clone(), heading: section.heading.clone(), text: first_sentence(section.text) })
         }
     }
-
-    // [address, title, trail, tag, sections]
-    if ix.page_count > 0 { ix.pages.push_str(",\n") }
-    ix.pages.push_byte('[')
-    bloody.html.push_json(mut ix.pages, page.url)
-    ix.pages.push_byte(',')
-    bloody.html.push_json(mut ix.pages, page.title)
-    ix.pages.push_byte(',')
     // The folder that the page is the page of has said its name already.
-    let above = page.trail.clone()
-    if above.len() > 0 && above[above.len() - 1] == page.title { above.truncate(above.len() - 1) }
-    let trail = trail_index(mut ix, above)
-    ix.pages.push_u64(trail)
-    ix.pages.push_byte(',')
-    if ix.tag_at.lookup(page.root) is .Some(at) { ix.pages.push_u64(at) } else { ix.pages.push_str("-1") }
-    ix.pages.push_byte(',')
-    ix.pages.push_u64(sections)
-    ix.pages.push_byte(']')
-    ix.page_count += 1
+    let trail = page.trail.clone()
+    if trail.len() > 0 && trail[trail.len() - 1] == page.title { trail.truncate(trail.len() - 1) }
+    let tag = if ix.tag_at.lookup(page.root) is .Some(at) { at + 1 } else { 0 }
+    if aside {
+        ix.waiting.push(Waiting { url: page.url.clone(), title: page.title.clone(), trail, tag, lead, sections: brief })
+        return
+    }
 
+    show_page(mut ix, page.url, page.title, trail, tag, lead)
     add_words(mut ix, page.title, Field.Title)
     // Of a keyword of several words, one alone says less than the title does.
     for word in page.keywords {
         add_words(mut ix, word, if word.trim().contains(" ") { Field.Heading } else { Field.Title })
     }
-    for tag in page.tags {
-        add_words(mut ix, tag, Field.Heading)
+    for word in page.tags {
+        add_words(mut ix, word, Field.Heading)
     }
     // The address was chosen to say what the page is about.
     add_words(mut ix, last_part(page.path), Field.Heading)
+    add_name(mut ix, page.title)
     add_words(mut ix, page.description, Field.Lead)
     add_words(mut ix, opening, Field.Text)
-    finish_document(mut ix, lead)
+    finish_document(mut ix)
     for section in body.sections {
         if section.heading.len() == 0 { continue }
-        if ix.heads.len() > 0 { ix.heads.push_byte(',') }
-        // The names of declarations are their own anchors.
-        if section.id == section.heading { ix.heads.push_byte('0') } else { bloody.html.push_json(mut ix.heads, section.id) }
-        ix.heads.push_byte(',')
-        bloody.html.push_json(mut ix.heads, section.heading)
+        show_section(mut ix, section)
         add_words(mut ix, section.heading, Field.Heading)
-        if ix.brief {
-            finish_document(mut ix, first_sentence(section.text))
-        } else {
+        add_name(mut ix, section.heading)
+        add_words(mut ix, section.text, Field.Text)
+        finish_document(mut ix)
+    }
+}
+
+/// Adds the pages that waited for the others.
+priv fn add_waiting(mut ix: Index) {
+    ix.guides = ix.first.len()
+    let pages = std.mem.replace(mut ix.waiting, [])
+    for page in pages {
+        show_page(mut ix, page.url, page.title, page.trail, page.tag, page.lead)
+        add_words(mut ix, page.title, Field.Title)
+        add_name(mut ix, page.title)
+        add_words(mut ix, page.lead, Field.Text)
+        finish_document(mut ix)
+        for section in page.sections {
+            show_section(mut ix, section)
+            // The anchor of a declaration is its whole name.
+            let named = section.id.contains(".") || section.id.contains("_")
+            add_words(mut ix, if named { section.id.clone() } else { section.heading.clone() }, Field.Heading)
+            add_name(mut ix, section.heading)
             add_words(mut ix, section.text, Field.Text)
-            finish_document(mut ix, section.text)
+            finish_document(mut ix)
         }
     }
+}
+
+/// Opens a page: `[address, title, the names of the folders it is in, text]`.
+priv fn show_page(mut ix: Index, url: str, title: str, trail: Vec<str>, tag: u64, text: str) {
+    ix.first.push(ix.lengths.len())
+    ix.page_tags.push(tag)
+    let out = std.bytes.Bytes.with_capacity(url.len() + title.len() + text.len() + 64)
+    out.push_byte('[')
+    bloody.html.push_json(mut out, url)
+    out.push_byte(',')
+    bloody.html.push_json(mut out, title)
+    out.push_str(",[")
+    for i in 0..trail.len() {
+        if i > 0 { out.push_byte(',') }
+        bloody.html.push_json(mut out, trail[i])
+    }
+    out.push_str("],")
+    bloody.html.push_json(mut out, text)
+    out.push_byte(']')
+    show(mut ix, out, SHOWN)
+}
+
+/// Adds a section of the page that was opened last: `[anchor, heading, text]`, with 0 for an anchor
+/// that is the heading.
+priv fn show_section(mut ix: Index, section: bloody.markdown.Section) {
+    let out = std.bytes.Bytes.with_capacity(section.heading.len() + section.text.len() + 64)
+    out.push_byte('[')
+    if section.id == section.heading { out.push_byte('0') } else { bloody.html.push_json(mut out, section.id) }
+    out.push_byte(',')
+    bloody.html.push_json(mut out, section.heading)
+    out.push_byte(',')
+    bloody.html.push_json(mut out, section.text)
+    out.push_byte(']')
+    // Rather than in the middle of a page, a file ends a little later.
+    show(mut ix, out, SHOWN + SHOWN / 2)
+}
+
+/// How big a file of what results show is, in bytes. A section is never cut.
+priv const SHOWN: u64 = 8000
+
+/// Adds `entry` to the last file of `ix.shown`, or to a new one when that would hold more than `most`.
+priv fn show(mut ix: Index, entry: std.bytes.Bytes, most: u64) {
+    let last = ix.shown.len()
+    if last == 0 || ix.shown[last - 1].len() + entry.len() + 4 > most {
+        ix.shown.push(std.bytes.Bytes.with_capacity(SHOWN))
+        ix.shown_from.push(ix.lengths.len())
+        last += 1
+    } else {
+        ix.shown[last - 1].push_str(",\n")
+    }
+    ix.shown[last - 1].push_bytes(entry.view_of())
 }
 
 /// The last part of `path`, or the one before it when that is `index`.
@@ -244,46 +333,54 @@ priv fn first_sentence(text: str) -> str {
     text[0..end].clone()
 }
 
-/// The place of `trail` among those written so far, added when it is new.
-priv fn trail_index(mut ix: Index, trail: Vec<str>) -> u64 {
-    let key = std.text.join(trail, "\n")
-    if ix.trail_at.lookup(key) is .Some(at) { return at }
-    let at = ix.trail_at.len()
-    if at > 0 { ix.trails.push_byte(',') }
-    ix.trails.push_byte('[')
-    for i in 0..trail.len() {
-        if i > 0 { ix.trails.push_byte(',') }
-        bloody.html.push_json(mut ix.trails, trail[i])
+/// Notes the place of every word of `text`, the title of the page or the heading of the section
+/// being added, whose words have been counted.
+priv fn add_name(mut ix: Index, text: str) {
+    ix.name = Name { size: 0, common: 0, single: false, capital: false }
+    let bytes: [u8] = text
+    for i in 0..bytes.len() {
+        if bytes[i] >= 'A' && bytes[i] <= 'Z' { ix.name.capital = true }
     }
-    ix.trails.push_byte(']')
-    ix.trail_at.insert(key, at)
-    at
+    add_words(mut ix, text, Field.Name)
 }
 
-/// Writes what was counted for the document that ends here, whose text is `text`.
-priv fn finish_document(mut ix: Index, text: str) {
-    if ix.count > 0 { ix.texts.push_str(",\n") }
-    bloody.html.push_json(mut ix.texts, text)
-    ix.count += 1
-    if ix.brief { return }
-    let doc = ix.count - 1
+/// Writes that the document being added has the word `id`, and where in its title or heading.
+priv fn open_uses(mut ix: Index, id: u64, in_text: bool) {
+    let uses = ix.uses[id]
+    let named = uses.title || uses.heading
+    push_number(mut ix.postings[id].out, (uses.doc - ix.postings[id].next) * 2 + (if named { 1 } else { 0 }))
+    ix.postings[id].next = uses.doc + 1
+    if !named { return }
+    let opens = ix.first[ix.first.len() - 1] == uses.doc
+    let placed = uses.place != NOWHERE && (if opens { uses.title } else { uses.heading })
+    let flags: u64 = (if placed { 8 } else { 0 }) + (if in_text { 4 } else { 0 }) + (if uses.heading { 2 } else { 0 }) + (if uses.title { 1 } else { 0 })
+    push_number(mut ix.postings[id].out, flags)
+    if !placed { return }
+    let name = ix.name
+    push_number(mut ix.postings[id].out, uses.place * 4 + (if name.single { 2 } else { 0 }) + (if name.capital { 1 } else { 0 }))
+    push_number(mut ix.postings[id].out, name.size * 4 + std.num.min(name.common, 3))
+}
+
+/// Writes what was counted for the document that ends here.
+priv fn finish_document(mut ix: Index) {
     for i in 0..ix.touched.len() {
         let id = ix.touched[i]
         let uses = ix.uses[id]
-        let gap = doc - ix.postings[id].next
-        // One use in the text is the usual case, and takes no second number.
-        let plain = uses.text == 1 && !uses.title && !uses.heading
-        push_number(mut ix.postings[id].out, gap * 2 + (if plain { 0 } else { 1 }))
-        if !plain {
-            let flags: u64 = (if uses.heading { 2 } else { 0 }) + (if uses.title { 1 } else { 0 })
-            push_number(mut ix.postings[id].out, std.num.min(uses.text, 63) * 4 + flags)
+        if uses.text == 0 {
+            open_uses(mut ix, id, false)
+        } else {
+            push_number(mut ix.postings[id].out, uses.step * 2)
+            ix.postings[id].out.set(uses.count_at, DIGITS.byte(std.num.min(uses.text, MOST)))
         }
-        ix.postings[id].next = doc + 1
     }
     ix.touched.clear()
-    push_number(mut ix.lengths, ix.length)
+    ix.lengths.push(ix.length)
     ix.length = 0
+    ix.place = 0
 }
+
+/// How many uses of a word in one document count.
+priv const MOST: u64 = 63
 
 priv const DIGITS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 
@@ -298,42 +395,67 @@ priv fn push_number(mut out: std.bytes.Bytes, n: u64) {
     out.push_byte(DIGITS.byte(rest))
 }
 
-/// Counts the word in `ix.word` as used in `field`.
-priv fn use_word(mut ix: Index, field: Field) {
+/// Counts the word in `ix.word` as used in `field`. A `whole` one is made of words counted before it.
+priv fn use_word(mut ix: Index, field: Field, whole: bool) {
     let word = std.mem.replace(mut ix.word, std.bytes.Bytes.new())
-    count_word(mut ix, word.view_of(), field)
+    count_word(mut ix, word.view_of(), field, whole)
     ix.word = word
 }
 
 /// Counts `word`, which is folded, as used in `field`.
-priv fn count_word(mut ix: Index, word: [u8], field: Field) {
+priv fn count_word(mut ix: Index, word: [u8], field: Field, whole: bool) {
     let n = word.len()
-    if n == 0 || n > 64 { return }
-    if field is Field.Text || field is Field.Lead {
-        ix.length += 1
-        if n == 1 || (n <= ix.common_most && ix.common.contains_bytes(word)) { return }
+    if n == 0 { return }
+    let in_text = field is Field.Text || field is Field.Lead
+    if in_text || field is Field.Name {
+        let common = n <= ix.common_most && ix.common.contains_bytes(word)
+        if in_text {
+            if n <= 64 { ix.length += 1 }
+            if common { return }
+            if !whole { ix.place += 1 }
+            if n == 1 { return }
+        } else {
+            if whole { return }
+            ix.name.size += 1
+            if common { ix.name.common += 1 }
+            if ix.terms.lookup_bytes(word) is .Some(id) {
+                if ix.uses[id].doc == ix.lengths.len() && ix.uses[id].place == NOWHERE { ix.uses[id].place = ix.name.size - 1 }
+            }
+            return
+        }
     }
+    if n > 64 { return }
     let id = ix.uses.len()
+    let none = Uses { doc: std.u64.MAX, text: 0, title: false, heading: false, place: NOWHERE, count_at: 0, last: 0, step: 0 }
     if ix.terms.lookup_bytes(word) is .Some(found) {
         id = found
     } else {
         ix.terms.insert(std.bytes.to_str(word) ?? "", id)
-        ix.uses.push(Uses { doc: std.u64.MAX, text: 0, title: false, heading: false })
-        ix.postings.push(Posting { out: std.bytes.Bytes.new(), next: 0 })
+        ix.uses.push(none)
+        ix.postings.push(Posting { out: std.bytes.Bytes.new(), next: 0, guides: 0, others: 0 })
     }
-    if ix.uses[id].doc != ix.count {
-        ix.uses[id] = Uses { doc: ix.count, text: 0, title: false, heading: false }
+    if ix.uses[id].doc != ix.lengths.len() {
+        none.doc = ix.lengths.len()
+        ix.uses[id] = none
         ix.touched.push(id)
     }
-    match field {
-        Field.Title => ix.uses[id].title = true
-        Field.Heading => ix.uses[id].heading = true
-        Field.Lead => {
-            ix.uses[id].heading = true
-            ix.uses[id].text += 1
-        }
-        Field.Text => ix.uses[id].text += 1
+    if !in_text {
+        if field is Field.Title { ix.uses[id].title = true } else { ix.uses[id].heading = true }
+        return
     }
+    // What the title and the heading have was counted before the text, so all of it is known here.
+    if field is Field.Lead { ix.uses[id].heading = true }
+    if ix.uses[id].text == 0 {
+        open_uses(mut ix, id, true)
+        ix.uses[id].count_at = ix.postings[id].out.len()
+        ix.postings[id].out.push_byte('A')
+        ix.uses[id].step = ix.place
+    } else if ix.uses[id].text < MOST {
+        push_number(mut ix.postings[id].out, ix.uses[id].step * 2 + 1)
+        ix.uses[id].step = ix.place - ix.uses[id].last
+    }
+    if ix.uses[id].text < MOST { ix.uses[id].last = ix.place }
+    ix.uses[id].text += 1
 }
 
 /// What a character is to the division of text into words.
@@ -430,7 +552,6 @@ priv fn simple_end(bytes: [u8], from: u64) -> u64 {
 /// Counts the words of `text`. An identifier such as `std.vec.push_all` counts whole, and so does
 /// each of its words (`std`, `vec`, `push_all`) and each part of those (`push`, `all`).
 priv fn add_words(mut ix: Index, text: str, field: Field) {
-    if ix.brief { return }
     let bytes: [u8] = text
     let at: u64 = 0
     while at < bytes.len() {
@@ -444,16 +565,19 @@ priv fn add_words(mut ix: Index, text: str, field: Field) {
                 ix.word.clear()
                 ix.word.push_byte(bytes[at] + 32)
                 ix.word.push_bytes(bytes[at + 1..end])
-                use_word(mut ix, field)
+                use_word(mut ix, field, false)
             } else {
-                count_word(mut ix, bytes[at..end], field)
+                count_word(mut ix, bytes[at..end], field, false)
             }
             at = end
             continue
         }
         let first = char_at(bytes, at)
         if first.kind == Kind.Gap {
+            // Words of two sentences do not stand next to each other.
+            let stops = bytes[at] == '.' || bytes[at] == '!' || bytes[at] == '?' || bytes[at] == ';'
             at += first.size
+            if stops && (at == bytes.len() || bytes[at] == ' ' || bytes[at] == '\n') { ix.place += 1 }
             continue
         }
         if first.kind == Kind.Dense {
@@ -461,6 +585,7 @@ priv fn add_words(mut ix: Index, text: str, field: Field) {
             continue
         }
         // One or more words joined by `.` or `::`.
+        let from = at
         ix.whole.clear()
         let words: u64 = 0
         while true {
@@ -482,7 +607,8 @@ priv fn add_words(mut ix: Index, text: str, field: Field) {
         if words > 1 {
             ix.word.clear()
             ix.word.push_bytes(ix.whole.view_of())
-            use_word(mut ix, field)
+            if field is Field.Name && from == 0 && at == bytes.len() { ix.name.single = true }
+            use_word(mut ix, field, true)
         }
     }
 }
@@ -506,7 +632,7 @@ priv fn add_word(mut ix: Index, bytes: [u8], from: u64, field: Field) -> u64 {
             splits = before == Kind.Lower || before == Kind.Digit || (before == Kind.Upper && next == Kind.Lower)
         }
         if (splits || ch.kind == Kind.Underscore) && ix.word.len() > 0 {
-            use_word(mut ix, field)
+            use_word(mut ix, field, false)
             ix.word.clear()
             parts += 1
         }
@@ -517,13 +643,14 @@ priv fn add_word(mut ix: Index, bytes: [u8], from: u64, field: Field) -> u64 {
     }
     part_bytes = ix.word.len()
     if part_bytes > 0 {
-        use_word(mut ix, field)
+        use_word(mut ix, field, false)
         parts += 1
     }
     if parts > 1 {
         ix.word.clear()
         ix.word.push_bytes(ix.whole.view_of()[start..])
-        use_word(mut ix, field)
+        if field is Field.Name && from == 0 && at == bytes.len() { ix.name.single = true }
+        use_word(mut ix, field, true)
     }
     at
 }
@@ -540,7 +667,7 @@ priv fn add_dense(mut ix: Index, bytes: [u8], from: u64, field: Field) -> u64 {
         ix.word.clear()
         push_folded(mut ix.word, last)
         push_folded(mut ix.word, ch)
-        use_word(mut ix, field)
+        use_word(mut ix, field, false)
         pairs += 1
         last = ch
         at += ch.size
@@ -548,81 +675,7 @@ priv fn add_dense(mut ix: Index, bytes: [u8], from: u64, field: Field) -> u64 {
     if pairs == 0 {
         ix.word.clear()
         push_folded(mut ix.word, last)
-        use_word(mut ix, field)
+        use_word(mut ix, field, false)
     }
     at
-}
-
-/// The text of every document as a JSON list, for `assets/search-text.json`.
-pub fn Index.text(ix: Index) -> str {
-    let out = std.bytes.Bytes.with_capacity(ix.texts.len() + 4)
-    out.push_byte('[')
-    out.push_bytes(ix.texts.view_of())
-    out.push_str("]\n")
-    out.into_str() ?? "[]"
-}
-
-/// The index as JSON. `text_url` is where the script finds the text, and `more_url` the index to
-/// load after this one, or empty. Both are relative to the index. A brief one has its text inside.
-pub fn Index.finish(ix: Index, text_url: str, more_url: str = "") -> str {
-    let out = std.bytes.Bytes.with_capacity(65536)
-    out.push_str("{\"version\":1")
-    if text_url.len() > 0 {
-        out.push_str(",\"text\":")
-        bloody.html.push_json(mut out, text_url)
-    }
-    if more_url.len() > 0 {
-        out.push_str(",\"more\":")
-        bloody.html.push_json(mut out, more_url)
-    }
-    if ix.brief {
-        out.push_str(",\"weight\":")
-        out.push_str(ASIDE_WEIGHT)
-    }
-    out.push_str(",\"docs\":")
-    out.push_u64(ix.count)
-    out.push_str(",\"tags\":[")
-    out.push_bytes(ix.tags.view_of())
-    out.push_str("],\"trails\":[")
-    out.push_bytes(ix.trails.view_of())
-    out.push_str("],\"pages\":[\n")
-    out.push_bytes(ix.pages.view_of())
-    out.push_str("],\n\"heads\":[")
-    out.push_bytes(ix.heads.view_of())
-    if ix.brief {
-        out.push_str("],\n\"texts\":[")
-        out.push_bytes(ix.texts.view_of())
-        out.push_str("]}\n")
-        return out.to_str() ?? "{}"
-    }
-    out.push_str("],\n\"lengths\":\"")
-    out.push_bytes(ix.lengths.view_of())
-    // Each word is written as what it shares with the one before it, a capital letter from A for
-    // nothing to Z for 25 characters, and the rest of it. Words have no capital letters of their
-    // own.
-    out.push_str("\",\n\"words\":\"")
-    let words = ix.terms.keys()
-    words.sort()
-    for i in 0..words.len() {
-        let word = words[i]
-        let before = if i > 0 { words[i - 1] } else { "" }
-        let shared: u64 = 0
-        let most = std.num.min(std.num.min(word.len(), before.len()), 25)
-        while shared < most && word.byte(shared) == before.byte(shared) { shared += 1 }
-        while !word.is_char_boundary(shared) { shared -= 1 }
-        let letters: u8 = 0
-        for k in 0..shared {
-            // The bytes of a character after its first are 10xxxxxx.
-            if word.byte(k) & 0xC0 != 0x80 { letters += 1 }
-        }
-        out.push_byte('A' + letters)
-        out.push_str(word[shared..])
-    }
-    out.push_str("\",\n\"places\":\"")
-    for i in 0..words.len() {
-        if i > 0 { out.push_byte(' ') }
-        if ix.terms.lookup(words[i]) is .Some(id) { out.push_bytes(ix.postings[id].out.view_of()) }
-    }
-    out.push_str("\"}\n")
-    out.into_str() ?? "{}"
 }
