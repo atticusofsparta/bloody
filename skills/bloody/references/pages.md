@@ -42,6 +42,9 @@ Tidy sorts by type unless you say otherwise.
 | `draft` | `true` leaves the page out of the site |
 | `index` | `false` keeps it out of search, the sitemap and `llms.txt`. `noindex: true` is the same |
 
+Some icons: `book`, `rocket`, `download`, `pencil`, `terminal`, `code`, `list`, `search`, `globe`, `folder`, `file-text`. All of them:
+https://bloodydocs.com/docs/ui/components/icon.md
+
 Quote text that has `: ` in it: `title: "Tidy: the basics"`.
 
 ## The sidebar

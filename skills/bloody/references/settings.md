@@ -53,7 +53,8 @@ when a token does not do it.
 ```
 
 The first is the main one, with its pages in `content/docs`. `index.de.md` beside `index.md` is its translation. A page without one is shown in the
-main language. https://bloodydocs.com/docs/writing/languages.md
+main language. `meta.de.json` beside `meta.json` names a folder in German. It stands in for the whole of the first one, so repeat its `pages`
+and the rest. https://bloodydocs.com/docs/writing/languages.md
 
 ## Publish
 
