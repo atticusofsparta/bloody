@@ -110,6 +110,21 @@ moved 48 files back
 
 For commands without output, use `sh`.
 
+## Commands for npm, pnpm, Yarn and Bun [#package-managers]
+
+If your project is installed with npm, write its commands once, in an `npm` block. The reader gets a tab for each package manager, and
+the choice holds for every such block on the site.
+
+:::demo
+```npm
+npm install tidy -D
+npx tidy --init
+```
+:::
+
+In a `package-install` block the names of the packages are enough: `tidy -D`. A command that only npm has is shown as it is in every tab,
+and `check` notes it.
+
 ## Adding a Blood package
 
 An `add` block takes the names of packages, one per line, as `blood pkg add` does. The reader gets the command, and the
