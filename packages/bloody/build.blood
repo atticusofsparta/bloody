@@ -45,7 +45,7 @@ priv fn io_error(e_path: str, kind: std.sys.IoKind, what: str) -> Error {
 }
 
 /// Writes `bytes` to `file` in the output folder, making the folders above it.
-priv fn put_bytes(mut out: Output, file: str, move bytes: Vec<u8>) needs { std.sys.Fs } fails { Error } {
+priv fn put_bytes(mut out: Output, file: str, bytes: [u8]) needs { std.sys.Fs } fails { Error } {
     let name = if file.starts_with("/") { file[1..].clone() } else { file.clone() }
     let path = join_path(out.dir, name)
     let dir = parent_of(path)
@@ -68,7 +68,7 @@ priv fn put_bytes(mut out: Output, file: str, move bytes: Vec<u8>) needs { std.s
 }
 
 priv fn put(mut out: Output, file: str, text: str) needs { std.sys.Fs } fails { Error } {
-    put_bytes(mut out, file, std.bytes.of_str(text))?
+    put_bytes(mut out, file, text)?
 }
 
 /// Copies everything under `from` to the folder `to` of the output.
@@ -276,30 +276,38 @@ priv fn count_records(src: Source, bodies: Vec<bloody.markdown.Rendered>) -> u64
     count
 }
 
-/// Copies the files beside the pages of `src` that its pages, rendered in `bodies`, show or link
-/// to. Others in the content folder, such as notes, are not published.
-priv fn put_media(mut out: Output, site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>) needs { std.sys.Fs } fails { Error } {
-    if src.media.len() == 0 { return }
+/// The files beside the pages of `src` that its pages, rendered in `bodies`, show or link to: each by
+/// its address, with the file in the content folder. Others there, such as notes, are not published.
+priv fn media_of(src: Source, bodies: Vec<bloody.markdown.Rendered>) -> Vec<Attr> {
+    let out: Vec<Attr> = []
+    if src.media.len() == 0 { return out }
     let done: Map<str, bool> = Map.new()
     for i in 0..bodies.len() {
         let found = links_in(bodies[i])
         if src.pages[i].image.len() > 0 { found.media.push(src.pages[i].image.clone()) }
-        for list in [found.media.clone(), found.links.clone()] {
-            for href in list {
-                if is_external(href) || href.starts_with("#") { continue }
-                let path = decode_address(split_target(absolute(src.pages[i].url, href)).path)
-                if done.contains(path) { continue }
-                let .Some(file) = src.media.lookup(path) else { continue }
-                done.insert(path.clone(), true)
-                let from = join_path(site.content, file)
-                let bytes = try {
-                    std.sys.Fs.read(from)?
-                } catch {
-                    std.sys.IoError { kind, path: _ } => fail io_error(from, kind, "could not copy the file"),
-                }
-                put_bytes(mut out, site.local_path(path), bytes)?
-            }
+        found.media.append_cloned(found.links)
+        for href in found.media {
+            if is_external(href) || href.starts_with("#") { continue }
+            let path = decode_address(split_target(absolute(src.pages[i].url, href)).path)
+            if done.contains(path) { continue }
+            let .Some(file) = src.media.lookup(path) else { continue }
+            done.insert(path.clone(), true)
+            out.push(Attr { name: path, value: file })
         }
+    }
+    out
+}
+
+/// Copies `media`, which `media_of` found.
+priv fn put_media(mut out: Output, site: Site, media: Vec<Attr>) needs { std.sys.Fs } fails { Error } {
+    for one in media {
+        let from = join_path(site.content, one.value)
+        let bytes = try {
+            std.sys.Fs.read(from)?
+        } catch {
+            std.sys.IoError { kind, path: _ } => fail io_error(from, kind, "could not copy the file"),
+        }
+        put_bytes(mut out, site.local_path(one.name), bytes)?
     }
 }
 
@@ -334,27 +342,38 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
         for file in files { put(mut out, "assets/${file.path}", file.text)? }
     }
 
+    let graph = graph_json(sources[0], rendered[0])
     let pages: u64 = 0
     for s in 0..sources.len() {
         let src = sources[s]
         let here = known.in_language(src.lang)
         let opts = render_options(here, src)
+        let media = media_of(src, rendered[s])
+        // Each page is written as Markdown once, for its own file and for the one that has them all.
+        let full = llms_start(here, src, true)
         for i in 0..src.pages.len() {
             let draw = here.theme.page
-            let html = draw(here, src, View { index: i, body: rendered[s][i].clone() })
+            // What was rendered is needed no longer, and a big site has much of it.
+            let body = std.mem.replace(mut rendered[s][i], bloody.markdown.Rendered { html: "", toc: [], sections: [] })
+            let html = draw(here, src, View { index: i, body })
             let local = decode_address(here.local_path(src.pages[i].url))
             put(mut out, if local == "/" { "index.html" } else { "$local/index.html" }, html)?
-            put(mut out, decode_address(here.local_path(here.markdown_url(src.pages[i].url))), twin_of(here, src.pages[i], mut opts))?
+            let twin = twin_of(here, src.pages[i], mut opts)
+            put(mut out, decode_address(here.local_path(here.markdown_url(src.pages[i].url))), twin)?
+            if in_full(src.pages[i]) {
+                full.push_str(twin)
+                full.push_str("\n\n")
+            }
             pages += 1
         }
         for i in 0..here.routes.len() {
             let at = here.local_path(here.route_url(here.routes[i].url))
             put(mut out, if at == "/" || at.len() == 0 { "index.html" } else { "$at/index.html" }, here.draw_route(src, i, false))?
         }
-        put_media(mut out, here, src, rendered[s])?
+        put_media(mut out, here, media)?
         let prefix = lang_prefix(here)
         put(mut out, "$prefix/llms.txt", here.llms(src, false))?
-        put(mut out, "$prefix/llms-full.txt", here.llms(src, true))?
+        put_bytes(mut out, "$prefix/llms-full.txt", full.view_of())?
         for feed in here.feeds {
             put(mut out, "$prefix${feed.path}.xml", here.atom(src, feed))?
             put(mut out, "$prefix${feed.path}.json", here.json_feed(src, feed))?
@@ -366,7 +385,7 @@ pub fn build(site: Site) -> Built needs { std.sys.Fs } fails { Error } {
         }
     }
     let here = known.in_language(known.default_lang())
-    put(mut out, "assets/graph.json", graph_json(sources[0], rendered[0]))?
+    put(mut out, "assets/graph.json", graph)?
     let missing = here.theme.not_found
     put(mut out, "404.html", missing(here, sources[0], false))?
     put(mut out, "robots.txt", here.robots())?

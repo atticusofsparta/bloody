@@ -63,32 +63,15 @@ pub fn Site.robots(site: Site) -> str {
 /// them, and the pages that the program draws come last.
 /// With `full`, the text of every page follows instead, but for those.
 pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
-    let out = std.bytes.Bytes.with_capacity(16384)
-    out.push_str("# ")
-    out.push_str(site.title)
-    out.push_str("\n\n")
-    if site.description.len() > 0 {
-        out.push_str("> ")
-        out.push_str(bloody.html.squash(site.description))
-        out.push_str("\n\n")
-    }
-    let aside = false
-    for page in src.pages {
-        if page.index && bloody.search.is_aside(page) { aside = true }
-    }
+    let out = llms_start(site, src, full)
     if full {
-        if aside {
-            out.push_str("The reference pages are not in this file. ")
-            out.push_str(site.full_url(site.route_url("/llms.txt")))
-            out.push_str(" lists each of them as Markdown.\n\n")
-        }
         let opts = render_options(site, src)
         for page in src.pages {
-            if !page.index || bloody.search.is_aside(page) { continue }
+            if !in_full(page) { continue }
             out.push_str(twin_of(site, page, mut opts))
             out.push_str("\n\n")
         }
-        return out.to_str() ?? ""
+        return out.into_str() ?? ""
     }
     // One heading for each folder, in the order the folders first come up.
     let headings: Vec<str> = []
@@ -132,6 +115,29 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
     push_routes(mut out, site)
     out.to_str() ?? ""
 }
+
+/// How `llms.txt` starts, and with `full`, `llms-full.txt`: with what the site is, and with where the
+/// pages are that the second leaves out.
+priv fn llms_start(site: Site, src: Source, full: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(16384)
+    out.push_str("# ")
+    out.push_str(site.title)
+    out.push_str("\n\n")
+    if site.description.len() > 0 {
+        out.push_str("> ")
+        out.push_str(bloody.html.squash(site.description))
+        out.push_str("\n\n")
+    }
+    if full && src.pages.any(|page| page.index && bloody.search.is_aside(page)) {
+        out.push_str("The reference pages are not in this file. ")
+        out.push_str(site.full_url(site.route_url("/llms.txt")))
+        out.push_str(" lists each of them as Markdown.\n\n")
+    }
+    out
+}
+
+/// Whether `llms-full.txt` has the text of `page`.
+priv fn in_full(page: Page) -> bool { page.index && !bloody.search.is_aside(page) }
 
 /// The pages the program draws, for `llms.txt`. The home page is what the top of the file is about,
 /// and a route without a title has nothing to be listed as.
