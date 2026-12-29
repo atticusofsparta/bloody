@@ -18,6 +18,9 @@ commands:
   preview     serve the files `build` wrote
   serve       serve a built site in production, with search and an MCP server:
               `bloody serve FOLDER` needs that folder and nothing else
+  hosting HOST
+              write the rules with which a host sends Markdown to who asks for it:
+              vercel, cloudflare or netlify
   eject       turn bloody.json into a program in Blood, for components of your own
   schema      write the JSON Schema of bloody.json, for editors
   help        show this text
@@ -28,6 +31,7 @@ options:
   --host ADDRESS   listen on that address and not only for this machine;
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --json           with `check`: print what it found as JSON, for programs
   --version        show which release this is
 
 `new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
@@ -36,7 +40,7 @@ Every command but `new` and `serve FOLDER` runs in the folder that holds bloody.
 
 ## In a site written in Blood [#in-blood]
 
-[A site in Blood](../site-in-blood.md) is a program that calls `bloody.run`, and takes `dev`, `build`, `check`, `preview` and `serve` itself. Start
+[A site in Blood](../site-in-blood.md) is a program that calls `bloody.run`, and takes `dev`, `build`, `check`, `preview`, `serve` and `hosting` itself. Start
 it in the site's folder, the one that holds `main.blood` and `content`. What follows `--` goes to the program:
 
 ```console
@@ -50,6 +54,9 @@ commands:
   preview   serve the files `build` wrote
   serve [FOLDER]
             serve a built site in production, with search and an MCP server
+  hosting HOST
+            write the rules with which a host sends Markdown to who asks for
+            it: vercel, cloudflare or netlify
   help      show this text
 
 options:
@@ -58,6 +65,7 @@ options:
   --host ADDRESS   listen on that address and not only for this machine;
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --json           with `check`: print what it found as JSON, for programs
 
 An option's value can also follow `=`, as in --port=4000.
 ```
@@ -99,6 +107,23 @@ runs.
 
 Prints every problem with its file, and for a link the line too. It writes nothing. [What it looks for](../deploy.md#check-it).
 
+With `--json` it prints the same for a program, such as an editor or an agent:
+
+```console
+$ bloody check --json
+{
+  "ok": false,
+  "pages": 4,
+  "problems": [
+    {"path": "content/docs/index.md", "line": 12, "message": "links to `/docs/instal`, but there is no page or file at `/docs/instal`; did you mean `/docs/install`?"}
+  ],
+  "notes": []
+}
+```
+
+`path` is a file, or a setting such as `Site.image` in a site in Blood. `line` is there when it is known. Notes do not stop a build. The exit
+status is the same as without the option.
+
 ## build
 
 Makes the same checks, then writes the site. Nothing is written when there is a problem.
@@ -119,6 +144,11 @@ it without `--host`, which is right behind a proxy and not in a container.
 The signals `TERM` and `INT` end it: it takes no new connections, finishes the answers it began, for 5 seconds at most, and leaves with
 status 0.
 
+## hosting
+
+Prints the rules with which a host sends the Markdown of a page to a program that asks for it: `bloody hosting vercel`, `cloudflare` or
+`netlify`. It writes no file and says where the rules go. [Deploying](../deploy.md#hosting-rules) has the rest.
+
 ## Exit status
 
 | Status | Means |
@@ -129,7 +159,8 @@ status 0.
 
 ## new
 
-Writes a site to a folder that is new or empty: `bloody.json`, three pages, a `README.md` and a `.gitignore`. It needs no network.
+Writes a site to a folder that is new or empty: `bloody.json`, three pages, a `README.md`, a `.gitignore`, and an
+`AGENTS.md` that tells coding agents how to work on the site. It needs no network.
 
 | Option | What it does |
 |---|---|
@@ -149,11 +180,11 @@ Prints the JSON Schema of `bloody.json`, the one at `https://bloodydocs.com/bloo
 ## new.blood
 
 One file that starts a site. It is a program that needs nothing but Blood, and Blood runs it without a project around it.
-[Read it](https://github.com/madster456/bloody/blob/v0.2.0/new.blood) before you run it: it writes a site to a folder that is new
+[Read it](https://github.com/madster456/bloody/blob/v0.3.0/new.blood) before you run it: it writes a site to a folder that is new
 or empty, runs `blood pkg lock` there to fetch Bloody, and writes nowhere else.
 
 ```console
-$ curl -fsSLO https://raw.githubusercontent.com/madster456/bloody/v0.2.0/new.blood
+$ curl -fsSLO https://raw.githubusercontent.com/madster456/bloody/v0.3.0/new.blood
 $ blood new.blood --help
 usage: blood new.blood <folder> [options]
 
@@ -194,7 +225,7 @@ tries again.
 These are in the `scripts` folder of the repository. They work on the project they are run in, so you can leave them in a checkout:
 
 ```sh
-git clone --branch v0.2.0 https://github.com/madster456/bloody ../bloody
+git clone --branch v0.3.0 https://github.com/madster456/bloody ../bloody
 ../bloody/scripts/ui-views.sh docs
 ```
 

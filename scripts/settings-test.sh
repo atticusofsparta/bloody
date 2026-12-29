@@ -29,7 +29,7 @@ echo "settings-test: a new site"
 cd "$work"
 "$bloody" new my-docs --title "My project" 2>new.txt
 grep -q "bloody dev" new.txt || fail "new did not say how to go on: $(cat new.txt)"
-[[ "$(cd my-docs && find . -type f | sort | tr '\n' ' ')" == "./.gitignore ./README.md ./bloody.json ./content/docs/guides/first.md ./content/docs/guides/meta.json ./content/docs/index.md ./content/docs/meta.json ./content/docs/writing.md " ]] || fail "new wrote other files: $(find my-docs -type f)"
+[[ "$(cd my-docs && find . -type f | sort | tr '\n' ' ')" == "./.gitignore ./AGENTS.md ./README.md ./bloody.json ./content/docs/guides/first.md ./content/docs/guides/meta.json ./content/docs/index.md ./content/docs/meta.json ./content/docs/writing.md " ]] || fail "new wrote other files: $(find my-docs -type f)"
 if grep -rq "blood run\|@TITLE@" my-docs; then fail "the new site speaks of a program in Blood"; fi
 if "$bloody" new my-docs 2>again.txt; then fail "wrote over a site"; fi
 grep -q "not empty" again.txt || fail "did not say that the folder is not empty"

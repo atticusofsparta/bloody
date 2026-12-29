@@ -11,6 +11,7 @@ my-docs/
   bloody.json             Your site {highlight}
   .gitignore
   README.md
+  AGENTS.md               For coding agents: how to work on the site
   content/docs/
     meta.json             The order of the sidebar
     index.md              Becomes /docs

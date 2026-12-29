@@ -1,0 +1,63 @@
+/// What `check` found, for programs.
+namespace bloody
+
+/// What `check --json` prints: whether nothing is wrong, how many pages there are, and each of
+/// `problems` and `notes` with its path, its line when that is known, and what is wrong. The path is that
+/// of a file, or the name of what is wrong in the site, such as `Site.image`.
+pub fn found_as_json(pages: u64, problems: Vec<Error>, notes: Vec<Error>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\n  \"ok\": ${if problems.len() == 0 { "true" } else { "false" }},\n  \"pages\": $pages,\n  \"problems\": ")
+    push_found(mut out, problems)
+    out.push_str(",\n  \"notes\": ")
+    push_found(mut out, notes)
+    out.push_str("\n}\n")
+    out.to_str() ?? ""
+}
+
+/// Appends `errors` as a list with a line for each.
+priv fn push_found(mut out: std.bytes.Bytes, errors: Vec<Error>) {
+    out.push_byte('[')
+    for i in 0..errors.len() {
+        let at = place_in(errors[i].path)
+        out.push_str(if i > 0 { ",\n    {\"path\": " } else { "\n    {\"path\": " })
+        bloody.html.push_json(mut out, at.0)
+        if at.1 > 0 { out.push_str(", \"line\": ${at.1}") }
+        out.push_str(", \"message\": ")
+        bloody.html.push_json(mut out, errors[i].message)
+        out.push_byte('}')
+    }
+    if errors.len() > 0 { out.push_str("\n  ") }
+    out.push_byte(']')
+}
+
+/// The file and the line of `path`, which has the line after a colon. 0 for a path without one.
+priv fn place_in(path: str) -> (str, u64) {
+    let colon = path.rfind(":") ?? path.len()
+    if colon == path.len() { return (path.clone(), 0) }
+    let line = std.num.parse_u64(path[colon + 1..]) ?? 0
+    if line == 0 { (path.clone(), 0) } else { (path[0..colon].clone(), line) }
+}
+
+/// `errors` one by one: `build` joins what it finds into one error with a line for each.
+priv fn one_by_one(errors: Vec<Error>) -> Vec<Error> {
+    let out: Vec<Error> = []
+    for e in errors {
+        for line in "${e.path}: ${e.message}".split("\n") {
+            let cut = bloody.html.find_or_end(line, ": ", 0)
+            let known = cut < line.len()
+            out.push(Error { path: if known { line[0..cut].clone() } else { "" }, message: if known { line[cut + 2..].clone() } else { line.clone() } })
+        }
+    }
+    out
+}
+
+test "what is wrong is written for programs" {
+    assert found_as_json(4, [], []) == "{\n  \"ok\": true,\n  \"pages\": 4,\n  \"problems\": [],\n  \"notes\": []\n}\n"
+    let wrong = [Error { path: "content/docs/a.md:12", message: "has no \"b\"" }, Error { path: "Site.image", message: "x" }]
+    let read = std.json.Doc.parse(found_as_json(1, wrong.to_vec(), [Error { path: "C:/a.md", message: "y" }]))?.root()
+    let problems = read.get("problems").get()?
+    assert problems.len() == 2 && argument(problems.at(0).get()?, "path") == "content/docs/a.md" && argument(problems.at(0).get()?, "message") == "has no \"b\""
+    assert found_as_json(1, wrong.to_vec(), []).contains("\"line\": 12,") && problems.at(1).get()?.get("line") is .None
+    assert argument(read.get("notes").get()?.at(0).get()?, "path") == "C:/a.md"
+    assert one_by_one([Error { path: "a.md:1", message: "x\nb.md: y: z" }]) == [Error { path: "a.md:1", message: "x" }, Error { path: "b.md", message: "y: z" }]
+}
