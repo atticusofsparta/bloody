@@ -11,11 +11,12 @@ namespace bloody.ui
 /// does a script that did not arrive.
 pub const THEME_SCRIPT: str = r#"(function(){var r=document.documentElement,s=r.dataset;s.js='';function g(k){try{return localStorage.getItem(k)}catch(e){return null}}var t=g('bd-theme');if(t!=='light'&&t!=='dark')t='';s.themeChoice=t||'system';s.theme=t||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');if(s.layout!=='dock'&&(g('bd-sidebar')||('folded'in s?'closed':''))==='closed')s.sidebar='closed';if(s.banner&&g('bd-banner')===s.banner)delete s.banner;if(/Mac|iPhone|iPad/.test(navigator.platform))s.mac='';if(document.referrer.indexOf(location.origin+'/')===0){var x=document.createElement('link');x.rel='expect';x.href='#bd-end';x.setAttribute('blocking','render');document.head.appendChild(x);setTimeout(function(){x.remove()},1000)}try{if(matchMedia('(max-width: 879.98px)').matches&&!location.hash&&performance.getEntriesByType('navigation')[0].type==='navigate'){s.late='';var o=function(){delete s.late};addEventListener('click',o,true);addEventListener('beforeprint',o);addEventListener('load',function(){if(!r.bdLate)o()})}}catch(e){}})()"#
 
-/// Runs where the sidebar ends, before it paints: opens and closes the folders as the reader
-/// left them, and scrolls the tree to where it was. A closed drawer has no layout at first, so that
-/// a phone need not measure a thousand rows before it paints the page. There this waits until the
-/// browser is idle, or until the drawer opens if that is sooner.
-priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,r=d.documentElement.dataset,b=d.querySelector('.bd-side-scroll'),m=matchMedia('(max-width: 879.98px)');b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part||'',s;e;e=e.parentNode.closest('details'))s=e.firstChild,k='/'+(s.ariaLabel||s.getAttribute('aria-label')||s.textContent)+k;return p+k};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';var o={},n=b.querySelectorAll('.bd-tree details'),i,v;try{o=JSON.parse(sessionStorage.getItem('bd-folders')||'{}');v=+sessionStorage.getItem('bd-scroll')}catch(e){}for(i=0;i<n.length;i++){var w=o[b.bdKey(n[i])];if(w===1)n[i].open=true;else if(w===0&&!n[i].querySelector('[aria-current]'))n[i].open=false}if(v)b.scrollTop=v;var a=b.querySelector('.bd-tree:not(.bd-side-links) a[aria-current]');if(a){var p=b.getBoundingClientRect(),q=a.getBoundingClientRect();if(q.top<p.top+24||q.bottom>p.bottom-24)b.scrollTop+=q.top-p.top-p.height/2}};function t(){if(location.hash==='#bd-sidebar')b.bdPlace()}var k=r.layout==='dock'&&r.kind==='docs';if(k||m.matches){addEventListener('hashchange',t);if(!k)m.addEventListener('change',b.bdPlace);t()}else b.bdPlace()}catch(e){}})()"#
+/// Runs where the sidebar ends, before it paints: turns the closed folders that are only a link into
+/// ones that open, opens and closes folders as the reader left them, and scrolls the tree to where it
+/// was. What is in a folder that the reader opened is kept for the next page. A closed drawer has no
+/// layout at first, so that a phone need not measure a thousand rows before it paints the page. There
+/// this waits until the browser is idle, or until the drawer opens if that is sooner.
+priv const SIDEBAR_SCRIPT: str = r#"(function(){try{var d=document,b=d.querySelector('.bd-side-scroll'),g=function(k){try{return JSON.parse(sessionStorage[k])}catch(e){return{}}};b.bdKey=function(e){for(var k='',p=e.closest('nav').dataset.part;e;e=e.parentNode.closest('details'))k='/'+(e.previousSibling||e.firstChild).textContent+k;return p+k};b.bdWay=function(e){for(var w='',l=e.closest('li');l;l=l.parentNode.closest('li'))w='/'+[].indexOf.call(l.parentNode.children,l)+w;return w};b.bdUp=function(e){e.querySelectorAll('[data-in]>a:only-child').forEach(function(a){var f=d.createElement('details'),s=d.createElement('summary');f.append(s);f.bdTo=a.href;a.after(f);if(a.parentNode.dataset.in){s.className='bd-toggle';s.setAttribute('aria-label',a.textContent)}else{s.append.apply(s,a.childNodes);a.remove()}})};b.bdFill=function(f,h){f.insertAdjacentHTML('beforeend',h);f.bdTo='';b.bdUp(f)};b.bdPlace=function(){if(b.bdPlaced)return;b.bdPlaced=true;b.parentNode.style.contentVisibility='visible';b.bdUp(b);var o=g('bd-folders'),t=g('bd-tree'),n=b.getElementsByTagName('details'),i=0,f,w,h,a;for(;f=n[i++];){w=o[b.bdKey(f)];if(w){if(f.bdTo&&(h=t[f.closest('nav').dataset.rest+b.bdWay(f)]))b.bdFill(f,h);f.open=!f.bdTo;f.bdWant=f.bdTo}else if(w===0&&!f.querySelector('[aria-current]'))f.open=false}b.scrollTop=+g('bd-scroll')||0;if(a=b.querySelector('[data-part] [aria-current]')){n=b.getBoundingClientRect();w=a.getBoundingClientRect();if(w.top<n.top+24||w.bottom>n.bottom-24)b.scrollTop+=w.top-n.top-n.height/2}};if(matchMedia('(max-width: 879.98px)').matches||d.querySelector('.bd-dock'))addEventListener('hashchange',b.bdPlace);else b.bdPlace()}catch(e){}})()"#
 
 /// Served as part of `assets/bloody.js`: the theme switch, menus, the drawer, the sidebar,
 /// the banner, copying a page, and fetching pages early.
@@ -239,13 +240,70 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
   if (tree) {
     // A closed drawer gets its layout now that the page is there, and opens without a wait
     if (!tree.bdPlaced) idle(function () { tree.bdPlace(); });
+    var kept = function (key) { try { return JSON.parse(sessionStorage.getItem(key)) || {}; } catch (x) { return {}; } };
+    var keep = function (folder, open) {
+      var folders = kept('bd-folders'), html = kept('bd-tree'), url = folder.closest('nav').dataset.rest, name = url + tree.bdWay(folder);
+      folders[tree.bdKey(folder)] = open ? 1 : 0;
+      save('sessionStorage', 'bd-folders', JSON.stringify(folders));
+      if (!url) return;
+      // The next page has the folder open in its first frame
+      if (!open) delete html[name]; else if (rests[url] && rests[url].all) html[name] = rests[url].all[tree.bdWay(folder)];
+      save('sessionStorage', 'bd-tree', JSON.stringify(html));
+    };
+
+    // In a long tree what is in the closed folders is in a file of its own. A reader who reaches for
+    // the tree gets it, before it is needed; one who does not need not load it.
+    var rests = {};
+    var rest = function (nav) {
+      var url = nav && nav.dataset.rest;
+      if (!url) return;
+      if (!rests[url]) {
+        rests[url] = fetch(url).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+        rests[url].then(function (all) { rests[url].all = all; }, function () { delete rests[url]; });
+      }
+      return rests[url];
+    };
+    var reach = function () { all('.bd-tree[data-rest]', tree).forEach(rest); };
+    // Puts in what belongs in the folder. Answers whether it is there now
+    var fill = function (folder) {
+      if (!folder.bdTo) return true;
+      var from = rests[folder.closest('nav').dataset.rest], html = from && from.all && from.all[tree.bdWay(folder)];
+      if (!html) return false;
+      tree.bdFill(folder, html);
+      return true;
+    };
+    var unfold = function (folder) {
+      if (fill(folder)) { folder.open = true; return; }
+      rest(folder.closest('nav')).then(function () { if (!fill(folder)) throw 0; folder.open = true; keep(folder, true); }).catch(function () { location.href = folder.bdTo; });
+    };
+    var near = function (e) {
+      var row = e.target.closest('summary'), folder = row && row.parentNode;
+      reach();
+      if (folder && folder.bdTo) rest(folder.closest('nav')).then(function () { fill(folder); }, function () {});
+    };
+    tree.addEventListener('pointerover', near, { passive: true });
+    tree.addEventListener('focusin', near);
+    if (opener) opener.addEventListener('pointerdown', reach);
     tree.addEventListener('click', function (e) {
       var folder = e.target.closest('summary') && e.target.closest('.bd-tree details');
       if (!folder) return;
-      var open = {};
-      try { open = JSON.parse(sessionStorage.getItem('bd-folders') || '{}'); } catch (x) {}
-      open[tree.bdKey(folder)] = folder.open ? 0 : 1;
-      save('sessionStorage', 'bd-folders', JSON.stringify(open));
+      if (!folder.open && !fill(folder)) { e.preventDefault(); unfold(folder); }
+      else keep(folder, !folder.open);
+    });
+    all('details', tree).forEach(function (folder) { if (folder.bdWant) unfold(folder); });
+    // The browser finds words in closed folders too, once they are there
+    doc.addEventListener('keydown', function (e) {
+      if (e.key !== 'F3' && !((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f')) return;
+      all('.bd-tree[data-rest]', tree).forEach(function (nav) {
+        rest(nav).then(function () {
+          tree.bdPlace();
+          var folders = nav.getElementsByTagName('details'), i = 0;
+          (function some() {
+            for (var began = performance.now(); i < folders.length && performance.now() - began < 10; i++) fill(folders[i]);
+            if (i < folders.length) setTimeout(some);
+          })();
+        }, function () {});
+      });
     });
     window.addEventListener('pagehide', function () { if (tree.bdPlaced) save('sessionStorage', 'bd-scroll', String(Math.round(tree.scrollTop))); });
   }

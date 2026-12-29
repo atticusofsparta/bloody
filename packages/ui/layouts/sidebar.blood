@@ -50,9 +50,89 @@ priv fn push_plain(mut out: std.bytes.Bytes, icon: str, name: str) {
     esc(mut out, name)
 }
 
-/// The rows of `nodes` on the page `current`. `open` levels of folders start open. An `<li>` ends
-/// where the next one starts, so its end tag is left out.
-priv fn push_tree(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, nodes: Vec<bloody.Node>, current: str, open_levels: u64) {
+/// How many rows a tree can have before its closed folders are left out of the pages: see
+/// `tree_files`. Fewer are less to load than a file of their own.
+priv const WHOLE_TREE: u64 = 40
+
+/// The address of the first page in `nodes`, or nothing when they only lead to other sites.
+priv fn first_page(nodes: Vec<bloody.Node>) -> str {
+    for node in nodes {
+        match node {
+            bloody.Node.Page { url, external, .. } => if !external && !leaves(url) { return url.clone() }
+            bloody.Node.Folder { url, children, .. } => {
+                let first = if url.len() > 0 { url.clone() } else { first_page(children) }
+                if first.len() > 0 { return first }
+            }
+            _ => ()
+        }
+    }
+    ""
+}
+
+/// Whether a tree of `nodes` has more than `most` rows. `seen` counts them that far.
+priv fn is_longer(nodes: Vec<bloody.Node>, most: u64, mut seen: u64) -> bool {
+    for node in nodes {
+        seen += 1
+        if seen > most { return true }
+        if node is bloody.Node.Folder { children, .. } {
+            if is_longer(children, most, mut seen) { return true }
+        }
+    }
+    false
+}
+
+/// The file with what is in the closed folders of the root folder at `at`, or of the whole tree when
+/// `at` is none.
+priv fn tree_file(src: bloody.Source, at: u64) -> str {
+    if at < src.roots.len() { "tree-$at.json" } else { "tree.json" }
+}
+
+/// `bloody.Theme.files` of the standard theme. In a long tree a page has only the rows that it shows:
+/// a closed folder is a link to the first page in it, which the script turns into a folder that
+/// opens. What is in it is in one of these files, one for each root folder: the HTML inside every
+/// closed folder, by the way to it. `/3/0` is the first row inside the fourth.
+pub fn tree_files(site: bloody.Site, src: bloody.Source) -> Vec<bloody.File> {
+    let out: Vec<bloody.File> = []
+    for at in 0..src.roots.len() + 1 {
+        if at == src.roots.len() && src.tree.len() == 0 { continue }
+        let rows: u64 = 0
+        let long = if at < src.roots.len() { is_longer(src.roots[at].nodes, WHOLE_TREE, mut rows) } else { is_longer(src.tree, WHOLE_TREE, mut rows) }
+        if !long { continue }
+        let text = std.bytes.Bytes.with_capacity(65536)
+        text.push_byte('{')
+        if at < src.roots.len() { push_folders(mut text, site, src, src.roots[at].nodes, "", open_levels(site)) } else { push_folders(mut text, site, src, src.tree, "", open_levels(site)) }
+        text.push_str("}\n")
+        out.push(bloody.File { path: tree_file(src, at), text: text.into_str() ?? "{}" })
+    }
+    out
+}
+
+/// Appends what is in each closed folder of `nodes`, whose rows start at `way`, and in those inside.
+priv fn push_folders(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, nodes: Vec<bloody.Node>, way: str, levels: u64) {
+    for i in 0..nodes.len() {
+        let bloody.Node.Folder { open, children, collapsible, .. } = nodes[i] else { continue }
+        let below = if levels > 0 { levels - 1 } else { 0 }
+        let here = "$way/$i"
+        if collapsible && !open && levels == 0 && first_page(children).len() > 0 {
+            let inside = std.bytes.Bytes.with_capacity(4096)
+            push_tree(mut inside, site, src, children, "", below, false)
+            if out.len() > 1 { out.push_byte(',') }
+            out.push_str("\"$here\":")
+            bloody.html.push_json(mut out, inside.into_str() ?? "")
+        }
+        push_folders(mut out, site, src, children, here, below)
+    }
+}
+
+/// How many levels of folders start open.
+priv fn open_levels(site: bloody.Site) -> u64 {
+    std.num.parse_u64(setting(site, "open")) ?? 0
+}
+
+/// The rows of `nodes` on the page `current`. `open` levels of folders start open. Unless it is the
+/// `whole` tree, what is in the others is left out: see `tree_files`. An `<li>` ends where the next one
+/// starts, so its end tag is left out.
+priv fn push_tree(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, nodes: Vec<bloody.Node>, current: str, open_levels: u64, whole: bool) {
     out.push_str("<ul>")
     for node in nodes {
         match node {
@@ -69,6 +149,17 @@ priv fn push_tree(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Sourc
                 out.push_str("</a>")
             }
             bloody.Node.Folder { name, url, open, children, collapsible, .. } => {
+                let shown = !collapsible || open || open_levels > 0 || node.holds(current)
+                let first = if shown || whole { "" } else { first_page(children) }
+                if first.len() > 0 {
+                    // The row of a folder with a page of its own leads there, as when it is open.
+                    out.push_str(if url.len() > 0 { "<li data-in=\"own\"><a href=\"" } else { "<li data-in><a href=\"" })
+                    esc(mut out, if url.len() > 0 { url } else { first })
+                    out.push_str("\">")
+                    push_said(mut out, site, src, node)
+                    out.push_str("</a>")
+                    continue
+                }
                 out.push_str(if collapsible { "<li>" } else { "<li class=\"bd-fixed\">" })
                 if url.len() > 0 {
                     push_row(mut out, url, current)
@@ -85,8 +176,7 @@ priv fn push_tree(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Sourc
                 } else if url.len() > 0 && children.len() == 0 {
                     continue
                 } else {
-                    let inside = node.holds(current)
-                    out.push_str(if open || inside || open_levels > 0 { "<details open><summary" } else { "<details><summary" })
+                    out.push_str(if shown { "<details open><summary" } else { "<details><summary" })
                     if url.len() > 0 {
                         // The folder has a page of its own: the row leads there, and the arrow
                         // beside it opens the folder.
@@ -99,7 +189,7 @@ priv fn push_tree(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Sourc
                     }
                     out.push_str("</summary>")
                 }
-                push_tree(mut out, site, src, children, current, if open_levels > 0 { open_levels - 1 } else { 0 })
+                push_tree(mut out, site, src, children, current, if open_levels > 0 { open_levels - 1 } else { 0 }, whole)
                 if collapsible { out.push_str("</details>") }
             }
             bloody.Node.Separator { name, icon } => {
@@ -171,7 +261,7 @@ priv fn push_side_links(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody
     out.push_str("<nav class=\"bd-tree bd-side-links\" aria-label=\"")
     esc(mut out, f.words.links)
     out.push_str("\">")
-    push_tree(mut out, site, src, nodes, f.url, 0)
+    push_tree(mut out, site, src, nodes, f.url, 0, true)
     out.push_str("</nav>\n")
 }
 
@@ -188,19 +278,25 @@ priv fn push_page_tree(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.
             if tab.active { part = tab.title.clone() }
         }
     }
-    out.push_str("<nav class=\"bd-tree\" data-part=\"")
-    esc(mut out, part)
-    out.push_str("\" aria-label=\"")
-    esc(mut out, f.words.pages)
-    out.push_str("\">")
-    let level = std.num.parse_u64(setting(site, "open")) ?? 0
     let root = if src.find(f.url) is .Some(i) { src.pages[i].root.clone() } else { "" }
     // What `Source.sidebar` answers, which for a site of many pages is too much to copy for each.
     let at = src.roots.len()
     for i in 0..src.roots.len() {
         if root.len() > 0 && src.roots[i].tag == root { at = i }
     }
-    if at < src.roots.len() { push_tree(mut out, site, src, src.roots[at].nodes, f.url, level) } else { push_tree(mut out, site, src, src.tree, f.url, level) }
+    let rest = tree_file(src, at)
+    let split = site.has_asset(rest)
+    out.push_str("<nav class=\"bd-tree\" data-part=\"")
+    esc(mut out, part)
+    if split {
+        out.push_str("\" data-rest=\"")
+        esc(mut out, site.asset_url(rest))
+    }
+    out.push_str("\" aria-label=\"")
+    esc(mut out, f.words.pages)
+    out.push_str("\">")
+    let level = open_levels(site)
+    if at < src.roots.len() { push_tree(mut out, site, src, src.roots[at].nodes, f.url, level, !split) } else { push_tree(mut out, site, src, src.tree, f.url, level, !split) }
     out.push_str("</nav>\n")
 }
 

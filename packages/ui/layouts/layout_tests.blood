@@ -124,7 +124,7 @@ priv fn no_pages() -> bloody.Source {
 
 priv fn tree_at(url: str, open_level: u64) -> str {
     let out = std.bytes.Bytes.new()
-    push_tree(mut out, test_site(), no_pages(), some_tree(), url, open_level)
+    push_tree(mut out, test_site(), no_pages(), some_tree(), url, open_level, true)
     made(out)
 }
 
@@ -144,6 +144,52 @@ test "the folders around a page are open, and those a site opens itself" {
     assert times(tree_at("", 0), " open>") == 1
     assert times(tree_at("", 1), " open>") == 3
     assert times(tree_at("", 2), " open>") == 4
+}
+
+test "a long tree leaves out what is in its closed folders, and links each to its first page" {
+    let out = std.bytes.Bytes.new()
+    push_tree(mut out, test_site(), no_pages(), some_tree(), "/docs/install", 0, false)
+    let html = made(out)
+    assert html.contains("<li data-in><a href=\"/docs/basics/values\">Basics</a><li>")
+    assert !html.contains("Values") && !html.contains("Deep")
+    // There is no page to lead to in a folder of links alone, and what is open stays whole.
+    assert html.contains("<li><details><summary>Tools</summary><ul><li><a target=\"_blank\"") || html.contains("<li><details><summary>Tools</summary><ul><li><a href=\"https://example.com\"")
+    assert html.contains("<li><details open><summary>Kept</summary>")
+
+    // The way to the page is open, and a folder with a page of its own leads there.
+    let inside = std.bytes.Bytes.new()
+    push_tree(mut inside, test_site(), no_pages(), some_tree(), "/docs/basics/values", 0, false)
+    let around = made(inside)
+    assert around.contains("<li><details open><summary>Basics</summary><ul><li><a href=\"/docs/basics/values\" aria-current=\"page\">Values</a>")
+    assert around.contains("<li data-in=\"own\"><a href=\"/docs/basics/deep\">Deep</a></ul>")
+}
+
+test "what is in the closed folders is in a file, by the way to each" {
+    let out = std.bytes.Bytes.new()
+    push_folders(mut out, test_site(), no_pages(), some_tree(), "", 0)
+    let rows = made(out)
+    let inside = rows.replace("\\u003c", "<")
+    assert in_order(inside, ["\"/1\":\"<ul><li>", "<li data-in=\\\"own\\\">", "\"/1/1\":\"<ul><li><a href=\\\"/docs/basics/deep/down\\\">Down</a></ul>\""])
+    // Tools has no page to lead to and Kept is open: both are in the pages.
+    assert !rows.contains("\"/2\"") && !rows.contains("\"/3\"")
+    // One level that starts open is in the pages too, and the next one is not.
+    let deeper = std.bytes.Bytes.new()
+    push_folders(mut deeper, test_site(), no_pages(), some_tree(), "", 1)
+    let second = made(deeper)
+    assert second.contains("\"/1/1\"") && !second.contains("\"/1\"")
+}
+
+test "a tree is long from its forty-first row" {
+    let children: Vec<bloody.Node> = []
+    for i in 0..WHOLE_TREE - 1 { children.push(bloody.Node.Page { name: "Page $i", url: "/docs/all/$i", icon: "", external: false }) }
+    let src = no_pages()
+    src.tree = [bloody.Node.Folder { name: "All", url: "", icon: "", open: false, children: children.clone() }]
+    assert tree_files(test_site(), src).len() == 0
+    children.push(bloody.Node.Page { name: "One more", url: "/docs/all/more", icon: "", external: false })
+    src.tree = [bloody.Node.Folder { name: "All", url: "", icon: "", open: false, children }]
+    let files = tree_files(test_site(), src)
+    assert files.len() == 1 && files[0].path == "tree.json"
+    assert files[0].text.contains("One more")
 }
 
 test "a link to another site opens beside the docs" {
@@ -221,7 +267,7 @@ test "a folder that does not close has no button, and a label may be a line" {
         ] },
         bloody.Node.Separator { name: "" },
         bloody.Node.Separator { name: "Next" },
-    ], "", 0)
+    ], "", 0, true)
     let html = made(out)
     assert html.contains("<li class=\"bd-fixed\"><span>Always</span><ul><li><a href=\"/docs/in\">")
     assert !html.contains("<details")
@@ -467,10 +513,10 @@ test "a link can keep to the docs, or to the pages around them" {
 
 test "a row of the tree holds nothing but its link" {
     let out = std.bytes.Bytes.new()
-    push_tree(mut out, test_site(), no_pages(), [bloody.Node.Page { name: "Values & types", url: "/docs/values", icon: "", external: false }], "", 0)
+    push_tree(mut out, test_site(), no_pages(), [bloody.Node.Page { name: "Values & types", url: "/docs/values", icon: "", external: false }], "", 0, true)
     assert made(out) == "<ul><li><a href=\"/docs/values\">Values &amp; types</a></ul>"
     let badged = std.bytes.Bytes.new()
-    push_tree(mut badged, test_site(), no_pages(), [bloody.Node.Page { name: "Add a pet", url: "/docs/add", icon: "", external: false, badge: "POST" }], "", 0)
+    push_tree(mut badged, test_site(), no_pages(), [bloody.Node.Page { name: "Add a pet", url: "/docs/add", icon: "", external: false, badge: "POST" }], "", 0, true)
     assert made(badged) == "<ul><li><a href=\"/docs/add\">Add a pet <small>POST</small></a></ul>"
 }
 
