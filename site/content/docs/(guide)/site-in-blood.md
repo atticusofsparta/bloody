@@ -48,7 +48,8 @@ export PATH="$HOME/.blood/bin:$PATH"
 Put the last line into `~/.bashrc` or `~/.zshrc` too. `blood --version` should answer. [Blood's own
 README](https://github.com/anomalyco/blood/tree/v0.0.26#get-started) has more about the systems it runs on.
 
-We have tested Bloody on Linux on x86-64 only, on Ubuntu inside WSL.
+We work on Bloody on Linux on x86-64, on Ubuntu inside WSL. On a Mac only the program `bloody` has been tried, on a test machine: it
+is built there for each release, installed, and starts a new site.
 
 :::warning[On Windows]
 Do all of this inside WSL, in a folder under your Linux home such as `~/code`. Under `/mnt/c` it works too, but slowly:
