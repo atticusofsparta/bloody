@@ -30,11 +30,11 @@ collect() { # Starts a collector with these options and nothing received.
 try() {
     local status=$1 words=$2 got=0
     shift 2
-    env OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:$port" "$@" 2>said.txt >out.txt || got=$?
+    OTEL_EXPORTER_OTLP_ENDPOINT="http://127.0.0.1:$port" env "$@" 2>"$work/said.txt" >"$work/out.txt" || got=$?
     [[ $got -eq $status ]] || fail "$*: ended with $got and not $status"
-    if [[ -n "$words" ]]; then grep -qF -- "$words" said.txt || fail "$*: did not say: $words"
-    elif grep -q telemetry said.txt; then fail "$*: said something"; fi
-    if grep -v listening wrong.txt; then fail "$*: sent what breaks the protocol"; fi
+    if [[ -n "$words" ]]; then grep -qF -- "$words" "$work/said.txt" || fail "$*: did not say: $words"
+    elif grep -q telemetry "$work/said.txt"; then fail "$*: said something"; fi
+    if grep -v listening "$work/wrong.txt"; then fail "$*: sent what breaks the protocol"; fi
 }
 # has COUNT PYTHON: that many requests came, and the expression is true of them (`spans`, `metrics`, `logs`, `got`).
 has() {
@@ -57,6 +57,20 @@ if not eval(sys.argv[2]):
     sys.exit(json.dumps(got, indent=1)[:6000])
 P
 }
+
+echo "otel-test: the collector refuses what breaks the protocol"
+collect
+refuse() { # refuse SIGNAL CONTENT-TYPE BODY
+    local got
+    got="$(printf "$3" | curl -s -o /dev/null -w '%{http_code}' -H "Content-Type: $2" --data-binary @- "http://127.0.0.1:$port/v1/$1")"
+    [[ "$got" == 400 ]] || fail "the collector answered $got to $3"
+}
+refuse logs application/json '{"resource_logs":[]}'
+refuse logs application/json '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"timeUnixNano":5,"severityNumber":9,"body":{"stringValue":"a"}}]}]}]}'
+refuse logs application/json '{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"timeUnixNano":"5","severityNumber":9,"body":{"stringValue":"a"},"traceId":"4BF92F3577B34DA6A3CE929D0E0E4736"}]}]}]}'
+refuse traces application/json '{"resourceSpans":[{"scopeSpans":[{"spans":[{"traceId":"4bf92f3577b34da6a3ce929d0e0e4736","spanId":"00f067aa0ba902b7","name":"a","kind":"SPAN_KIND_SERVER","startTimeUnixNano":"1","endTimeUnixNano":"2"}]}]}]}'
+refuse metrics application/x-protobuf '\x0a\x02\x20\x01'
+refuse metrics application/x-protobuf '\x0a\x7f\x01'
 
 echo "otel-test: a build and a check, as protobuf, as JSON and squeezed"
 for how in "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf" "OTEL_EXPORTER_OTLP_PROTOCOL=http/json" "OTEL_EXPORTER_OTLP_COMPRESSION=gzip"; do
