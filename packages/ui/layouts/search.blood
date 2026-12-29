@@ -97,7 +97,11 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   var input = dialog.querySelector('input[type="search"]'), list = dialog.querySelector('[role="listbox"]');
   var busy = dialog.querySelector('.bd-search-busy'), notes = all('.bd-search-note', dialog), tags = all('.bd-search-tags input', dialog);
-  var engine = window.bloodySearch(dialog.dataset.index), at = -1, turn = 0, stop = null, slow = 0, icons = {}, RECENT = 'bd-recent';
+  var engine = window.bloodySearch(dialog.dataset.index), at = -1, turn = 0, stop = null, slow = 0, owed = null, waiting = false, icons = {}, RECENT = 'bd-recent';
+  // The first hits fill the dialog. The rest is asked for when the last of those comes into view.
+  var FEW = 14, MANY = 40, most = FEW, end = new IntersectionObserver(function (seen) {
+    if (most === FEW && seen.some(function (s) { return s.isIntersecting; })) { most = MANY; run(true); }
+  }, { root: list.parentNode });
   function part(name) { return dialog.querySelector('template[data-part="' + name + '"]').content; }
   all('[data-icon]', part('icons')).forEach(function (el) { icons[el.dataset.icon] = el.innerHTML; });
   function text(s) { return s.replace(/[&<>"]/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); }
@@ -175,17 +179,23 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     if (stop) stop.abort();
     stop = window.AbortController ? new AbortController() : { abort: function () {} };
     clearTimeout(slow);
+    end.disconnect();
+    if (!stay) { most = FEW; owed = null; }
+    waiting = !!q && !stay;
     if (!q) { start(); return; }
     // What was found last stays until there is something new, unless that takes long
     if (!stay) slow = setTimeout(function () { list.textContent = ''; pick(-1); show('', true); }, 300);
     var tag = tags.filter(function (t) { return t.checked; })[0];
-    engine.query(q, { tag: tag ? tag.value : '', limit: 40, signal: stop.signal }).then(function (hits) {
+    engine.query(q, { tag: tag ? tag.value : '', limit: most, signal: stop.signal }).then(function (hits) {
       if (mine !== turn) return;
       clearTimeout(slow);
+      waiting = false;
       draw(hits);
       show(hits.length ? '' : 'empty');
       pick(stay ? Math.max(0, at) : 0, stay);
-    }).catch(function () { if (mine === turn) { clearTimeout(slow); list.textContent = ''; pick(-1); show('error'); } });
+      if (owed && options()[0]) follow(options()[0], owed.away);
+      else if (hits.length === FEW) end.observe(list.lastChild);
+    }).catch(function () { if (mine === turn) { clearTimeout(slow); waiting = false; list.textContent = ''; pick(-1); show('error'); } });
   }
 
   function follow(a, away) {
@@ -198,10 +208,11 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
 
   function open() {
     if (dialog.open) return;
+    // On its way while the dialog is drawn
+    engine.load().catch(function () {});
     dialog.showModal();
     input.select();
     run();
-    engine.load().catch(function () {});
   }
   all('.bd-search-open').forEach(function (b) { b.addEventListener('click', open); });
   input.addEventListener('input', run);
@@ -230,7 +241,11 @@ priv const SEARCH_SCRIPT: str = r#"(function () {
     else if (e.key === 'ArrowUp' || (e.ctrlKey && e.key === 'p')) { if (e.target.type === 'radio') input.focus(); e.preventDefault(); pick(at <= 0 ? items.length - 1 : at - 1); }
     else if (e.key === 'PageDown' || e.key === 'PageUp') { e.preventDefault(); pick(Math.max(0, Math.min(items.length - 1, at + (e.key === 'PageDown' ? 6 : -6)))); }
     else if (e.key === 'Escape' && !e.isComposing) { e.preventDefault(); dialog.close(); }
-    else if (e.key === 'Enter' && e.target === input && !e.isComposing && items[at]) { e.preventDefault(); follow(items[at], e.ctrlKey || e.metaKey); }
+    else if (e.key === 'Enter' && e.target === input && !e.isComposing) {
+      e.preventDefault();
+      // What is on the screen answers what was typed before: Enter means the best of what is to come
+      if (waiting) owed = { away: e.ctrlKey || e.metaKey }; else if (items[at]) follow(items[at], e.ctrlKey || e.metaKey);
+    }
   });
   doc.addEventListener('keydown', function (e) {
     var t = e.target, typing = t.isContentEditable || (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') && !/^(radio|checkbox|button)$/.test(t.type));
