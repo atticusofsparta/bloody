@@ -29,7 +29,7 @@ bloody.highlight.push_tabs(mut out, [
 ## When to use it
 
 When every tab holds one block of code: package managers, languages, a file before and after. Tabs with text in them are
-[`:::tabs`](./tabs.md).
+[`:::tabs`](./tabs.md). For commands of npm, [an `npm` block](../../(guide)/writing/code.md#package-managers) makes the tabs by itself.
 
 ## In a page
 
