@@ -16,8 +16,7 @@ Node.
 On Linux on x86-64, and in WSL, `bloody` is one file that needs nothing else:
 
 ```sh
-curl -fsSL https://github.com/madster456/bloody/releases/download/v0.1.0/bloody-0.1.0-linux-x64.tar.gz | tar -xz
-sudo mv bloody-0.1.0-linux-x64/bloody /usr/local/bin/
+curl -fsSL https://bloodydocs.com/install.sh | sh
 bloody new my-docs
 cd my-docs
 bloody dev

@@ -15,11 +15,20 @@ After this page you have a docs site running on your machine. It takes a minute.
 Windows, use it inside WSL.
 
 ```sh
-curl -fsSL https://github.com/madster456/bloody/releases/download/v0.1.0/bloody-0.1.0-linux-x64.tar.gz | tar -xz
-sudo mv bloody-0.1.0-linux-x64/bloody /usr/local/bin/
+curl -fsSL https://bloodydocs.com/install.sh | sh
 ```
 
-`bloody --version` should answer. On another system, [build it yourself](#build-the-program-yourself).
+It checks the download, puts the program into `~/.local/bin` and changes nothing else. When that folder is not on your PATH, it says
+what to do. `bloody --version` should answer then. The same command brings you the newest release later.
+
+To choose the release or the folder, or to read [the script](https://bloodydocs.com/install.sh) first:
+
+```sh
+curl -fsSLO https://bloodydocs.com/install.sh
+sh install.sh --version 0.1.0 --to /usr/local/bin
+```
+
+On another system, [build it yourself](#build-the-program-yourself).
 
 ### Start a site
 
