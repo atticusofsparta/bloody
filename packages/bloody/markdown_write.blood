@@ -793,8 +793,8 @@ priv fn walk(mut w: Page, html: str, from: u64, to: u64, mut st: Pre, opts: Opti
         }
         if name == "table" {
             copy_to(mut w, html, lt)
-            w.out.push_str("<div class=\"bd-table\">")
             w.table_end = bloody.html.find_or_end(html, "</table>", lt)
+            w.out.push_str(if is_wide(html[lt..w.table_end]) { "<div class=\"bd-table\" data-wide>" } else { "<div class=\"bd-table\">" })
         } else if name == "a" {
             write_link(mut w, html, lt, gt, opts)
         } else if holds_blocks(name) {
@@ -1005,11 +1005,31 @@ priv fn code_of(fence: Fence, text: str) -> bloody.highlight.Code {
 
 /// The longest code in a table that stays on one line, in bytes. Longer code takes the room of
 /// the columns beside it.
-priv const ONE_LINE: u64 = 32
+priv const ONE_LINE: u64 = 24
 
 /// Whether `code`, as HTML, is too long for one line of a table's cell.
 priv fn is_long(code: str) -> bool {
     code.len() > ONE_LINE && bloody.html.unescape(code).len() > ONE_LINE
+}
+
+/// Whether `table` has three columns or more and a cell with more than a few words, in which case
+/// a phone has no room for its columns side by side.
+priv fn is_wide(table: str) -> bool {
+    let head = bloody.html.find_or_end(table, "</tr>", 0)
+    let columns: u64 = 0
+    let at = bloody.html.find_or_end(table, "<th", 0)
+    while at < head {
+        if !bloody.html.starts_at(table, at, "<thead") { columns += 1 }
+        at = bloody.html.find_or_end(table, "<th", at + 3)
+    }
+    if columns < 3 { return false }
+    let cell = bloody.html.find_or_end(table, "<td", head)
+    while cell < table.len() {
+        let end = bloody.html.find_or_end(table, "</td>", cell)
+        if end - cell > 60 { return true }
+        cell = bloody.html.find_or_end(table, "<td", end)
+    }
+    false
 }
 
 /// Writes long code of a table. It breaks at its spaces, or without any after `_`, `/` and `.`, so
