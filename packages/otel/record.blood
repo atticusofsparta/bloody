@@ -1,0 +1,439 @@
+/// Turns what Bloody tells its watcher into spans, metrics and log records.
+namespace bloody.otel
+
+/// The edges of the buckets for how long a request takes, in seconds: those of the standard.
+priv const REQUEST_BOUNDS: [f64; 14] = [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1.0, 2.5, 5.0, 7.5, 10.0]
+
+/// The same for how long a page takes to render, most of which take less than a millisecond.
+priv const PAGE_BOUNDS: [f64; 13] = [0.00005, 0.0001, 0.00025, 0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 1.0]
+
+/// How long after a piece of work a line is still about it, when nothing else goes on.
+priv const RECENT_NS: u64 = 100_000_000
+
+/// The time on both clocks, in nanoseconds.
+@derive(Copy, Eq, Show)
+pub struct Moment {
+    /// What `std.sys.Clock.now` says: it only goes forward.
+    now: u64
+    /// Since 1970.
+    wall: u64
+}
+
+/// A piece of work, or a request, that has not ended.
+priv struct Work {
+    id: u64
+    begun: u64
+    span: otel.Span
+    /// Whether the span stands for something. Otherwise the work is only measured.
+    traced: bool = true
+    page: bool = false
+    /// Whether it is a whole `build` or `check`.
+    whole: bool = false
+    /// The method of a request.
+    method: str = ""
+}
+
+/// A number that is what it is until the next one.
+@derive(Show)
+priv struct Reading {
+    what: str
+    value: otel.NumberValue
+    at: u64
+}
+
+/// How often something took how long.
+@derive(Show)
+priv struct Spread {
+    about: Vec<otel.Attribute>
+    counts: Vec<u64>
+    count: u64 = 0
+    sum: f64 = 0.0
+    least: f64 = 0.0
+    most: f64 = 0.0
+}
+
+/// Keeps what a `bloody.Watch` is told, as the spans, metrics and log records it stands for. `run`
+/// sends them; a program that has another way to send them can keep a recorder of its own. It has no
+/// clock, so every function is told the time.
+pub struct Recorder {
+    settings: Settings
+    /// What the program does: `build`, `check`, `dev` or `preview`.
+    command: str
+    tracer: otel.Tracer
+    /// The moment that the dates are counted from. It is taken anew when nothing is going on, so
+    /// that a server follows a clock that is set right.
+    zero: Moment
+    /// Since when the spreads count.
+    since: u64
+    open: Vec<Work> = []
+    last: u64 = 0
+    failed: bool = false
+    /// What has ended and can be sent.
+    spans: Vec<otel.SpanData> = []
+    logs: Vec<otel.LogRecord> = []
+    /// What there was no room for.
+    lost_spans: u64 = 0
+    lost_logs: u64 = 0
+    readings: Vec<Reading> = []
+    pages: Vec<Spread> = []
+    requests: Vec<Spread> = []
+    /// The work that ended last with nothing around it, and when.
+    recent: Option<std.log.SpanContext> = Option.None
+    recent_at: u64 = 0
+}
+
+/// A recorder with nothing in it. `command` is what the program does, and `seed` makes the ids.
+pub fn Recorder.new(move settings: Settings, command: str, seed: u64, at: Moment) -> Recorder {
+    let config = otel.TracerConfig { scope: teller(), sampler: settings.sampler, limits: settings.limits }
+    Recorder { settings, command: command.clone(), tracer: otel.Tracer.seeded(move config, seed), zero: at, since: at.wall }
+}
+
+/// Who tells all this.
+priv fn teller() -> otel.Scope { otel.Scope.new("bloody.otel", VERSION) }
+
+/// The date of `now`, in nanoseconds since 1970.
+priv fn Recorder.date(r: Recorder, now: u64) -> u64 { r.zero.wall + now.saturating_sub(r.zero.now) }
+
+/// The span that new work is a part of: that of the work around it, whatever pages are rendered
+/// beside it.
+priv fn Recorder.around(r: Recorder) -> Option<otel.TraceContext> {
+    let i = r.open.len()
+    while i > 0 {
+        i -= 1
+        if !r.open[i].page { return Option.Some(r.open[i].span.context.clone()) }
+    }
+    Option.None
+}
+
+/// Work begins: see `bloody.Watch.began`.
+pub fn Recorder.began(mut r: Recorder, what: str, at: Moment) -> u64 {
+    if r.open.len() == 0 { r.zero = at }
+    let whole = what == "build" || what == "check"
+    if whole { r.failed = false }
+    let parent = r.around()
+    if parent is .None && whole && r.settings.parent is .Some(p) { parent = Option.Some(p.clone()) }
+    let date = r.date(at.now)
+    let span = r.tracer.start_span(what, .Internal, parent, date)
+    r.last += 1
+    r.open.push(Work { id: r.last, begun: at.now, span: move span, whole })
+    r.last
+}
+
+/// A page is about to be rendered. One that `dev` renders while nothing asks for it is measured, and
+/// is no trace of its own.
+pub fn Recorder.page(mut r: Recorder, url: str, file: str, now: u64) -> u64 {
+    let parent = r.around()
+    let date = r.date(now)
+    let span = r.tracer.start_span("page", .Internal, parent, date)
+    span.set_str("bloody.page.url", url)
+    span.set_str("bloody.page.file", file)
+    r.last += 1
+    r.open.push(Work { id: r.last, begun: now, span: move span, traced: parent is .Some, page: true })
+    r.last
+}
+
+/// Ends `id`, and with it whatever began in it and is not a page beside it.
+pub fn Recorder.ended(mut r: Recorder, id: u64, now: u64) {
+    let i: u64 = 0
+    while i < r.open.len() && r.open[i].id != id { i += 1 }
+    if i == r.open.len() { return }
+    let upto = if r.open[i].page { r.open.len() - 1 } else { i }
+    let from = if r.open[i].page { i } else { r.open.len() - 1 }
+    let k = from
+    while r.open.len() > upto {
+        match r.open.try_remove(k) {
+            .Some(work) => r.close(move work, now),
+            .None => return,
+        }
+        if k > 0 { k -= 1 }
+    }
+}
+
+priv fn Recorder.close(mut r: Recorder, move work: Work, now: u64) {
+    let Work { begun, span, traced, page, whole, .. } = move work
+    let took = seconds(now.saturating_sub(begun))
+    if page { measure(mut r.pages, [otel.Attribute.str("bloody.command", r.command)], PAGE_BOUNDS, took) }
+    if whole { r.read("duration", .Float(took), now) }
+    if !traced { return }
+    if whole && r.lost_spans > 0 { span.set_int("bloody.dropped_spans", r.lost_spans.to_i64()) }
+    if r.open.len() == 0 {
+        r.recent = Option.Some(span.context.span)
+        r.recent_at = now
+    }
+    let date = r.date(now)
+    match otel.Span.finish(move span, date) {
+        .Some(data) => r.keep(move data, page),
+        .None => (),
+    }
+}
+
+/// Puts a span with those to send. Pages leave some room for the spans that hold them together.
+priv fn Recorder.keep(mut r: Recorder, move data: otel.SpanData, page: bool) {
+    if !r.settings.traces.used() { return }
+    let room = r.settings.span_queue - (if page { r.settings.span_queue / 8 } else { 0 })
+    if r.spans.len() >= room {
+        r.lost_spans += 1
+        return
+    }
+    r.spans.push(move data)
+}
+
+/// Something went wrong in the work that began last. Whatever is around that work failed with it.
+pub fn Recorder.went_wrong(mut r: Recorder, path: str, message: str, now: u64) {
+    r.failed = true
+    let date = r.date(now)
+    let said = line_of(path, message)
+    let i = r.open.len()
+    let first = true
+    while i > 0 {
+        i -= 1
+        if r.open[i].page { continue }
+        if first {
+            let about: Vec<otel.Attribute> = [otel.Attribute.str("exception.type", "bloody.Error"), otel.Attribute.str("exception.message", said)]
+            push_place(mut about, path)
+            r.open[i].span.add_event("exception", date, move about)
+            r.open[i].span.set_status(.Error(said.clone()))
+        } else if r.open[i].span.status is .Unset {
+            r.open[i].span.set_status(.Error(""))
+        }
+        first = false
+    }
+}
+
+/// There are `n` of something: see `bloody.Watch.counted`.
+pub fn Recorder.counted(mut r: Recorder, what: str, n: u64, now: u64) {
+    let value = n.to_i64()
+    r.read(what, .Int(value), now)
+    if r.open.len() > 0 && r.open[0].whole { r.open[0].span.set_int(name_of(what), value) }
+}
+
+priv fn Recorder.read(mut r: Recorder, what: str, value: otel.NumberValue, now: u64) {
+    let at = r.date(now)
+    for one in mut r.readings {
+        if one.what == what {
+            one.value = value
+            one.at = at
+            return
+        }
+    }
+    r.readings.push(Reading { what: what.clone(), value, at })
+}
+
+/// The attribute, and the metric, for a count of the core.
+priv fn name_of(what: str) -> str {
+    match what {
+        "duration" => "bloody.build.duration",
+        "records" => "bloody.search_records",
+        "bytes" => "bloody.size",
+        "removed" => "bloody.files_removed",
+        _ => "bloody.$what",
+    }
+}
+
+/// The methods that the standard names. Any other is `_OTHER`: a stranger can send whatever it likes.
+priv const METHODS: [str; 9] = ["GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH"]
+
+/// A request came in. Its query is left out, as it can hold what somebody searched for.
+pub fn Recorder.asked(mut r: Recorder, method: str, target: str, head: [u8], at: Moment) -> u64 {
+    if r.open.len() == 0 { r.zero = at }
+    let known = "_OTHER"
+    for m in METHODS {
+        if m == method { known = m.clone() }
+    }
+    let parent = otel.extract_trace_context_from_str(header(head, "traceparent"), header(head, "tracestate"))
+    let date = r.date(at.now)
+    let span = r.tracer.start_span(if known == "_OTHER" { "HTTP" } else { known }, .Server, parent, date)
+    span.set_str("http.request.method", known)
+    span.set_str("url.scheme", "http")
+    span.set_str("url.path", path_of(target))
+    span.set_str("network.protocol.name", "http")
+    let host = header(head, "host")
+    let colon = host.len()
+    while colon > 0 && host.byte(colon - 1) != ':' && host.byte(colon - 1) != ']' { colon -= 1 }
+    let port: u64 = if colon > 0 && host.byte(colon - 1) == ':' { std.num.parse_u64(host[colon..]) ?? 0 } else { 0 }
+    let name = if port > 0 { host[0..colon - 1].clone() } else { host.clone() }
+    if name.len() > 0 { span.set_str("server.address", name) }
+    if port > 0 { span.set_int("server.port", port.to_i64()) }
+    r.last += 1
+    r.open.push(Work { id: r.last, begun: at.now, span: move span, method: known })
+    r.last
+}
+
+/// The request `id` is answered. Answers the header that tells a browser which trace it was.
+pub fn Recorder.answered(mut r: Recorder, id: u64, route: str, status: u64, bytes: u64, now: u64) -> str {
+    let i: u64 = 0
+    while i < r.open.len() && r.open[i].id != id { i += 1 }
+    if i == r.open.len() { return "" }
+    let method = r.open[i].method.clone()
+    let about: Vec<otel.Attribute> = [
+        otel.Attribute.str("http.request.method", method),
+        otel.Attribute.str("url.scheme", "http"),
+        otel.Attribute.int("http.response.status_code", status.to_i64()),
+    ]
+    if route.len() > 0 { about.push(otel.Attribute.str("http.route", route)) }
+    if status >= 500 { about.push(otel.Attribute.str("error.type", "$status")) }
+    measure(mut r.requests, about, REQUEST_BOUNDS, seconds(now.saturating_sub(r.open[i].begun)))
+
+    if route.len() > 0 {
+        r.open[i].span.update_name(if method == "_OTHER" { "HTTP $route" } else { "$method $route" })
+        r.open[i].span.set_str("http.route", route)
+    }
+    r.open[i].span.set_int("http.response.status_code", status.to_i64())
+    r.open[i].span.set_int("http.response.body.size", bytes.to_i64())
+    if status >= 500 {
+        r.open[i].span.set_str("error.type", "$status")
+        r.open[i].span.set_status(.Error(""))
+    }
+    let of = r.open[i].span.context.span
+    r.ended(id, now)
+    if r.settings.traces.used() && of.is_sampled() { "Server-Timing: traceparent;desc=\"${of.to_traceparent()}\"\r\n" } else { "" }
+}
+
+/// A line was printed. It belongs to the work that goes on, or to what ended a moment ago.
+pub fn Recorder.said(mut r: Recorder, level: bloody.Level, path: str, message: str, now: u64) {
+    if !r.settings.logs.used() { return }
+    if r.logs.len() >= r.settings.log_queue {
+        r.lost_logs += 1
+        return
+    }
+    let of: Option<std.log.SpanContext> = Option.None
+    if r.around() is .Some(around) {
+        of = Option.Some(around.span)
+    } else if r.recent is .Some(recent) && now < r.recent_at + RECENT_NS && !(level is .Info && (r.command == "dev" || r.command == "preview")) {
+        of = Option.Some(recent)
+    }
+    let (number, text) = match level {
+        .Info => (otel.SeverityNumber.Info, "INFO"),
+        .Warning => (otel.SeverityNumber.Warn, "WARN"),
+        .Error => (otel.SeverityNumber.Error, "ERROR"),
+    }
+    let about: Vec<otel.Attribute> = [otel.Attribute.str("bloody.command", r.command)]
+    push_place(mut about, path)
+    let at = r.date(now)
+    let record = otel.LogRecord {
+        time_unix_nano: at,
+        observed_time_unix_nano: at,
+        severity_number: number,
+        severity_text: text,
+        body: Option.Some(.Str(line_of(path, message))),
+        attributes: about,
+    }
+    if of is .Some(c) {
+        record.flags = c.flags
+        record.trace_id = Option.Some(c.trace_id)
+        record.span_id = Option.Some(c.span_id)
+    }
+    r.logs.push(record)
+}
+
+/// The numbers as they are at `now`. Spreads that are sent as what was added begin again.
+pub fn Recorder.metrics(mut r: Recorder, now: u64) -> Vec<otel.Metric> {
+    let out: Vec<otel.Metric> = []
+    let at = r.date(now)
+    for one in r.readings {
+        let about: Vec<otel.Attribute> = [otel.Attribute.str("bloody.command", r.command)]
+        if one.what == "duration" { about.push(otel.Attribute.str("bloody.outcome", if r.failed { "failed" } else { "ok" })) }
+        let (unit, said) = match one.what {
+            "duration" => ("s", "How long the last build or check took."),
+            "pages" => ("{page}", "Pages of the site."),
+            "records" => ("{record}", "Records of the search index."),
+            "files" => ("{file}", "Files that the last build wrote."),
+            "bytes" => ("By", "Size of the files that the last build wrote."),
+            "removed" => ("{file}", "Files of an earlier build that the last one removed."),
+            "problems" => ("{problem}", "Problems found in the site."),
+            _ => ("1", ""),
+        }
+        out.push(otel.Metric {
+            name: name_of(one.what),
+            description: said,
+            unit,
+            data: .Gauge(otel.Gauge { data_points: [otel.NumberDataPoint { time_unix_nano: one.at, value: Option.Some(one.value), attributes: about }] }),
+        })
+    }
+    if r.pages.len() > 0 { out.push(r.spread("bloody.page.render.duration", "How long the Markdown of a page took to render.", r.pages, PAGE_BOUNDS, at)) }
+    if r.requests.len() > 0 { out.push(r.spread("http.server.request.duration", "Duration of HTTP server requests.", r.requests, REQUEST_BOUNDS, at)) }
+    if r.settings.delta {
+        r.pages.clear()
+        r.requests.clear()
+        r.since = at
+    }
+    out
+}
+
+/// The metric `name`, made of `all` as it is at the date `at`.
+priv fn Recorder.spread(r: Recorder, name: str, said: str, all: Vec<Spread>, bounds: [f64], at: u64) -> otel.Metric {
+    let points: Vec<otel.HistogramDataPoint> = []
+    for one in all {
+        points.push(otel.HistogramDataPoint {
+            start_time_unix_nano: r.since,
+            time_unix_nano: at,
+            count: one.count,
+            sum: Option.Some(one.sum),
+            min: Option.Some(one.least),
+            max: Option.Some(one.most),
+            bucket_counts: one.counts.clone(),
+            explicit_bounds: bounds.to_vec(),
+            attributes: one.about.clone(),
+        })
+    }
+    let kind: otel.AggregationTemporality = if r.settings.delta { .Delta } else { .Cumulative }
+    otel.Metric { name: name.clone(), description: said.clone(), unit: "s", data: .Histogram(otel.Histogram { data_points: points, aggregation_temporality: kind }) }
+}
+
+/// Adds one that took `took` seconds to the spread among `all` that is `about` the same.
+priv fn measure(mut all: Vec<Spread>, about: Vec<otel.Attribute>, bounds: [f64], took: f64) {
+    let i: u64 = 0
+    while i < all.len() && all[i].about != about { i += 1 }
+    if i == all.len() {
+        let counts: Vec<u64> = []
+        for _ in 0..bounds.len() + 1 { counts.push(0) }
+        all.push(Spread { about: about.clone(), counts, least: took, most: took })
+    }
+    let bucket: u64 = 0
+    while bucket < bounds.len() && took > bounds[bucket] { bucket += 1 }
+    all[i].counts[bucket] += 1
+    all[i].count += 1
+    all[i].sum += took
+    if took < all[i].least { all[i].least = took }
+    if took > all[i].most { all[i].most = took }
+}
+
+priv fn seconds(ns: u64) -> f64 { ns.to_f64() / 1_000_000_000.0 }
+
+/// What is printed about `path`, without the name of the program.
+priv fn line_of(path: str, message: str) -> str { if path.len() > 0 { "$path: $message" } else { message.clone() } }
+
+/// Adds the file and the line that `path` names, such as `content/docs/index.md:12`.
+priv fn push_place(mut about: Vec<otel.Attribute>, path: str) {
+    if !path.contains("/") || path.starts_with("-") { return }
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) >= '0' && path.byte(end - 1) <= '9' { end -= 1 }
+    let numbered = end > 1 && end < path.len() && path.byte(end - 1) == ':'
+    let file = if numbered { path[0..end - 1].clone() } else { path.clone() }
+    about.push(otel.Attribute.str("code.file.path", file))
+    if numbered { about.push(otel.Attribute.int("code.line.number", (std.num.parse_u64(path[end..]) ?? 0).to_i64())) }
+}
+
+/// The path of a request, without its query.
+priv fn path_of(target: str) -> str {
+    for i in 0..target.len() {
+        if target.byte(i) == '?' { return target[0..i].clone() }
+    }
+    target.clone()
+}
+
+/// The value of the header `name`, which is in lowercase, among the lines of a request. Empty when
+/// there is none, or more than one.
+priv fn header(head: [u8], name: str) -> str {
+    let text = std.text.from_utf8_slice(head) ?? return ""
+    let out = ""
+    let found = false
+    for line in text.split("\r\n") {
+        if line.len() <= name.len() || line.byte(name.len()) != ':' { continue }
+        if line[0..name.len()].lower() != name { continue }
+        if found { return "" }
+        found = true
+        out = line[name.len() + 1..].trim().clone()
+    }
+    out
+}
