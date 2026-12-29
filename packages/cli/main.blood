@@ -25,6 +25,7 @@ options:
   --host ADDRESS   listen on that address and not only for this machine;
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --json           with `check`: print what it found as JSON, for programs
   --version        show which release this is
 
 `new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
@@ -81,14 +82,25 @@ priv fn prepare(args: Vec<str>) -> Ready needs { bloody.System } {
         std.sys.Stdio.eprintln("bloody: ${no_command(args)}\n\nRun it with `help` to see the commands and options.")
         return Ready { status: 2 }
     }
+    // What is wrong with the settings is told in the same way as what is wrong with the pages.
+    let as_json = args.contains("check") && args.contains("--json")
     if !bloody.cli.starter.exists(bloody.settings.FILE) {
-        std.sys.Stdio.eprintln("bloody: ${no_settings()}")
+        let why = no_settings()
+        if as_json {
+            std.sys.Stdio.write_out(bloody.found_as_json(0, [bloody.Error { path: bloody.settings.FILE, message: why }], [])) ?? ()
+        } else {
+            std.sys.Stdio.eprintln("bloody: $why")
+        }
         return Ready { status: 1 }
     }
     if bloody.cli.starter.exists("main.blood") {
         std.sys.Stdio.eprintln("bloody: note: this folder has a main.blood too; what is in ${bloody.settings.FILE} counts here, and `blood run` is for the other")
     }
     let made = bloody.settings.load(bloody.settings.FILE)
+    if made.problems.len() > 0 && as_json {
+        std.sys.Stdio.write_out(bloody.found_as_json(0, made.problems, [])) ?? ()
+        return Ready { status: 1 }
+    }
     if made.problems.len() > 0 {
         for e in made.problems { std.sys.Stdio.eprintln("bloody: ${e.path}: ${e.message}") }
         if made.problems.len() > 1 { std.sys.Stdio.eprintln("bloody: ${made.problems.len()} problems") }

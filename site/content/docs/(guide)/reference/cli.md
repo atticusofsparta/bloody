@@ -31,6 +31,7 @@ options:
   --host ADDRESS   listen on that address and not only for this machine;
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --json           with `check`: print what it found as JSON, for programs
   --version        show which release this is
 
 `new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
@@ -64,6 +65,7 @@ options:
   --host ADDRESS   listen on that address and not only for this machine;
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
+  --json           with `check`: print what it found as JSON, for programs
 
 An option's value can also follow `=`, as in --port=4000.
 ```
@@ -104,6 +106,23 @@ runs.
 ## check
 
 Prints every problem with its file, and for a link the line too. It writes nothing. [What it looks for](../deploy.md#check-it).
+
+With `--json` it prints the same for a program, such as an editor or an agent:
+
+```console
+$ bloody check --json
+{
+  "ok": false,
+  "pages": 4,
+  "problems": [
+    {"path": "content/docs/index.md", "line": 12, "message": "links to `/docs/instal`, but there is no page or file at `/docs/instal`; did you mean `/docs/install`?"}
+  ],
+  "notes": []
+}
+```
+
+`path` is a file, or a setting such as `Site.image` in a site in Blood. `line` is there when it is known. Notes do not stop a build. The exit
+status is the same as without the option.
 
 ## build
 
