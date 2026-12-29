@@ -5,7 +5,19 @@ its release until you move it to another one.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- `lede` in the theme's options says what stands under the title of a page: its `description` as before, its first
+  `paragraph`, or `none`. A page that opens with a sentence of its own no longer says it twice.
+- The tokens `--bd-heading-weight` and `--bd-heading-tight`, for headings in a typeface of your own.
+- Eleven icons: `apple`, `monitor`, `smartphone`, `panel-left`, `palette`, `puzzle`, `plug`, `life-buoy`, `settings`,
+  `history` and `import`.
+- Colors for AppleScript.
+
+### Changed
+
+- The sitemap has the `date` of a page when neither Git nor `updated` tells when it changed, as in a container that
+  builds the site.
 
 ## 0.2.0 - 2026-12-29
 
