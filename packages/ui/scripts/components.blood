@@ -8,6 +8,10 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
   'use strict';
   var doc = document, root = doc.documentElement;
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  // Does `f` with what is on the page now, and with what a script of the site adds and says so with `bd-arrive`
+  var kinds = [];
+  function each(sel, f) { kinds.push([sel, f]); all(sel).forEach(f); }
+  doc.addEventListener('bd-arrive', function (e) { kinds.forEach(function (one) { all(one[0], e.target).forEach(one[1]); }); });
   function read(key, area) { try { return (area || localStorage).getItem(key); } catch (e) { return null; } }
   function keep(key, value, area) { try { (area || localStorage).setItem(key, value); } catch (e) {} }
   function make(tag, cls, words) {
@@ -71,7 +75,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
     // Tabs above may have grown or shrunk with this one: keep it where the reader has it
     window.scrollBy({ top: tabs.getBoundingClientRect().top - top, behavior: 'instant' });
   }
-  all('.bd-tabs').forEach(function (tabs) {
+  each('.bd-tabs', function (tabs) {
     var bar = buttons(tabs), list = tabs.querySelector(':scope > .bd-tablist'), saved = tabs.dataset.group && read('bd-tab:' + tabs.dataset.group);
     if (!bar.length) return;
     list.setAttribute('role', 'tablist');
@@ -124,12 +128,12 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
     if (a && a.hash && a.href === location.href) setTimeout(reveal);
   });
   reveal();
-  all('.bd-details[id] > summary, .bd-field[id] > summary').forEach(function (summary) {
+  each('.bd-details[id] > summary, .bd-field[id] > summary', function (summary) {
     summary.addEventListener('click', function () { address(summary.parentElement.id, !summary.parentElement.open); });
   });
 
   // Banners
-  all('.bd-banner[data-id]').forEach(function (banner) {
+  each('.bd-banner[data-id]', function (banner) {
     var key = 'bd-banner:' + banner.dataset.id, close = banner.querySelector('.bd-banner-close');
     if (read(key)) banner.hidden = true;
     banner.classList.add('bd-banner-live');
@@ -137,7 +141,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
   });
 
   // Keys: Mod is Command on Apple's computers and Control on others
-  if (/Mac|iPhone|iPad/.test(navigator.platform)) all('kbd[data-mod]').forEach(function (k) { k.textContent = '\u2318'; k.title = 'Command'; });
+  if (/Mac|iPhone|iPad/.test(navigator.platform)) each('kbd[data-mod]', function (k) { k.textContent = '\u2318'; k.title = 'Command'; });
 
   // Pictures: enlarged on a click or with the keyboard. Those of a gallery are looked through there.
   var viewer, enlarged, words, place, back, on, strip, looking, set = [];
@@ -210,7 +214,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
     viewer.showModal();
     show(img);
   }
-  if (window.HTMLDialogElement) all('.bd-prose img').forEach(function (img) {
+  if (window.HTMLDialogElement) each('.bd-prose img', function (img) {
     if (img.dataset.zoom === 'off' || img.closest('a, button, .bd-card, .bd-compare-slider')) return;
     img.classList.add('bd-can-zoom');
     img.tabIndex = 0;
@@ -260,7 +264,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
     el.setAttribute('aria-expanded', 'true');
     placePop();
   }
-  all('.bd-term').forEach(function (el) {
+  each('.bd-term', function (el) {
     var tap = '';
     el.classList.add('bd-term-live');
     el.setAttribute('aria-expanded', 'false');
@@ -287,7 +291,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
   window.addEventListener('resize', closePop);
 
   // Two pictures under one handle
-  all('.bd-compare-slider').forEach(function (box) {
+  each('.bd-compare-slider', function (box) {
     var titles = all('.bd-side-title', box), range = make('input', 'bd-compare-range');
     range.type = 'range';
     range.step = '0.5';
@@ -304,7 +308,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
   });
 
   // GitHub: numbers from GitHub itself, only where the author asked for them
-  all('.bd-github[data-repo]').forEach(function (card) {
+  each('.bd-github[data-repo]', function (card) {
     var repo = card.dataset.repo, saved = read('bd-github:' + repo, sessionStorage);
     var show = function (r) {
       var row = card.querySelector('.bd-github-numbers'), about = card.querySelector('.bd-card-body');
@@ -668,7 +672,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
     onTheme.push(function () { mix(); again(); });
     resize();
   }
-  all('.bd-graph').forEach(function (fig) {
+  each('.bd-graph', function (fig) {
     var stage = fig.querySelector('.bd-graph-stage'), wait = waiting(stage);
     whenNear(fig, function () {
       fetch(assets + 'graph.json').then(function (r) { return r.ok ? r.json() : Promise.reject(); }).then(function (data) {
@@ -693,7 +697,7 @@ pub const COMPONENT_SCRIPT: str = r#"(function () {
   });
 
   // Live views: each runs in a frame of its own, loaded when it nears the screen
-  if (self) all('.bd-ui[data-view]').forEach(function (fig) {
+  if (self) each('.bd-ui[data-view]', function (fig) {
     var stage = fig.querySelector('.bd-ui-stage'), source = fig.querySelector('.bd-ui-source');
     var held = fig.dataset.theme, shown = held || pageTheme(), first = stage.style.height, frame, late;
     var wait = waiting(stage), tool = {};

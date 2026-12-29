@@ -1,0 +1,425 @@
+/// The script of the page `stress-test`.
+namespace site
+
+/// Shows what is near the screen of a text that is far too long for one page, and has all of it rendered and
+/// counted by as many threads as there are.
+///
+/// A browser gives up on pages of some 30 million pixels, and this text is longer. So the space above and below
+/// what is shown stands for the rest by share and not by pixel: the scrollbar goes from the first section to the
+/// last, and while the reader scrolls, sections come and go at their true height.
+pub const STRESS_SCRIPT: str = r##"(function () {
+  'use strict';
+  var box = document.querySelector('.stress');
+  if (!box || !window.WebAssembly || !window.Worker) return;
+  var doc = document, root = doc.documentElement;
+  function one(sel) { return box.querySelector(sel); }
+  function all(sel, el) { return Array.prototype.slice.call((el || box).querySelectorAll(sel)); }
+  var go = one('.stress-go'), said = one('.stress-said'), meter = one('.stress-meter i'), strip = one('.stress-strip');
+  var text = one('.stress-text'), above = one('.stress-above'), inner = one('.stress-in'), below = one('.stress-below');
+  var openAll = one('[name="stress-open"]'), keepAll = one('[name="stress-keep"]'), save = one('.stress-trace'), runner = one('.stress-run');
+  var sizes = all('[data-size]'), files = box.dataset.files, MIDDLE = 9100, LONGEST = 12e6, KEEPS = 10;
+  var facts = {}, strips = {};
+  all('[data-fact]').forEach(function (el) { facts[el.dataset.fact] = el; });
+  all('[data-now]').forEach(function (el) { strips[el.dataset.now] = el; });
+  var number = new Intl.NumberFormat(root.lang || 'en'), short = new Intl.NumberFormat(root.lang || 'en', { maximumFractionDigits: 1, notation: 'compact' });
+  function amount(bytes) { return bytes >= 1e9 ? (bytes / 1e9).toFixed(2) + ' GB' : (bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0) + ' MB'; }
+  function seconds(ms) { return (ms / 1000).toFixed(ms < 1e4 ? 2 : 1) + ' s'; }
+  function clock() { return performance.timeOrigin + performance.now(); }
+  function instantly(by) { window.scrollBy({ top: by, behavior: 'instant' }); }
+  function chosen() { return +sizes.filter(function (b) { return b.getAttribute('aria-pressed') === 'true'; })[0].dataset.size; }
+
+  // Threads
+  var engine = null, threads = [], waiting = {}, asked = 0;
+  function compiled() {
+    if (!engine) {
+      engine = fetch(files + 'engine.wasm').then(function (r) {
+        if (!r.ok) throw new Error('The engine did not load: ' + r.status + '.');
+        return r.arrayBuffer();
+      }).then(function (bytes) { return WebAssembly.compile(bytes); });
+      engine.catch(function () { engine = null; });
+    }
+    return engine;
+  }
+  function start(module) {
+    while (threads.length < Math.max(1, Math.min(8, (navigator.hardwareConcurrency || 4) - 1))) (function (at) {
+      var thread = { worker: new Worker(files + 'worker.js'), busy: 0, at: at };
+      thread.worker.onmessage = function (e) {
+        var wait = waiting[e.data.id];
+        thread.busy--;
+        delete waiting[e.data.id];
+        if (wait) { e.data.thread = at; if (e.data.failed) wait[1](new Error(e.data.failed)); else wait[0](e.data); }
+      };
+      thread.worker.onerror = function (e) { fail(new Error(e.message || 'A thread did not start.')); };
+      thread.worker.postMessage({ module: module });
+      threads.push(thread);
+    })(threads.length);
+  }
+  function ask(what) {
+    var thread = threads.reduce(function (a, b) { return b.busy < a.busy ? b : a; });
+    thread.busy++;
+    what.id = ++asked;
+    return new Promise(function (done, failed) { waiting[what.id] = [done, failed]; thread.worker.postMessage(what); });
+  }
+
+  // The whole text, for the numbers
+  var run = null;
+  function count() {
+    var mine = run, step = Math.max(4, Math.min(32, Math.round(mine.total / 400)));
+    function next() {
+      if (run !== mine || mine.next >= mine.total) return;
+      var from = mine.next, to = Math.min(mine.total, from + step);
+      mine.next = to;
+      ask({ from: from, to: to }).then(function (r) {
+        if (run !== mine) return;
+        mine.done += to - from;
+        ['text', 'html', 'ms'].forEach(function (k) { mine[k] += r.sum[k]; });
+        mine.slowest = Math.max(mine.slowest, r.sum.slowest);
+        r.sum.counted.forEach(function (n, i) { mine.counted[i] += n; });
+        span('render sections', r.began, r.ended, { 'thread.id': r.thread + 1, 'bloody.section.first': from, 'bloody.section.count': to - from, 'bloody.markdown.bytes': r.sum.text, 'bloody.html.bytes': r.sum.html });
+        if (mine.done === mine.total) finish(mine); else next();
+      }, fail);
+    }
+    for (var i = 0; i < threads.length * 2; i++) next();
+  }
+  function tell() {
+    var ms = (run.ended || clock()) - run.began, c = run.counted;
+    meter.style.transform = 'scaleX(' + run.done / run.total + ')';
+    facts.text.textContent = amount(run.text);
+    facts.html.textContent = amount(run.html);
+    facts.time.textContent = seconds(ms);
+    facts.speed.textContent = (run.text / 1e3 / Math.max(1, ms)).toFixed(0) + ' MB/s';
+    ['elements', 'code', 'folds', 'diagrams', 'math', 'tables'].forEach(function (k, i) { facts[k].textContent = short.format(c[i]); });
+  }
+  function finish(mine) {
+    mine.ended = clock();
+    tell();
+    said.textContent = amount(mine.text) + ' of Markdown became ' + amount(mine.html) + ' of HTML in ' + seconds(mine.ended - mine.began) + ', on ' + threads.length + (threads.length === 1 ? ' thread' : ' threads') + ' of your computer. The slowest section took ' + mine.slowest.toFixed(1) + ' ms.';
+    save.disabled = false;
+    go.textContent = 'Render it again';
+  }
+  function fail(e) {
+    if (!run || run.failed) return;
+    run.failed = true;
+    run.next = run.total;
+    said.textContent = 'It stopped: ' + e.message + ' Try a smaller size.';
+    go.textContent = 'Try again';
+  }
+
+  // One section on the page
+  var held = {}, folds = {}, picks = {};
+  function get(n) {
+    if (!held[n]) {
+      held[n] = ask({ show: n });
+      held[n].catch(function () { delete held[n]; });
+    }
+    return held[n];
+  }
+  // Sections are rendered apart, so what one calls `tab-1` another does too. Here they meet.
+  function own(el, n) {
+    all('[id], [name], [aria-controls], [aria-labelledby], [aria-describedby], [for], a[href^="#"]', el).forEach(function (one) {
+      ['id', 'name', 'aria-controls', 'aria-labelledby', 'aria-describedby', 'for'].forEach(function (k) {
+        var v = one.getAttribute(k);
+        if (v && !/^s-\d+$/.test(v)) one.setAttribute(k, v + '-' + n);
+      });
+      var to = one.getAttribute('href');
+      if (to && to[0] === '#' && !/^#s-\d+$/.test(to)) one.setAttribute('href', to + '-' + n);
+    });
+    // Tabs of a group are remembered, and these are not worth it
+    all('[data-group]', el).forEach(function (one) { one.removeAttribute('data-group'); });
+  }
+  function fold(el, n) {
+    var rows = all('details', el), was = folds[n] || {};
+    rows.forEach(function (row, i) {
+      if (openAll.checked) {
+        // Rows of which only one can be open share a name
+        if (row.hasAttribute('name')) { row.dataset.name = row.getAttribute('name'); row.removeAttribute('name'); }
+        row.open = !(i in was) || was[i];
+      } else {
+        if (row.dataset.name) { row.setAttribute('name', row.dataset.name); delete row.dataset.name; }
+        if (i in was) row.open = was[i];
+      }
+    });
+  }
+  function put(n, got, before, late) {
+    var el = doc.createElement('section'), from = clock();
+    el.className = 'stress-part';
+    el.dataset.at = n;
+    if (late) el.dataset.late = '';
+    el.innerHTML = got.html;
+    own(el, n);
+    fold(el, n);
+    inner.insertBefore(el, before);
+    el.dispatchEvent(new Event('bd-arrive', { bubbles: true }));
+    var tabs = all('[role="tab"]', el), was = picks[n] || {};
+    Object.keys(was).forEach(function (i) { if (tabs[i]) tabs[i].click(); });
+    var height = late ? 0 : el.getBoundingClientRect().height;
+    span('show section', from, clock(), { 'bloody.section': n, 'bloody.html.bytes': got.html.length, 'bloody.render.ms': got.ms });
+    return height;
+  }
+  inner.addEventListener('toggle', function (e) {
+    var part = e.target.closest && e.target.closest('.stress-part');
+    if (!part || e.target.tagName !== 'DETAILS') return;
+    var n = part.dataset.at;
+    (folds[n] = folds[n] || {})[all('details', part).indexOf(e.target)] = e.target.open;
+  }, true);
+  inner.addEventListener('click', function (e) {
+    var tab = e.isTrusted && e.target.closest('[role="tab"]'), part = tab && tab.closest('.stress-part');
+    if (!part) return;
+    var tabs = all('[role="tab"]', part), n = part.dataset.at, bar = tab.parentElement;
+    picks[n] = picks[n] || {};
+    tabs.forEach(function (t, i) { if (t.parentElement === bar) delete picks[n][i]; });
+    picks[n][tabs.indexOf(tab)] = true;
+  });
+
+  // What is near the screen
+  var first = 0, last = 0, lead = 0, token = 0, filling = false, more = false;
+  function whole() { return Math.min(run.total * 3400, LONGEST); }
+  function share(n) { return n / run.total * whole(); }
+  function setLead(px) { lead = Math.max(0, px); above.style.height = lead + 'px'; }
+  // The same, with what is on the screen kept there. A page that gets shorter is scrolled first: at its end the
+  // browser would do that by itself, and the reader would be moved twice.
+  function shiftLead(px, by) {
+    if (by < 0) instantly(by);
+    setLead(px);
+    if (by > 0) instantly(by);
+  }
+  function setRest() { below.style.height = share(run.total - last) + 'px'; }
+  function parts() { return inner.children; }
+  function clear() { inner.textContent = ''; first = last = 0; }
+  // The space above gets the size that is right for the section that comes first, and what is on the screen stays
+  function settle() {
+    if (!run || run.keep || !parts().length) return;
+    var want = share(first), by = want - lead;
+    if (Math.abs(by) < 2) return;
+    shiftLead(want, by);
+  }
+  function jump() {
+    var at = Math.max(0, -text.getBoundingClientRect().top), long = text.offsetHeight, n = Math.min(run.total - 1, Math.floor(at / long * run.total));
+    return { n: n, lead: n === 0 ? 0 : at };
+  }
+  function near(r, view) { return r.bottom > -1.5 * view && r.top < 2.5 * view; }
+  async function fill() {
+    if (filling) { more = true; return; }
+    filling = true;
+    try {
+      do {
+        more = false;
+        await round();
+      } while (more);
+    } catch (e) { fail(e); }
+    filling = false;
+  }
+  async function round() {
+    var mine = token;
+    for (var i = 0; i < 40; i++) {
+      if (!run || run.keep || mine !== token) return;
+      var view = window.innerHeight, host = text.getBoundingClientRect(), r = inner.getBoundingClientRect(), n, got, height;
+      if (host.bottom < -view || host.top > 2 * view) return;
+      if (!parts().length || !near(r, view)) {
+        n = jump().n;
+        // At the very end of the page the reader wants what is there, however tall the last section turns out
+        var end = window.scrollY + view >= root.scrollHeight - 4;
+        if (end) n = run.total - 1;
+        got = await get(n);
+        if (mine !== token) return;
+        var to = jump();
+        if (!end && Math.abs(to.n - n) > 2) continue;
+        clear();
+        first = n;
+        last = n + 1;
+        setLead(n === 0 ? 0 : to.lead);
+        put(n, got, null);
+        setRest();
+        if (end) window.scrollTo({ top: root.scrollHeight, behavior: 'instant' });
+      } else if (r.bottom < 2.2 * view && last < run.total) {
+        if (last + 1 < run.total) get(last + 1).catch(function () {});
+        got = await get(last);
+        if (mine !== token || !near(inner.getBoundingClientRect(), window.innerHeight)) continue;
+        put(last, got, null);
+        last++;
+        setRest();
+      } else if (r.top > -1.2 * view && first > 0) {
+        got = await get(first - 1);
+        if (mine !== token || !near(inner.getBoundingClientRect(), window.innerHeight)) continue;
+        height = put(first - 1, got, inner.firstChild);
+        first--;
+        var room = first === 0 ? 0 : lead - height;
+        if (room < 0) room = share(first);
+        shiftLead(room, room + height - lead);
+      } else break;
+      trim();
+    }
+  }
+  function trim() {
+    var view = window.innerHeight, kids = parts(), r;
+    while (kids.length > 1 && (r = kids[0].getBoundingClientRect()).bottom < -2.5 * view) {
+      inner.removeChild(kids[0]);
+      delete held[first];
+      first++;
+      setLead(lead + r.height);
+    }
+    while (kids.length > 1 && kids[kids.length - 1].getBoundingClientRect().top > 3.5 * view) {
+      inner.removeChild(kids[kids.length - 1]);
+      last--;
+      delete held[last];
+      setRest();
+    }
+    if (lead > share(first) + 2e6) settle();
+  }
+
+  // Or all of it, which is up to the browser
+  async function pour() {
+    var mine = run, n = 0;
+    while (run === mine && n < mine.total) {
+      var until = performance.now() + 10;
+      do {
+        for (var k = 1; k < 24 && n + k < mine.total; k++) get(n + k).catch(function () {});
+        var got = await get(n);
+        if (run !== mine) return;
+        put(n, got, null, true);
+        delete held[n];
+        last = ++n;
+      } while (performance.now() < until && n < mine.total);
+      await new Promise(requestAnimationFrame);
+    }
+    window.dispatchEvent(new Event('resize'));
+  }
+
+  // The strip: where the reader is, and how the browser keeps up
+  var frames = [], before = 0, shown = 0, scrolling = false;
+  function middle() {
+    var kids = parts();
+    for (var i = 0; i < kids.length; i++) if (kids[i].getBoundingClientRect().bottom > window.innerHeight / 3) return +kids[i].dataset.at;
+    return first;
+  }
+  function frame(t) {
+    if (!run) { before = 0; return; }
+    if (before && t - before < 1000) frames.push([t, t - before]);
+    if (before && t - before > 50) span('long frame', performance.timeOrigin + before, performance.timeOrigin + t, {});
+    if (scrolling && before) instantly(Math.min(100, t - before) * 3);
+    before = t;
+    while (frames.length && frames[0][0] < t - 2000) frames.shift();
+    if (!run.ended && !run.failed) tell();
+    if (t - shown > 400) {
+      shown = t;
+      var sum = 0, worst = 0;
+      frames.forEach(function (f) { sum += f[1]; worst = Math.max(worst, f[1]); });
+      strips.place.textContent = 'Section ' + number.format(middle() + 1);
+      strips.total.textContent = ' of ' + number.format(run.total) + (run.keep && last < run.total ? ', ' + number.format(last) + ' on the page' : '');
+      strips.frames.textContent = frames.length ? Math.round(frames.length / sum * 1000) + ' fps' : '';
+      strips.worst.textContent = frames.length ? ', slowest ' + Math.round(worst) + ' ms' : '';
+      strips.elements.textContent = number.format(doc.getElementsByTagName('*').length) + ' elements';
+    }
+    requestAnimationFrame(frame);
+  }
+  doc.addEventListener('visibilitychange', function () { before = 0; frames = []; });
+
+  function scroll(on) { scrolling = on; runner.setAttribute('aria-pressed', String(on)); runner.textContent = on ? 'Stop' : 'Scroll'; }
+  runner.addEventListener('click', function () { scroll(!scrolling); });
+  one('.stress-top').addEventListener('click', function () { scroll(false); box.scrollIntoView({ behavior: 'instant' }); });
+  ['wheel', 'touchstart', 'keydown'].forEach(function (kind) { window.addEventListener(kind, function (e) { if (scrolling && e.target !== runner) scroll(false); }, { passive: true }); });
+
+  var ends = 'onscrollend' in window, rest;
+  window.addEventListener('scroll', function () {
+    if (!run) return;
+    fill();
+    if (!ends) { clearTimeout(rest); rest = setTimeout(settle, 200); }
+  }, { passive: true });
+  if (ends) window.addEventListener('scrollend', function () { if (!scrolling) settle(); });
+  window.addEventListener('resize', function () { if (run) fill(); });
+
+  // A trace of the run, as OpenTelemetry has them: any viewer that takes OTLP in JSON opens the file
+  var spans = [], dropped = 0;
+  function hex(bytes) { return Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(bytes)), function (b) { return (b + 256).toString(16).slice(1); }).join(''); }
+  function span(name, from, to, about) { if (spans.length < 20000) spans.push([name, from, to, about]); else dropped++; }
+  function attributes(about) {
+    return Object.keys(about).map(function (k) {
+      var v = about[k];
+      return { key: k, value: typeof v === 'string' ? { stringValue: v } : typeof v === 'boolean' ? { boolValue: v } : Number.isInteger(v) ? { intValue: String(v) } : { doubleValue: v } };
+    });
+  }
+  function nano(ms) { return String(Math.floor(ms)) + String(Math.floor(ms % 1 * 1e6) + 1e6).slice(1); }
+  function trace() {
+    var id = hex(16), top = hex(8);
+    function write(name, own, parent, from, to, about) {
+      var s = { traceId: id, spanId: own, name: name, kind: 1, startTimeUnixNano: nano(from), endTimeUnixNano: nano(to), attributes: attributes(about), status: {} };
+      if (parent) s.parentSpanId = parent;
+      return s;
+    }
+    var end = spans.reduce(function (a, s) { return Math.max(a, s[2]); }, run.ended);
+    var list = [write('stress test', top, '', run.began, end, {
+      'bloody.markdown.bytes': run.text, 'bloody.html.bytes': run.html, 'bloody.sections': run.total, 'bloody.threads': threads.length, 'bloody.render.ms': run.ended - run.began, 'bloody.spans.dropped': dropped
+    })];
+    spans.forEach(function (s) { list.push(write(s[0], hex(8), top, s[1], s[2], s[3])); });
+    return JSON.stringify({ resourceSpans: [{
+      resource: { attributes: attributes({ 'service.name': 'bloody-stress-test', 'telemetry.sdk.language': 'webjs', 'browser.language': navigator.language }) },
+      scopeSpans: [{ scope: { name: 'bloody.stress' }, spans: list }]
+    }] });
+  }
+  save.addEventListener('click', function () {
+    var a = doc.createElement('a');
+    a.href = URL.createObjectURL(new Blob([trace()], { type: 'application/json' }));
+    a.download = 'bloody-stress-trace.json';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  });
+
+  // What the reader chooses
+  function limits() {
+    keepAll.disabled = chosen() > KEEPS;
+    if (keepAll.disabled) keepAll.checked = false;
+  }
+  sizes.forEach(function (b) {
+    b.addEventListener('click', function () {
+      sizes.forEach(function (o) { o.setAttribute('aria-pressed', String(o === b)); });
+      limits();
+      if (run) begin();
+    });
+  });
+  openAll.addEventListener('change', function () {
+    folds = {};
+    all('.stress-part', inner).forEach(function (el) { fold(el, el.dataset.at); });
+    if (!openAll.checked) all('.stress-part details', inner).forEach(function (row) { row.open = false; });
+    fill();
+  });
+  keepAll.addEventListener('change', function () { if (run) begin(); });
+  function begin() {
+    var megabytes = chosen(), had = run;
+    token++;
+    scroll(false);
+    // A run that is not done yet has work in line, and new threads are faster than waiting for it
+    if (had && !had.ended) { threads.forEach(function (t) { t.worker.terminate(); }); threads = []; waiting = {}; }
+    run = null;
+    held = {};
+    folds = {};
+    picks = {};
+    spans = [];
+    dropped = 0;
+    clear();
+    setLead(0);
+    save.disabled = true;
+    go.disabled = true;
+    said.textContent = 'Getting the engine.';
+    compiled().then(function (module) {
+      start(module);
+      run = { total: Math.floor(megabytes * 1e6 / MIDDLE) + 1, keep: keepAll.checked, began: clock(), ended: 0, next: 0, done: 0, text: 0, html: 0, ms: 0, slowest: 0, counted: [0, 0, 0, 0, 0, 0] };
+      go.disabled = false;
+      go.textContent = 'Start again';
+      said.textContent = 'Rendering ' + (megabytes < 1000 ? megabytes + ' MB' : '1 GB') + ' on ' + threads.length + (threads.length === 1 ? ' thread.' : ' threads.') + ' Scroll down to read it.';
+      strip.hidden = text.hidden = false;
+      if (run.keep) below.style.height = 0; else setRest();
+      window.dispatchEvent(new Event('resize'));
+      frames = [];
+      before = 0;
+      requestAnimationFrame(frame);
+      if (run.keep) pour().catch(fail); else fill();
+      count();
+    }).catch(function (e) {
+      go.disabled = false;
+      said.textContent = e.message;
+    });
+  }
+  go.addEventListener('click', begin);
+  limits();
+})();
+"##
