@@ -192,7 +192,6 @@ Some coding agents ask for a page with `Accept: text/markdown`. They can read it
 | Vercel | `bloody hosting vercel > public/vercel.json` | Build, and publish the folder `out` as it is, with `vercel deploy out` |
 | Cloudflare Pages | `bloody hosting cloudflare > public/_worker.js` | Build and publish |
 | Netlify | `bloody hosting netlify > netlify/edge-functions/markdown.js`, in a folder that you make first | Publish from the folder of the project |
-| nginx | `bloody hosting nginx > docs.conf` | Set the folder and your certificate, and put the file where the `http` block includes it |
 
 With a site in Blood it is `blood run -- hosting vercel`. The rules are yours from then on: add your own to them. Those for Vercel hold
 addresses of your site, so write them again after a change of `root`, `base_url`, the languages or the routes.
@@ -207,6 +206,8 @@ write this to `public/_routes.json`:
 { "version": 1, "include": ["/*"], "exclude": ["/assets/*"] }
 ```
 
+With nginx on a server of your own, run [`bloody serve`](#serve-it-yourself) and have nginx pass everything on to it. It needs no such rules then.
+
 GitHub Pages takes no rules. Agents find the Markdown there by [`llms.txt`](./language-models.md) and by the addresses with `.md`, which
 work on every host.
 
@@ -219,8 +220,7 @@ content-type: text/markdown; charset=utf-8
 vary: Accept
 ```
 
-The rules for Vercel, Cloudflare Pages and Netlify are tested against a built site with stand-ins for those hosts. We have not run those for
-nginx yet.
+We test these rules against a built site with stand-ins for the hosts, so ask your site as above once it is published.
 
 ### GitHub Pages
 

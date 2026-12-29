@@ -3,11 +3,10 @@
 namespace bloody
 
 /// The hosts that `hosting` knows, and where a project keeps the rules for each.
-priv const HOSTS: [(str, str); 4] = [
+priv const HOSTS: [(str, str); 3] = [
     ("vercel", "public/vercel.json"),
     ("cloudflare", "public/_worker.js"),
     ("netlify", "netlify/edge-functions/markdown.js"),
-    ("nginx", "/etc/nginx/conf.d/docs.conf"),
 ]
 
 /// The names of the hosts, for a sentence.
@@ -21,7 +20,7 @@ priv fn host_names() -> str {
 }
 
 /// The rules for the host called `host`, as the text of the file it reads them from, or empty for a host
-/// that is not known: `vercel`, `cloudflare`, `netlify` or `nginx`. With them, a program that asks for
+/// that is not known: `vercel`, `cloudflare` or `netlify`. With them, a program that asks for
 /// Markdown gets the Markdown of a page at the page's own address, and one that asks for a `.md` that is
 /// not there gets a few lines and not a whole page.
 pub fn Site.hosting(site: Site, host: str) -> str {
@@ -29,7 +28,6 @@ pub fn Site.hosting(site: Site, host: str) -> str {
         "vercel" => vercel_rules(site)
         "cloudflare" => CLOUDFLARE_WORKER.clone()
         "netlify" => NETLIFY_FUNCTION.clone()
-        "nginx" => nginx_rules(site)
         _ => ""
     }
 }
@@ -154,58 +152,4 @@ export default async (request) => {
 };
 
 export const config = { path: \"/*\", method: [\"GET\", \"HEAD\"], header: { accept: \"text/markdown\" } };
-"
-
-/// A server of nginx, for a file that its `http` block includes.
-priv fn nginx_rules(site: Site) -> str {
-    let at = bloody.html.find_or_end(site.origin, "://", 0)
-    let name = if at < site.origin.len() { site.origin[at + 3..].clone() } else { "docs.example.com" }
-    NGINX_SERVER.replace("docs.example.com", name)
-}
-
-priv const NGINX_SERVER: str = "# Written by `bloody hosting nginx`. Keep it where the http block includes it.
-
-# Who asks for Markdown gets the file beside the page.
-map $$http_accept $$docs_md {
-    default           \"\";
-    \"~*text/markdown\" .md;
-}
-# An address with a hash of the file in it never changes what it holds.
-map $$arg_v $$docs_keep {
-    default \"public, max-age=31536000, immutable\";
-    \"\"      \"public, max-age=0, must-revalidate\";
-}
-types {
-    text/markdown md;
-}
-
-server {
-    listen 80;
-    server_name docs.example.com;
-    root /var/www/docs;
-
-    charset utf-8;
-    charset_types text/markdown text/plain text/css application/javascript application/json;
-    gzip on;
-    gzip_vary on;
-    gzip_types text/markdown text/plain text/css application/javascript application/json image/svg+xml;
-    error_page 404 /404.html;
-
-    location / {
-        add_header Vary Accept always;
-        try_files $$uri$$docs_md $${uri}index$$docs_md $$uri $$uri/index.html =404;
-    }
-    location ~ \\.md$$ {
-        error_page 404 /404.md;
-        try_files $$uri =404;
-    }
-    location /assets/ {
-        add_header Cache-Control $$docs_keep;
-        try_files $$uri =404;
-    }
-    location /assets/search/ {
-        add_header Cache-Control \"public, max-age=31536000, immutable\";
-        try_files $$uri =404;
-    }
-}
 "

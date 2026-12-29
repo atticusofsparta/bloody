@@ -20,7 +20,7 @@ commands:
               `bloody serve FOLDER` needs that folder and nothing else
   hosting HOST
               write the rules with which a host sends Markdown to who asks for it:
-              vercel, cloudflare, netlify or nginx
+              vercel, cloudflare or netlify
   eject       turn bloody.json into a program in Blood, for components of your own
   schema      write the JSON Schema of bloody.json, for editors
   help        show this text
@@ -55,7 +55,7 @@ commands:
             serve a built site in production, with search and an MCP server
   hosting HOST
             write the rules with which a host sends Markdown to who asks for
-            it: vercel, cloudflare, netlify or nginx
+            it: vercel, cloudflare or netlify
   help      show this text
 
 options:
@@ -127,8 +127,8 @@ status 0.
 
 ## hosting
 
-Prints the rules with which a host sends the Markdown of a page to a program that asks for it: `bloody hosting vercel`, `cloudflare`,
-`netlify` or `nginx`. It writes no file and says where the rules go. [Deploying](../deploy.md#hosting-rules) has the rest.
+Prints the rules with which a host sends the Markdown of a page to a program that asks for it: `bloody hosting vercel`, `cloudflare` or
+`netlify`. It writes no file and says where the rules go. [Deploying](../deploy.md#hosting-rules) has the rest.
 
 ## Exit status
 
