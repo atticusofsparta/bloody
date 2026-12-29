@@ -326,6 +326,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     known.versions.push(Attr { name: "bloody.css", value: STYLE_VERSION })
     known.versions.push(Attr { name: "bloody.js", value: SCRIPT_VERSION })
     let drawn: Vec<Drawn> = []
+    let more_texts: Vec<str> = []
     let indexing = Watch.began("search")
     for s in 0..sources.len() {
         let here = known.in_language(sources[s].lang)
@@ -338,6 +339,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
                 let name = asset_file(here, file.path)
                 put(mut out, "assets/$name", file.text)?
                 known.versions.push(Attr { name, value: content_hash(file.text) })
+                more_texts.push(file.text.clone())
             }
         }
     }
@@ -392,7 +394,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     put(mut out, "assets/graph.json", graph)?
     let missing = here.theme.not_found
     drawn.push(Drawn { file: "404.html", html: missing(here, sources[0], false).clone() })
-    let shared = shared_for(known, drawn)
+    let shared = shared_for(known, drawn, more_texts)
     for one in drawn { put(mut out, one.file, finish(mut shared, one.html))? }
     for file in shared.files { put(mut out, "assets/${file.path}", file.text)? }
     put(mut out, "robots.txt", here.robots())?

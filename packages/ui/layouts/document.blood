@@ -22,6 +22,8 @@ priv struct Frame {
     fold: u64 = 0
     /// Whether nothing is painted before the stylesheet is there: see `push_styles`.
     waits: bool = false
+    /// Whether the search dialog is in a file of its own: see `search_waits`.
+    search_waits: bool = false
     /// Whether the page can change into another one without a document being loaded.
     in_place: bool = false
     /// Whether the button to `Site.github` is beside the page's actions, so that the rows of icons
@@ -30,11 +32,13 @@ priv struct Frame {
 }
 
 priv fn frame_for(site: bloody.Site, src: bloody.Source, at: bloody.Spot) -> Frame {
-    Frame {
+    let f = Frame {
         url: at.url.clone(), words: site.labels.clone(), lang: site.lang.clone(), tabs: src.tab_groups(at.url), links: site.links_on(at.docs),
         page: at.page, toc: at.toc.clone(), docs: at.docs, dev: at.dev,
         repo_shown: at.page is .Some(_) && wants(site, "actions"),
     }
+    f.search_waits = search_waits(site, src, f)
+    f
 }
 
 /// The outermost root folders.
@@ -66,6 +70,14 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame, layout:
     esc(mut out, if f.docs { layout } else { setting(site, "layout") })
     out.push_byte('"')
     if setting(site, "folded") == "yes" { out.push_str(" data-folded") }
+    // See `OPEN_SCRIPT`.
+    if f.search_waits {
+        out.push_str(" data-search=\"")
+        esc(mut out, site.asset_url("search.json"))
+        out.push_byte(' ')
+        esc(mut out, site.asset_url(SEARCH_FILE))
+        out.push_byte('"')
+    }
     // See `PAGES_SCRIPT`.
     if !f.dev && wants(site, "prefetch") {
         out.push_str(" data-early=\"")
@@ -179,7 +191,7 @@ priv fn push_banner(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
 
 /// Everything after the page's own parts: the search dialog and the scripts.
 priv fn push_close(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
-    push_search(mut out, site, f)
+    if !f.search_waits { push_search(mut out, site, f) }
     if !f.waits {
         out.push_str("<link rel=\"stylesheet\" href=\"")
         esc(mut out, site.asset_url("bloody.css"))

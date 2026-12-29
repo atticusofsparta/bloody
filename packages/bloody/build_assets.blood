@@ -15,6 +15,8 @@ pub struct PageScript {
     /// Class names, or an element such as `<img`.
     pub marks: Vec<str>
     pub script: str
+    /// Whether the theme's script fetches it when a reader needs it: no page links it then.
+    pub asked: bool = false
 }
 
 /// Where the document changes from what a page shows first to what is further down. The rules of
@@ -76,7 +78,8 @@ pub fn Site.whole_script(site: Site) -> str {
 }
 
 /// Works out the shared files for the documents `drawn`.
-priv fn shared_for(site: Site, drawn: Vec<Drawn>) -> Shared {
+/// `more` are the texts of `Theme.files`, which hold class names too.
+priv fn shared_for(site: Site, drawn: Vec<Drawn>, more: Vec<str>) -> Shared {
     let theme = site.theme.clone()
     if site.whole_assets { theme.prefixes = [] }
     // Documents without a place for more scripts have them all in the one they link.
@@ -87,6 +90,7 @@ priv fn shared_for(site: Site, drawn: Vec<Drawn>) -> Shared {
     let sheet = bloody.css.Sheet.read(site.stylesheet())
     let words = bloody.css.Words.new(theme.prefixes)
     for one in drawn { words.look(one.html) }
+    for text in more { words.look(text) }
     words.look(theme.script)
     let files: Vec<File> = []
     let part_urls: Vec<str> = []
@@ -97,7 +101,7 @@ priv fn shared_for(site: Site, drawn: Vec<Drawn>) -> Shared {
     }
     // What a script adds to a page has class names too. One that no page needs adds nothing.
     for part in theme.page_scripts {
-        let used = part.marks.any { mark => if is_element(mark) { drawn.any { one => one.html.contains(mark) } } else { words.has(mark) } }
+        let used = part.asked || part.marks.any { mark => if is_element(mark) { drawn.any { one => one.html.contains(mark) } } else { words.has(mark) } }
         if used { words.look(part.script) }
     }
     let whole = sheet.write()
@@ -183,6 +187,7 @@ priv fn finish(mut shared: Shared, html: str) -> str {
         shared.words.look(html)
         let scripts = ""
         for i in 0..shared.parts.len() {
+            if shared.parts[i].asked { continue }
             let used = whole || shared.parts[i].marks.any { mark => if is_element(mark) { out.contains(mark) } else { shared.words.just_had(mark) } }
             if !used { continue }
             let src = bloody.html.escape(shared.part_urls[i])

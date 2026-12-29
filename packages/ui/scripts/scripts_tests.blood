@@ -101,3 +101,35 @@ test "what a script adds gets its scripts, and styles that had been left out are
     assert COMPONENT_SCRIPT.starts_with("window.bloodyKit = window.bloodyKit || (function () {")
     assert CODE_SCRIPT.starts_with(KIT_SCRIPT)
 }
+
+test "a page is without the search dialog and its script until a reader searches" {
+    provide { std.sys.MemFs } {
+        let site = site_on([("plain", "Some text.")])?
+        let _ = bloody.build(site)?
+        let page = std.sys.Fs.read_text("/work/out/docs/plain/index.html")?
+        assert !page.contains("<dialog") && !page.contains("bloody-search.js") && page.contains("bd-search-open")
+        // Both addresses are in the page, so that neither waits for the other.
+        assert page.contains(" data-search=\"/assets/search.json?v=") && page.contains(" /assets/search-dialog.json?v=")
+        assert std.sys.Fs.read_text("/work/out/assets/search-dialog.json")?.contains("dialog class=\\\"bd-search\\\"")
+        let shared = std.sys.Fs.read_text("/work/out/assets/bloody.js")?
+        assert shared.contains("/assets/bloody-search.js?v=") && !shared.contains("async function guess")
+        assert std.sys.Fs.read_text("/work/out/assets/bloody-search.js")?.contains("window.bloodyKit.dialog = function (dialog) {")
+        // The styles for it are there, although no page holds its names.
+        assert std.sys.Fs.read_text("/work/out/assets/bloody.css")?.contains(".bd-search-foot")
+        // The dev server has it in every page, and so has a page with other sections than the rest.
+        assert text_of(site.respond("/docs/plain")).contains("<dialog class=\"bd-search\"")
+        assert text_of(site.respond("/assets/bloody.js")).contains("window.bloodyKit.dialog = function (dialog) {")
+        site.theme = with(Options { search: false })
+        let _ = bloody.build(site)?
+        let without = std.sys.Fs.read_text("/work/out/docs/plain/index.html")?
+        assert !without.contains("data-search") && !without.contains("bd-search-open")
+        assert !std.sys.Fs.exists("/work/out/assets/search-dialog.json")?
+    }
+}
+
+test "what a reader types before the dialog is there is not lost" {
+    for part in ["held.focus({ preventScroll: true });", "search.open(was.value, enter, before); was.remove();", "held.addEventListener('blur', drop);"] { assert OPEN_SCRIPT.contains(part) }
+    assert SEARCH_SCRIPT.contains("if (typed) input.value = typed;") && SEARCH_SCRIPT.contains("if (enter && waiting) owed = { away: false };")
+    // A script can ask the engine before anybody has searched.
+    assert OPEN_SCRIPT.contains("if (file) window.bloodySearch = function (url) {")
+}
