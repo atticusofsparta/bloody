@@ -28,7 +28,7 @@ out/                     What `bloody build` writes. Never edit it
    none. Fix all of them, and read the notes too.
 5. Say that it is done only after a check without problems. A problem stops `build`.
 
-If `bloody` is not there: `curl -fsSL https://bloodydocs.com/install.sh | sh` puts it on Linux on x86-64, and in WSL. Ask before you install it.
+If `bloody` is not there: `curl -fsSL https://bloodydocs.com/install.sh | sh` puts it on Linux on x86-64, on Macs with Apple silicon, and in WSL. Ask before you install it.
 
 ## Commands
 
