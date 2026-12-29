@@ -18,6 +18,8 @@ priv struct Frame {
     /// Off for pages the program draws, such as the home page.
     docs: bool = true
     dev: bool
+    /// How many blocks of the article are shown first, when `bloody.FOLD` is after them.
+    fold: u64 = 0
     /// Whether the button to `Site.github` is beside the page's actions, so that the rows of icons
     /// leave it out.
     repo_shown: bool = false
@@ -75,11 +77,7 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame, layout:
         esc(mut out, font)
         out.push_str("\">\n")
     }
-    out.push_str("<link rel=\"stylesheet\" href=\"")
-    esc(mut out, site.asset_url("bloody.css"))
-    out.push_str("\">\n<script>")
-    out.push_str(THEME_SCRIPT)
-    out.push_str("</script>\n")
+    push_styles(mut out, site, f)
     if !f.dev && wants(site, "prefetch") {
         out.push_str("<script type=\"speculationrules\">{\"prefetch\":[{\"where\":{\"and\":[{\"href_matches\":\"/*\"},{\"not\":{\"href_matches\":\"/*.*\"}},{\"not\":{\"selector_matches\":\"[target=_blank]\"}}]},\"eagerness\":\"moderate\"}]}</script>\n")
     }
@@ -87,6 +85,30 @@ priv fn push_open(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame, layout:
     esc(mut out, words.skip)
     out.push_str("</a>\n")
     push_banner(mut out, site, f)
+}
+
+/// The windows that paint a page before they have the stylesheet: phones.
+priv const PHONE: str = "(max-width: 599.98px)"
+
+/// The stylesheet, and the script that has to run before anything is painted.
+///
+/// A phone on a slow connection would wait a whole round trip for the stylesheet. There a page is
+/// painted with the few rules it holds itself, which are those for its first screen, and the
+/// stylesheet follows at its end: see `push_close`. What is below the fold is hidden until then. A
+/// wider window shows more at once, and waits for the stylesheet, and so does one with the colors of
+/// the system, which the first rules leave out.
+priv fn push_styles(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
+    let css = bloody.html.escape(site.asset_url("bloody.css"))
+    if f.dev {
+        out.push_str("<link rel=\"stylesheet\" href=\"$css\">\n<script>$THEME_SCRIPT</script>\n")
+        return
+    }
+    out.push_str("<style id=\"bd-first\" media=\"$PHONE\" data-css=\"$css\">${bloody.first_styles(600)}")
+    if f.fold > 0 {
+        let next = f.fold + 1
+        out.push_str(".bd-prose>:nth-child(n+$next),.bd-prose~*,.bd-article~*{visibility:hidden;content-visibility:hidden}")
+    }
+    out.push_str("</style>\n<script>$THEME_SCRIPT</script>\n<link rel=\"stylesheet\" href=\"$css\" media=\"not all and $PHONE,(forced-colors:active)\">\n")
 }
 
 /// The line across the top of every page, which a reader can close.
@@ -106,10 +128,17 @@ priv fn push_banner(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
 /// Everything after the page's own parts: the search dialog and the scripts.
 priv fn push_close(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
     push_search(mut out, site, f)
+    if !f.dev {
+        out.push_str("<link rel=\"stylesheet\" href=\"")
+        esc(mut out, site.asset_url("bloody.css"))
+        // Without it the page has to show the rest all the same.
+        out.push_str("\" media=\"$PHONE\" onerror=\"document.getElementById('bd-first').remove()\">\n")
+    }
     // The page is all there when this is: see `THEME_SCRIPT`.
     out.push_str("<script id=\"bd-end\" src=\"")
     esc(mut out, site.asset_url("bloody.js"))
     out.push_str("\" defer></script>\n")
+    if !f.dev { out.push_str(bloody.PAGE_SCRIPTS) }
     if f.dev {
         out.push_str("<script>")
         out.push_str(bloody.RELOAD_SCRIPT)
