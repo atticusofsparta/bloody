@@ -9,6 +9,8 @@ its release until you move it to another one.
 
 - `lede` in the theme's options says what stands under the title of a page: its `description` as before, its first
   `paragraph`, or `none`. A page that opens with a sentence of its own no longer says it twice.
+- The title of a page has an `id`, as headings do, so a link such as `/docs/install#install-and-update` from another docs tool still
+  leads to it. A heading with the same one keeps it.
 - The tokens `--bd-heading-weight` and `--bd-heading-tight`, for headings in a typeface of your own.
 - Eleven icons: `apple`, `monitor`, `smartphone`, `panel-left`, `palette`, `puzzle`, `plug`, `life-buoy`, `settings`,
   `history` and `import`.

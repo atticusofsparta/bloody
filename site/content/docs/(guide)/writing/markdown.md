@@ -28,7 +28,8 @@ own](./code.md).
 ## Headings
 
 Every heading can be linked to: its address is its text in lower case with hyphens, as on GitHub. Two headings
-that read the same get different ones, `#a-heading` and `#a-heading-1`. The headings from `##` to
+that read the same get different ones, `#a-heading` and `#a-heading-1`. The page's title has one too, unless a heading has
+the same. The headings from `##` to
 `####` make the list beside the page, its table of contents.
 
 A few words in brackets, at the end of the line, change that:
