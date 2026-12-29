@@ -88,6 +88,14 @@ test "every operation has a page, in a folder for its tag" {
     assert page.starts_with("---\ntitle: \"Look at a pet\"\ndescription: \"What is known of one animal.\"\nfull: true\nbadge: GET\n---\n")
 }
 
+test "a page without a description says what it is to search engines" {
+    let files = parse(PETS, "api", Options {}).files()
+    assert page_at(files, "api/operations/get-health.md").contains("GET /health, Pets\"")
+    assert !page_at(files, "api/pets/get-pet.md").contains("summary:")
+    let marked = parse(PETS.replace("What is known of one animal.", "All of `Pet` & more. The rest."), "api", Options {}).files()
+    assert page_at(marked, "api/pets/get-pet.md").contains("summary: \"All of Pet & more.\"")
+}
+
 test "a page for each tag holds all of its operations" {
     let files = parse(PETS, "api", Options { per: .Tag, root: true, icon: "", tags: ["reference"], playground: true }).files()
     assert files.len() == 5

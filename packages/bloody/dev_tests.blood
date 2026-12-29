@@ -33,6 +33,24 @@ test "the dev server answers pages, twins, assets and files" {
     }
 }
 
+test "the address of a folder sends the reader on, unless something is there" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        std.sys.Fs.make_dir_all("/dev/docs/guide/deep")?
+        std.sys.write_text("/dev/docs/guide/deep/first.md", "Words.\n")?
+        std.sys.Fs.make_dir_all("/dev/public/docs/guide")?
+        let server = Server.new(site)
+        assert server.refresh()
+        for path in ["/docs/guide", "/docs/guide/", "/docs/guide/deep?x=1"] {
+            let reply = server.respond(path)
+            assert reply.status == 302 && reply.location == "/docs/guide/deep/first"
+        }
+        assert server.respond("/docs/guide.md").status == 404
+        std.sys.write_text("/dev/public/docs/guide/index.html", "<p>Mine</p>")?
+        assert text_of(server.respond("/docs/guide")) == "<p>Mine</p>"
+    }
+}
+
 test "an edit shows, and an error leaves the last good pages up" {
     provide { std.sys.MemFs } {
         let server = Server.new(dev_site()?)

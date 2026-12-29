@@ -199,6 +199,15 @@ test "a page lists its links and anchors" {
     assert page.anchors[0] == "one" && page.anchors[1] == "spot" && page.anchors[2] == "in-a-heading"
 }
 
+test "a task says whether it is done" {
+    let html = html_of("- [x] Write\n- [ ] Publish\n")
+    assert html.contains("disabled checked aria-label=\"Done\"> Write") && html.contains("disabled aria-label=\"To do\"> Publish")
+    let words = bloody.Labels { task_open: "\"Offen\"" }
+    assert render("- [ ] Eins\n", Options { labels: words }).html.contains("aria-label=\"&quot;Offen&quot;\"")
+    // One in code is text.
+    assert !html_of("`- [x] a` <input type=\"checkbox\">\n").contains("aria-label")
+}
+
 test "images load late, open large and find their files" {
     let html = html_of("![A \"b\"](./img/x.png){width=600 height=\"40\" .wide}\n\n![y](/y.png) in text {width=2}\n\n[![z](https://z.dev/z.svg)](https://z.dev)\n")
     assert html.contains("<p class=\"bd-image\"><img src=\"/docs/guide/img/x.png\" alt=\"A &quot;b&quot;\" width=\"600\" height=\"40\" class=\"wide\" loading=\"lazy\" decoding=\"async\" data-zoom></p>")

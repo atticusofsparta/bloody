@@ -7,6 +7,8 @@ icon: rocket
 After this page you have a docs site running on your machine. It takes a few minutes, and most of them go
 to installing Blood.
 
+## Set it up
+
 :::steps
 ### Install Blood
 

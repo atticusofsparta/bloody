@@ -94,7 +94,16 @@ pub fn render(src: str, opts: Options) -> Rendered {
     md_opts.heading_ids = false
     let parsed = md.to_html_with(st.out.to_str() ?? "", md_opts)
     if has_address(src) { parsed = link_addresses(parsed) }
-    write(name_headings(parsed, st.named), mut st, opts)
+    write(name_headings(name_tasks(parsed, opts.labels), st.named), mut st, opts)
+}
+
+/// Says in words whether each box in a list of tasks is ticked: it has no other name.
+priv fn name_tasks(move html: str, words: bloody.Labels) -> str {
+    let tag = "<input type=\"checkbox\" disabled"
+    if !html.contains(tag) { return html }
+    let done = bloody.html.escape(words.task_done)
+    let open = bloody.html.escape(words.task_open)
+    html.replace("$tag checked>", "$tag checked aria-label=\"$done\">").replace("$tag>", "$tag aria-label=\"$open\">")
 }
 
 /// Whether `href` starts with a scheme, such as `https:`.
