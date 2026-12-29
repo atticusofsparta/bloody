@@ -11,7 +11,15 @@ or uploaded.
 
 1. Merge what goes into the release to `main`. Its `workspace.blood` pins the version of Blood that every new
    site gets.
-2. Set the number. This changes the packages, `new.blood` and every page that names a release:
+2. Read what is under `Unreleased` in [CHANGELOG.md](CHANGELOG.md). This lists the commits to the packages that came
+   after its last change, in case one of them needs a line:
+
+   ```sh
+   scripts/changelog.sh
+   ```
+
+   Then set the number. This changes the packages, `new.blood` and every page that names a release, and gives what is
+   unreleased that number and today's date. It stops when nothing is written down:
 
    ```sh
    scripts/version.sh 0.2.0
@@ -21,6 +29,7 @@ or uploaded.
 
    ```sh
    scripts/version.sh
+   scripts/changelog.sh
    blood check && blood test && blood lint
    (cd site && blood run site.main -- check)
    scripts/reference.sh --check site
