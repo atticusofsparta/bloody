@@ -18,6 +18,14 @@ test "the first screen of an article ends after a whole block" {
     assert other.blocks > 5 && inside[..other.at].ends_with("</p>")
 }
 
+test "a page in another alphabet has as much text before its fold" {
+    let latin = "<p>${"abcdefghij".repeat(10)}</p>\n".repeat(40)
+    let greek = "<p>${"αβγδεζηθικ".repeat(10)}</p>\n".repeat(40)
+    let .Some(one) = fold_of(latin) else { fail std.NotFound {} }
+    let .Some(other) = fold_of(greek) else { fail std.NotFound {} }
+    assert one.blocks == other.blocks && other.at > one.at
+}
+
 test "text that a component may hide is no height" {
     let hidden = "<div class=\"bd-ui\"><pre hidden>${"word ".repeat(1000)}</pre></div>"
     let .Some(fold) = fold_of("$hidden${paragraphs(40)}") else { fail std.NotFound {} }

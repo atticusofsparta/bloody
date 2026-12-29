@@ -481,7 +481,7 @@ priv struct Fold {
     blocks: u64
 }
 
-/// About how much text, in bytes, fills a window that `PHONE` is about.
+/// About how many letters fill a window that `PHONE` is about.
 priv const FIRST_TEXT: u64 = 1500
 
 /// The blocks whose text is all in sight. A component may hide some, as closed rows and tabs do.
@@ -498,7 +498,7 @@ priv fn fold_of(html: str) -> Option<Fold> {
     let i: u64 = 0
     while i < html.len() {
         let tag = bloody.html.find_or_end(html, "<", i)
-        if plain { text += tag - i }
+        if plain { text += letters(html, i, tag) }
         let end = bloody.html.find_or_end(html, ">", tag)
         if end >= html.len() { return .None }
         let name_from = if html.byte(tag + 1) == '/' { tag + 2 } else { tag + 1 }
@@ -538,6 +538,16 @@ priv fn fold_of(html: str) -> Option<Fold> {
         if text >= FIRST_TEXT && i < html.len() { return .Some(Fold { at: i, blocks }) }
     }
     .None
+}
+
+/// How many letters `text` has between two places. Those of many languages take two or three bytes each.
+priv fn letters(text: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to {
+        let c = text.byte(i)
+        if c < 128 || c >= 192 { n += 1 }
+    }
+    n
 }
 
 /// Elements that have no end tag.
