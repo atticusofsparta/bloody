@@ -94,7 +94,7 @@ test "what every page of a site has reads the same in fewer bytes" {
         assert !slim(script).contains("`")
         for line in script.split("\n") {
             assert !line.ends_with("\\")
-            assert !line.contains("/*") || line.contains("*/")
+            assert !line.replace("\\/*", "").contains("/*") || line.contains("*/")
         }
     }
 }
@@ -105,6 +105,16 @@ test "what a script adds gets its scripts, and styles that had been left out are
     // The parts can be used without a site, and twice.
     assert COMPONENT_SCRIPT.starts_with("window.bloodyKit = window.bloodyKit || (function () {")
     assert CODE_SCRIPT.starts_with(KIT_SCRIPT)
+}
+
+test "the shared script names nothing that only some pages have" {
+    // Such a name brings the site the script and the styles of what it does not have.
+    let shared = theme().script
+    for part in page_scripts() {
+        for mark in part.marks {
+            assert !shared.contains("$mark'") && !shared.contains("$mark\"")
+        }
+    }
 }
 
 test "a page is without the search dialog and its script until a reader searches" {
