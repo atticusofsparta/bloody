@@ -23,7 +23,9 @@ priv struct Client {
     /// When it last sent or took something.
     active: u64
     /// Whether it is told when there is room for more of `reply`.
-    waits: bool
+    waits: bool = false
+    /// Whether it sends nothing more. It may still wait for its answer.
+    ended: bool = false
     /// Whether it is an open page that listens for changes: then its address, the number of what it
     /// shows, and whether it shows why the content does not load.
     listens: bool = false
@@ -125,8 +127,8 @@ priv fn accept_one(listener: std.os.Fd) -> i32 needs { std.sys.Net } {
 priv fn receive(mut c: Client) -> bool needs { std.sys.Net } {
     let fd = std.os.from_raw(c.fd)
     let got = try {
-        if std.sys.Net.recv_upto(fd, mut c.request, 16384)? == 0 { c.done = true }
-        true
+        if std.sys.Net.recv_upto(fd, mut c.request, 16384)? == 0 { c.ended = true }
+        !c.ended
     } catch {
         std.sys.IoError { kind, path: _ } => {
             if !(kind is .WouldBlock) { c.done = true }
@@ -294,7 +296,7 @@ priv fn answer_all(listener: i32, mut server: Server, mut ears: Ears, built: str
                 for c in mut clients {
                     if c.fd != fd { continue }
                     if one.readable || one.hangup || one.error { read_from(mut c, turn.now) }
-                    if one.writable && c.answered { write_to(mut queue, mut c, turn.now) }
+                    if c.answered { write_to(mut queue, mut c, turn.now) }
                 }
             }
         }
@@ -317,6 +319,8 @@ priv fn answer_all(listener: i32, mut server: Server, mut ears: Ears, built: str
                 answer(mut server, mut c, method, target, built, turn.now)
                 if !c.listens { turn.active = turn.now }
                 write_to(mut queue, mut c, turn.now)
+            } else if c.ended {
+                c.done = true
             }
         }
         drop_done(mut queue, mut clients, turn.now)
@@ -427,7 +431,7 @@ priv fn accept_all(mut queue: std.sys.Poller, listener: i32, mut clients: Vec<Cl
             std.sys.Net.close(std.os.from_raw(fd)) ?? ()
             continue
         }
-        let c = Client { fd, request: std.bytes.Bytes.with_capacity(2048), reply: std.bytes.Bytes.new(), sent: 0, answered: false, done: false, active: now, waits: false }
+        let c = Client { fd, request: std.bytes.Bytes.with_capacity(2048), reply: std.bytes.Bytes.new(), sent: 0, answered: false, done: false, active: now }
         std.sys.Poll.register(mut queue, fd, std.sys.Token { raw: fd.to_u64() + FIRST }, std.sys.Interest.of(.Readable)) ?? { c.done = true }
         read_from(mut c, now)
         clients.push(c)
@@ -436,11 +440,12 @@ priv fn accept_all(mut queue: std.sys.Poller, listener: i32, mut clients: Vec<Cl
 
 /// Reads all that `c` has sent.
 priv fn read_from(mut c: Client, now: u64) needs { std.sys.Net } {
-    while !c.done && receive(mut c) {
+    while !c.done && !c.ended && receive(mut c) {
         c.active = if c.listens { c.active } else { now }
         // What comes after the request is of no use.
         if c.answered { c.request.clear() }
     }
+    if c.listens && c.ended { c.done = true }
 }
 
 /// Sends `c` as much as it takes, and asks to be told when it takes more.
@@ -452,9 +457,10 @@ priv fn write_to(mut queue: std.sys.Poller, mut c: Client, now: u64) needs { std
         c.reply.clear()
         c.sent = 0
     }
-    if more != c.waits {
+    if more != c.waits || c.ended {
         c.waits = more
-        let interest = std.sys.Interest.of(.Readable)
+        // The end of what it sends would be told of again and again.
+        let interest = if c.ended { std.sys.Interest.empty() } else { std.sys.Interest.of(.Readable) }
         if more { interest = interest.with(.Writable) }
         std.sys.Poll.modify(mut queue, c.fd, std.sys.Token { raw: c.fd.to_u64() + FIRST }, interest) ?? { c.done = true }
     }
@@ -567,5 +573,5 @@ test "the loop sleeps until there is something to do" {
 }
 
 priv fn client_at(now: u64) -> Client {
-    Client { fd: 9, request: std.bytes.Bytes.new(), reply: std.bytes.Bytes.new(), sent: 0, answered: false, done: false, active: now, waits: false }
+    Client { fd: 9, request: std.bytes.Bytes.new(), reply: std.bytes.Bytes.new(), sent: 0, answered: false, done: false, active: now }
 }

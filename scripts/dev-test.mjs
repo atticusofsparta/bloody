@@ -47,6 +47,15 @@ const raw = (text) =>
     const c = net.connect(port, hostname, () => c.write(text))
     c.on('data', (d) => (got += d)).on('close', () => r(got)).on('error', () => {})
   })
+// Some programs send the request and then end their half of the connection. With many of them at once, the
+// server finds the request and its end together.
+const ended = await Promise.all(Array.from({ length: 60 }, () => new Promise((r) => {
+  let got = ''
+  const c = net.connect({ port, host: hostname, allowHalfOpen: true }, () => c.end(`GET ${new URL(url).pathname} HTTP/1.1\r\nHost: x\r\n\r\n`))
+  c.on('data', (d) => (got += d)).on('close', () => r(got)).on('error', () => r(got))
+})))
+const whole = ended.filter((got) => got.startsWith('HTTP/1.1 200 OK') && got.trimEnd().endsWith('</html>')).length
+assert(whole === ended.length, `who sends nothing more is answered: ${whole} of ${ended.length}`)
 assert((await raw('nonsense\r\n\r\n')).startsWith('HTTP/1.1 400'))
 assert((await raw('GET /../../../../etc/passwd HTTP/1.1\r\n\r\n')).startsWith('HTTP/1.1 404'))
 assert((await raw('GET /%2e%2e/%2e%2e/%2e%2e/etc/passwd HTTP/1.1\r\n\r\n')).startsWith('HTTP/1.1 404'))
