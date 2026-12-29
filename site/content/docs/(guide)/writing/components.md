@@ -91,8 +91,9 @@ quote, put `>` before them.
 2. Run it.
 :::
 
-An inline component can go anywhere text can: into headings, table cells and the `[Label]` of a block. The `title` at the top of a page is
-plain text.
+An inline component can go anywhere text can: into headings, table cells and the `[Label]` of a block. The `title` and
+the `description` at the top of a page are plain text: [variables](./includes.md#variables) work in them, and any other component there
+stops the build.
 
 Nothing is called inside a code fence or a code span. To write an inline component's syntax as plain text, put a
 backslash before the colon: `\:badge[text]`.
@@ -103,6 +104,6 @@ A name that no component has, a setting it does not take, a block that is never 
 happens, and says how to fix it. `build` stops, and names the file, the line and the reason.
 
 ```console
-$ ./docs build
+$ blood run -- build
 bloody: content/docs/index.md:7: This site has no component `calout`; did you mean `callout`?
 ```

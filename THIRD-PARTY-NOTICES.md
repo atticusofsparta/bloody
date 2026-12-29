@@ -28,7 +28,7 @@ Bloody uses it for links to GitHub only. The other icons are drawn for Bloody.
 Copyright 2026 The Geist Project Authors. SIL Open Font License 1.1, in
 [`site/public/fonts/OFL.txt`](site/public/fonts/OFL.txt). <https://github.com/vercel/geist-font>
 
-`site/public/fonts` has both fonts, unchanged. They are for bloodydocs.com. A site made with `bloody new` has no font files.
+`site/public/fonts` has both fonts, unchanged. They are for bloodydocs.com. A site made with `new.blood` has no font files.
 
 ## Fetched when you build
 

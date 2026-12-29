@@ -26,21 +26,20 @@ site draws pages from those files, so building it needs neither the compiler nor
 :::steps
 ### Get the script
 
-It is in [the repository of Bloody](https://github.com/madster456/bloody). Copy the `scripts` folder into your project, beside
-`workspace.blood`:
+It is in the repository of Bloody, and works on the project it is run in. A checkout beside yours will do:
 
 ```sh
-cp -R ../bloody/scripts .
+git clone --branch v0.1.0 https://github.com/madster456/bloody ../bloody
 ```
 
-The packages you document have to be in the same workspace: `members: ["tidy", "packages/*", "docs"]`.
+The script runs the package `bloody.reference`, and later the site draws with it. In the site's folder, add it:
 
-The script runs `bloody.reference`, and later the site draws with it. Add one more line to `deps` in the site's
-`package.blood`:
-
-```text title="docs/package.blood"
-Dep { name: "bloody.reference", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
+```sh
+blood pkg add github:madster456/bloody@v0.1.0 --path packages/reference \
+  --name bloody.reference --caps Clock,Env,Fs,Net,Process,Stdio
 ```
+
+The site can be a project of its own, such as the folder `docs` of the library it documents. It does not have to depend on your code.
 
 ### Plan the pages
 
@@ -82,8 +81,10 @@ A name brings everything under it: `tidy.Rule` its fields and its methods, and `
 
 ### Capture your code
 
+In your project's folder, with the name of the site's:
+
 ```console
-$ scripts/reference.sh docs
+$ ../bloody/scripts/reference.sh docs
 reference: wrote docs/capture.blood, the program that reads the code; commit it
 reference: tidy: 3 public names, 0 of them on no page
 reference: 3 declarations on 2 pages
@@ -143,7 +144,7 @@ Run the script again when the code changes. `--check` writes nothing, and fails 
 is a job for your tests:
 
 ```console
-$ scripts/reference.sh --check docs
+$ ../bloody/scripts/reference.sh --check docs
 reference: tidy: 3 public names, 0 of them on no page
 reference: 3 declarations on 2 pages
 reference: rules.json no longer matches the code
@@ -153,7 +154,7 @@ reference: run scripts/reference.sh docs and commit what it writes
 ### Code in another place
 
 An origin without `here` is code outside this project. The script captures it when you say where it is, as
-`scripts/reference.sh docs plotlib=../plotlib`, and otherwise leaves its files as they are.
+`../bloody/scripts/reference.sh docs plotlib=../plotlib`, and otherwise leaves its files as they are.
 
 The plan's settings are the fields of [`Plan`, `Section`, `Group` and
 `Topic`](/docs/api/reference).

@@ -40,13 +40,16 @@ paths:
 
 ### Add the package
 
-One more line goes in `deps` in the site's `package.blood`. The access it names is that of the framework, which reads and serves files:
+In the site's folder, the one with its `package.blood`:
 
-```text title="docs/package.blood"
-Dep { name: "bloody.openapi", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }
+```sh
+blood pkg add github:madster456/bloody@v0.1.0 --path packages/openapi \
+  --name bloody.openapi --caps Clock,Env,Fs,Net,Process,Stdio
 ```
 
-A site that `bloody new` made has the package in `packages/openapi` already.
+`--caps` is the access it gets, and is that of the framework, which reads and serves files. If your site has
+[a copy of the packages](../quick-start.md#change-the-framework-itself), the package is in `packages/openapi` already. Add
+`Dep { name: "bloody.openapi", caps: [.Clock, .Env, .Fs, .Net, .Process, .Stdio] }` to `deps`, and run `blood pkg lock`.
 
 ### Call `add` before `run`
 
@@ -140,7 +143,7 @@ The request is a real one. If your API has a test server, name that one in `serv
 `check` and `build` stop, and say what it is:
 
 ```console
-$ ./docs check
+$ blood run -- check
 bloody: content/docs/api/index.md: openapi/tidy.yaml: The file is not YAML: unterminated flow collection in line 3.
 ```
 

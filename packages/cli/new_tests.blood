@@ -1,0 +1,83 @@
+namespace bloody.cli
+
+priv fn seed() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/kit/packages/bloody")?
+    std.sys.Fs.make_dir_all("/kit/packages/cli")?
+    std.sys.write_text("/kit/LICENSE", "MIT\n")?
+    std.sys.write_text("/kit/packages/bloody/package.blood", "Package { name: \"bloody\" }\n")?
+    std.sys.write_text("/kit/packages/bloody/site.blood", "namespace bloody\n")?
+    std.sys.write_text("/kit/packages/bloody/site_tests.blood", "namespace bloody\n")?
+    std.sys.write_text("/kit/packages/cli/package.blood", "Package { name: \"bloody.cli\" }\n")?
+}
+
+/// Why no site was written for `args`, or nothing when one was.
+priv fn refusal(args: Args) -> str needs { std.sys.Fs } {
+    try {
+        start(args)?
+        ""
+    } catch {
+        Trouble { path, why } => "$path: $why",
+    }
+}
+
+test "the arguments are read" {
+    let args = parse_args(["my-docs", "--title", "My project"])
+    assert args.bad == "" && args.folder == "my-docs" && args.title == "My project"
+    assert parse_args(["new", "../my-docs"]).folder == "../my-docs"
+    assert parse_args(["new", "./new"]).folder == "./new"
+    assert parse_args(["x", "--from=../bloody"]).from == "../bloody"
+    assert parse_args(["x", "--repository=https://example.com/fork"]).repository == "https://example.com/fork"
+    assert parse_args([]).bad.contains("which folder")
+    assert parse_args(["new"]).bad.contains("which folder")
+    assert parse_args(["x", "y"]).bad.contains("unexpected `y`")
+    assert parse_args(["x", "--nope"]).bad.contains("--nope")
+    assert parse_args(["x", "--title"]).bad.contains("needs a value")
+    assert parse_args(["--help"]).help
+}
+
+test "a site takes the framework from Git at the release" {
+    provide { std.sys.MemFs } {
+        assert refusal(Args { folder: "/work/my-docs" }) == ""
+        let manifest = std.sys.Fs.read_text("/work/my-docs/package.blood")?
+        assert manifest.contains("source: .Git { url: \"$REPOSITORY\", tag: \"$RELEASE\", path: \"packages/ui\" }")
+        assert manifest.contains("toolchain: \"$TOOLCHAIN\"")
+        assert std.sys.Fs.read_text("/work/my-docs/main.blood")?.contains("title: \"My docs\"")
+        assert std.sys.Fs.read_text("/work/my-docs/content/docs/index.md")?.contains("title: Introduction")
+        assert !std.sys.Fs.exists("/work/my-docs/workspace.blood")?
+        assert refusal(Args { folder: "/work/fork", repository: "https://example.com/fork" }) == ""
+        assert std.sys.Fs.read_text("/work/fork/package.blood")?.contains("url: \"https://example.com/fork\"")
+    }
+}
+
+test "a site can hold a copy of the framework" {
+    provide { std.sys.MemFs } {
+        seed()?
+        assert refusal(Args { folder: "/work/my-docs", from: "/kit" }) == ""
+        assert !std.sys.Fs.read_text("/work/my-docs/package.blood")?.contains(".Git")
+        let workspace = std.sys.Fs.read_text("/work/my-docs/workspace.blood")?
+        assert workspace.contains("members: [\".\", \"packages/*\"]") && workspace.contains("toolchain: \"$TOOLCHAIN\"")
+        assert std.sys.Fs.read_text("/work/my-docs/packages/LICENSE")? == "MIT\n"
+        assert std.sys.Fs.exists("/work/my-docs/packages/bloody/site.blood")?
+        assert !std.sys.Fs.exists("/work/my-docs/packages/bloody/site_tests.blood")?
+        assert !std.sys.Fs.exists("/work/my-docs/packages/cli")?
+        assert refusal(Args { folder: "/work/other", from: "/nowhere" }).contains("/nowhere: has none of Bloody's packages")
+        assert !std.sys.Fs.exists("/work/other")?
+    }
+}
+
+test "a folder that holds something is left alone" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/full")?
+        std.sys.write_text("/work/full/notes.txt", "mine")?
+        assert refusal(Args { folder: "/work/full" }).contains("not empty")
+        assert std.sys.Fs.list("/work/full")?.len() == 1
+        assert refusal(Args { folder: "/work/new", title: "\"quoted\"" }).contains("plain words")
+        assert !std.sys.Fs.exists("/work/new")?
+    }
+}
+
+test "a folder's name makes a title" {
+    assert title_of("my-project") == "My project"
+    assert title_of("work/some_lib/") == "Some lib"
+    assert title_of(".") == "My project"
+}

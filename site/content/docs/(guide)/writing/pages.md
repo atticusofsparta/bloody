@@ -64,7 +64,7 @@ one `- item` per line, and `|` or `>` for text over several lines. Put quotes ar
 A key that is close to one of these stops the build, because it is likely a typo:
 
 ```console
-$ ./docs check
+$ blood run -- check
 bloody: content/docs/install.md:3: `descripton` is not a setting; did you mean `description`?
 ```
 
@@ -109,7 +109,7 @@ An address such as `/docs/quick-start` works as well. Both kinds are checked: a 
 file that is not there stops `build`, and `dev` prints it in the terminal.
 
 ```console
-$ ./docs check
+$ blood run -- check
 bloody: content/docs/index.md:11: links to `/docs/writting`, but there is no page or file at `/docs/writting`; did you mean `/docs/writing`?
 ```
 

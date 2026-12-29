@@ -1,0 +1,61 @@
+# Releasing Bloody
+
+A release is a Git tag, `v0.1.0`, and nothing else. Blood has no registry: a site names this repository and
+a tag in its `package.blood`, and `blood pkg lock` fetches the packages at that tag. People start a site with
+`new.blood`, at an address that has the tag in it, and that file names the same tag. Nothing has to be built
+or uploaded.
+
+## The steps
+
+`0.2.0` stands for the number of the release.
+
+1. Merge what goes into the release to `main`. Its `workspace.blood` pins the version of Blood that every new
+   site gets.
+2. Set the number. This changes the packages, `new.blood` and every page that names a release:
+
+   ```sh
+   scripts/version.sh 0.2.0
+   ```
+
+3. Check it, from the root of the repository. [CONTRIBUTING.md](CONTRIBUTING.md) says what each of these needs.
+
+   ```sh
+   scripts/version.sh
+   blood check && blood test && blood lint
+   (cd site && blood run site.main -- check)
+   scripts/reference.sh --check site
+   scripts/check-examples.sh
+   scripts/new-test.sh
+   ```
+
+   The last one tags a copy of this folder on your machine, and starts a site from it with empty caches. If it
+   passes, the release will work for a stranger too.
+4. Commit, tag, and push both at once, so that no page names a tag that is not there:
+
+   ```sh
+   git commit -am "Release 0.2.0"
+   git tag -a v0.2.0 -m "Bloody 0.2.0"
+   git push --atomic origin main v0.2.0
+   ```
+
+5. Do what the quick start says, in an empty folder:
+
+   ```sh
+   curl -fsSLO https://raw.githubusercontent.com/madster456/bloody/v0.2.0/new.blood
+   blood new.blood my-docs
+   cd my-docs && blood run -- check
+   ```
+
+6. Publish the site: `cd site && blood run site.main -- build`, and put `site/out` on its host.
+
+## Rules
+
+- **Never move or delete a tag.** The `package.lock` of each site holds the commit that the tag was on, so
+  sites that name the same release would run different code. Put a mistake right in the next release.
+- **The repository has to stay public**, or people need Git credentials to start a site.
+- **A new Blood needs a release.** The pages name its version too, and `git grep` finds the old one. A site gets the version of Blood that its release was tested with. When
+  someone has another one, Blood asks whether to download it.
+- **The number is `0.MINOR.PATCH`.** A release that asks for a change in people's sites raises `MINOR`.
+
+A site moves to another release when its owner changes the two tags in `package.blood`, and `toolchain` if
+the release is for another Blood, and runs `blood pkg lock`.

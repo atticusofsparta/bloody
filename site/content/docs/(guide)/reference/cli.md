@@ -4,11 +4,11 @@ description: The commands of a site's program, and the one that starts a new sit
 icon: terminal
 ---
 
-A program that calls `bloody.run` takes these commands. Start it in the folder that holds the content folder, `docs` in a
-project that `bloody new` made.
+A program that calls `bloody.run` takes these commands. Start it in the site's folder, the one that holds `main.blood` and `content`.
+What follows `--` goes to the program:
 
 ```console
-$ ./docs help
+$ blood run -- help
 usage: <program> <command> [options]
 
 commands:
@@ -40,15 +40,15 @@ fixed. Broken links are printed in the terminal a moment after a change.
 
 ### Change the port
 
-The server uses port 3000, or the next one that is free. To choose one yourself: `./docs dev --port 4000`.
+The server uses port 3000, or the next one that is free. To choose one yourself: `blood run -- dev --port 4000`.
 
 ### After a change to the program
 
-After a change to a `.blood` file, stop it and build the program again. In one step, from the `docs` folder:
+After a change to a `.blood` file, stop it with :kbd[Ctrl+C] and start it again. `blood run` compiles what has changed first.
 
-```sh
-blood run docs.main -- dev
-```
+### Without Blood
+
+`blood build -o site` makes a program of its own, for a machine without Blood. It takes the same commands: `./site dev`.
 
 :::warning[On a network]
 Without `--host`, only your own computer reaches the server. With it, anyone on your network can read the site while it
@@ -75,31 +75,60 @@ Serves the folder that `build` wrote, with `404.html` for addresses that lead no
 | `1` | Something is wrong with the site, or it could not be written or served |
 | `2` | The command or an option was not understood |
 
-## bloody new
+## new.blood
 
-The `bloody` program has one command. [The quick start](../quick-start.md) shows how to build it.
+One file that starts a site. It is a program that needs nothing but Blood, and Blood runs it without a project around it.
+[Read it](https://github.com/madster456/bloody/blob/v0.1.0/new.blood) before you run it: it writes a site to a folder that is new
+or empty, runs `blood pkg lock` there to fetch Bloody, and writes nowhere else.
 
 ```console
-$ ./bloody --help
-usage: bloody new <folder> [options]
+$ curl -fsSLO https://raw.githubusercontent.com/madster456/bloody/v0.1.0/new.blood
+$ blood new.blood --help
+usage: blood new.blood <folder> [options]
 
-Writes a docs site into <folder>, which has to be new or empty: a Blood workspace with the
-framework's packages, a program that is the site, and its first pages.
+Writes a docs site into <folder>, which has to be new or empty: a program that is the site, its
+first pages, and a package.blood that takes Bloody from Git.
 
 options:
-  --title TEXT    the site's title (default: the folder's name)
-  --from FOLDER   the Bloody checkout to copy the packages from
-                  (default: the one this program is run in)
+  --title TEXT      the site's title (default: the folder's name)
+  --repository URL  the Git repository to take Bloody from, such as a fork
+  --from FOLDER     copy Bloody's packages out of this checkout into the site instead, where you
+                    can change them
 ```
 
-It never writes to a folder that has something in it.
+The address names a release, and the site gets the packages of that release. In a checkout of Bloody, this is the same program:
+
+```sh
+blood run bloody.cli.main -- new ../my-docs
+```
+
+:::note[In a folder with Blood code]
+Blood compiles every `.blood` file of a project, so do not leave `new.blood` in one. Save it elsewhere, with
+`curl -fsSL -o /tmp/new.blood` and the address, and run `blood /tmp/new.blood docs`.
+:::
+
+### When the packages cannot be fetched
+
+The site is written first, so nothing is lost. What Blood says is above the last lines, and `blood pkg lock` in the site's folder
+tries again.
+
+| Blood says | Do this |
+|---|---|
+| `Could not resolve host` | Connect to the network |
+| `Git revision 'refs/tags/...' not found` | Look for a typing error in `--repository`, or whether that fork has the release's tag |
+| `toolchain 0.0.26 is not installed` | Install that version with `blood toolchain install`. In a terminal, Blood offers to do it for you |
 
 ## Scripts
 
-These are in the `scripts` folder of the repository. Copy that folder into your project to use them there.
+These are in the `scripts` folder of the repository. They work on the project they are run in, so you can leave them in a checkout:
+
+```sh
+git clone --branch v0.1.0 https://github.com/madster456/bloody ../bloody
+../bloody/scripts/ui-views.sh docs
+```
 
 | Script | What it does |
 |---|---|
-| `scripts/ui-views.sh docs` | Compiles the [live views](../writing/live-views.md) of the site in `docs` |
+| `scripts/ui-views.sh docs` | Compiles the [live views](../writing/live-views.md) of the site in the folder `docs`, or `.` for the one you are in |
 | `scripts/reference.sh docs` | Captures your code for [the API reference](../blood-code.md) |
 | `scripts/wsl.sh COMMAND` | On Windows, runs a command on a copy of the project inside WSL |
