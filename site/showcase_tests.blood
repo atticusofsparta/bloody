@@ -1,0 +1,37 @@
+namespace site
+
+priv fn page_at(root: str) -> str {
+    let own = site.site()
+    own.root = root.clone()
+    site.showcase_page(own, bloody.Source { base_url: "/docs", pages: [], tree: [] })
+}
+
+test "every site in the showcase has its pictures, for light and for dark" {
+    let html = page_at("")
+    for s in site.shown() {
+        for kind in ["", "-phone"] {
+            for theme in ["light", "dark"] {
+                assert html.contains("src=\"/showcase/${s.key}$kind-$theme.webp\"")
+            }
+        }
+        assert html.contains("<h2 id=\"${s.key}\">${s.name}</h2>")
+        assert s.url.starts_with("https://") && s.source.starts_with("https://")
+    }
+}
+
+test "the showcase follows the site's root" {
+    let html = page_at("/preview")
+    assert html.contains("src=\"/preview/showcase/ardia-light.webp\"")
+    assert !html.contains("src=\"/showcase/")
+}
+
+test "the wide picture is a second link to the same place, and is not read out" {
+    assert page_at("").contains("tabindex=\"-1\" aria-hidden=\"true\"><img class=\"bd-s-light\"")
+}
+
+test "the menu of the home page leads to the showcase" {
+    let own = site.site()
+    let found = false
+    for l in own.links { if l.url == "/showcase" { found = true } }
+    assert found
+}
