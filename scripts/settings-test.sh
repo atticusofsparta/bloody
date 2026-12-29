@@ -61,7 +61,17 @@ shows /docs "Another name" || fail "dev did not read bloody.json again"
 sed -i 's/"title": "Another name"/"titel": "Another name"/' bloody.json
 hears 'did you mean `title`' || fail "dev did not say what is wrong with bloody.json: $(cat "$work/events.txt")"
 shows /docs "Another name" || fail "dev lost the site over a mistake in bloody.json"
-sed -i 's/"titel": "Another name"/"title": "Right again", "logo": "logo.svg"/' bloody.json
+# An editor can leave half of the file for a moment.
+sed 's/"titel": "Another name"/"title": "Saved whole"/' bloody.json >"$work/whole.json"
+: >"$work/events.txt"
+head -c 30 "$work/whole.json" >bloody.json
+hears '"errors":[{' || fail "dev did not say that bloody.json ends too early: $(cat "$work/events.txt")"
+shows /docs "Another name" || fail "dev lost the site over half of bloody.json"
+: >"$work/events.txt"
+cat "$work/whole.json" >bloody.json
+hears '"reload":true' || fail "dev did not go on once bloody.json was whole: $(cat "$work/events.txt")"
+shows /docs "Saved whole" || fail "dev shows something else than the whole bloody.json"
+sed -i 's/"title": "Saved whole"/"title": "Right again", "logo": "logo.svg"/' bloody.json
 hears 'names the file' || fail "dev did not say that the logo is missing"
 echo '<svg id="own-mark"></svg>' > logo.svg
 shows /docs 'own-mark' || fail "dev did not see the logo come"
