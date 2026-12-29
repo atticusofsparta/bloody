@@ -1,0 +1,169 @@
+/// What the files of a site are like on the disk, for the dev server: which there are, and which
+/// changed since they were last looked at.
+namespace bloody
+
+/// What a file of the site is to it.
+@derive(Copy, Eq)
+priv enum FileUse {
+    /// A page or a `meta.json`.
+    Content
+    /// Markdown that is no page, such as what is under a folder whose name starts with `_`. It
+    /// matters to the pages that include it.
+    Aside
+    /// Anything else: a picture, a file of the public folder, a live view.
+    Other
+}
+
+/// A file as it was when it was looked at.
+@derive(Copy)
+priv struct Mark {
+    len: u64
+    modified: u64
+    use: FileUse
+}
+
+/// Everything there was at one look.
+priv struct Look {
+    files: Map<str, Mark> = Map.new()
+    /// The files that pages include, wherever they are.
+    included: Map<str, Mark> = Map.new()
+    /// Every folder that was looked into.
+    folders: Vec<str> = []
+    /// The files that are links to others, which change without their folder being told.
+    links: Vec<str> = []
+}
+
+/// A file that is not as it was.
+priv struct Change {
+    path: str
+    use: FileUse
+    /// Whether it was not there before, or is not there any longer.
+    moved: bool = false
+}
+
+/// Whether nobody means the file or folder called `name` to be a part of the site: hidden ones, and the
+/// copies that editors keep.
+priv fn is_leftover(name: str) -> bool { name.starts_with(".") || name.ends_with("~") }
+
+/// How the file at `path` is now, if there is one.
+priv fn mark_of(path: str, use: FileUse) -> Option<Mark> needs { std.sys.Fs } {
+    try {
+        let stat = std.sys.Fs.stat(path)?
+        Option.Some(Mark { len: stat.len, modified: stat.modified.ns.to_u64(), use })
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+}
+
+/// Adds what is in `dir` to `out`. `pages` is set in the content folder, and `aside` in the part of it
+/// that has no pages.
+priv fn look_into(dir: str, pages: bool, aside: bool, mut out: Look) needs { std.sys.Fs } {
+    let entries = try { std.sys.Fs.list(dir)? } catch { std.sys.IoError { .. } => return }
+    out.folders.push(dir.clone())
+    for entry in entries {
+        if is_leftover(entry.name) { continue }
+        let path = join_path(dir, entry.name)
+        if entry.kind is .Dir {
+            look_into(path, pages, aside || entry.name.starts_with("_"), mut out)
+            continue
+        }
+        let use = if pages && !aside && is_content(entry.name) {
+            FileUse.Content
+        } else if pages && entry.name.ends_with(".md") {
+            FileUse.Aside
+        } else {
+            FileUse.Other
+        }
+        if entry.kind is .Symlink { out.links.push(path.clone()) }
+        if mark_of(path, use) is .Some(mark) { out.files.insert(path, mark) }
+    }
+}
+
+/// Looks at everything the pages of `site` are made of, with the files they include.
+priv fn look_at(site: Site, included: Vec<str>) -> Look needs { std.sys.Fs } {
+    let out = Look {}
+    look_into(site.content, true, false, mut out)
+    for dir in [site.public_dir.clone(), site.ui.clone(), site.ui_built.clone()] {
+        if dir.len() > 0 { look_into(dir, false, false, mut out) }
+    }
+    look_at_included(mut out, included)
+    out
+}
+
+/// Looks again at the files that pages include, which are `included` now.
+priv fn look_at_included(mut out: Look, included: Vec<str>) needs { std.sys.Fs } {
+    out.included.clear()
+    for path in included {
+        // One that is not there may come.
+        out.included.insert(path.clone(), mark_of(path, .Aside) ?? Mark { len: 0, modified: 0, use: .Aside })
+    }
+}
+
+/// What is different in `now` from `before`. A file that pages include is told of as such, whatever else
+/// it is.
+priv fn changes(before: Look, now: Look) -> Vec<Change> {
+    let out: Vec<Change> = []
+    for path in now.files.keys_view() {
+        let .Some(mark) = now.files.lookup(path) else { continue }
+        if now.included.contains(path) { continue }
+        match before.files.lookup(path) {
+            .Some(old) => {
+                if !same_mark(old, mark) { out.push(Change { path: path.clone(), use: mark.use }) }
+            }
+            .None => out.push(Change { path: path.clone(), use: mark.use, moved: true })
+        }
+    }
+    for path in before.files.keys_view() {
+        let .Some(mark) = before.files.lookup(path) else { continue }
+        if !now.files.contains(path) && !now.included.contains(path) { out.push(Change { path: path.clone(), use: mark.use, moved: true }) }
+    }
+    for path in now.included.keys_view() {
+        if before.included.lookup(path) is .Some(old) && now.included.lookup(path) is .Some(mark) && !same_mark(old, mark) {
+            out.push(Change { path: path.clone(), use: .Aside })
+        }
+    }
+    out
+}
+
+priv fn same_mark(a: Mark, b: Mark) -> bool { a.len == b.len && a.modified == b.modified }
+
+/// The texts of files that were read before, by path.
+priv struct Texts {
+    kept: Map<str, str> = Map.new()
+    /// Off for a program that reads everything once.
+    on: bool = false
+}
+
+/// The text of the file at `path`, read when it is not among `texts`.
+priv fn text_from(path: str, mut texts: Texts) -> str needs { std.sys.Fs } fails { Error } {
+    if texts.on {
+        if texts.kept.lookup(path) is .Some(text) { return text }
+    }
+    let text = read_text(path)?
+    if texts.on { texts.kept.insert(path.clone(), text.clone()) }
+    text
+}
+
+test "a look says what changed, came and went" {
+    provide { std.sys.MemFs } {
+        for dir in ["/s/docs/_parts", "/s/public"] { std.sys.Fs.make_dir_all(dir)? }
+        for file in ["docs/a.md", "docs/meta.json", "docs/_parts/p.md", "docs/x.png", "docs/.a.md.swp", "docs/a.md~", "public/b.txt"] { std.sys.write_text("/s/$file", file)? }
+        let site = Site { theme: Theme.plain(), content: "/s/docs", public_dir: "/s/public", ui: "/s/ui", ui_built: "" }
+        let first = look_at(site, ["/s/out.ts"])
+        assert first.files.len() == 5 && first.included.len() == 1 && first.folders.len() == 3
+        let uses: Vec<(str, FileUse)> = [("docs/a.md", .Content), ("docs/meta.json", .Content), ("docs/_parts/p.md", .Aside), ("docs/x.png", .Other), ("public/b.txt", .Other)]
+        for (file, use) in uses {
+            let .Some(mark) = first.files.lookup("/s/$file") else { fail std.NotFound {} }
+            assert mark.use == use
+        }
+        assert changes(first, look_at(site, ["/s/out.ts"])).len() == 0
+        std.sys.write_text("/s/docs/a.md", "longer than it was")?
+        std.sys.write_text("/s/out.ts", "let a")?
+        std.sys.Fs.remove("/s/docs/x.png")?
+        let found = changes(first, look_at(site, ["/s/out.ts"]))
+        assert found.len() == 3
+        assert found[0].path == "/s/docs/a.md" && !found[0].moved
+        assert found[1].path == "/s/docs/x.png" && found[1].moved
+        assert found[2].path == "/s/out.ts" && found[2].use is .Aside
+    }
+}
