@@ -53,8 +53,9 @@ let site = bloody.Site {
 }
 ```
 
-A click on a link to another page of the docs changes the page without loading it, unless there is a script here. Most services that
-count visits notice such a change of the address by themselves. If yours does, say so with `data-bd-page`, and pages change fast again:
+A click on a link to another page of the docs changes the article and leaves the window around it, in browsers with the Navigation API
+and in every layout but the dock. With a script here, each page is loaded instead, so that nothing it counts is missed. Most services
+that count visits notice a change of the address by themselves. If yours does, say so with `data-bd-page`, and pages change fast again:
 
 ```html
 <script defer src="https://example.com/count.js" data-bd-page></script>
