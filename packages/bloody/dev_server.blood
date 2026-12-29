@@ -260,6 +260,8 @@ priv struct Turn {
     near: u64
     /// When a file last changed.
     changed: u64
+    /// How long the last check of all links took, in which nobody was answered.
+    check: u64 = 0
     /// What has been printed about the content.
     said: str
     noted: Vec<Error> = []
@@ -319,6 +321,7 @@ priv fn answer_all(listener: i32, mut server: Server, mut ears: Ears, built: str
         }
         drop_done(mut queue, mut clients, turn.now)
         if built.len() == 0 && is_quiet(turn, server, clients) && check_watched(mut server) && server.checked {
+            turn.check = std.sys.Clock.now() - turn.now
             turn.said = say_wrong(server, turn.said)
             say_new_notes(server, mut turn.noted)
         }
@@ -327,7 +330,7 @@ priv fn answer_all(listener: i32, mut server: Server, mut ears: Ears, built: str
 
 /// Whether nobody waits for anything, so that the content can be checked.
 priv fn is_quiet(turn: Turn, server: Server, clients: Vec<Client>) -> bool {
-    if server.checked || !server.read || turn.now < turn.active + QUIET_NS { return false }
+    if server.checked || !server.read || turn.now < turn.active + quiet_ns(turn) { return false }
     for c in clients {
         if !c.listens { return false }
     }
@@ -346,11 +349,15 @@ priv fn time_left(turn: Turn, server: Server, ears: Ears, clients: Vec<Client>, 
     if !built {
         if ears.due > 0 { next = std.num.min(next, ears.due) }
         if open && !ears.whole { next = std.num.min(next, std.num.min(turn.near + near_ns(turn), turn.looked + look_ns(turn))) }
-        if !server.checked { next = std.num.min(next, if is_quiet(turn, server, clients) { turn.now } else { turn.active + QUIET_NS }) }
+        if !server.checked { next = std.num.min(next, if is_quiet(turn, server, clients) { turn.now } else { turn.active + quiet_ns(turn) }) }
     }
     if next == u64.MAX { return .None }
     .Some(if next > turn.now { next - turn.now } else { 0 })
 }
+
+/// How long nobody has to want anything before the content is checked. It is longer for a site whose links
+/// take longer, so that who saves twice in a row does not wait for them.
+priv fn quiet_ns(turn: Turn) -> u64 { std.num.max(QUIET_NS, turn.check * 10) }
 
 /// How long until the files of the open pages are looked at again: often after a change, and less often
 /// the longer there was none.
@@ -542,6 +549,9 @@ test "the loop sleeps until there is something to do" {
     assert time_left(turn, server, ears, [page.clone()], false) == .Some(BEAT_NS)
     server.checked = false
     assert time_left(turn, server, ears, [page.clone()], false) == .Some(QUIET_NS)
+    turn.check = second
+    assert time_left(turn, server, ears, [page.clone()], false) == .Some(10 * second)
+    turn.check = 0
     server.checked = true
     ears.due = turn.now + 7
     assert time_left(turn, server, ears, [], false) == .Some(7)
