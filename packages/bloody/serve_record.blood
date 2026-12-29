@@ -1,0 +1,137 @@
+/// What a build notes about the site for `serve`, which is given nothing else than the built folder:
+/// its pages, where addresses lead that no page is at, and what is answered besides files.
+namespace bloody
+
+/// Where `serve` answers more than files. The addresses are on the site, from its top, and
+/// `Site.root` is put before them: `/mcp` of a site with the root `/docs` is `/docs/mcp`.
+@derive(Eq)
+pub struct Serve {
+    /// Where agents ask questions over MCP, the Model Context Protocol, by its streamable HTTP
+    /// transport. The first is the one that agents are told of. Empty for none.
+    pub mcp: Vec<str> = ["/mcp", "/api/mcp"]
+    /// Where `?q=` searches the docs and answers JSON. Empty for nowhere.
+    pub search: str = "/api/search"
+    /// Which other sites' pages may ask from a browser, such as `https://chat.example.com`, or `*` for
+    /// all. The site's own may, and programs that are no browser.
+    pub origins: Vec<str> = []
+}
+
+/// The file it is noted in, at the top of the built folder. `serve` does not hand it out.
+priv const RECORD: str = ".bloody-site.json"
+
+/// The number of its form. It grows when a program of before cannot read what is in it.
+priv const RECORD_FORM: u64 = 1
+
+@derive(std.Json)
+priv struct SiteRecord {
+    form: u64
+    title: str
+    description: str
+    origin: str
+    root: str
+    /// The address of the docs in the default language.
+    docs: str
+    /// The site's languages, the default one first.
+    languages: Vec<str>
+    mcp: Vec<str>
+    search: str
+    /// Whose pages may ask, besides the site's own.
+    origins: Vec<str>
+    /// The files a build made that name no server, because it knows of none: `llms.txt` of each
+    /// language, unless the site has one of its own.
+    told: Vec<str>
+    /// The name of the skill that says how to read the docs, when the build made one.
+    skill: str
+    pages: Vec<PageRecord>
+    /// Addresses with no page, such as those of folders, and where each leads.
+    moves: Vec<MoveRecord>
+}
+
+@derive(std.Json)
+priv struct PageRecord {
+    url: str
+    /// Its Markdown in the built folder.
+    file: str
+    title: str
+    description: str
+    lang: str
+    /// The version of the docs it is part of, when they have several.
+    version: str
+    /// Whether search and lists have it.
+    listed: bool
+}
+
+@derive(std.Json)
+priv struct MoveRecord {
+    url: str
+    to: str
+}
+
+/// The record of `site`, whose pages are in `sources`.
+priv fn record_of(site: Site, sources: Vec<Source>, own_llms: bool, skill: str) -> SiteRecord {
+    let out = SiteRecord {
+        form: RECORD_FORM,
+        title: site.title.clone(),
+        description: bloody.html.squash(site.description),
+        origin: site.full_url(""),
+        root: site.root.clone(),
+        docs: site.docs_url(),
+        languages: [],
+        mcp: [site.in_root(one) for one in site.serve.mcp],
+        search: if site.serve.search.len() > 0 { site.in_root(site.serve.search) } else { "" },
+        origins: site.serve.origins.clone(),
+        told: [],
+        skill: skill.clone(),
+        pages: [],
+        moves: [],
+    }
+    for src in sources {
+        let here = site.in_language(src.lang)
+        out.languages.push(here.lang.clone())
+        if !own_llms { out.told.push(here.route_url("/llms.txt")) }
+        for page in src.pages {
+            out.pages.push(PageRecord {
+                url: page.url.clone(),
+                file: decode_address(here.local_path(here.markdown_url(page.url)))[1..].clone(),
+                title: page.title.clone(),
+                description: bloody.html.squash(page.description),
+                lang: here.lang.clone(),
+                version: version_of(src, page.root),
+                listed: page.index && !page.fallback,
+            })
+        }
+        for file in starts(here, src) {
+            let folder = parent_of(file)
+            out.moves.push(MoveRecord { url: if folder.len() == 0 { site.route_url("/") } else { "${site.root}/$folder" }, to: src.start() })
+        }
+        for url in src.folders.keys_view() {
+            if here.find_route(url) is .None { out.moves.push(MoveRecord { url: url.clone(), to: src.folders.lookup(url) ?? src.start() }) }
+        }
+    }
+    out
+}
+
+/// The version that the root folder `tag` is, or that around it: the last part of the folder's name.
+priv fn version_of(src: Source, tag: str) -> str {
+    let at = find_root(src, tag)
+    while at is .Some(r) {
+        if src.roots[r].kind == "version" { return leaf_of(src.roots[r].tag) }
+        at = find_root(src, src.roots[r].parent)
+    }
+    ""
+}
+
+/// What is wrong with `Site.serve`.
+priv fn serve_problems(site: Site) -> Vec<Error> {
+    let out: Vec<Error> = []
+    let all = site.serve.mcp.clone()
+    if site.serve.search.len() > 0 { all.push(site.serve.search.clone()) }
+    for i in 0..all.len() {
+        let url = all[i]
+        if !url.starts_with("/") || url.len() == 1 || url.ends_with("/") || url.contains("?") || url.contains("#") {
+            out.push(Error { path: "Site.serve", message: "`$url` should be an address from the top of the site, such as `/mcp`" })
+        }
+        if all.slice(0, i).contains(url) { out.push(Error { path: "Site.serve", message: "`$url` is there twice" }) }
+    }
+    out
+}

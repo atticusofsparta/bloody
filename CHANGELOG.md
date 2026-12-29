@@ -5,7 +5,39 @@ its release until you move it to another one.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- **`bloody serve`** serves a built site in production, on a server of your own or alone in an empty container. It needs the folder that
+  `build` wrote and nothing else. It answers with Markdown at a page's own address when a program asks for that, compresses, and ends in
+  order when it is told to.
+- **An MCP server** in it, at `/mcp` and `/api/mcp`, with which agents search, read and list the docs. `llms.txt` names it.
+- `/api/search?q=words` in it answers a search as JSON.
+- `serve` in `bloody.json`, and `Site.serve`, set or leave out these addresses.
+- `--host` takes its address after a space too: `--host 0.0.0.0`.
+- For programs of your own: `bloody.serve_built`, `bloody.serve_folder`, and `bloody.search.Library`, which answers whole questions.
+- `lede` in the theme's options says what stands under the title of a page: its `description` as before, its first
+  `paragraph`, or `none`. A page that opens with a sentence of its own no longer says it twice.
+- The title of a page has an `id`, as headings do, so a link such as `/docs/install#install-and-update` from another docs tool still
+  leads to it. A heading with the same one keeps it.
+- The tokens `--bd-heading-weight` and `--bd-heading-tight`, for headings in a typeface of your own.
+- Eleven icons: `apple`, `monitor`, `smartphone`, `panel-left`, `palette`, `puzzle`, `plug`, `life-buoy`, `settings`,
+  `history` and `import`.
+- Colors for AppleScript.
+- `install.sh` knows Macs with Apple silicon and macOS 15 or newer, for releases that have a program for them. On another Mac it says
+  what is missing.
+
+### Changed
+
+- A build writes `.bloody-site.json` to its folder, which `serve` reads. A static host does not need it.
+- A program that calls `bloody.run` from a function with its own list of services needs `std.sys.Signals` there too. With
+  `needs { bloody.System }`, as new sites have it, nothing changes.
+- The sitemap has the `date` of a page when neither Git nor `updated` tells when it changed, as in a container that
+  builds the site.
+
+### Fixed
+
+- A table with long code in a cell stays inside the page. The code takes as many lines as it needs, and no longer
+  squeezes the columns beside it. On a phone, a table with long text in three columns or more scrolls sideways.
 
 ## 0.2.0 - 2026-12-29
 

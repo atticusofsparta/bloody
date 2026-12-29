@@ -130,6 +130,50 @@ Any host that serves files will do. Two things to look for:
 The addresses of the stylesheet, the script and the search index have a hash of their contents in them, so a host may let browsers keep
 `/assets` for good.
 
+### On a server of your own [#serve-it-yourself]
+
+`bloody serve` is a web server for the folder that a build wrote. Next to files it does what a static host can't:
+
+- A program that asks for Markdown, with `Accept: text/markdown`, gets the Markdown of a page at the page's own address.
+- [Agents search and read the docs](./language-models.md#mcp) over MCP, at `/mcp` and `/api/mcp`.
+- `/api/search?q=words` answers a search as JSON.
+- Addresses of folders lead on to their first page without a page in between, and an address with a slash too many to the right one.
+- An address of Markdown that leads nowhere answers a few lines with the pages that may be meant.
+
+It compresses text, answers `304` when a browser has the page already, and lets browsers keep files with a hash in their address. It
+speaks plain HTTP, so put it behind the proxy that has your certificate, such as nginx or Caddy.
+
+```console
+$ bloody serve out --port 3000
+bloody: serving 4 pages from out on http://localhost:3000/
+bloody: MCP server at /mcp
+bloody: MCP server at /api/mcp
+```
+
+The program that you download holds all that it needs, so a container needs no system around it:
+
+```dockerfile title="Dockerfile"
+FROM scratch
+COPY bloody /bloody
+COPY out /out
+EXPOSE 3000
+ENTRYPOINT ["/bloody", "serve", "/out", "--host", "0.0.0.0"]
+```
+
+When the container is told to stop, it finishes the answers it began and ends. After a new build, start it again: it reads which files
+there are when it starts.
+
+For a site with [`root`](#in-a-folder-of-a-host), hand the whole path on. With `"root": "/docs"` behind nginx:
+
+```text title="nginx.conf"
+location /docs {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+}
+```
+
+Its MCP server is then at `/docs/mcp`. [`serve`](./reference/settings.md#serve) in `bloody.json` has it elsewhere, or not at all.
+
 ### GitHub Pages
 
 Blood's own action installs the version of Blood that your `package.blood` names, and the machine has Clang. For a site in the folder `docs`

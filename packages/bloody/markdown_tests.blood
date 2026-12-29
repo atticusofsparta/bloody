@@ -51,6 +51,14 @@ test "headings that read the same get anchors of their own" {
     assert ids == "usage usage-1 usage-1-1 usage-2 section section-1 "
 }
 
+test "a title has the anchor of a heading that reads the same, unless one is there" {
+    let page = page_of("## Set up\n\nText.\n\n### Own [#own-name]\n")
+    assert page.title_id("Install and update") == "install-and-update"
+    assert page.title_id("Set up") == "" && page.title_id("Own name") == ""
+    // The page around the text has these.
+    assert page.title_id("Content") == "" && page.title_id("Top") == ""
+}
+
 test "an anchor is made from what a heading shows" {
     let page = page_of("## The [`to_str`](./x.md) call\n\n## Don’t panic — really\n\n## Überblick\n\n## 安装\n\n## `let x{:blood}` here\n")
     assert page.toc[0].id == "the-to_str-call"
@@ -181,6 +189,26 @@ test "links to markdown files become page addresses" {
     assert html.contains("<a href=\"/docs/guide/usage\">Next</a>")
     assert html.contains("<a href=\"https://example.com\" target=\"_blank\" rel=\"noreferrer noopener\">out</a>")
     assert html.contains("<div class=\"bd-table\"><table>") && html.contains("</table></div>")
+}
+
+test "long code in a table may take more than one line" {
+    let html = html_of("| Setting | Values |\n|---|---|\n| `limit` | `{\"openTabs\": {\"hidePinned\": true, \"limit\": 5}}` |\n| `MY_APP_CONTENT_BOUNDARIES_ARE_SHOWN=0` | a |\n\n`{\"openTabs\": {\"hidePinned\": true, \"limit\": 5}}`\n")
+    assert html.contains("<td><code>limit</code></td>\n<td><code data-long>{&quot;openTabs&quot;: {&quot;hidePinned")
+    assert html.contains("<code data-long>MY_<wbr>APP_<wbr>CONTENT_<wbr>BOUNDARIES_<wbr>ARE_<wbr>SHOWN=0</code>")
+    // Outside of a table, code wraps as text does.
+    assert html.contains("<p><code>{&quot;openTabs")
+}
+
+test "a table with three columns and long text says so" {
+    let long = "a sentence that is too long for a third of the width of a phone"
+    assert html_of("| a | b | c |\n|---|---|---|\n| 1 | 2 | $long |\n").contains("<div class=\"bd-table\" data-wide><table>")
+    assert html_of("| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n").contains("<div class=\"bd-table\"><table>")
+    assert html_of("| a | b |\n|---|---|\n| 1 | $long |\n").contains("<div class=\"bd-table\"><table>")
+}
+
+test "what an entity stands for counts, and not the entity" {
+    assert !is_long("&quot;a&quot;, &quot;b&quot;")
+    assert is_long("&quot;profile&quot; or &quot;neutral&quot; or none at all")
 }
 
 test "folders in parentheses are in no address" {

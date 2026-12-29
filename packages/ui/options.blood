@@ -41,6 +41,18 @@ pub enum Width {
     Wide
 }
 
+/// What stands under the title of a page, in larger letters: see `bloody.ui.Options.lede`.
+@derive(Copy, Eq)
+pub enum Lede {
+    /// The page's `description`. The usual one.
+    Description
+    /// The first paragraph of the page, for pages that open with a sentence of their own. The
+    /// `description` is then for search engines, link previews and `llms.txt` alone.
+    Paragraph
+    /// Nothing: the text begins as it is.
+    None
+}
+
 /// How the banner over the site looks.
 @derive(Copy, Eq)
 pub enum Banner {
@@ -93,6 +105,9 @@ pub struct Options {
     pub radius: Radius = .Round
     /// The width of an article: `.Text` (the default) or `.Wide`.
     pub width: Width = .Text
+    /// What stands under a page's title: its `.Description` (the default), its first `.Paragraph`, or
+    /// `.None`.
+    pub lede: Lede = .Description
     /// The look of `Site.banner`.
     pub banner: Banner = .Plain
     /// The color of the marks, the main button and keywords in code: `.Blood` (the default), `.Ink`,
@@ -182,6 +197,7 @@ priv fn settings_of(o: Options) -> Vec<bloody.Attr> {
         bloody.Attr { name: "actions", value: yes(o.actions) },
         bloody.Attr { name: "assistants", value: yes(o.assistants) },
         bloody.Attr { name: "prefetch", value: yes(o.prefetch) },
+        bloody.Attr { name: "description", value: yes(o.lede == .Description) },
         bloody.Attr { name: "font", value: o.sans.file.clone() },
     ]
 }
@@ -246,6 +262,12 @@ priv fn style_of(o: Options) -> str {
     css.push(" }\n")
     css
 }
+
+/// The first paragraph of a page as `.bd-lede` looks, for `.Paragraph`. It comes after the title alone.
+priv const PARAGRAPH_LEDE: str = r#"
+.bd-title:has(+ .bd-prose > p:first-child) { margin-bottom: 0.75rem; }
+.bd-title + .bd-prose > p:first-child { margin-bottom: 2.25rem; color: var(--bd-muted); font-size: 1.125rem; line-height: 1.5; text-wrap: pretty; }
+"#
 
 /// The dithered look of the banner. The mask is the one of `:::banner{dithered}`.
 priv const DITHERED_BANNER: str = r#"
@@ -336,6 +358,7 @@ pub fn with(options: Options) -> bloody.Theme {
                 ICON_STYLE.clone(), BASE_STYLE.clone(), SHELL_STYLE.clone(), SIDEBAR_STYLE.clone(),
                 ARTICLE_STYLE.clone(), SEARCH_STYLE.clone(), HOME_STYLE.clone(), layout_style(options.layout),
                 if options.sidebar_notice is .Some(_) { NOTICE_STYLE.clone() } else { "" },
+                if options.lede is .Paragraph { PARAGRAPH_LEDE.clone() } else { "" },
                 if options.banner is .Dithered { DITHERED_BANNER.clone() } else { "" },
                 CODE_STYLE.clone(), COMPONENT_STYLE.clone(), PROSE_STYLE.clone(), LAST_STYLE.clone(),
             ])),

@@ -53,11 +53,17 @@ A release has two parts:
    ```
 
 5. Build the program on Linux on x86-64, and put what it wrote on the release. `out/release` has the packed
-   program and its checksum:
+   program and its checksum. The tag also started the workflow "Program for the Mac", which builds the one for macOS 15 and
+   newer on Apple silicon, and tries it there. Fetch it beside the other when the run has passed. If it has not, release
+   without it: `install.sh` then tells people on a Mac that there is none.
 
    ```sh
    scripts/release.sh
    scripts/install-test.sh
+   run="$(gh run list --workflow program-mac.yml --branch v0.2.0 --limit 1 --json databaseId --jq '.[0].databaseId')"
+   gh run watch "$run" --exit-status
+   gh run download "$run" --name bloody-macos-arm64 --dir out/release
+   (cd out/release && sha256sum -c bloody-0.2.0-macos-arm64.tar.gz.sha256)
    scripts/changelog.sh 0.2.0 > out/notes.md
    gh release create v0.2.0 out/release/bloody-0.2.0-* --verify-tag --title "Bloody 0.2.0" --notes-file out/notes.md
    ```

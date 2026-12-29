@@ -39,16 +39,19 @@ test "every page is also Markdown, and the site has its maps" {
         let site = site_with([
             File { path: "index.md", text: "---\ntitle: Welcome\ndescription: Start\n---\n\nHello.\n" },
             File { path: "guide/one.md", text: "---\ntitle: One\nupdated: 2026-03-04\n---\n\nFirst.\n" },
+            File { path: "guide/two.md", text: "---\ntitle: Two\ndate: 2026-02-01\n---\n\nSecond.\n" },
             File { path: "guide/secret.md", text: "---\ntitle: Secret\nindex: false\n---\n\nQuiet.\n" },
         ])?
         site.origin = "https://example.com"
         let built = build(site)?
-        assert built.pages == 3
+        assert built.pages == 4
         let twin = std.sys.Fs.read_text("/work/out/docs/guide/one.md")?
         assert twin.contains("# One") && twin.contains("First.")
         let map = std.sys.Fs.read_text("/work/out/sitemap.xml")?
         assert map.contains("<loc>https://example.com/docs/guide/one</loc>")
         assert map.contains("<lastmod>2026-03-04</lastmod>")
+        // Without a history, the day it came out is what is known.
+        assert map.contains("<loc>https://example.com/docs/guide/two</loc><lastmod>2026-02-01</lastmod>")
         assert !map.contains("secret")
         assert std.sys.Fs.read_text("/work/out/robots.txt")?.contains("https://example.com/sitemap.xml")
         let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
@@ -117,9 +120,9 @@ test "a build removes what the last one wrote and nothing else" {
         let index = std.sys.Fs.list("/work/out/assets/search")?
         let files = std.sys.Fs.list("/work/out/assets/search/${index[0].name}")?.len()
         let second = build(site)?
-        // The page, its Markdown, the way to it from the address of its folder, and the files of the
-        // search index, which are in another folder now.
-        assert second.removed == 3 + files
+        // The page, its Markdown, the way to it from the address of its folder, the folder as Markdown
+        // twice, and the files of the search index, which are in another folder now.
+        assert second.removed == 5 + files
         assert std.sys.Fs.list("/work/out/assets/search")?.len() == 1
         assert !std.sys.Fs.exists("/work/out/docs/old/index.html")?
         assert !std.sys.Fs.exists("/work/out/docs/old/page/index.html")?
@@ -134,14 +137,14 @@ test "a build removes what the last one wrote and nothing else" {
 test "broken links stop the build, with where they are and what was meant" {
     provide { std.sys.MemFs } {
         let site = site_with([
-            File { path: "index.md", text: "---\ntitle: Home\n---\n\nSee [install](./instal.md).\n\n[There](/docs/install#setpu) and [here](#nope).\n\n![x](/missing.png)\n" },
+            File { path: "index.md", text: "---\ntitle: Home\n---\n\nSee [install](./instal.md).\n\n[There](/docs/install#setpu) and [here](#nope).\n\nIts [title](/docs/install#install).\n\n![x](/missing.png)\n" },
             File { path: "install.md", text: "# Install\n\n## Setup\n\nGo [home](./index.md), to [setup](#setup), [out](https://example.com) or [mail](mailto:a@example.com).\n" },
         ])?
         let why = build_error(site)
         assert why.contains("/work/content/docs/index.md:5: links to `/docs/instal`")
         assert why.contains("did you mean `/docs/install`?")
         assert why.contains("index.md:7: links to `/docs/install#setpu`") && why.contains("did you mean `#setup`?")
-        assert why.contains("no heading `#nope`")
+        assert why.contains("no heading `#nope`") && !why.contains("#install`")
         assert why.contains("/missing.png")
         assert !why.contains("install.md:")
         assert !std.sys.Fs.exists("/work/out/docs/index.html")?
@@ -178,7 +181,10 @@ test "a stated section leads to a page in every language, or stops the build" {
 
 test "links to files, routes and Markdown twins are right" {
     provide { std.sys.MemFs } {
-        let site = site_with([File { path: "index.md", text: "[a](/files/a.pdf) [b](/) [c](/docs.md) [d](/llms.txt) ![e](/e.png)\n" }])?
+        let site = site_with([File { path: "index.md", text: "[a](/files/a.pdf) [b](/) [c](/docs.md) [d](/llms.txt) ![e](/e.png) [f](/docs/index.md) [g](/skill.md)\n" }])?
+        assert build_error(site).contains("/skill.md")
+        site.origin = "https://example.com"
+        site.description = "What it is about."
         std.sys.Fs.make_dir_all("/work/public/files")?
         std.sys.write_text("/work/public/files/a.pdf", "pdf")?
         std.sys.write_text("/work/public/e.png", "png")?
@@ -318,7 +324,7 @@ test "a Markdown twin has its variables filled in and its links whole" {
         site.vars = [Attr { name: "version", value: "1.2" }]
         let _ = build(site)?
         let twin = std.sys.Fs.read_text("/work/out/docs.md")?
-        assert twin.contains("Version 1.2. See [one](/docs/one).")
+        assert twin.contains("Version 1.2. See [one](/docs/one.md).")
         assert std.sys.Fs.read_text("/work/out/docs/one.md")?.contains("Said in two places.")
         let full = std.sys.Fs.read_text("/work/out/llms-full.txt")?
         assert full.contains("Version 1.2.") && full.contains("Said in two places.")
@@ -407,8 +413,10 @@ test "a folder without a page is built as a way to its first page, and is no pag
         assert build(site)?.pages == 6
         for file in ["docs/guide", "docs/guide/deep"] {
             let sent = std.sys.Fs.read_text("/work/out/$file/index.html")?
-            assert sent.contains("url=/docs/guide/deep/one\"") && sent.contains("<link rel=\"canonical\" href=\"/docs/guide/deep/one\">")
-            assert std.sys.Fs.read_text("/work/out/de/$file/index.html")?.contains("url=/de/docs/guide/deep/one\"")
+            assert sent.contains("url=/docs/guide/deep/one\"") && sent.contains("<link rel=\"canonical\" href=\"https://example.com/docs/guide/deep/one\">")
+            // Nobody translated the page, so it is the one in the default language.
+            let german = std.sys.Fs.read_text("/work/out/de/$file/index.html")?
+            assert german.contains("url=/de/docs/guide/deep/one\"") && german.contains("href=\"https://example.com/docs/guide/deep/one\">")
         }
         assert std.sys.Fs.read_text("/work/out/docs/news/index.html")?.contains("All news")
         for file in ["sitemap.xml", "llms.txt", "assets/search.json", "assets/graph.json"] {

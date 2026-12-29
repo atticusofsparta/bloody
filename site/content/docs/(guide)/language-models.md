@@ -47,6 +47,50 @@ menu.
 
 The page's `<head>` names the Markdown as its alternate, so a program that has the page can find it.
 
+## An MCP server [#mcp]
+
+MCP, the Model Context Protocol, is how assistants and coding agents are given tools. A site that runs with
+[`bloody serve`](./deploy.md#serve-it-yourself) has a server for it at `/mcp`, and at `/api/mcp` too. It has three tools, which only read:
+
+| Tool | Takes | Answers |
+|---|---|---|
+| `search_docs` | `query`, and if you like `limit`, `language` and `version` | The sections that fit best, each with its address and an excerpt |
+| `get_doc` | `path`: the address of a page, with `#anchor` for one section of it | The page or the section as Markdown |
+| `list_docs` | If you like, `directory`, `language` and `version` | The pages, each with its address and description |
+
+Its transport is streamable HTTP, without sign-in and without sessions. To try it, add it to an agent:
+
+```sh
+claude mcp add --transport http tidy https://tidy.example.com/mcp
+```
+
+`llms.txt` names the address, so an agent that reads that finds the server by itself. A web page of another site can't ask it from a
+browser, unless [`origins`](./reference/settings.md#serve) names that site.
+
+A static host has no program to answer with, so there is no MCP server there. Agents read the Markdown files.
+
+### Search as JSON [#search-api]
+
+For a program that is no agent, `bloody serve` answers `/api/search?q=how+to+install`:
+
+```json
+{
+  "results": [
+    {
+      "title": "Install",
+      "heading": "On Linux",
+      "url": "https://tidy.example.com/docs/install#on-linux",
+      "slug": "install",
+      "snippet": "Run the script."
+    }
+  ]
+}
+```
+
+`slug` is the page's address after `/docs/`. `limit` is how many results there are, 10 without it and 20 at the most, and `language` and
+`version` choose among those the site has. `q` has 2000 characters at the most. A question that is wrong gets status 400 and
+`{"error": "..."}`.
+
 ## Leaving pages out
 
 A page with `index: false` is in neither list. Pages with the tag `reference` are listed last in `llms.txt`, and are not in
@@ -54,5 +98,5 @@ A page with `index: false` is in neither list. Pages with the tag `reference` ar
 
 ## What there is not
 
-There is no "ask the docs" chat, and no MCP server, for the Model Context Protocol. Both need a program that runs while the site is
-read, and a built site is files. The files above are what such a program would read.
+There is no "ask the docs" chat. It would need a language model that somebody pays for with every question. The files above and the MCP
+server are what such a chat would read.

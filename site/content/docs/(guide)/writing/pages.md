@@ -44,7 +44,7 @@ Download it, then run it.
 | Key | What it does |
 |---|---|
 | `title` | The page's name: its heading, its row in the sidebar, the browser tab |
-| `description` | One sentence. It is shown under the title, to search engines and in `llms.txt` |
+| `description` | One sentence. It is shown [under the title](../../ui/theme/index.md#layout), to search engines and in `llms.txt` |
 | `summary` | The sentence for search engines alone, when `description` does not suit them |
 | `icon` | An [icon](../../ui/components/icon.md) beside the name in the sidebar and in menus |
 | `badge` | A word beside its name in the sidebar, such as `New`. The page of a folder does not show one |
@@ -134,7 +134,7 @@ In a Git repository, each page says when it was last committed, and so does the 
 the frontmatter takes precedence.
 
 A checkout without its history, which is what many build servers make, cannot know. `build` warns, and leaves the
-days out. On GitHub Actions, ask `actions/checkout` for `fetch-depth: 0`.
+days out. On GitHub Actions, ask `actions/checkout` for `fetch-depth: 0`. The sitemap then uses the `date` of a page that has one.
 
 ## An "Edit this page" link
 

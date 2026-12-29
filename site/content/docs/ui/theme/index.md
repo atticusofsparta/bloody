@@ -31,6 +31,7 @@ More of `Options` is about the layout:
 | Option | What it does |
 |---|---|
 | `width: .Wide` | Sets the text wider, for pages that are mostly tables and code |
+| `lede: .Paragraph` | Shows the first paragraph of a page large under its title, in place of the `description`. `.None` shows neither |
 | `open_level: 1` | Starts with the outermost folders of the sidebar open |
 | `folded: true` | Starts with the sidebar hidden, until the reader shows it |
 | `banner: .Dithered` | Draws [`Site.banner`](../components/banner.md#across-the-whole-site) with square cells at both ends |
@@ -87,6 +88,14 @@ let theme = bloody.ui.with(bloody.ui.Options {
 `Face.geist` and `Face.geist_mono` know the measures of Geist, so that the text does not move when the file arrives. The
 file itself is yours to add. For another typeface, `stand_in` holds such rules.
 
+The letters of headings are set closer than those of the text, which suits most typefaces at that size. For one that is drawn that way
+already, set `--bd-heading-tight` lower: `0` leaves the letters as they are, and `1` is the usual. `--bd-heading-weight` says how bold
+headings are.
+
+```css
+:root { --bd-heading-tight: 0.5; --bd-heading-weight: 600; }
+```
+
 ## Your own CSS
 
 `Site.style` comes after the theme's stylesheet. The theme draws with custom properties, so setting one again changes it
@@ -111,6 +120,7 @@ These are the ones to know. `bloody.ui.TOKENS` has them all, with their values.
 | `--bd-note` `--bd-tip` `--bd-important` `--bd-warning` `--bd-danger` | The tones of callouts and badges |
 | `--bd-tk-k` `-s` `-n` `-t` `-f` `-c` | Code: keywords, strings, numbers, types, functions, comments |
 | `--bd-font-sans` `--bd-font-mono` | Typefaces |
+| `--bd-heading-weight` `--bd-heading-tight` | How bold headings are, and how closely their letters are set |
 | `--bd-radius-window` `-panel` `-card` `-control` `-chip` | Corners, from the largest |
 | `--bd-article` `--bd-sidebar` `--bd-toc` | Widths of the text, the sidebar and the list of headings |
 

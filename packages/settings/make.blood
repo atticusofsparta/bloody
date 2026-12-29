@@ -22,6 +22,10 @@ priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
         feedback: feedback_of(value_at(root, "feedback")),
         lang: lang.clone(),
         labels: labels_of(bloody.Labels.of(lang), value_at(root, "labels")),
+        publisher: publisher_of(value_at(root, "publisher")),
+        docs_skill: flag_at(root, "docsSkill", true),
+        skills: text_at(root, "skills"),
+        serve: serve_of(value_at(root, "serve")),
         vars: match value_at(root, "vars") { .Some(vars) => pairs_of(vars), .None => [] },
         math: flag_at(root, "math", false),
         whole_assets: flag_at(root, "wholeAssets", false),
@@ -134,6 +138,7 @@ priv fn theme_of(given: Option<Node>) -> bloody.ui.Options {
         width: match text_at(node, "width") { "wide" => .Wide, _ => .Text },
         sans: face_of(value_at(node, "sans")),
         mono: face_of(value_at(node, "mono")),
+        lede: match text_at(node, "lede") { "paragraph" => .Paragraph, "none" => .None, _ => .Description },
         banner: match text_at(node, "banner") { "dithered" => .Dithered, _ => .Plain },
         open_level: number_at(node, "openLevel", 0),
         collapsible: flag_at(node, "collapsible", true),
@@ -163,6 +168,21 @@ priv fn feed_of(node: Node) -> bloody.Feed {
         description: text_at(node, "description"),
         folder: text_at(node, "folder"),
         limit: number_at(node, "limit", 50),
+    }
+}
+
+priv fn publisher_of(given: Option<Node>) -> bloody.Publisher {
+    let .Some(node) = given else { return bloody.Publisher {} }
+    bloody.Publisher { name: text_at(node, "name"), url: text_at(node, "url"), logo: text_at(node, "logo") }
+}
+
+priv fn serve_of(given: Option<Node>) -> bloody.Serve {
+    let usual = bloody.Serve {}
+    let .Some(node) = given else { return usual }
+    bloody.Serve {
+        mcp: if value_at(node, "mcp") is .Some(_) { texts_at(node, "mcp").filter { one => one.len() > 0 } } else { usual.mcp.clone() },
+        search: text_at(node, "search", usual.search),
+        origins: texts_at(node, "origins"),
     }
 }
 

@@ -12,29 +12,31 @@ usage: bloody <command> [options]
 
 commands:
   new FOLDER  start a site in a new folder
-  dev         serve the site and reload its pages when something changes
+  dev         serve the site and show in the open pages what you save
   build       write the site as static files
   check       look for content errors, broken links and wrong components, and write nothing
   preview     serve the files `build` wrote
+  serve       serve a built site in production, with search and an MCP server:
+              `bloody serve FOLDER` needs that folder and nothing else
   eject       turn bloody.json into a program in Blood, for components of your own
   schema      write the JSON Schema of bloody.json, for editors
   help        show this text
 
 options:
-  --port N         the port `dev` and `preview` listen on
-                   (default 3000, or the next one that is free)
-  --host           let other machines on the network reach `dev` or `preview`;
-                   --host=ADDRESS listens on that address only
+  --port N         the port to listen on (default 3000; `dev` and `preview` take
+                   the next one that is free, and `serve` minds $PORT)
+  --host ADDRESS   listen on that address and not only for this machine;
+                   without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
   --version        show which release this is
 
 `new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
-Every command but `new` runs in the folder that holds bloody.json.
+Every command but `new` and `serve FOLDER` runs in the folder that holds bloody.json.
 ```
 
 ## In a site written in Blood [#in-blood]
 
-[A site in Blood](../site-in-blood.md) is a program that calls `bloody.run`, and takes `dev`, `build`, `check` and `preview` itself. Start
+[A site in Blood](../site-in-blood.md) is a program that calls `bloody.run`, and takes `dev`, `build`, `check`, `preview` and `serve` itself. Start
 it in the site's folder, the one that holds `main.blood` and `content`. What follows `--` goes to the program:
 
 ```console
@@ -46,13 +48,15 @@ commands:
   build     write the site as static files
   check     look for content errors, broken links and wrong components, and write nothing
   preview   serve the files `build` wrote
+  serve [FOLDER]
+            serve a built site in production, with search and an MCP server
   help      show this text
 
 options:
-  --port N         the port `dev` and `preview` listen on
-                   (default 3000, or the next one that is free)
-  --host           let other machines on the network reach `dev` or `preview`;
-                   --host=ADDRESS listens on that address only
+  --port N         the port to listen on (default 3000; `dev` and `preview` take
+                   the next one that is free, and `serve` minds $PORT)
+  --host ADDRESS   listen on that address and not only for this machine;
+                   without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
 
 An option's value can also follow `=`, as in --port=4000.
@@ -102,6 +106,18 @@ Makes the same checks, then writes the site. Nothing is written when there is a 
 ## preview
 
 Serves the folder that `build` wrote, with `404.html` for addresses that lead nowhere.
+
+## serve
+
+Serves a built site for good, on a server of your own or in a container: `bloody serve out`. It needs the folder and nothing else, no
+`bloody.json` and no content. Without a folder it takes the one that `build` writes to. [Deploying](../deploy.md#serve-it-yourself) says
+what it answers and how it runs in a container.
+
+It listens on port 3000, on the one in the variable `PORT`, or on that of `--port`. It never takes another one. Only this machine reaches
+it without `--host`, which is right behind a proxy and not in a container.
+
+The signals `TERM` and `INT` end it: it takes no new connections, finishes the answers it began, for 5 seconds at most, and leaves with
+status 0.
 
 ## Exit status
 

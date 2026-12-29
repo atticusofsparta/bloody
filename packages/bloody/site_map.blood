@@ -1,5 +1,5 @@
-/// The files a site gives to programs and not to people: `sitemap.xml`, `robots.txt`, `llms.txt`,
-/// and every page as Markdown.
+/// The files a site gives to programs and not to people: `sitemap.xml`, `robots.txt` and `llms.txt`.
+/// The Markdown of the pages is in `twins.blood`.
 namespace bloody
 
 /// `sitemap.xml`: the address of every page and route, for search engines. Empty without an
@@ -20,7 +20,9 @@ pub fn Site.sitemap(site: Site, sources: Vec<Source>) -> str {
                     if twin.translated { twins.push(Alternate { lang: twin.lang.clone(), name: "", url: site.full_url(twin.url) }) }
                 }
             }
-            push_url(mut out, site.full_url(page.url), page.updated, twins)
+            // A page that does not say when it changed is at least as old as the day it came out: where
+            // the history is not at hand, as in a container that builds the site, that is what is known.
+            push_url(mut out, site.full_url(page.url), day_of(page), twins)
         }
     }
     out.push_str("</urlset>\n")
@@ -58,62 +60,147 @@ pub fn Site.robots(site: Site) -> str {
     out
 }
 
+/// How long `llms.txt` can be, in bytes, before its lists go into files of their own. What fetches a
+/// page for a model often cuts it off, some at 100,000 characters and some earlier.
+priv const LLMS_MOST: u64 = 50000
+
 /// `llms.txt`: the pages of `src` as a list a language model can read, under a heading for each
 /// part of the site, each linked as Markdown; pages that are looked up rather than read come after
-/// them, and the pages that the program draws come last.
-/// With `full`, the text of every page follows instead, but for those.
+/// them, and the pages that the program draws come last. With many pages it names a file for each
+/// part instead: see `Site.llms_parts`.
+/// With `full`, the text of every page follows instead, but for those that are looked up.
 pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
     let out = llms_start(site, src, full)
     if full {
         let opts = render_options(site, src)
         for page in src.pages {
             if !in_full(page) { continue }
-            out.push_str(twin_of(site, page, mut opts))
-            out.push_str("\n\n")
+            out.push_str(twin_top(site, page))
+            out.push_str(twin_text(site, src, page, mut opts))
+            out.push_byte('\n')
         }
         return out.into_str() ?? ""
     }
-    // One heading for each folder, in the order the folders first come up.
-    let headings: Vec<str> = []
-    let lists: Vec<std.bytes.Bytes> = []
+    let lists = page_lists(site, src)
+    if is_long(lists) {
+        out.push_str("## Lists of pages\n\n")
+        for list in lists {
+            let count = list.lines.len()
+            out.push_str("- [${list.title}](${site.full_url(site.route_url(list.url))}): $count pages\n")
+        }
+    } else {
+        for k in 0..lists.len() {
+            if k > 0 { out.push_byte('\n') }
+            push_list(mut out, lists[k])
+        }
+    }
+    push_routes(mut out, site)
+    out.to_str() ?? ""
+}
+
+/// The files that `llms.txt` names when it would be too long with every page in it, such as
+/// `llms/guide.txt`, one for each part of the site and more for a long one. None for most sites.
+pub fn Site.llms_parts(site: Site, src: Source) -> Vec<File> {
+    let lists = page_lists(site, src)
+    let out: Vec<File> = []
+    if !is_long(lists) { return out }
+    for list in lists {
+        let text = std.bytes.Bytes.new()
+        text.push_str("# ${site.title}: ${list.title}\n\nAll lists: ${site.full_url(site.route_url("/llms.txt"))}\n\n")
+        push_list(mut text, list)
+        out.push(File { path: list.url[1..].clone(), text: text.to_str() ?? "" })
+    }
+    out
+}
+
+/// Pages under one heading of `llms.txt`.
+priv struct PageList {
+    title: str
+    lines: Vec<str> = []
+    /// Its file, without the site's `root` and language, for when it has one of its own.
+    url: str = ""
+}
+
+priv fn push_list(mut out: std.bytes.Bytes, list: PageList) {
+    out.push_str("## ${list.title}\n\n")
+    for line in list.lines { out.push_str(line) }
+}
+
+/// Whether `lists` are too much for one file.
+priv fn is_long(lists: Vec<PageList>) -> bool {
+    let size: u64 = 0
+    for list in lists {
+        for line in list.lines { size += line.len() }
+    }
+    size > LLMS_MOST
+}
+
+/// The pages of `src` in the lists of `llms.txt`: one for each folder, in the order the folders
+/// first come up, none longer than a file may be.
+priv fn page_lists(site: Site, src: Source) -> Vec<PageList> {
+    let lists: Vec<PageList> = []
     let at: Map<str, u64> = Map.new()
     let guides: u64 = 0
     for late in [false, true] {
-        guides = headings.len()
+        guides = lists.len()
         for page in src.pages {
             if !page.index || bloody.search.is_aside(page) != late { continue }
             // The top of the content folder has no name of its own.
             let heading = if page.trail.len() > 0 { std.text.join(page.trail, " / ") } else if late { "Reference" } else { "Pages" }
             if late && at.lookup(heading) is .Some(found) && found < guides { heading.push(" / Reference") }
-            let k = headings.len()
+            let k = lists.len()
             if at.lookup(heading) is .Some(found) {
                 k = found
             } else {
                 at.insert(heading.clone(), k)
-                headings.push(heading)
-                lists.push(std.bytes.Bytes.new())
+                lists.push(PageList { title: heading })
             }
-            lists[k].push_str("- [")
-            lists[k].push_str(page.title)
-            lists[k].push_str("](")
-            lists[k].push_str(site.full_url(site.markdown_url(page.url)))
-            lists[k].push_byte(')')
-            if page.description.len() > 0 {
-                lists[k].push_str(": ")
-                lists[k].push_str(bloody.html.squash(page.description))
-            }
-            lists[k].push_byte('\n')
+            lists[k].lines.push(listed_page(site, page))
         }
     }
-    for k in 0..headings.len() {
-        if k > 0 { out.push_byte('\n') }
-        out.push_str("## ")
-        out.push_str(headings[k])
-        out.push_str("\n\n")
-        out.push_bytes(lists[k].view_of())
+    if !is_long(lists) { return lists }
+    let out: Vec<PageList> = []
+    let names: Map<str, u64> = Map.new()
+    for list in lists {
+        let name = file_slug(list.title)
+        let part: u64 = 1
+        let size: u64 = 0
+        out.push(PageList { title: list.title.clone() })
+        for line in list.lines {
+            if size + line.len() > LLMS_MOST - 1000 && size > 0 {
+                part += 1
+                size = 0
+                out.push(PageList { title: "${list.title}, part $part" })
+            }
+            size += line.len()
+            let last = out.len() - 1
+            out[last].lines.push(line.clone())
+            if out[last].url.len() > 0 { continue }
+            // Two headings can come down to one name.
+            let count = names.lookup(name) ?? 0
+            names.insert(name.clone(), count + 1)
+            out[last].url = if count == 0 { "/llms/$name.txt" } else { "/llms/$name-${count + 1}.txt" }
+        }
     }
-    push_routes(mut out, site)
-    out.to_str() ?? ""
+    out
+}
+
+/// `text` as a file name of small letters, digits and hyphens, or `pages` when that leaves nothing.
+priv fn file_slug(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let gap = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let big = c >= 'A' && c <= 'Z'
+        if !big && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+            gap = out.len() > 0
+            continue
+        }
+        if gap { out.push_byte('-') }
+        gap = false
+        out.push_byte(if big { c + 32 } else { c })
+    }
+    if out.len() == 0 { "pages" } else { out.to_str() ?? "" }
 }
 
 /// How `llms.txt` starts, and with `full`, `llms-full.txt`: with what the site is, and with where the
@@ -126,6 +213,16 @@ priv fn llms_start(site: Site, src: Source, full: bool) -> std.bytes.Bytes {
     if site.description.len() > 0 {
         out.push_str("> ")
         out.push_str(bloody.html.squash(site.description))
+        out.push_str("\n\n")
+    }
+    if !full {
+        let size: u64 = 0
+        let all = true
+        for page in src.pages {
+            if in_full(page) { size += page.body.len() + 200 } else if page.index { all = false }
+        }
+        out.push_str("The links to pages lead to Markdown.")
+        if size > 0 { out.push_str(" ${site.full_url(site.route_url("/llms-full.txt"))} has the text of ${if all { "all pages" } else { "all guides" }} in one file of about ${std.num.max(size / 1000, 1)} kB.") }
         out.push_str("\n\n")
     }
     if full && src.pages.any(|page| page.index && bloody.search.is_aside(page)) {
@@ -151,35 +248,6 @@ priv fn push_routes(mut out: std.bytes.Bytes, site: Site) {
         if route.description.len() > 0 { out.push_str(": ${bloody.html.squash(route.description)}") }
         out.push_byte('\n')
     }
-}
-
-/// The page at `index` as Markdown: its title, its address, its description and its text, with
-/// components written out as plain Markdown.
-pub fn Site.page_markdown(site: Site, src: Source, index: u64) -> str {
-    let opts = render_options(site, src)
-    twin_of(site, src.pages[index], mut opts)
-}
-
-/// `page` as Markdown. `opts` are the same for every page of its source.
-priv fn twin_of(site: Site, page: Page, mut opts: bloody.markdown.Options) -> str {
-    let out = std.bytes.Bytes.with_capacity(page.body.len() + 256)
-    out.push_str("# ")
-    out.push_str(page.title)
-    out.push_str("\n\n")
-    if site.origin.len() > 0 {
-        out.push_str("Source: ")
-        out.push_str(site.full_url(page.url))
-        out.push_str("\n\n")
-    }
-    if page.description.len() > 0 {
-        out.push_str("> ")
-        out.push_str(bloody.html.squash(page.description))
-        out.push_str("\n\n")
-    }
-    opts.file = page.file.clone()
-    out.push_str(bloody.markdown.to_markdown(page.body, opts).trim())
-    out.push_byte('\n')
-    out.to_str() ?? ""
 }
 
 /// `assets/graph.json`: every page of `src`, and which link to each other. `bodies` are its
