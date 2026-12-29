@@ -41,7 +41,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | `<Banner>` | [`Site.banner`](./reference/site.md) for the whole site, or [`:::banner`](../ui/components/banner.md) |
 | `<include>` | [`::include`](./writing/includes.md) |
 | `<Show>`, `{props.name}` | [`:::show`, `:var`](./writing/includes.md#variables) |
-| `package-install` code blocks | [`add` code blocks](./writing/code.md#adding-a-blood-package), for Blood packages |
+| `npm` and `package-install` code blocks | [The same](./writing/code.md#package-managers), and [`add`](./writing/code.md#adding-a-blood-package) for Blood packages |
 | `[!code highlight]`, `title=`, `tab=`, `lineNumbers` | [The same](./writing/code.md) |
 | `remark-math` and KaTeX | [`Site.math`](./writing/markdown.md#math), without a stylesheet or a script |
 | Footnotes, bare addresses as links | The same |
