@@ -26,7 +26,7 @@ In a copy of [the repository](https://github.com/madster456/bloody), this makes 
 
 ```sh
 blood run stress.main -- text 100 1000
-STRESS_CONTENT=text blood run stress.site -- build
+STRESS_CONTENT=text blood run --release stress.site -- build
 ```
 :::
 :::
