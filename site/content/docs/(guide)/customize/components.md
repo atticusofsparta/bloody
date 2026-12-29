@@ -257,6 +257,28 @@ theme.script.push(bloody.ui.in_place(r#"(function () {
 })();"#))
 ```
 
+### Components that a script adds
+
+A built page has the scripts of the components on it, and no others. When your script adds a component later, fire the same event on the
+element that is new:
+
+```js
+box.innerHTML = await (await fetch('/parts/prices.html')).text()
+box.dispatchEvent(new CustomEvent('bd-arrive', { bubbles: true }))
+```
+
+Tabs, pictures and diagrams in it then work. A script that the page did not have is fetched.
+
+The stylesheet of a built site has no rules for components that none of its pages and scripts name. The build cannot know of HTML that comes from
+elsewhere. If such a component arrives, the browser's console names the classes that had been left out, and the page fetches the
+whole stylesheet, so the component is without its style for a moment. To have everything from the start, say so:
+
+- for the site, with `whole_assets: true` in `bloody.Site`, or `"wholeAssets": true` in `bloody.json`
+- for one page, with the attribute `data-bd-whole` on any element in it, such as `<div id="prices" data-bd-whole></div>`
+
+This is about names that start with `bd-` or `tk-`. The rules for class names of your own always stay. `dev` leaves nothing out, so look at such a page
+in a build too.
+
 ## Test it
 
 A component is a function, so a test can call it:

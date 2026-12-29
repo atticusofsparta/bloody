@@ -69,6 +69,8 @@ for (const hit of await search.query('install', { limit: 5 })) {
 }
 ```
 
+The engine is fetched when a reader opens the search, or at the first call of this function if that is sooner.
+
 A hit has the `url`, the `page`, the `heading`, the `kind` (`page`, `heading` or `text`), and `html`, the text with what
 matched in `<mark>`.
 
