@@ -29,7 +29,7 @@ We have tested Bloody on Linux on x86-64 only, on Ubuntu inside WSL.
 
 :::warning[On Windows]
 Do all of this inside WSL, in a folder under your Linux home such as `~/code`. Under `/mnt/c` it works too, but slowly:
-building this site takes a fifth of a second in the Linux home, and more than six seconds there.
+building bloodydocs.com takes a fifth of a second in the Linux home, and more than six seconds there.
 
 Blood's own build for Windows is experimental, and Bloody has not been tested with it. To try it in PowerShell, write `curl.exe`
 instead of `curl`: in older versions `curl` is another command.
@@ -110,7 +110,8 @@ Content is read while the program runs. After a change to a `.blood` file, stop 
 In the project's folder:
 
 ```sh
-curl -fsSL -o /tmp/new.blood https://raw.githubusercontent.com/madster456/bloody/v0.1.0/new.blood
+curl -fsSL -o /tmp/new.blood \
+  https://raw.githubusercontent.com/madster456/bloody/v0.1.0/new.blood
 blood /tmp/new.blood docs
 ```
 
