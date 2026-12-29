@@ -116,13 +116,14 @@ priv fn answer_callers(listener: i32, signals: std.sys.SignalWatcher, mut h: Hos
         close_done(mut queue, mut callers, now)
         if full > 0 && now >= full && until == 0 {
             full = 0
-            std.sys.Poll.modify(mut queue, listener, std.sys.Token { raw: LISTENER }, readable) ?? ()
+            std.sys.Poll.register(mut queue, listener, std.sys.Token { raw: LISTENER }, readable) ?? ()
             new = true
         }
         if new && until == 0 && !take_callers(mut queue, mut h, listener, mut callers, now) {
-            // The system would say again and again that somebody waits.
+            // The system would say again and again that somebody waits. It does so even when it is asked
+            // for nothing, so the listener is taken out.
             full = now + FULL_NS
-            std.sys.Poll.modify(mut queue, listener, std.sys.Token { raw: LISTENER }, std.sys.Interest.empty()) ?? ()
+            std.sys.Poll.deregister(mut queue, listener) ?? ()
         }
         if stop && until == 0 {
             until = now + FAREWELL_NS
