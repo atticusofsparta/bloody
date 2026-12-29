@@ -275,6 +275,13 @@ priv fn push_article_end(mut out: std.bytes.Bytes, site: bloody.Site, src: blood
 /// The panel of the page `index`: the bar on it, the article around `body`, and its contents. Over a
 /// dock the bar keeps only what is about the page: the rest is in the dock.
 priv fn push_panel(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, index: u64, body: str, f: Frame) {
+    push_panel_start(mut out, site, src, index, f)
+    out.push_str(body)
+    push_panel_end(mut out, site, src, index, f)
+}
+
+/// The panel up to the text of its page.
+priv fn push_panel_start(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, index: u64, f: Frame) {
     let page = src.pages[index]
     let docked = own_layout(site) == "dock"
     let class = "bd-panel"
@@ -296,11 +303,14 @@ priv fn push_panel(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Sour
     out.push_str(">\n")
     push_own(mut out, site, src, f, .ArticleTop)
     out.push_str("<div class=\"bd-prose\">\n")
-    out.push_str(body)
+}
+
+/// The panel from the end of the text of its page.
+priv fn push_panel_end(mut out: std.bytes.Bytes, site: bloody.Site, src: bloody.Source, index: u64, f: Frame) {
     out.push_str("</div>\n")
     push_own(mut out, site, src, f, .ArticleEnd)
     out.push_str("</article>\n")
-    if !page.full && !docked { push_contents(mut out, f) }
+    if !src.pages[index].full && own_layout(site) != "dock" { push_contents(mut out, f) }
     out.push_str("</div>\n</main>\n")
 }
 
@@ -362,24 +372,34 @@ priv fn own_layout(site: bloody.Site) -> str {
 /// A whole page of the docs, with `inside` in the place of the panel. `layout` is the name of one of
 /// `Layout`.
 priv fn docs_document(site: bloody.Site, src: bloody.Source, around: Frame, titles: Titles, layout: str, inside: str) -> str {
-    share_icons(docs_shell(site, src, around, titles, layout, inside))
+    docs_around(site, src, around, titles, layout, Panel { start: "", end: "" }, inside)
 }
 
-/// `docs_document` before its icons are shared.
-priv fn docs_shell(site: bloody.Site, src: bloody.Source, around: Frame, titles: Titles, layout: str, inside: str) -> str {
-    let out = std.bytes.Bytes.with_capacity(inside.len() + 32768)
+/// What a panel has before and after the text of its page.
+priv struct Panel {
+    start: str
+    end: str
+}
+
+/// `docs_document` with `inside` between the two parts of `panel`. A page can be large, so it is not
+/// put together before it is where it belongs.
+priv fn docs_around(site: bloody.Site, src: bloody.Source, around: Frame, titles: Titles, layout: str, panel: Panel, inside: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(32768)
     let f = around.clone()
     // A panel of one's own may well come without the page's actions.
-    f.repo_shown = inside.contains("class=\"bd-repo\"")
+    let repo = "class=\"bd-repo\""
+    f.repo_shown = panel.start.contains(repo) || inside.contains(repo) || panel.end.contains(repo)
     push_open(mut out, site, f, layout, titles)
     if layout == "notebook" { push_own(mut out, site, src, f, .Header) }
     if layout == "dock" { push_dock(mut out, site, src, f) } else { push_topbar(mut out, site, f) }
     out.push_str("<div class=\"bd-shell\">\n")
     push_sidebar(mut out, site, src, f)
-    out.push_str(inside)
-    out.push_str("</div>\n")
-    push_close(mut out, site, f)
-    out.into_str() ?? ""
+    out.push_str(panel.start)
+    let after = std.bytes.Bytes.with_capacity(16384)
+    after.push_str(panel.end)
+    after.push_str("</div>\n")
+    push_close(mut after, site, f)
+    share_icons(out.into_str() ?? "", inside, after.into_str() ?? "")
 }
 
 /// The docs layout: a whole document with the sidebar and, beside it, `inside`, which is
@@ -421,13 +441,12 @@ pub fn docs_page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> st
 pub fn page(site: bloody.Site, src: bloody.Source, view: bloody.View) -> str {
     let at = view.spot(src)
     let f = frame_for(site, src, at)
-    let out = std.bytes.Bytes.with_capacity(view.body.html.len() + 16384)
-    push_panel(mut out, site, src, view.index, view.body.html, f)
-    let panel = out.into_str() ?? ""
-    let shell = docs_shell(site, src, f, titles_of(site, src, at), own_layout(site), panel)
-    // A page can be large, so one copy of it is let go before the next is made.
-    panel = ""
-    share_icons(shell)
+    let start = std.bytes.Bytes.with_capacity(4096)
+    push_panel_start(mut start, site, src, view.index, f)
+    let end = std.bytes.Bytes.with_capacity(4096)
+    push_panel_end(mut end, site, src, view.index, f)
+    let panel = Panel { start: start.into_str() ?? "", end: end.into_str() ?? "" }
+    docs_around(site, src, f, titles_of(site, src, at), own_layout(site), panel, view.body.html)
 }
 
 /// `bloody.Theme.not_found` of the standard theme: a page of the docs that says nothing is at

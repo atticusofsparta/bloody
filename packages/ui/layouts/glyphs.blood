@@ -8,63 +8,95 @@ priv fn stroke(shape: str) -> str {
     "<svg class=\"bd-icon\" width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">$shape</svg>"
 }
 
-/// The finished page `html` with every shape its icons draw written once. A page holds hundreds of
-/// icons and few different ones: arrows, copy buttons, the marks of files. A shape used more than
-/// once goes to the top of the page, and each icon points there. The attributes all icons share
-/// are in the stylesheet.
-priv fn share_icons(move html: str) -> str {
+/// The shapes that the icons of a page draw, and how often.
+priv struct Shapes {
+    known: Map<str, u64>
+    drawn: Vec<str>
+    uses: Vec<u64>
+}
+
+/// An icon in a part of a page: where it starts and ends, and the place of its shape in `Shapes`.
+@derive(Copy)
+priv struct Placed {
+    from: u64
+    to: u64
+    shape: u64
+}
+
+/// The icons in `part`, with their shapes counted in `shapes`.
+priv fn icons_in(part: str, mut shapes: Shapes) -> Vec<Placed> {
     let sample = stroke("")
     let open = sample[..sample.len() - 6]
-    let known: Map<str, u64> = Map.new()
-    let shapes: Vec<str> = []
-    let uses: Vec<u64> = []
-    // Where each icon starts and ends, and which shape it has.
-    let icons: Vec<(u64, u64, u64)> = []
+    let icons: Vec<Placed> = []
     let from: u64 = 0
     loop {
-        let at = bloody.html.find_or_end(html, open, from)
-        if at >= html.len() { break }
+        let at = bloody.html.find_or_end(part, open, from)
+        if at >= part.len() { break }
         let start = at + open.len()
-        let end = bloody.html.find_or_end(html, "</svg>", start)
-        if end >= html.len() { break }
-        let shape = html[start..end]
-        let which = known.lookup(shape) ?? shapes.len()
-        if which == shapes.len() {
-            known.insert(shape.clone(), which)
-            shapes.push(shape.clone())
-            uses.push(0)
+        let end = bloody.html.find_or_end(part, "</svg>", start)
+        if end >= part.len() { break }
+        let shape = part[start..end]
+        let which = shapes.known.lookup(shape) ?? shapes.drawn.len()
+        if which == shapes.drawn.len() {
+            shapes.known.insert(shape.clone(), which)
+            shapes.drawn.push(shape.clone())
+            shapes.uses.push(0)
         }
-        uses[which] += 1
+        shapes.uses[which] += 1
         from = end + 6
-        icons.push((at, from, which))
+        icons.push(Placed { from: at, to: from, shape: which })
     }
-    if icons.len() == 0 { return html }
+    icons
+}
 
-    let out = std.bytes.Bytes.with_capacity(html.len())
-    let body = bloody.html.find_or_end(html, "<body>", 0)
-    let done = if body < icons[0].0 { body + 6 } else { 0 }
-    out.push_str(html[..done])
-    out.push_str("<svg style=\"display:none\">")
-    for i in 0..shapes.len() {
-        if uses[i] < 2 { continue }
-        out.push_str("<symbol id=\"bd:$i\" viewBox=\"0 0 16 16\">")
-        out.push_str(shapes[i])
-        out.push_str("</symbol>")
-    }
-    out.push_str("</svg>")
+/// Appends `part` from `from` on, with its `icons` as `share_icons` writes them.
+priv fn push_shared(mut out: std.bytes.Bytes, part: str, from: u64, icons: Vec<Placed>, shapes: Shapes) {
+    let done = from
     for icon in icons {
-        let which = icon.2
-        out.push_str(html[done..icon.0])
-        if uses[which] > 1 {
-            out.push_str("<svg class=\"bd-icon\" aria-hidden=\"true\"><use href=\"#bd:$which\"/></svg>")
+        let which = icon.shape
+        out.push_str(part[done..icon.from])
+        if shapes.uses[which] > 1 {
+            out.push_str("<svg class=\"bd-icon\" aria-hidden=\"true\"><use href=\"#bd:")
+            out.push_u64(which)
+            out.push_str("\"/></svg>")
         } else {
             out.push_str("<svg class=\"bd-icon\" viewBox=\"0 0 16 16\" aria-hidden=\"true\">")
-            out.push_str(shapes[which])
+            out.push_str(shapes.drawn[which])
             out.push_str("</svg>")
         }
-        done = icon.1
+        done = icon.to
     }
-    out.push_str(html[done..])
+    out.push_str(part[done..])
+}
+
+/// The finished page, `start` with `inside` and `end` after it, with every shape its icons draw
+/// written once. A page holds hundreds of icons and few different ones: arrows, copy buttons, the
+/// marks of files. A shape used more than once goes to the top of the page, and each icon points
+/// there. The attributes all icons share are in the stylesheet. The page comes in parts because a
+/// large one is not put together twice.
+priv fn share_icons(start: str, inside: str, end: str) -> str {
+    let shapes = Shapes { known: Map.new(), drawn: [], uses: [] }
+    let first = icons_in(start, mut shapes)
+    let second = icons_in(inside, mut shapes)
+    let third = icons_in(end, mut shapes)
+    let out = std.bytes.Bytes.with_capacity(start.len() + inside.len() + end.len())
+    let done: u64 = 0
+    if shapes.drawn.len() > 0 {
+        let body = bloody.html.find_or_end(start, "<body>", 0)
+        if body < start.len() && (first.len() == 0 || body < first[0].from) { done = body + 6 }
+        out.push_str(start[..done])
+        out.push_str("<svg style=\"display:none\">")
+        for i in 0..shapes.drawn.len() {
+            if shapes.uses[i] < 2 { continue }
+            out.push_str("<symbol id=\"bd:$i\" viewBox=\"0 0 16 16\">")
+            out.push_str(shapes.drawn[i])
+            out.push_str("</symbol>")
+        }
+        out.push_str("</svg>")
+    }
+    push_shared(mut out, start, done, first, shapes)
+    push_shared(mut out, inside, 0, second, shapes)
+    push_shared(mut out, end, 0, third, shapes)
     out.into_str() ?? ""
 }
 
