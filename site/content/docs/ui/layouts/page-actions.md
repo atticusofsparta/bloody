@@ -1,6 +1,6 @@
 ---
 title: Page actions
-description: Copies the page as Markdown, and opens it as text, in an assistant or in the editor.
+description: Copies the page as Markdown, opens it as text, in an assistant or in the editor, and leads to the repository.
 ---
 
 :::frame[Page actions]{site=window page="/docs/guide/install" part=".bd-split" open=".bd-split .bd-menu" height=520}
@@ -20,6 +20,7 @@ included in a form that reads well without them.
 | `Options.assistants: false` | Leaves out Claude and ChatGPT |
 | `Site.origin` | The address of the site, which those two need |
 | `Site.edit_url` | Adds the link to edit the page |
+| `Site.github` | Adds a button beside them that leads to the repository |
 
 The links to assistants hand over a question with the page's address in it. Nothing is sent before a reader follows one.
 
@@ -35,6 +36,7 @@ button says when the text was copied, or that it could not be.
 | `.bd-split` | The two buttons |
 | `.bd-copy-page` | The one that copies. `data-state` is `done` or `failed` for a moment |
 | `.bd-split .bd-menu` | The menu |
+| `.bd-repo` | The button to the repository |
 
 ## Replace it
 
