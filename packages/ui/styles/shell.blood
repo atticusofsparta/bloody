@@ -3,17 +3,22 @@ namespace bloody.ui
 /// The window: the panel on its ground, the frame that rounds it, the bar on it, and the top
 /// bar and drawer of small screens.
 ///
-/// The document scrolls, not the panel. `.bd-shell::before` is a fixed frame whose shadow
-/// covers the ground around the panel, so its corners stay round wherever the page is.
-priv const SHELL_STYLE: str = r#":root { --bd-side: var(--bd-sidebar); }
-.bd-shell { display: grid; grid-template-columns: var(--bd-side) minmax(0, 1fr); }
-.bd-shell::before { content: ""; position: fixed; z-index: 5; pointer-events: none; inset-block: var(--bd-top) var(--bd-gap); inset-inline: var(--bd-side) var(--bd-gap); border-radius: var(--bd-radius-panel); box-shadow: 0 0 0 4rem var(--bd-ground); }
-.bd-panel { grid-column: 2; min-width: 0; min-height: calc(100vh - var(--bd-top) - var(--bd-gap)); min-height: calc(100dvh - var(--bd-top) - var(--bd-gap)); margin-block: var(--bd-gap); margin-inline-end: var(--bd-gap); border-radius: var(--bd-radius-panel); background: var(--bd-panel); container: bd-panel / inline-size; }
-:root[data-ready] .bd-shell { transition: grid-template-columns 200ms cubic-bezier(0.3, 0, 0.1, 1); }
-:root[data-ready] .bd-shell::before { transition: inset 200ms cubic-bezier(0.3, 0, 0.1, 1); }
+/// The document scrolls, not the panel. `.bd-shell::before` and `::after` are a fixed frame of two
+/// pieces whose shadow covers the ground around the panel, so its corners stay round wherever the
+/// page is. The piece at the sidebar can move with it while the other stays.
+priv const SHELL_STYLE: str = r#".bd-shell::before, .bd-shell::after { content: ""; position: fixed; z-index: 5; pointer-events: none; inset-block: var(--bd-top) var(--bd-gap); width: 60vw; box-shadow: 0 0 0 4rem var(--bd-ground); }
+.bd-shell::before { inset-inline-start: var(--bd-sidebar); border-start-start-radius: var(--bd-radius-panel); border-end-start-radius: var(--bd-radius-panel); clip-path: inset(-4rem 0 -4rem -4rem); }
+.bd-shell::after { inset-inline-end: var(--bd-gap); border-start-end-radius: var(--bd-radius-panel); border-end-end-radius: var(--bd-radius-panel); clip-path: inset(-4rem -4rem -4rem 0); }
+[dir="rtl"] .bd-shell::before { clip-path: inset(-4rem -4rem -4rem 0); }
+[dir="rtl"] .bd-shell::after { clip-path: inset(-4rem 0 -4rem -4rem); }
+.bd-panel { min-width: 0; min-height: calc(100vh - var(--bd-top) - var(--bd-gap)); min-height: calc(100dvh - var(--bd-top) - var(--bd-gap)); margin-block: var(--bd-gap); margin-inline-end: var(--bd-gap); border-radius: var(--bd-radius-panel); background: var(--bd-panel); container: bd-panel / inline-size; }
+.bd-shell > .bd-panel { position: relative; margin-inline-start: var(--bd-sidebar); border-radius: 0; }
+/* The panel and its bar go on under the sidebar: that is what shows where the sidebar was, while it moves */
+.bd-shell > .bd-panel::before, .bd-shell > .bd-panel > .bd-strip::before { content: ""; position: absolute; inset-block: 0; inset-inline-end: 100%; width: var(--bd-sidebar); background: var(--bd-panel); }
+.bd-shell > .bd-panel > .bd-strip::before { box-shadow: inherit; }
 
 /* The bar on the panel */
-.bd-strip { position: sticky; z-index: 4; inset-block-start: var(--bd-top); display: flex; align-items: center; gap: 0.5rem; height: var(--bd-bar); padding-inline: 0.625rem; border-radius: var(--bd-radius-panel) var(--bd-radius-panel) 0 0; background: var(--bd-panel); box-shadow: 0 1px 0 transparent; font-size: var(--bd-ui); line-height: 1.3; }
+.bd-strip { position: sticky; z-index: 4; inset-block-start: var(--bd-top); display: flex; align-items: center; gap: 0.5rem; height: var(--bd-bar); padding-inline: 0.625rem; background: var(--bd-panel); box-shadow: 0 1px 0 transparent; font-size: var(--bd-ui); line-height: 1.3; }
 :root[data-scrolled] .bd-strip { box-shadow: 0 1px 0 var(--bd-line); }
 .bd-crumbs { min-width: 0; }
 .bd-crumbs ol, .bd-crumbs-top ol { display: flex; align-items: center; min-width: 0; margin: 0; padding: 0; list-style: none; }
@@ -62,15 +67,23 @@ priv const SHELL_STYLE: str = r#":root { --bd-side: var(--bd-sidebar); }
 .bd-toc-menu .bd-sheet { width: 18rem; max-height: min(26rem, 70vh); overflow-y: auto; overscroll-behavior: contain; padding: 0.75rem 0.875rem; scrollbar-width: thin; scrollbar-color: var(--bd-active) transparent; }
 .bd-topbar { display: none; }
 
-/* The sidebar put away: its edge brings it back for a look */
+/* The sidebar put away: its edge brings it back for a look. `data-sliding` is there while the
+   script moves it, and until then it keeps the look it has beside the panel. */
 .bd-edge { display: none; }
+:root[data-sliding] { overflow-anchor: none; }
+/* A part on its way in from the side does not make the page wider */
+:root[data-sliding] .bd-shell { overflow-x: clip; }
 @media (min-width: 880px) {
-  :root[data-sidebar="closed"] { --bd-side: var(--bd-gap); }
-  :root[data-sidebar="closed"] .bd-edge { display: block; position: fixed; z-index: 9; inset-block: var(--bd-top) 0; inset-inline-start: 0; width: 0.75rem; }
-  :root[data-sidebar="closed"] .bd-sidebar { position: fixed; z-index: 10; inset-block: var(--bd-top) var(--bd-gap); inset-inline-start: var(--bd-gap); height: auto; width: var(--bd-sidebar); border: 1px solid var(--bd-line-strong); border-radius: var(--bd-radius-panel); background: var(--bd-panel); box-shadow: var(--bd-float); transform: translateX(calc(-100% - 2rem)); visibility: hidden; }
+  :root[data-sidebar="closed"] .bd-shell > .bd-panel { margin-inline-start: var(--bd-gap); }
+  :root[data-sidebar="closed"] .bd-shell::before { inset-inline-start: var(--bd-gap); }
+  :root[data-sidebar="closed"] .bd-sidebar { transform: translateX(calc(-100% - 2rem)); }
   :root[data-sidebar="closed"][dir="rtl"] .bd-sidebar { transform: translateX(calc(100% + 2rem)); }
-  :root[data-sidebar="closed"][data-ready] .bd-sidebar { transition: transform 180ms cubic-bezier(0.3, 0, 0.1, 1), visibility 180ms; }
-  :root[data-sidebar="closed"] .bd-edge:hover + .bd-sidebar, :root[data-sidebar="closed"] .bd-sidebar:hover { transform: none; visibility: visible; }
+  :root[data-sidebar="closed"]:not([data-sliding]) .bd-sidebar { z-index: 10; inset-block: var(--bd-top) var(--bd-gap); inset-inline-start: var(--bd-gap); height: auto; border: 1px solid var(--bd-line-strong); border-radius: var(--bd-radius-panel); background: var(--bd-panel); box-shadow: var(--bd-float); visibility: hidden; }
+  :root[data-sidebar="closed"][data-ready]:not([data-sliding]) .bd-sidebar { transition: transform 180ms cubic-bezier(0.3, 0, 0.1, 1), visibility 180ms; }
+  /* On its way out it lets go of the pointer, or it would come back at once for a look */
+  :root[data-sidebar="closed"][data-sliding] .bd-sidebar { pointer-events: none; }
+  :root[data-sidebar="closed"]:not([data-sliding]) .bd-edge { display: block; position: fixed; z-index: 9; inset-block: var(--bd-top) 0; inset-inline-start: 0; width: 0.75rem; }
+  :root[data-sidebar="closed"]:not([data-sliding]) .bd-edge:hover + .bd-sidebar, :root[data-sidebar="closed"]:not([data-sliding]) .bd-sidebar:hover { transform: none; visibility: visible; }
 }
 
 /* Small screens: a top bar on the ground, the panel under it, the sidebar as a drawer */
@@ -80,9 +93,9 @@ priv const SHELL_STYLE: str = r#":root { --bd-side: var(--bd-sidebar); }
   .bd-topbar .bd-brand { margin-inline-end: auto; }
   .bd-brand { min-height: 2.5rem; }
   .bd-topbar .bd-tap { width: 2.5rem; height: 2.5rem; color: var(--bd-ink); }
-  .bd-shell { display: block; }
-  .bd-shell::before { inset-inline: 0; border-end-start-radius: 0; border-end-end-radius: 0; }
-  .bd-panel { border-end-start-radius: 0; border-end-end-radius: 0; }
+  .bd-shell::before { inset-inline: 0; width: auto; border-radius: var(--bd-radius-panel) var(--bd-radius-panel) 0 0; clip-path: none !important; }
+  .bd-shell::after, .bd-shell > .bd-panel::before, .bd-shell > .bd-panel > .bd-strip::before { display: none; }
+  .bd-shell > .bd-panel { margin-inline-start: 0; }
   .bd-side-toggle { display: none; }
   .bd-strip { padding-inline: 0.625rem; }
   .bd-panel:not(.bd-no-toc) .bd-crumbs { display: none; }
