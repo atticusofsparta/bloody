@@ -90,10 +90,16 @@ priv fn look_at(site: Site, included: Vec<str>) -> Look needs { std.sys.Fs } {
     out
 }
 
-/// Looks again at the files that pages include, which are `included` now.
+/// Looks at the files that pages include, which are `included` now. Those that were included before stay as
+/// they were when they were looked at: they were read after that, and may have changed since.
 priv fn look_at_included(mut out: Look, included: Vec<str>) needs { std.sys.Fs } {
+    let before = out.included.clone()
     out.included.clear()
     for path in included {
+        if before.lookup(path) is .Some(mark) {
+            out.included.insert(path.clone(), mark)
+            continue
+        }
         // One that is not there may come.
         out.included.insert(path.clone(), mark_of(path, .Aside) ?? Mark { len: 0, modified: 0, use: .Aside })
     }
@@ -142,6 +148,20 @@ priv fn text_from(path: str, mut texts: Texts) -> str needs { std.sys.Fs } fails
     let text = read_text(path)?
     if texts.on { texts.kept.insert(path.clone(), text.clone()) }
     text
+}
+
+test "a file that is saved while the content is read is found by the next look" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s/docs")?
+        std.sys.write_text("/s/part.md", "half")?
+        let site = Site { theme: Theme.plain(), content: "/s/docs", public_dir: "", ui: "", ui_built: "" }
+        let look = look_at(site, ["/s/part.md"])
+        // It was read as it was at that look. The rest of it comes before the pages are done.
+        std.sys.write_text("/s/part.md", "all of it")?
+        look_at_included(mut look, ["/s/part.md", "/s/more.md"])
+        let found = changes(look, look_at(site, ["/s/part.md", "/s/more.md"]))
+        assert found.len() == 1 && found[0].path == "/s/part.md"
+    }
 }
 
 test "a look says what changed, came and went" {

@@ -240,3 +240,40 @@ test "a changed picture is asked for again, and any other file has the pages loa
         assert server.refresh() && told(mut server, rev).contains("\"reload\":true")
     }
 }
+
+/// A site from a file whose lines are its title, its content folder and `end`. Without the last, it was not
+/// saved to its end.
+priv fn site_said_by(files: Vec<File>) -> Made {
+    let lines = files[0].text.split("\n")
+    if lines.len() < 3 || lines[2] != "end" {
+        return Made { site: Site { theme: Theme.plain() }, problems: [Error { path: "site.txt", message: "has no end" }] }
+    }
+    Made { site: Site { title: lines[0].clone(), content: lines[1].clone(), public_dir: "/dev/public", theme: Theme.plain() } }
+}
+
+test "a file that describes the site makes it again, and is waited for while it is half saved" {
+    provide { std.sys.MemFs } {
+        let _ = dev_site()?
+        let file = "/dev/site.txt"
+        std.sys.write_text(file, "First\n/dev/docs\nend")?
+        let server = Server.new(describe(file, Described { make: .Some(site_said_by) }).site)
+        let _ = server.refresh()
+        assert !server.refresh() && server.known.title == "First"
+        // As the system tells of a change, and as it is found by looking.
+        for told_of in [true, false] {
+            let rev = rev_in(text_of(server.respond("/docs/one")))
+            let change = if told_of { "Told" } else { "Looked" }
+            std.sys.write_text(file, "")?
+            assert if told_of { refresh_quietly(mut server, [file.clone()]) } else { server.refresh() }
+            assert told(mut server, rev).contains("has no end")
+            // The pages that last loaded are still there.
+            assert server.respond("/docs/one").status == 200
+            std.sys.write_text(file, "$change\n/dev/docs\nend")?
+            assert if told_of { refresh_quietly(mut server, [file.clone()]) } else { server.refresh() }
+            assert server.errors.len() == 0 && server.known.title == change
+            // The title is on every page, so an open one loads again.
+            assert told(mut server, rev).contains("\"reload\":true")
+            assert !server.refresh()
+        }
+    }
+}
