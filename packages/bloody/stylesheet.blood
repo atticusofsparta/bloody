@@ -9,7 +9,7 @@ namespace bloody.css
 priv struct Need {
     /// Names that an element has, itself or one of those around it.
     all: Vec<u64> = []
-    /// Lists of choices, of which one each has to do: what is in `:is()` and `:where()`.
+    /// Lists of choices, of which one each has to do: what is in `:is()`, `:where()` and `:has()`.
     any: Vec<Vec<Need>> = []
     /// Matches only once the reader points at something or moves the focus.
     later: bool = false
@@ -21,10 +21,11 @@ priv struct Choice {
     need: Need
 }
 
-/// One declaration of a rule that sets custom properties, or all of them together where a rule sets
-/// none.
+/// One declaration.
 priv struct Line {
     text: str
+    /// The property.
+    name: str
     /// The custom property it sets.
     sets: Option<u64> = .None
     /// Those it reads.
@@ -44,7 +45,11 @@ priv struct Around {
     text: str
     /// The width in CSS pixels that the window has at least where this applies, or 0.
     least: u64 = 0
-    print: bool = false
+    /// Where this asks only for a window of this many pixels at most: that number.
+    most: u64 = 0
+    /// Of no use to `write_first`.
+    aside: bool = false
+    layer: bool = false
 }
 
 priv struct Rule {
@@ -60,6 +65,13 @@ priv struct Other {
     aside: bool = false
 }
 
+/// A name that a script can bring about.
+priv struct Said {
+    at: u64
+    /// The value of an attribute, which the script has to say too.
+    value: str = ""
+}
+
 /// A stylesheet in its parts.
 pub struct Sheet {
     priv items: Vec<Item> = []
@@ -69,7 +81,7 @@ pub struct Sheet {
     /// Custom properties.
     priv props: Map<str, u64> = Map.new()
     /// What a script calls an attribute or a class, with the names it stands for.
-    priv scripted: Map<str, Vec<u64>> = Map.new()
+    priv scripted: Map<str, Vec<Said>> = Map.new()
     /// Whether a selector asks for a value of the attribute.
     priv valued: Map<str, bool> = Map.new()
     /// The layers, in the order they first come in.
@@ -80,13 +92,26 @@ pub struct Sheet {
 pub struct Found {
     priv names: Vec<bool>
     priv props: Vec<bool>
+    /// The classes of `unseen` it has.
+    priv hidden: Vec<str> = []
+}
+
+/// The same text for everything found alike.
+pub fn Found.key(found: Found) -> str {
+    let out = std.bytes.Bytes.with_capacity(found.names.len() + found.props.len())
+    for one in found.names { out.push_byte(if one { '1' } else { '0' }) }
+    for one in found.props { out.push_byte(if one { '1' } else { '0' }) }
+    out.to_str() ?? ""
 }
 
 /// Which words, class names among them, the documents and scripts of a site hold.
 pub struct Words {
     /// How a class name starts that a theme calls its own, such as `bd-`.
     priv starts: Vec<str>
-    priv known: Map<str, bool> = Map.new()
+    /// Each word, with the number of the last text that held it.
+    priv known: Map<str, u64> = Map.new()
+    /// How many texts there were.
+    priv texts: u64 = 0
     /// The beginnings that scripts put names together from, such as `bd-badge-`.
     priv parts: Vec<str> = []
 }
@@ -281,8 +306,9 @@ priv fn place_of(mut sheet: Sheet, name: str) -> u64 {
     let at = sheet.names.len()
     sheet.names.insert(name.clone(), at)
     // `data-theme-choice` is `themeChoice` in a script.
-    let word = if name.starts_with(".") { name[1..].clone() } else if name.starts_with("[data-") { camel(name[6..bloody.html.find_or_end(name, "=", 0)]) } else { "" }
-    if word.len() > 0 { sheet.scripted.push_entry(word, at) }
+    let sign = bloody.html.find_or_end(name, "=", 0)
+    let word = if name.starts_with(".") { name[1..].clone() } else if name.starts_with("[data-") { camel(name[6..sign]) } else { "" }
+    if word.len() > 0 { sheet.scripted.push_entry(word, Said { at, value: name[std.num.min(sign + 1, name.len())..].clone() }) }
     at
 }
 
@@ -352,7 +378,7 @@ priv fn need_of(mut sheet: Sheet, selector: str) -> Need {
             if element { continue }
             if name == "hover" || name == "focus" || name == "focus-visible" || name == "focus-within" || name == "active" {
                 need.later = true
-            } else if name == "is" || name == "where" {
+            } else if name == "is" || name == "where" || name == "has" {
                 let any: Vec<Need> = []
                 for one in choices_in(inside) { any.push(need_of(mut sheet, one)) }
                 need.any.push(any)
@@ -402,6 +428,12 @@ priv fn least_width(condition: str) -> u64 {
     if least == UNKNOWN { 0 } else { least }
 }
 
+/// How wide the window may be for `condition` when that is all it asks for, or 0.
+priv fn most_width(condition: str) -> u64 {
+    if !condition.starts_with("@media (max-width:") || bloody.html.find_or_end(condition, ")", 0) + 1 != condition.len() { return 0 }
+    pixels(condition[18..condition.len() - 1])
+}
+
 /// `62rem` in whole pixels, at the usual 16 to a `rem`. 0 for a length this does not know.
 priv fn pixels(length: str) -> u64 {
     let text = length.trim()
@@ -437,12 +469,10 @@ priv fn reads_in(mut sheet: Sheet, text: str) -> Vec<u64> {
     out
 }
 
-/// The declarations in `body`: each on its own when some set a custom property.
+/// The declarations in `body`.
 priv fn lines_in(mut sheet: Sheet, body: str) -> Vec<Line> {
     let text = squeeze(body.trim(), true)
     while text.ends_with(";") { text = text[0..text.len() - 1].clone() }
-    if text.len() == 0 { return [] }
-    if !text.starts_with("--") && !text.contains(";--") { return [Line { text, reads: reads_in(mut sheet, text) }] }
     let out: Vec<Line> = []
     let i: u64 = 0
     while i < text.len() {
@@ -459,10 +489,11 @@ priv fn lines_in(mut sheet: Sheet, body: str) -> Vec<Line> {
             let reads = reads_in(mut sheet, line[value..])
             // A property without a value needs a space for one.
             if value == line.len() { line.push(" ") }
-            out.push(Line { text: line, sets: .Some(sets), reads })
+            out.push(Line { text: line, name: "", sets: .Some(sets), reads })
         } else if line.len() > 0 {
             let reads = reads_in(mut sheet, line)
-            out.push(Line { text: line, reads })
+            let name = line[0..name_end(line, 0)].clone()
+            out.push(Line { text: line, name, reads })
         }
         i = end + 1
     }
@@ -509,14 +540,16 @@ pub fn Sheet.read(css: str) -> Sheet {
         }
         if holds_rules(head) {
             let line = squeeze(head, true)
-            let print = line == "@media print"
+            // What the reader set in the system, and paper, is for the stylesheet itself.
+            let aside = line == "@media print" || line.contains("(forced-colors:active)") || line.contains("(prefers-reduced-motion:reduce)")
             let sized = head.starts_with("@media") || head.starts_with("@container")
             let rest = if head.starts_with("@container") && line.contains("(") { line[bloody.html.find_or_end(line, "(", 0)..].clone() } else { line.clone() }
             if head.starts_with("@layer ") {
                 let name = head[7..].trim().clone()
                 if !sheet.layers.contains(name) { sheet.layers.push(name) }
             }
-            sheet.items.push(.Open(Around { text: line, least: if sized { least_width(rest) } else { 0 }, print }))
+            let layer = head.starts_with("@layer")
+            sheet.items.push(.Open(Around { text: line.clone(), least: if sized { least_width(rest) } else { 0 }, most: most_width(line), aside, layer }))
             i = end + 1
             continue
         }
@@ -548,8 +581,9 @@ priv struct Wanted {
     names: Vec<bool>
     /// Which custom properties are read.
     props: Vec<bool>
-    /// Whether this is before the reader does anything.
+    /// Whether this is before the reader does anything, and how wide the window can be then.
     first: bool = false
+    width: u64 = 0
 }
 
 /// Whether `need` can be met where there are the names `has`.
@@ -567,10 +601,15 @@ priv fn is_wanted(one: Choice, wanted: Wanted) -> bool {
     !(wanted.first && one.need.later) && meets(one.need, wanted.names)
 }
 
-/// Whether `line` is something other than a custom property that nothing reads.
+/// Whether `line` is something other than a custom property that nothing reads. Of a first screen
+/// also what does not change it goes.
 priv fn is_read(line: Line, wanted: Wanted) -> bool {
-    match line.sets { .Some(prop) => wanted.props[prop], .None => true }
+    if line.sets is .Some(prop) { return wanted.props[prop] }
+    !(wanted.first && STILL.contains(" ${line.name} "))
 }
+
+/// Properties that show only once something moves or the reader does something.
+priv const STILL: str = " cursor interpolate-size overscroll-behavior overscroll-behavior-x overscroll-behavior-y scroll-behavior scroll-margin-top scroll-padding-top touch-action transition transition-delay transition-duration transition-property transition-timing-function user-select -webkit-user-select -webkit-tap-highlight-color "
 
 /// Adds the custom properties that the items `kept` read, and those that these read.
 priv fn follow(sheet: Sheet, kept: Vec<bool>, mut wanted: Wanted) {
@@ -596,42 +635,126 @@ priv fn follow(sheet: Sheet, kept: Vec<bool>, mut wanted: Wanted) {
 /// Appends the items `kept` to `out`, with what is `wanted` of each.
 priv fn push_items(mut out: std.bytes.Bytes, sheet: Sheet, kept: Vec<bool>, wanted: Wanted) {
     // Where the blocks begin that are open. One goes again if nothing comes into it.
-    let open: Vec<u64> = []
+    let open: Vec<Option<u64>> = []
+    let dead = if wanted.first { overruled(sheet, kept, wanted) } else { Map.new() }
     for i in 0..sheet.items.len() {
         if !kept[i] { continue }
         match sheet.items[i] {
-            .Rule(rule) => push_rule(mut out, rule, wanted)
+            .Rule(rule) => push_rule(mut out, rule, wanted, dead.get_view(i) ?? [])
             .Other(other) => out.push_str(other.text)
             .Open(around) => {
-                open.push(out.len())
+                if wanted.first && around.most + 1 >= wanted.width {
+                    open.push(.None)
+                    continue
+                }
+                open.push(.Some(out.len()))
                 out.push_str(around.text)
                 out.push_byte('{')
             }
             .Close => {
                 if open.len() == 0 { continue }
-                let from = open[open.len() - 1]
+                let last = open[open.len() - 1]
                 open.truncate(open.len() - 1)
-                if out.byte(out.len() - 1) == '{' { out.truncate(from) } else { out.push_byte('}') }
+                if last is .Some(from) {
+                    if out.byte(out.len() - 1) == '{' { out.truncate(from) } else { out.push_byte('}') }
+                }
             }
         }
     }
 }
 
-/// `rule` with the choices and the lines that are wanted, or nothing without either.
-priv fn push_rule(mut out: std.bytes.Bytes, rule: Rule, wanted: Wanted) {
-    let from = out.len()
+/// The choices of `rule` that are wanted, as they are written before its block.
+priv fn head_of(rule: Rule, wanted: Wanted) -> str {
+    let out = std.bytes.Bytes.with_capacity(64)
     for one in rule.choices {
         if !is_wanted(one, wanted) { continue }
-        if out.len() > from { out.push_byte(',') }
+        if out.len() > 0 { out.push_byte(',') }
         out.push_str(one.text)
     }
-    if out.len() == from { return }
+    out.to_str() ?? ""
+}
+
+/// The declarations that a later rule for the same elements sets again wherever the page is shown:
+/// their places by that of their item.
+priv fn overruled(sheet: Sheet, kept: Vec<bool>, wanted: Wanted) -> Map<u64, Vec<u64>> {
+    let dead: Map<u64, Vec<u64>> = Map.new()
+    // What the rules seen so far, from the end, set for a selector without a condition.
+    let later: Map<str, Vec<str>> = Map.new()
+    // For the blocks around the item, from the outside: whether each always applies.
+    let around: Vec<bool> = []
+    let n = sheet.items.len()
+    for back in 0..n {
+        let i = n - 1 - back
+        match sheet.items[i] {
+            .Close => around.push(kept[i] && always_open(sheet, i, wanted))
+            .Open(_) => around.truncate(around.len() - std.num.min(1, around.len()))
+            .Other(_) => {}
+            .Rule(rule) => {
+                if !kept[i] { continue }
+                let head = head_of(rule, wanted)
+                let always = around.all { one => one }
+                let gone: Vec<u64> = []
+                let known = later.get_view_str(head) ?? []
+                for k in 0..rule.lines.len() {
+                    let line = rule.lines[k]
+                    let again = known.any { other => covers(other, line.name) }
+                    if again && line.name.len() > 0 && !line.text.contains("!important") { gone.push(k) }
+                }
+                if gone.len() > 0 { dead.insert(i, gone) }
+                if !always { continue }
+                for line in rule.lines {
+                    if line.name.len() > 0 && is_plain(line.text) { later.push_entry(head.clone(), line.name.clone()) }
+                }
+            }
+        }
+    }
+    dead
+}
+
+/// Whether the block that ends at `close` applies wherever the page is shown. One of a layer does not
+/// count: what is in it can lose to a rule before it.
+priv fn always_open(sheet: Sheet, close: u64, wanted: Wanted) -> bool {
+    let deep: u64 = 0
+    let i = close
+    while i > 0 {
+        i -= 1
+        match sheet.items[i] {
+            .Close => deep += 1
+            .Open(around) => {
+                if deep == 0 { return !around.layer && around.most + 1 >= wanted.width }
+                deep -= 1
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Whether every browser knows the value of the declaration `text`, so that it surely counts.
+priv fn is_plain(text: str) -> bool {
+    !text.contains("(") && !text.contains("dvh") && !text.contains("svh") && !text.starts_with("text-") && !text.starts_with("content-")
+}
+
+/// Whether setting `later` leaves nothing of `name`, set before it.
+priv fn covers(later: str, name: str) -> bool {
+    if later == name { return true }
+    if !name.starts_with(later) || !name[later.len()..].starts_with("-") { return false }
+    for word in ["padding", "margin", "inset"] { if later.starts_with(word) { return true } }
+    false
+}
+
+/// `rule` with the choices and the lines that are wanted and not `dead`, or nothing without either.
+priv fn push_rule(mut out: std.bytes.Bytes, rule: Rule, wanted: Wanted, dead: Vec<u64>) {
+    let head = head_of(rule, wanted)
+    if head.len() == 0 { return }
+    let from = out.len()
+    out.push_str(head)
     out.push_byte('{')
     let inside = out.len()
-    for line in rule.lines {
-        if !is_read(line, wanted) { continue }
+    for i in 0..rule.lines.len() {
+        if !is_read(rule.lines[i], wanted) || dead.contains(i) { continue }
         if out.len() > inside { out.push_byte(';') }
-        out.push_str(line.text)
+        out.push_str(rule.lines[i].text)
     }
     if out.len() == inside { out.truncate(from) } else { out.push_byte('}') }
 }
@@ -655,6 +778,7 @@ pub fn Words.new(starts: Vec<str>) -> Words { Words { starts: starts.clone() } }
 
 /// Notes the names in `text`, a document or a script.
 pub fn Words.look(mut words: Words, text: str) {
+    words.texts += 1
     for start in words.starts.clone() {
         if start.len() == 0 { continue }
         let at = bloody.html.find_or_end(text, start, 0)
@@ -663,18 +787,30 @@ pub fn Words.look(mut words: Words, text: str) {
             // A name goes on to its left in what only holds the letters, such as `my-bd-list`, and
             // there it is another's. A custom property is one of these with two dashes before it.
             let name = text[at..end]
+            // What a selector in a script looks for, and what a text says about a class, is not one.
+            let sought = at > 1 && text.byte(at - 1) == '.' && !is_name(text.byte(at - 2))
+            if sought {
+                at = bloody.html.find_or_end(text, start, end)
+                continue
+            }
             if name.ends_with("-") {
                 if name.len() > start.len() && !words.parts.contains(name) { words.parts.push(name.clone()) }
-            } else if !words.known.contains_str(name) {
-                words.known.insert(name.clone(), true)
+            } else {
+                words.known.insert(name.clone(), words.texts)
             }
             at = bloody.html.find_or_end(text, start, end)
         }
     }
 }
 
-/// Notes `name` itself.
-pub fn Words.add(mut words: Words, name: str) { words.known.insert(name.clone(), true) }
+/// Whether some text held `name`.
+pub fn Words.has(words: Words, name: str) -> bool { words.known.contains_str(name) }
+
+/// Whether the last text did.
+pub fn Words.just_had(words: Words, name: str) -> bool {
+    if words.known.get_view_str(name) is .Some(text) { return text == words.texts }
+    false
+}
 
 /// Whether `name` is some other's, or one that a document or a script holds.
 priv fn Words.knows(words: Words, name: str) -> bool {
@@ -736,8 +872,16 @@ priv fn note_script(sheet: Sheet, mut found: Found, script: str) {
         }
         let end = name_end(script, i)
         let word = script[i..end]
+        // A script that looks for `.name` or `#name` brings about neither.
+        let sought = i > 1 && (script.byte(i - 1) == '.' || script.byte(i - 1) == '#') && !is_name(script.byte(i - 2)) && script.byte(i - 2) != ')'
+        if sought {
+            i = end
+            continue
+        }
         if sheet.scripted.get_view_str(word) is .Some(places) {
-            for at in places { found.names[at] = true }
+            for one in places {
+                if one.value.len() == 0 || script.contains(one.value) { found.names[one.at] = true }
+            }
         }
         if word.starts_with("--") {
             if sheet.props.get_view_str(word) is .Some(at) { found.props[at] = true }
@@ -748,7 +892,8 @@ priv fn note_script(sheet: Sheet, mut found: Found, script: str) {
 
 /// What `html`, a document up to some point, has of the names in `sheet`. What is not shown
 /// at first is passed over: closed rows and dialogs, templates, and the inside of the elements
-/// that have one of the classes `unseen`.
+/// that have one of the classes `unseen`. That can also have attributes, such as `[data-late`, whose
+/// rules are left for later.
 pub fn Sheet.look(sheet: Sheet, html: str, unseen: Vec<str>) -> Found {
     let found = Found { names: [], props: [] }
     for _ in 0..sheet.names.len() { found.names.push(false) }
@@ -821,7 +966,10 @@ pub fn Sheet.look(sheet: Sheet, html: str, unseen: Vec<str>) -> Found {
                 for class in value.split(" ") {
                     if class.len() == 0 { continue }
                     note(sheet, mut found, ".$class")
-                    if unseen.contains(class) { hidden = true }
+                    if unseen.contains(class) {
+                        hidden = true
+                        if !found.hidden.contains(class) { found.hidden.push(class.clone()) }
+                    }
                 }
             } else if value.contains("--") {
                 note_script(sheet, mut found, value)
@@ -839,6 +987,11 @@ pub fn Sheet.look(sheet: Sheet, html: str, unseen: Vec<str>) -> Found {
             row_end = element_end(html, tag, i) ?? 0
         }
     }
+    for name in unseen {
+        for one in [name.clone(), ".$name"] {
+            if sheet.names.get_view_str(one) is .Some(at) { found.names[at] = false }
+        }
+    }
     found
 }
 
@@ -846,7 +999,7 @@ pub fn Sheet.look(sheet: Sheet, html: str, unseen: Vec<str>) -> Found {
 /// pixels, before the reader does anything. In the order of the stylesheet, so the page looks the
 /// same when that comes after them. `base` is the address of the folder the stylesheet is in.
 pub fn Sheet.write_first(sheet: Sheet, found: Found, width: u64, base: str) -> str {
-    let wanted = Wanted { names: found.names.clone(), props: found.props.clone(), first: true }
+    let wanted = Wanted { names: found.names.clone(), props: found.props.clone(), first: true, width }
     let kept: Vec<bool> = []
     let motions: Vec<u64> = []
     // How many blocks deep this is inside one that does not apply.
@@ -854,7 +1007,7 @@ pub fn Sheet.write_first(sheet: Sheet, found: Found, width: u64, base: str) -> s
     for i in 0..sheet.items.len() {
         kept.push(match sheet.items[i] {
             .Open(around) => {
-                if shut > 0 || around.print || around.least >= width { shut += 1 }
+                if shut > 0 || around.aside || around.least >= width { shut += 1 }
                 shut == 0
             }
             .Close => {
@@ -883,6 +1036,7 @@ pub fn Sheet.write_first(sheet: Sheet, found: Found, width: u64, base: str) -> s
     for i in motions {
         if sheet.items[i] is .Other(other) { if css.contains(other.name) { css.push(other.text) } }
     }
+    for class in found.hidden { css.push(".$class{display:none}") }
     // In a page the end of a `style` element is the end, wherever it is written.
     rebase(css, base).replace("</", "<\\/")
 }

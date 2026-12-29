@@ -61,7 +61,7 @@ test "a name that a script puts together counts as there" {
 
 test "one of the choices in brackets is enough" {
     let css = ":is(.x-a, .x-b) li { top: 0 } :where(.x-b) li { top: 1px } p:not(.x-b) { top: 2px } p:has(.x-b) { top: 3px }"
-    assert used(css, "<ul class=x-a>") == ":is(.x-a,.x-b) li{top:0}p:not(.x-b){top:2px}p:has(.x-b){top:3px}"
+    assert used(css, "<ul class=x-a>") == ":is(.x-a,.x-b) li{top:0}p:not(.x-b){top:2px}"
 }
 
 test "a custom property goes when nothing reads it, and stays when a page does" {
@@ -84,7 +84,9 @@ test "what needs the reader comes later" {
 
 test "what a window of that width does not use comes later" {
     let css = "@media (min-width: 880px) { a { top: 0 } } @media (max-width: 879.98px) { a { top: 1px } } @container box (min-width: 61rem) { a { top: 2px } } @container (min-width: 40rem) { a { top: 3px } } @media print { a { top: 4px } }"
-    assert first(css, "<a>") == "@media (max-width:879.98px){a{top:1px}}@container (min-width:40rem){a{top:3px}}"
+    // What asks for nothing more than such a window needs no block around it.
+    assert first(css, "<a>") == "a{top:1px}@container (min-width:40rem){a{top:3px}}"
+    assert first("@media (max-width: 400px) { a { top: 0 } } @media (max-width: 1000px) and (hover) { a { top: 1px } }", "<a>") == "@media (max-width:400px){a{top:0}}@media (max-width:1000px) and (hover){a{top:1px}}"
     // Anything that could still apply is there.
     assert first("@media (min-width: 900px), (hover) { a { top: 0 } } @media not (min-width: 900px) { a { top: 1px } }", "<a>").len() > 80
 }
@@ -94,6 +96,8 @@ test "an attribute counts with its value, and with what a script in the page may
     let page = "<html data-kind=\"docs\"><a href=\"/\">"
     assert first(css, page) == "[data-kind=docs] a{top:1px}a[href^=\"/\"]{top:4px}"
     assert first(css, "$page<script>d.theme = 'dark'; d.sideOpen = ''</script>").contains("[data-side-open] a{top:3px}")
+    // A value that the script does not hold is one it cannot set.
+    assert !first(css, "$page<script>d.theme = d.kind</script>").contains("dark")
     assert first(css, "$page<script>d.theme = 'dark'</script>").contains("[data-theme=\"dark\"] a{top:2px}")
 }
 
@@ -102,7 +106,7 @@ test "what is closed is passed over, and what follows it is not" {
     assert first(css, "<details><summary><a></a></summary><b></b><details open><b></b></details></details><i>") == "a{top:0}i{top:2px}"
     assert first(css, "<details open><summary><a></a></summary><b></b></details><i>") == "a{top:0}b{top:1px}i{top:2px}"
     assert first(css, "<dialog><b></b></dialog><template><b></b></template><style>b</style><!-- <b> --><i>") == "i{top:2px}"
-    assert first(css, "<aside class=\"drawer\"><aside><b></b></aside><b></b></aside><i>") == "i{top:2px}"
+    assert first(css, "<aside class=\"drawer\"><aside><b></b></aside><b></b></aside><i>") == "i{top:2px}.drawer{display:none}"
     // Without its end tag nothing is passed over.
     assert first(css, "<dialog><b></b><i>") == "b{top:1px}i{top:2px}"
 }
@@ -136,6 +140,34 @@ test "a stylesheet cannot end the element it is in" {
 }
 
 test "a movement comes with the rule that names it" {
-    let css = "@keyframes go { to { top: 0 } } @keyframes stay { to { top: 0 } } a { animation: go 1s }"
+    let css = "@keyframes go { to { top: 0 } } @keyframes stay { to { top: 0 } } a { animation: go 1s; transition: top 1s; cursor: pointer }"
     assert first(css, "<a>") == "a{animation:go 1s}@keyframes go{to{top:0}}"
+}
+
+test "what is set again is sent once" {
+    let css = "a { top: 0; padding: 1px 2px; left: 0 } @media (max-width: 1000px) { a { top: 1px; padding: 3px } } b { top: 0 }"
+    assert first(css, "<a>") == "a{left:0}a{top:1px;padding:3px}"
+    // Not where the later rule asks for more, is of a layer, or may not be known to the browser.
+    assert first("a { top: 0 } @media (max-width: 400px) { a { top: 1px } }", "<a>") == "a{top:0}@media (max-width:400px){a{top:1px}}"
+    assert first("a { top: 0 } @layer x { a { top: 1px } }", "<a>") == "a{top:0}@layer x{a{top:1px}}"
+    assert first("a { height: 1px } a { height: 100dvh } a { color: red } a { color: light-dark(red, blue) }", "<a>").contains("a{height:1px}a{height:100dvh}a{color:red}")
+    assert first("a { top: 0 !important } a { top: 1px }", "<a>") == "a{top:0 !important}a{top:1px}"
+    // Other elements may match the other selector, so nothing follows from that.
+    assert first("a { top: 0 } a, b { top: 1px }", "<a><b>") == "a{top:0}a,b{top:1px}"
+}
+
+test "what the reader set in the system waits for the stylesheet" {
+    let css = "a { top: 0 } @media (forced-colors: active) { a { border: 1px solid } } @media (prefers-reduced-motion: reduce) { a { animation: none } }"
+    assert first(css, "<a>") == "a{top:0}"
+}
+
+test "what is not shown at first is hidden, and has no other rules" {
+    assert first(".drawer { top: 0 } .drawer .c { top: 1px } .c { top: 2px } [data-late] .c { top: 3px }", "<html data-late><i class=\"c\"><div class=\"drawer\"><i class=\"c\"></i></div>") == ".c{top:2px}[data-late] .c{top:3px}.drawer{display:none}"
+}
+
+test "a name that is only looked for is not there" {
+    let css = ".x-a { top: 0 } .x-b { top: 1px } .x-c { top: 2px }"
+    assert used(css, "<script>all('.x-a, div > .x-b').length; el.className = 'x-c'</script>") == ".x-c{top:2px}"
+    assert used(css, "<p>The rule <code>.x-a { top: 0 }</code></p>") == ""
+    assert first(css, "<script>doc.querySelector('.x-a').classList.add('x-b')</script>") == ".x-b{top:1px}"
 }
