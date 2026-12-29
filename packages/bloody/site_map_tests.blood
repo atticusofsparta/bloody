@@ -20,4 +20,35 @@ test "llms.txt ends with the pages the program draws, but for the home page" {
     assert !site.llms(src, false).contains("Other pages")
 }
 
+test "llms.txt says what its links are, and where the text of all pages is" {
+    let page = Page { url: "/docs/a", file: "a.md", title: "A", description: "", icon: "", full: false, body: std.text.repeat("word ", 1000) }
+    let site = Site { title: "Tidy", description: "Keeps order.", theme: Theme.plain(), origin: "https://example.com" }
+    let src = Source { base_url: "/docs", pages: [page.clone()], tree: [] }
+    assert site.llms(src, false) == "# Tidy\n\n> Keeps order.\n\nThe links to pages lead to Markdown. https://example.com/llms-full.txt has the text of all pages in one file of about 5 kB.\n\n## Pages\n\n- [A](https://example.com/docs/a.md)\n"
+    page.tags = [bloody.search.ASIDE]
+    src.pages.push(page)
+    assert site.llms(src, false).contains("has the text of all guides in one file")
+}
+
+test "a long llms.txt names a file for each part, and no page is lost" {
+    let site = Site { title: "Tidy", theme: Theme.plain(), root: "/tidy" }
+    let pages: Vec<Page> = []
+    for i in 0..1500u64 {
+        let part = if i < 1200 { "Guide" } else { "指南" }
+        pages.push(Page { url: "/tidy/docs/p$i", file: "p$i.md", title: "Page $i", description: "What the page with the number $i is about", icon: "", full: false, body: "", trail: [part] })
+    }
+    let src = Source { base_url: "/tidy/docs", pages, tree: [] }
+    let parts = site.llms_parts(src)
+    let index = site.llms(src, false)
+    assert index.len() < 1000 && index.contains("- [Guide](/tidy/llms/guide.txt): ") && index.contains("- [Guide, part 2](/tidy/llms/guide-2.txt): ")
+    let found: u64 = 0
+    for part in parts {
+        assert part.text.len() < 51000 && index.contains("](/tidy/${part.path}): ")
+        found += part.text.split("\n- [").len() - 1
+    }
+    assert found == 1500 && parts.any(|p| p.path == "llms/pages.txt")
+    src.pages.truncate(3)
+    assert site.llms_parts(src).len() == 0 && site.llms(src, false).contains("[Page 2]")
+}
+
 priv fn empty_page(_site: Site, _src: Source) -> str { "" }

@@ -410,6 +410,12 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
     if path == "$base/llms.txt" { return text_reply(200, "text/plain; charset=utf-8", here.llms(s.sources[which], false)) }
     if path == "$base/llms-full.txt" { return text_reply(200, "text/plain; charset=utf-8", here.llms(s.sources[which], true)) }
 
+    if path.starts_with("$base/llms/") {
+        for file in here.llms_parts(s.sources[which]) {
+            if path == "$base/${file.path}" { return text_reply(200, "text/plain; charset=utf-8", file.text) }
+        }
+    }
+
     let url = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
     if s.sources[which].find(url) is .Some(index) {
         let body = page_body(mut s, which, index)
