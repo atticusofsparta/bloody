@@ -1,0 +1,417 @@
+// Small sites in the format of each tool, moved whole.
+namespace bloody.migrate
+
+test "Fumadocs: folders in brackets, `...` and a component of its own" {
+    let made = whole(files_in(r##"=== package.json
+{ "name": "tidy-docs", "dependencies": { "fumadocs-ui": "16.0.0", "next": "16.0.0" } }
+=== source.config.ts
+import { defineConfig, defineDocs } from 'fumadocs-mdx/config';
+import remarkMath from 'remark-math';
+export const docs = defineDocs({ dir: 'content/docs' });
+export default defineConfig({ mdxOptions: { remarkPlugins: [remarkMath] } });
+=== lib/source.ts
+import { docs } from 'fumadocs-mdx:collections/server';
+import { loader } from 'fumadocs-core/source';
+export const source = loader({ baseUrl: '/docs', source: docs.toFumadocsSource() });
+=== lib/layout.shared.tsx
+import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
+import { BookIcon } from 'lucide-react';
+export function baseOptions(): BaseLayoutProps {
+  return {
+    nav: { title: (<><Logo /> Tidy</>) },
+    githubUrl: 'https://github.com/ada/tidy',
+    links: [
+      { icon: <BookIcon />, text: 'Blog', url: '/blog' },
+      { type: 'menu', text: 'More', items: [{ text: 'Chat', url: 'https://chat.example.com' }] },
+    ],
+  };
+}
+=== app/layout.tsx
+import type { Metadata } from 'next';
+export const metadata: Metadata = { title: { default: 'Tidy', template: '%s' }, description: 'Files in order', metadataBase: new URL('https://tidy.example.com') };
+=== app/global.css
+:root { --color-fd-primary: hsl(210, 80%, 45%); }
+.dark { --color-fd-primary: hsl(210, 80%, 70%); }
+=== content/docs/meta.json
+{ "pages": ["index", "---[Rocket]Start---", "install", "guides", "...", "[Status](https://status.example.com)", "gone"] }
+=== content/docs/index.mdx
+---
+title: Welcome
+description: What Tidy does.
+icon: Home
+---
+import { Callout } from 'fumadocs-ui/components/callout';
+import { DemoTable } from '@/components/demo-table';
+
+<Callout type="info">Read [how to install](/docs/install#on-linux) or [the guide](./guides/rules.mdx).</Callout>
+
+<DemoTable rows={3} />
+
+The area is $r^2 \pi$.
+=== content/docs/install.mdx
+---
+title: Install
+---
+
+```package-install
+npm i tidy
+```
+
+## On Linux
+
+<include>./_shared.mdx</include>
+
+<ImageZoom src="/window.png" alt="The window" />
+=== content/docs/_shared.mdx
+Nothing is moved **before** you say so.
+=== content/docs/guides/meta.json
+{ "title": "Guides", "icon": "BookOpen", "defaultOpen": true }
+=== content/docs/guides/rules.mdx
+---
+title: Rules
+---
+
+A rule is a line.
+=== content/docs/(extra)/faq.mdx
+---
+title: Questions
+---
+
+<Accordions><Accordion title="Does it delete?">No.</Accordion></Accordions>
+=== public/window.png
+-
+"##))
+    assert sidebar_of(made, "en") == r##"Welcome /docs
+-- Start
+Install /docs/install
+Guides/ 
+  Rules /docs/guides/rules
+Extra/ 
+  Questions /docs/faq
+Status https://status.example.com
+"##
+    assert made_file(made, "bloody.json").contains(r##""links": [
+    { "text": "Blog", "url": "https://tidy.example.com/blog", "icon": "book" },
+    { "text": "More", "items": [{ "text": "Chat", "url": "https://chat.example.com" }] }
+  ]"##)
+    assert made_file(made, "bloody.json").contains(r##""accent": "light-dark(hsl(210, 80%, 45%), hsl(210, 80%, 70%))""##)
+    assert made_file(made, "content/docs/index.md").contains(r##"Read [how to install](./install.md#on-linux) or [the guide](./guides/rules.md)."##)
+    assert made_file(made, "content/docs/install.md").contains(r##"::include(./_shared.md)"##)
+    assert made_file(made, "MIGRATION.md").contains(r##"### content/docs/index.md
+
+- Line 11: `<DemoTable>` is a component of your own or of a package (`content/docs/index.mdx:11`)"##)
+    assert made_file(made, "MIGRATION.md").contains(r##"- `content/docs/meta.json:1`: `pages` lists `gone`, and there is no such page or folder"##)
+}
+
+test "Docusaurus: versions, two sidebars and a second language" {
+    let made = whole(files_in(r##"=== docusaurus.config.ts
+import type {Config} from '@docusaurus/types';
+import {themes} from 'prism-react-renderer';
+const config: Config = {
+  title: 'Tidy',
+  tagline: 'Files in order',
+  url: 'https://tidy.example.com',
+  baseUrl: '/',
+  organizationName: 'ada',
+  projectName: 'tidy',
+  i18n: { defaultLocale: 'en', locales: ['en', 'de'], localeConfigs: { de: { label: 'Deutsch' } } },
+  presets: [['classic', { docs: { sidebarPath: './sidebars.ts' }, blog: false, theme: { customCss: './src/css/custom.css' } }]],
+  themeConfig: {
+    navbar: { title: 'Tidy', items: [{ type: 'docSidebar', sidebarId: 'main', label: 'Guide' }, { type: 'docSidebar', sidebarId: 'api', label: 'API' }, { type: 'docsVersionDropdown' }] },
+    footer: { copyright: `Copyright © ${new Date().getFullYear()} Ada` },
+  },
+};
+export default config;
+=== sidebars.ts
+import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
+const sidebars: SidebarsConfig = {
+  main: ['intro', { type: 'category', label: 'Guides', link: { type: 'generated-index' }, items: [{ type: 'autogenerated', dirName: 'guides' }] }],
+  api: [{ 'Commands': ['api/sort', 'api/undo'] }],
+};
+export default sidebars;
+=== versions.json
+["1.0"]
+=== docs/intro.md
+---
+slug: /
+---
+# Introduction
+
+Next.
+=== docs/guides/_category_.json
+{ "label": "Guides", "position": 2 }
+=== docs/guides/02-rules.md
+# Rules
+
+See [install](01-install.md).
+=== docs/guides/01-install.md
+# Install
+=== docs/api/sort.md
+# tidy sort
+=== docs/api/undo.md
+# tidy undo
+=== versioned_docs/version-1.0/intro.md
+---
+slug: /
+---
+# Introduction
+
+Version one. See [sort](./api/sort.md).
+=== versioned_docs/version-1.0/api/sort.md
+# tidy sort
+=== versioned_sidebars/version-1.0-sidebars.json
+{ "main": ["intro", { "type": "category", "label": "Commands", "items": ["api/sort"] }] }
+=== i18n/de/docusaurus-plugin-content-docs/version-1.0/intro.md
+---
+slug: /
+---
+# Einführung
+
+Siehe [sort](./api/sort.md).
+=== src/css/custom.css
+:root { --ifm-color-primary: #2e8555; }
+"##))
+    assert sidebar_of(made, "en") == r##"[Next version]
+[Guide]
+Introduction /docs/next
+Guides/ 
+  Install /docs/next/guides/install
+  Rules /docs/next/guides/rules
+[API]
+Commands/ 
+  tidy sort /docs/next/api/sort
+  tidy undo /docs/next/api/undo
+[1.0 version]
+Introduction /docs
+Commands/ 
+  tidy sort /docs/api/sort
+"##
+    assert sidebar_of(made, "de") == r##"[Next version]
+[Guide]
+Introduction /de/docs/next
+Guides/ 
+  Install /de/docs/next/guides/install
+  Rules /de/docs/next/guides/rules
+[API]
+Commands/ 
+  tidy sort /de/docs/next/api/sort
+  tidy undo /de/docs/next/api/undo
+[1.0 version]
+Einführung /de/docs
+Commands/ 
+  tidy sort /de/docs/api/sort
+"##
+    assert made_file(made, "bloody.json").contains(r##""locales": ["en", { "code": "de", "name": "Deutsch" }]"##)
+    assert made_file(made, "bloody.json").contains(r##"{ "from": "/docs/next/category/guides", "to": "/docs/next/guides/install" }"##)
+    assert made_file(made, "content/docs/de/index.md").contains(r##"Siehe [sort](../api/sort.md)."##)
+    assert made_file(made, "MIGRATION.md").contains(r##"- `docusaurus.config.ts:14`: `footer.copyright` is worked out by code there, which is not run"##)
+}
+
+test "Mintlify: tabs, groups, a snippet and an API" {
+    let made = whole(files_in(r##"=== docs.json
+{
+  "$schema": "https://mintlify.com/docs.json",
+  "theme": "mint",
+  "name": "Tidy",
+  "colors": { "primary": "#16A34A", "light": "#07C983", "dark": "#15803D" },
+  "favicon": "/favicon.svg",
+  "logo": { "light": "/logo/light.svg", "dark": "/logo/dark.svg" },
+  "navigation": {
+    "tabs": [
+      { "tab": "Guides", "groups": [
+        { "group": "Get started", "pages": ["index", "quickstart"] },
+        { "group": "Rules", "icon": "list", "pages": ["rules/basics", { "group": "More rules", "pages": ["rules/dates"] }] }
+      ] },
+      { "tab": "API", "groups": [{ "group": "Endpoints", "pages": ["GET /files", "api/errors"] }] }
+    ],
+    "global": { "anchors": [{ "anchor": "Community", "href": "https://chat.example.com", "icon": "comments" }] }
+  },
+  "navbar": { "links": [{ "label": "Support", "href": "mailto:hi@example.com" }], "primary": { "type": "button", "label": "Dashboard", "href": "https://app.example.com" } },
+  "footer": { "socials": { "github": "https://github.com/ada/tidy", "x": "https://x.com/ada" } },
+  "redirects": [{ "source": "/start", "destination": "/quickstart" }, { "source": "/old/:slug*", "destination": "/rules/:slug*" }],
+  "api": { "openapi": "openapi.json" }
+}
+=== openapi.json
+{ "openapi": "3.1.0", "info": { "title": "Tidy", "version": "1" }, "paths": { "/files": { "get": { "summary": "List files", "responses": { "200": { "description": "The files" } } } } } }
+=== favicon.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#16a34a"/></svg>
+=== logo/light.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#16a34a"/></svg>
+=== logo/dark.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#07c983"/></svg>
+=== index.mdx
+---
+title: "Welcome"
+description: "What Tidy does"
+---
+
+<CardGroup cols={2}>
+  <Card title="Quickstart" icon="rocket" href="/quickstart">Ten minutes.</Card>
+  <Card title="Rules" icon="list" href="/rules/basics">What goes where.</Card>
+</CardGroup>
+=== quickstart.mdx
+---
+title: "Quickstart"
+sidebarTitle: "Start"
+---
+import Shared from "/snippets/shared.mdx";
+
+<Steps>
+  <Step title="Install it">
+    <Shared name="Tidy" />
+  </Step>
+  <Step title="Run it" icon="play">
+    ```bash
+    tidy sort
+    ```
+  </Step>
+</Steps>
+
+<img src="/images/window.png" alt="The window" noZoom />
+=== rules/basics.mdx
+---
+title: "Basics"
+tag: "NEW"
+---
+
+<Check>It works.</Check>
+=== rules/dates.mdx
+---
+title: "Dates"
+---
+
+Dates.
+=== api/errors.mdx
+---
+title: "Errors"
+---
+
+<Expandable title="properties"><ResponseField name="code" type="integer">The number.</ResponseField></Expandable>
+=== snippets/shared.mdx
+{name} needs nothing else.
+=== images/window.png
+-
+"##))
+    assert sidebar_of(made, "en") == r##"[Guides]
+-- Get started
+Welcome /
+Start /quickstart
+-- Rules
+Basics /rules/basics
+More rules/ 
+  Dates /rules/dates
+[API]
+-- Endpoints
+Errors /api/errors
+Api Reference/ 
+  List files /api-reference/list
+"##
+    assert made_file(made, "bloody.json") == r##"{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "Tidy",
+  "content": "content",
+  "baseUrl": "",
+  "github": "https://github.com/ada/tidy",
+  "logo": "logo.svg",
+  "favicon": "/favicon.svg",
+  "links": [
+    { "text": "Community", "url": "https://chat.example.com", "icon": "life-buoy" },
+    { "text": "Support", "url": "mailto:hi@example.com" },
+    { "text": "Dashboard", "url": "https://app.example.com", "button": true }
+  ],
+  "theme": { "accent": "light-dark(#16A34A, #07C983)" },
+  "openapi": [
+    { "file": "openapi.json", "folder": "api-reference" }
+  ],
+  "redirects": [
+    { "from": "/start", "to": "/quickstart" },
+    { "from": "/old/*", "to": "/rules/*" }
+  ]
+}
+"##
+    assert made_file(made, "content/quickstart.md") == r##"---
+title: Quickstart
+short: Start
+---
+
+:::steps
+### Install it [!toc]
+
+Tidy needs nothing else.
+
+### Run it [!toc]
+
+```bash
+tidy sort
+```
+:::
+
+![The window](/images/window.png)
+"##
+}
+
+test "Nextra: `_meta` names, orders and hides pages" {
+    let made = whole(files_in(r##"=== package.json
+{ "name": "tidy", "dependencies": { "nextra": "4.0.0", "nextra-theme-docs": "4.0.0" } }
+=== next.config.mjs
+import nextra from 'nextra'
+const withNextra = nextra({ latex: true, contentDirBasePath: '/docs' })
+export default withNextra({ reactStrictMode: true })
+=== app/layout.jsx
+import { Footer, Layout, Navbar } from 'nextra-theme-docs'
+export const metadata = { title: { default: 'Tidy', template: '%s – Tidy' }, description: 'Files in order' }
+const navbar = <Navbar logo={<b>Tidy</b>} projectLink="https://github.com/ada/tidy" />
+export default function RootLayout({ children }) {
+  return <Layout navbar={navbar} footer={<Footer>MIT Ada.</Footer>}>{children}</Layout>
+}
+=== content/_meta.js
+export default {
+  index: 'Introduction',
+  '---': { type: 'separator', title: 'Learn' },
+  guide: 'The guide',
+  hidden: { display: 'hidden' },
+  chat: { title: 'Chat', href: 'https://chat.example.com' }
+}
+=== content/index.mdx
+# Welcome
+
+import { Cards } from 'nextra/components'
+
+<Cards>
+  <Cards.Card title="Rules" href="/docs/guide/rules" />
+</Cards>
+=== content/hidden.mdx
+# Hidden page
+=== content/guide/_meta.js
+export default { rules: 'All rules', install: '' }
+=== content/guide/index.mdx
+# The guide
+=== content/guide/install.mdx
+# Install
+
+> [!NOTE]
+>
+> It is small.
+=== content/guide/rules.mdx
+# Rules
+
+Go [back](/docs) or to [install](./install.mdx).
+"##))
+    assert sidebar_of(made, "en") == r##"Introduction /docs
+-- Learn
+The guide/ /docs/guide
+  All rules /docs/guide/rules
+  Install /docs/guide/install
+Chat https://chat.example.com
+"##
+    assert made_file(made, "bloody.json") == r##"{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "Tidy",
+  "description": "Files in order",
+  "github": "https://github.com/ada/tidy",
+  "footer": "MIT Ada.",
+  "math": true
+}
+"##
+    assert made_file(made, "content/docs/meta.json").contains(r##""!hidden""##)
+}
