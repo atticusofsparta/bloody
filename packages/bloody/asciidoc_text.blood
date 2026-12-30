@@ -1,5 +1,59 @@
-/// The text of an AsciiDoc page.
+/// The text of an AsciiDoc page: what `*bold*`, `{name}`, `--` and the rest become. The language says
+/// what is replaced as a row of steps over the whole text, each on what the one before it made, so
+/// that is how it is read here: what must stay as it is is set aside, then come `<` and `&`, the
+/// formatting, the attributes, the signs, the macros of `asciidoc_macros.blood` and the line breaks.
 namespace bloody.markdown
+
+/// The steps that a text goes through.
+@derive(Copy, Eq)
+priv struct AdocSubs {
+    chars: bool
+    quotes: bool = false
+    attributes: bool = false
+    signs: bool = false
+    macros: bool = false
+    breaks: bool = false
+    callouts: bool = false
+}
+
+/// The steps for text, and for code.
+priv fn adoc_normal() -> AdocSubs {
+    AdocSubs { chars: true, quotes: true, attributes: true, signs: true, macros: true, breaks: true }
+}
+
+priv fn adoc_verbatim() -> AdocSubs { AdocSubs { chars: true, callouts: true } }
+
+/// Changes `subs` as `list` says: `quotes,macros` in place of them, `+quotes`, `quotes+` or `-quotes` to
+/// add one or take it away. Answers the name of one that does not exist, or empty.
+priv fn adoc_read_subs(list: str, mut subs: AdocSubs) -> str {
+    let fresh = true
+    for one in list.split(",") {
+        let name = one.trim()
+        if name.len() == 0 { continue }
+        let on = !name.starts_with("-")
+        let changes = name.starts_with("-") || name.starts_with("+") || name.ends_with("+")
+        let bare = if name.starts_with("-") || name.starts_with("+") { name[1..].clone() } else if name.ends_with("+") { name[0..name.len() - 1].clone() } else { name.clone() }
+        if fresh && !changes { subs = AdocSubs { chars: false } }
+        fresh = false
+        match bare {
+            "none" => { if on { subs = AdocSubs { chars: false } } }
+            "normal" | "n" => { subs = if on { AdocSubs { callouts: subs.callouts, ..adoc_normal() } } else { AdocSubs { chars: false, callouts: subs.callouts } } }
+            "verbatim" | "v" => {
+                subs.chars = on
+                subs.callouts = on
+            }
+            "specialcharacters" | "specialchars" | "c" => { subs.chars = on }
+            "quotes" | "q" => { subs.quotes = on }
+            "attributes" | "a" => { subs.attributes = on }
+            "replacements" | "r" => { subs.signs = on }
+            "macros" | "m" => { subs.macros = on }
+            "post_replacements" | "p" => { subs.breaks = on }
+            "callouts" => { subs.callouts = on }
+            _ => return bare
+        }
+    }
+    ""
+}
 
 /// `text` with `<`, `>` and `&` written as HTML has them. Quotes stay, because they are read later.
 priv fn adoc_escape(text: str) -> str {
@@ -119,4 +173,730 @@ priv fn adoc_push_char(mut out: std.bytes.Bytes, n: u64) {
         out.push_byte((0x80 + n / 64 % 64).to_u8())
         out.push_byte((0x80 + n % 64).to_u8())
     }
+}
+
+/// Whether the character that starts at `at` is a letter outside of ASCII.
+priv fn adoc_letter(s: str, at: u64) -> bool {
+    let b = s.byte(at)
+    let next: u8 = if at + 1 < s.len() { s.byte(at + 1) } else { 0 }
+    if b < 0xC3 || b == 0xEE || b == 0xEF { return false }
+    if b == 0xE2 && next < 0xB0 { return false }
+    if b == 0xE3 && next == 0x80 { return false }
+    !(b == 0xF0 && next == 0x9F)
+}
+
+/// Whether a letter, a digit or `_` ends at `at`.
+priv fn adoc_word_before(s: str, at: u64) -> bool {
+    if at == 0 { return false }
+    let b = s.byte(at - 1)
+    if b < 0x80 { return is_word(b) || b == '_' }
+    let from = at - 1
+    while from > 0 && s.byte(from) >= 0x80 && s.byte(from) < 0xC0 { from -= 1 }
+    adoc_letter(s, from)
+}
+
+/// Whether a letter, a digit or `_` starts at `at`.
+priv fn adoc_word_at(s: str, at: u64) -> bool {
+    if at >= s.len() { return false }
+    let b = s.byte(at)
+    if b < 0x80 { return is_word(b) || b == '_' }
+    adoc_letter(s, at)
+}
+
+/// Where the tag at `at` ends, or just after the `<` when it is no tag. One that is never closed takes
+/// the rest.
+priv fn adoc_tag_end(s: str, at: u64) -> u64 {
+    if at + 1 >= s.len() || !(is_word(s.byte(at + 1)) || s.byte(at + 1) == '/') { return at + 1 }
+    let gt = bloody.html.find_or_end(s, ">", at)
+    if gt < s.len() { gt + 1 } else { gt }
+}
+
+/// What is set aside while a text is read is marked by U+E003, the digits of its number, and U+E004.
+priv const ADOC_KEPT: u8 = 0x83
+
+/// A reference whose text is known when the page has been read has U+E005, its number and U+E006.
+priv const ADOC_REF: u8 = 0x85
+
+/// The number of a callout in code has U+E007, the number and U+E008.
+priv const ADOC_CALLOUT: u8 = 0x87
+
+/// Appends the mark of `kind` with the number `n`.
+priv fn adoc_push_mark(mut out: std.bytes.Bytes, kind: u8, n: u64) {
+    push_private(mut out, kind)
+    let digits = "$n"
+    for i in 0..digits.len() { push_private(mut out, digits.byte(i) + 0x60) }
+    push_private(mut out, kind + 1)
+}
+
+/// Whether the mark of `kind` starts at `at`. Answers its number and where it ends, or `at`.
+priv fn adoc_mark_at(s: str, at: u64, kind: u8) -> (u64, u64) {
+    if at + 2 >= s.len() || s.byte(at) != 0xEE || s.byte(at + 1) != 0x80 || s.byte(at + 2) != kind { return (0, at) }
+    let i = at + 3
+    let n: u64 = 0
+    while i + 2 < s.len() && s.byte(i) == 0xEE && s.byte(i + 1) == 0x80 && s.byte(i + 2) >= 0x90 && s.byte(i + 2) <= 0x99 {
+        n = n * 10 + (s.byte(i + 2) - 0x90).to_u64()
+        i += 3
+    }
+    if i + 2 < s.len() && s.byte(i) == 0xEE && s.byte(i + 1) == 0x80 && s.byte(i + 2) == kind + 1 { (n, i + 3) } else { (0, at) }
+}
+
+/// The three bytes that a mark of `kind` starts with.
+priv fn adoc_mark_start(kind: u8) -> str {
+    let out = std.bytes.Bytes.new()
+    push_private(mut out, kind)
+    out.to_str() ?? ""
+}
+
+/// Sets `html` aside and appends its mark.
+priv fn adoc_keep(mut a: Adoc, mut out: std.bytes.Bytes, move html: str) {
+    adoc_push_mark(mut out, ADOC_KEPT, a.kept.len())
+    a.kept.push(html)
+}
+
+/// `text` with what was set aside put back.
+priv fn adoc_restore(mut a: Adoc, move text: str) -> str {
+    let mark = adoc_mark_start(ADOC_KEPT)
+    if !text.contains(mark) { return text }
+    let out = std.bytes.Bytes.with_capacity(text.len() * 2)
+    adoc_restore_into(mut a, mut out, text, mark, 0)
+    out.into_str() ?? ""
+}
+
+priv fn adoc_restore_into(mut a: Adoc, mut out: std.bytes.Bytes, text: str, mark: str, depth: u64) {
+    let i: u64 = 0
+    while i < text.len() {
+        let at = bloody.html.find_or_end(text, mark, i)
+        out.push_str(text[i..at])
+        if at >= text.len() { break }
+        let (n, end) = adoc_mark_at(text, at, ADOC_KEPT)
+        if end == at {
+            i = at + 3
+            continue
+        }
+        i = end
+        if n < a.kept.len() && depth < 200 {
+            let inner = std.mem.take(mut a.kept[n])
+            adoc_restore_into(mut a, mut out, inner, mark, depth + 1)
+            a.kept[n] = inner
+        }
+    }
+}
+
+/// `html` as plain text, for an attribute of an element or a place that shows no formatting.
+priv fn adoc_plain(mut a: Adoc, html: str) -> str {
+    let whole = adoc_restore(mut a, html.clone())
+    bloody.html.unescape(adoc_numbers(bloody.html.strip_tags(without_marks(whole).replace("&", "&amp;")), true))
+}
+
+/// `text` without the marks of components and references.
+priv fn without_marks(text: str) -> str {
+    if !text.contains("\u{E000}") && !text.contains("\u{E005}") && !text.contains("\u{E007}") { return text.clone() }
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == 0xEE && i + 2 < text.len() && text.byte(i + 1) == 0x80 && text.byte(i + 2) < 0xA0 {
+            i += 3
+            continue
+        }
+        out.push_byte(text.byte(i))
+        i += 1
+    }
+    out.into_str() ?? ""
+}
+
+/// Whether no step would change `text`.
+priv fn adoc_is_plain(text: str) -> bool {
+    let s: [u8] = text
+    for i in 0..s.len() {
+        let c = s[i]
+        if c == '*' || c == '_' || c == '`' || c == '#' || c == '^' || c == '~' || c == '&' || c == '<' || c == '>' || c == '{' || c == '(' || c == ':' || c == '@' || c == '[' || c == '+' || c == '\\' || c == '$' || c == '\'' || c == '"' { return false }
+        if (c == '-' || c == '.' || c == '=') && i + 1 < s.len() && (s[i + 1] == c || s[i + 1] == '>') { return false }
+        if c == 0xEE { return false }
+    }
+    true
+}
+
+/// `text`, which starts on line `line` of the page, as HTML after the steps `subs`.
+priv fn adoc_inline(mut a: Adoc, opts: Options, text: str, subs: AdocSubs, line: u64) -> str {
+    if adoc_is_plain(text) && !a.hard_breaks { return text.clone() }
+    let outer = a.text_line
+    let was = a.st.line
+    a.text_line = line
+    a.st.line = line
+    let base = a.kept.len()
+    let t = if subs.macros { adoc_set_aside(mut a, opts, text) } else { text.clone() }
+    if subs.chars { t = adoc_escape(t) }
+    if subs.quotes { t = adoc_quotes(mut a, t) }
+    if subs.attributes { t = adoc_references(mut a, t) }
+    if subs.signs { t = adoc_signs(t) }
+    if subs.macros { t = adoc_macros(mut a, opts, t) }
+    if subs.breaks { t = adoc_breaks(t, a.hard_breaks) }
+    if a.kept.len() > base {
+        t = adoc_restore(mut a, t)
+        a.kept.truncate(base)
+    }
+    a.text_line = outer
+    a.st.line = was
+    if subs.chars { adoc_numbers(t, false) } else { t }
+}
+
+/// A text of a page: a paragraph, a title or a cell.
+priv fn adoc_words_of(mut a: Adoc, opts: Options, text: str, line: u64) -> str {
+    adoc_inline(mut a, opts, text, adoc_normal(), line)
+}
+
+/// The kinds of formatted text.
+@derive(Copy, Eq)
+priv enum AdocSpan {
+    Strong
+    Double
+    Single
+    Mono
+    Emphasis
+    Mark
+    Above
+    Below
+}
+
+priv fn adoc_quotes(mut a: Adoc, move text: str) -> str {
+    if text.contains("**") { text = adoc_free_spans(mut a, text, "**", .Strong) }
+    if text.contains("*") { text = adoc_bound_spans(mut a, text, "*", "*", .Strong) }
+    if text.contains("\"`") { text = adoc_bound_spans(mut a, text, "\"`", "`\"", .Double) }
+    if text.contains("'`") { text = adoc_bound_spans(mut a, text, "'`", "`'", .Single) }
+    if text.contains("``") { text = adoc_free_spans(mut a, text, "``", .Mono) }
+    if text.contains("`") { text = adoc_bound_spans(mut a, text, "`", "`", .Mono) }
+    if text.contains("__") { text = adoc_free_spans(mut a, text, "__", .Emphasis) }
+    if text.contains("_") { text = adoc_bound_spans(mut a, text, "_", "_", .Emphasis) }
+    if text.contains("##") { text = adoc_free_spans(mut a, text, "##", .Mark) }
+    if text.contains("#") { text = adoc_bound_spans(mut a, text, "#", "#", .Mark) }
+    if text.contains("^") { text = adoc_small_spans(mut a, text, '^', .Above) }
+    if text.contains("~") { text = adoc_small_spans(mut a, text, '~', .Below) }
+    text
+}
+
+/// The brackets last read while a text is searched for formatting: `[.role]` right before it is its.
+@derive(Copy)
+priv struct AdocBrackets {
+    /// The first `[` since the last `]`, plus one.
+    open: u64 = 0
+    /// The last pair, when it holds something.
+    from: u64 = 0
+    to: u64 = 0
+}
+
+priv fn adoc_note_bracket(mut b: AdocBrackets, c: u8, i: u64) {
+    if c == '[' {
+        if b.open == 0 { b.open = i + 1 }
+    } else if b.open > 0 {
+        if i > b.open {
+            b.from = b.open - 1
+            b.to = i + 1
+        }
+        b.open = 0
+    }
+}
+
+/// Appends `inner` as the element of `kind`, with what `list` in brackets before it asks for.
+priv fn adoc_push_span(mut a: Adoc, mut out: std.bytes.Bytes, kind: AdocSpan, list: str, inner: str) {
+    let marks = ""
+    if list.trim().len() > 0 {
+        let said = adoc_unescape(adoc_fill(a.attrs, list.trim()))
+        said = said[0..bloody.html.find_or_end(said, ",", 0)].clone()
+        let m = AdocAttrs {}
+        if said.starts_with(".") || said.starts_with("#") { adoc_shorthand(mut m, said) } else { m.roles = adoc_words(said) }
+        marks = adoc_marks(m.id, m.roles)
+        if m.id.len() > 0 { adoc_name_ref(mut a, m.id, inner) }
+    }
+    match kind {
+        .Double => {
+            if marks.len() > 0 { out.push_str("<span$marks>") }
+            out.push_str("\u{201C}")
+            out.push_str(inner)
+            out.push_str("\u{201D}")
+            if marks.len() > 0 { out.push_str("</span>") }
+            return
+        }
+        .Single => {
+            if marks.len() > 0 { out.push_str("<span$marks>") }
+            out.push_str("\u{2018}")
+            out.push_str(inner)
+            out.push_str("\u{2019}")
+            if marks.len() > 0 { out.push_str("</span>") }
+            return
+        }
+        _ => ()
+    }
+    let tag = match kind {
+        .Strong => "strong"
+        .Mono => "code"
+        .Emphasis => "em"
+        .Above => "sup"
+        .Below => "sub"
+        _ => if marks.len() > 0 { "span" } else { "mark" }
+    }
+    out.push_str("<$tag$marks>")
+    out.push_str(inner)
+    out.push_str("</$tag>")
+}
+
+/// Formatting that may start and end inside a word: `**b**`.
+priv fn adoc_free_spans(mut a: Adoc, move text: str, pair: str, kind: AdocSpan) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let mark = pair.byte(0)
+    let out = std.bytes.Bytes.with_capacity(n + 64)
+    let copied: u64 = 0
+    let brackets = AdocBrackets {}
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if c == '<' {
+            i = adoc_tag_end(text, i)
+            continue
+        }
+        if c == '[' || c == ']' { adoc_note_bracket(mut brackets, c, i) }
+        if c != mark || i + 1 >= n || s[i + 1] != mark {
+            i += 1
+            continue
+        }
+        let close = i + 3
+        while close < n && !(s[close] == mark && close + 1 < n && s[close + 1] == mark) { close = if s[close] == '<' { adoc_tag_end(text, close) } else { close + 1 } }
+        // With no end for this one there is none for those after it.
+        if close >= n { break }
+        let from = if brackets.to == i && i > 0 && brackets.from >= copied { brackets.from } else { i }
+        if from > copied && s[from - 1] == '\\' {
+            out.push_bytes(s[copied..from - 1])
+            out.push_bytes(s[from..close + 2])
+        } else {
+            out.push_bytes(s[copied..from])
+            adoc_push_span(mut a, mut out, kind, if from < i { text[from + 1..i - 1].clone() } else { "" }, text[i + 2..close].clone())
+        }
+        copied = close + 2
+        i = copied
+        brackets = AdocBrackets {}
+    }
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// Whether formatting of `kind` can start at `at`, when what is before `copied` has been read.
+priv fn adoc_can_open(text: str, at: u64, copied: u64, kind: AdocSpan) -> bool {
+    if at == 0 { return true }
+    let b = text.byte(at - 1)
+    if b == '\n' { return true }
+    if at == copied { return false }
+    if b == ';' || b == ':' || b == '}' { return false }
+    match kind {
+        .Mono => if b == '"' || b == '\'' || b == '`' { return false }
+        .Single => if b == '`' { return false }
+        .Mark => if b == '&' { return false }
+        _ => ()
+    }
+    !adoc_word_before(text, at)
+}
+
+/// Formatting that stands around whole words: `*b*`.
+priv fn adoc_bound_spans(mut a: Adoc, move text: str, open: str, close: str, kind: AdocSpan) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let wide = open.len()
+    let out = std.bytes.Bytes.with_capacity(n + 64)
+    let copied: u64 = 0
+    let brackets = AdocBrackets {}
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if c == '<' {
+            i = adoc_tag_end(text, i)
+            continue
+        }
+        if c == '[' || c == ']' { adoc_note_bracket(mut brackets, c, i) }
+        if c != open.byte(0) || !bloody.html.starts_at(text, i, open) || i + wide >= n || adoc_blank(s[i + wide]) {
+            i += 1
+            continue
+        }
+        // The brackets before it count when they could stand there themselves.
+        let from = i
+        if brackets.to == i && i > 0 && brackets.from >= copied {
+            for b in brackets.from..i {
+                if s[b] == '[' && b + 2 < i && adoc_can_open(text, b, copied, kind) {
+                    from = b
+                    break
+                }
+            }
+        }
+        if from == i && !adoc_can_open(text, i, copied, kind) {
+            i += 1
+            continue
+        }
+        let end = i + wide + 1
+        while end < n {
+            if s[end] == '<' {
+                end = adoc_tag_end(text, end)
+                continue
+            }
+            if s[end] == close.byte(0) && bloody.html.starts_at(text, end, close) && !adoc_blank(s[end - 1]) && !adoc_word_at(text, end + wide) {
+                let next: u8 = if end + wide < n { s[end + wide] } else { 0 }
+                if !(kind == .Mono && (next == '"' || next == '\'' || next == '`')) { break }
+            }
+            end += 1
+        }
+        if end >= n { break }
+        let escaped = from > copied && s[from - 1] == '\\'
+        if escaped && from == i {
+            out.push_bytes(s[copied..from - 1])
+            out.push_bytes(s[from..end + wide])
+        } else {
+            out.push_bytes(s[copied..if escaped { from - 1 } else { from }])
+            if escaped { out.push_bytes(s[from..i]) }
+            adoc_push_span(mut a, mut out, kind, if from < i && !escaped { text[from + 1..i - 1].clone() } else { "" }, text[i + wide..end].clone())
+        }
+        copied = end + wide
+        i = copied
+        brackets = AdocBrackets {}
+    }
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// `^above^` and `~below~`, which hold no blanks.
+priv fn adoc_small_spans(mut a: Adoc, move text: str, mark: u8, kind: AdocSpan) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n + 64)
+    let copied: u64 = 0
+    let brackets = AdocBrackets {}
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if c == '<' {
+            i = adoc_tag_end(text, i)
+            continue
+        }
+        if c == '[' || c == ']' { adoc_note_bracket(mut brackets, c, i) }
+        if c != mark || i + 2 >= n || adoc_blank(s[i + 1]) {
+            i += 1
+            continue
+        }
+        let close = i + 2
+        while close < n && s[close] != mark && !adoc_blank(s[close]) { close = if s[close] == '<' { adoc_tag_end(text, close) } else { close + 1 } }
+        if close >= n || s[close] != mark {
+            i += 1
+            continue
+        }
+        let from = if brackets.to == i && brackets.from >= copied { brackets.from } else { i }
+        if from > copied && s[from - 1] == '\\' {
+            out.push_bytes(s[copied..from - 1])
+            out.push_bytes(s[from..close + 1])
+        } else {
+            out.push_bytes(s[copied..from])
+            adoc_push_span(mut a, mut out, kind, if from < i { text[from + 1..i - 1].clone() } else { "" }, text[i + 1..close].clone())
+        }
+        copied = close + 1
+        i = copied
+        brackets = AdocBrackets {}
+    }
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// The next value of the counter called `name`, which starts at `seed`.
+priv fn adoc_count(mut a: Adoc, name: str, seed: str) -> str {
+    let next = if a.attrs.lookup(name) is .Some(now) && now.len() > 0 {
+        if adoc_whole(now) is .Some(n) { "${n + 1}" } else { adoc_next_letter(now) }
+    } else if seed.len() > 0 {
+        seed.clone()
+    } else {
+        "1"
+    }
+    a.attrs.insert(name.clone(), next.clone())
+    next
+}
+
+/// The letter after `text`, which is one letter: `Z` goes on with `AA`.
+priv fn adoc_next_letter(text: str) -> str {
+    if text.len() != 1 { return text.clone() }
+    match text.byte(0) {
+        'z' => "aa"
+        'Z' => "AA"
+        _ => {
+            let out = std.bytes.Bytes.new()
+            out.push_byte(text.byte(0) + 1)
+            out.to_str() ?? ""
+        }
+    }
+}
+
+/// `text` with each `{name}` as what the attribute is, and the counters counted.
+priv fn adoc_references(mut a: Adoc, move text: str) -> str {
+    if !text.contains("{") { return text }
+    let s: [u8] = text
+    let n = s.len()
+    let missing = adoc_get(a, "attribute-missing")
+    let out = std.bytes.Bytes.with_capacity(n + 64)
+    let copied: u64 = 0
+    // Where the line being written starts, and whether a reference in it takes it away.
+    let line_at: u64 = 0
+    let dropped = false
+    let in_code = false
+    let i: u64 = 0
+    while i <= n {
+        if i == n || s[i] == '\n' {
+            if i < n { a.st.line += 1 }
+            if dropped {
+                out.push_bytes(s[copied..i])
+                out.truncate(line_at)
+                copied = if i < n { i + 1 } else { i }
+                if i == n && line_at > 0 { out.truncate(line_at - 1) }
+            } else if i < n {
+                out.push_bytes(s[copied..i + 1])
+                copied = i + 1
+            }
+            line_at = out.len()
+            dropped = false
+            i += 1
+            continue
+        }
+        if s[i] == '<' {
+            if bloody.html.starts_at(text, i, "<code") { in_code = true } else if bloody.html.starts_at(text, i, "</code") { in_code = false }
+            // The marks of an element hold no reference that is not filled in.
+            i += 1
+            continue
+        }
+        if s[i] != '{' {
+            i += 1
+            continue
+        }
+        let from = i + 1
+        let end = from
+        while end < n && adoc_name_byte(s[end]) { end += 1 }
+        let escaped = i > copied && s[i - 1] == '\\'
+        let word = text[from..end]
+        if end < n && s[end] == ':' && (word == "counter" || word == "counter2" || word == "set") {
+            let close = end + 1
+            while close < n && s[close] != '}' && s[close] != '\n' { close += 1 }
+            if close >= n || s[close] != '}' || close == end + 1 {
+                i = end
+                continue
+            }
+            out.push_bytes(s[copied..if escaped { i - 1 } else { i }])
+            copied = i
+            if !escaped {
+                let args = text[end + 1..close]
+                let colon = bloody.html.find_or_end(args, ":", 0)
+                let name = bloody.html.lower(args[0..colon].trim())
+                let value = if colon < args.len() { args[colon + 1..].clone() } else { "" }
+                copied = close + 1
+                if word == "set" {
+                    if name.ends_with("!") || name.starts_with("!") {
+                        a.attrs.remove(name.replace("!", ""))
+                        if adoc_get(a, "attribute-undefined") != "drop" { dropped = true }
+                    } else {
+                        a.attrs.insert(name, value)
+                    }
+                } else {
+                    let next = adoc_count(mut a, name, value)
+                    if word == "counter" { out.push_str(next) }
+                }
+            }
+            i = close + 1
+            continue
+        }
+        let last = if end < n && s[end] == '\\' { end + 1 } else { end }
+        if end == from || last >= n || s[last] != '}' || s[from] == '-' {
+            i = end
+            continue
+        }
+        if escaped || last > end {
+            out.push_bytes(s[copied..if escaped { i - 1 } else { i }])
+            out.push_byte('{')
+            out.push_str(word)
+            out.push_byte('}')
+            copied = last + 1
+            i = copied
+            continue
+        }
+        let name = bloody.html.lower(word)
+        if adoc_attribute(a.attrs, name) is .Some(value) {
+            out.push_bytes(s[copied..i])
+            out.push_str(value)
+            copied = end + 1
+        } else if missing == "drop" {
+            out.push_bytes(s[copied..i])
+            copied = end + 1
+        } else if missing == "drop-line" {
+            dropped = true
+        } else if !in_code || missing == "warn" {
+            adoc_note_missing(mut a, name)
+        }
+        i = end + 1
+    }
+    if copied < n { out.push_bytes(s[copied..]) }
+    a.st.line = a.text_line
+    out.into_str() ?? ""
+}
+
+/// Warns, once for each name, that the attribute `name` is not set.
+priv fn adoc_note_missing(mut a: Adoc, name: str) {
+    if a.missing.contains(name) { return }
+    a.missing.insert(name.clone())
+    let text = if ADOC_UNKNOWN.split(" ").contains(name) {
+        "`{$name}` is not known here, so it is shown as it is: a page is the same whenever and wherever it is built. Set it yourself, as `:$name: ...`."
+    } else {
+        let names: Vec<str> = []
+        for key in a.attrs.keys_view() { names.push(key.clone()) }
+        "There is no attribute `$name`${adoc_meant(name, names)} `{$name}` is shown as it is. Set it, as `:$name: ...`, or write `\\{$name}` if that is what you mean."
+    }
+    a.st.warnings.push(Remark { line: a.st.line, text })
+}
+
+/// `meant`, but for names that are close and not only a part of one another.
+priv fn adoc_meant(name: str, names: Vec<str>) -> str {
+    let best = bloody.nearest(name, names)
+    if best.len() > 0 && name.len() > 3 { "; did you mean `$best`?" } else { "." }
+}
+
+/// `text` with the signs that are written with several characters: `(C)`, `--`, `...`, `->`, `'`.
+priv fn adoc_signs(move text: str) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n + 32)
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if c == '<' {
+            i = adoc_tag_end(text, i)
+            continue
+        }
+        let sign = ""
+        let from = i
+        let end = i
+        if c == '(' {
+            if bloody.html.starts_at(text, i, "(C)") {
+                sign = "\u{A9}"
+                end = i + 3
+            } else if bloody.html.starts_at(text, i, "(R)") {
+                sign = "\u{AE}"
+                end = i + 3
+            } else if bloody.html.starts_at(text, i, "(TM)") {
+                sign = "\u{2122}"
+                end = i + 4
+            }
+        } else if c == '-' {
+            if bloody.html.starts_at(text, i, "-&gt;") {
+                sign = "\u{2192}"
+                end = i + 5
+            } else if i + 1 < n && s[i + 1] == '-' {
+                let after = i + 2
+                let escaped = i > copied && s[i - 1] == '\\'
+                let before = if escaped { i - 1 } else { i }
+                if (after == n || s[after] == ' ' || s[after] == '\n') && (i == 0 || escaped || s[i - 1] == ' ' || s[i - 1] == '\n') {
+                    if !escaped && i > copied && (s[i - 1] == ' ' || s[i - 1] == '\n') { from = i - 1 }
+                    sign = "\u{2009}\u{2014}\u{2009}"
+                    end = if after < n && !escaped { after + 1 } else { after }
+                } else if adoc_word_at(text, after) && adoc_word_before(text, before) {
+                    sign = "\u{2014}"
+                    end = after
+                } else {
+                    // A longer run of dashes is no dash.
+                    while i < n && s[i] == '-' { i += 1 }
+                    continue
+                }
+            }
+        } else if c == '.' {
+            if bloody.html.starts_at(text, i, "...") {
+                sign = "\u{2026}"
+                end = i + 3
+            }
+        } else if c == '`' {
+            if i + 1 < n && s[i + 1] == '\'' {
+                sign = "\u{2019}"
+                end = i + 2
+            }
+        } else if c == '\'' {
+            let escaped = i > copied && s[i - 1] == '\\'
+            let next: u8 = if i + 1 < n { s[i + 1] } else { 0 }
+            let letter = (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') || (next >= 0x80 && adoc_word_at(text, i + 1))
+            let before = if escaped { i - 1 } else { i }
+            if letter && before > 0 && s[before - 1] != '_' && adoc_word_before(text, before) {
+                sign = "\u{2019}"
+                end = i + 1
+            }
+        } else if c == '=' {
+            if bloody.html.starts_at(text, i, "=&gt;") {
+                sign = "\u{21D2}"
+                end = i + 5
+            }
+        } else if c == '&' {
+            if bloody.html.starts_at(text, i, "&lt;-") {
+                sign = "\u{2190}"
+                end = i + 5
+            } else if bloody.html.starts_at(text, i, "&lt;=") {
+                sign = "\u{21D0}"
+                end = i + 5
+            } else if bloody.html.starts_at(text, i, "&amp;") {
+                let semi = adoc_reference_end(text, i + 5)
+                if semi > i + 5 {
+                    sign = "&${text[i + 5..semi]}"
+                    end = semi
+                }
+            }
+        }
+        if end == i {
+            i += 1
+            continue
+        }
+        if from == i && i > copied && s[i - 1] == '\\' {
+            out.push_bytes(s[copied..i - 1])
+            copied = i
+        } else {
+            out.push_bytes(s[copied..from])
+            out.push_str(sign)
+            copied = end
+        }
+        i = end
+    }
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// Where the rest of a reference to a character ends that starts after its `&` at `at`: `euro;`,
+/// `#8364;` or `#x20AC;`. `at` itself when it is none.
+priv fn adoc_reference_end(s: str, at: u64) -> u64 {
+    let i = at
+    let n = s.len()
+    if i < n && s.byte(i) == '#' {
+        i += 1
+        let hex = i < n && s.byte(i) == 'x'
+        if hex { i += 1 }
+        let from = i
+        while i < n && i < from + 7 && (is_digit(s.byte(i)) || (hex && ((s.byte(i) >= 'a' && s.byte(i) <= 'f') || (s.byte(i) >= 'A' && s.byte(i) <= 'F')))) { i += 1 }
+        return if i >= from + 2 && i < n && s.byte(i) == ';' { i + 1 } else { at }
+    }
+    while i < n && i < at + 32 && is_word(s.byte(i)) { i += 1 }
+    if i >= at + 2 && !is_digit(s.byte(at)) && i < n && s.byte(i) == ';' { i + 1 } else { at }
+}
+
+/// `text` with a line break where a line ends in ` +`, or at every end of a line when `hard`.
+priv fn adoc_breaks(move text: str, hard: bool) -> str {
+    if !hard && !text.contains(" +") { return text }
+    let out = std.bytes.Bytes.with_capacity(text.len() + 32)
+    let at: u64 = 0
+    while at <= text.len() {
+        let nl = bloody.html.find_or_end(text, "\n", at)
+        let line: view str = text[at..nl]
+        let last = nl >= text.len()
+        let marked = line.ends_with(" +")
+        if marked { out.push_str(line[0..line.len() - 2].trim_end()) } else { out.push_str(line) }
+        if marked || (hard && !last) { out.push_str("<br>") }
+        if last { break }
+        out.push_byte('\n')
+        at = nl + 1
+    }
+    out.into_str() ?? ""
 }
