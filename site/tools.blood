@@ -1,0 +1,167 @@
+/// The free tools under `/tools`. Each is a static page that asks one small server function, which lies in
+/// `functions`, for its measurements.
+namespace site
+
+/// A tool that tests a page of a docs site.
+priv struct Checker {
+    /// What the server function calls the test.
+    key: str,
+    url: str,
+    name: str,
+    /// The title and the description for search engines and link previews.
+    title: str,
+    description: str,
+    /// Under the name on its page.
+    lead: str,
+    /// On the overview: what a reader learns from it.
+    about: str,
+    text: str,
+}
+
+priv fn checkers() -> Vec<Checker> {
+    [Checker {
+        key: "speed",
+        url: "/tools/docs-speed-test",
+        name: "Docs speed test",
+        title: "Docs speed test: what slows a documentation page down",
+        description: "Test how fast a page of your docs is: answer time, HTML, CSS, JavaScript, fonts, caching and what holds up the first paint. Free, without sign-up.",
+        lead: "Type in the address of a docs page. You see what a reader waits for on the first visit, and what to fix first.",
+        about: "How long the server takes, what the page weighs, what holds up the first paint and what is loaded again for nothing.",
+        text: SPEED_TEXT,
+    }, Checker {
+        key: "seo",
+        url: "/tools/docs-seo-checker",
+        name: "Docs SEO checker",
+        title: "Docs SEO checker for documentation sites",
+        description: "Check a page of your docs for search engines: title, description, canonical, headings, sitemap, robots.txt, link preview and broken links. Free, without sign-up.",
+        lead: "Type in the address of a docs page. You see how it looks in a search result and in a chat, whether engines may show it, and what to fix first.",
+        about: "How a page looks in a search result and in a chat, whether engines may show it, and where its links lead.",
+        text: SEO_TEXT,
+    }, Checker {
+        key: "agents",
+        url: "/tools/llms-txt-checker",
+        name: "llms.txt checker",
+        title: "llms.txt checker: can coding agents read your docs?",
+        description: "Check your llms.txt, and whether agents get your docs as Markdown, without scripts and with clear answers to wrong addresses. Free, without sign-up.",
+        lead: "Type in the address of a docs page. You see what a coding agent finds there: the list of pages, the Markdown, and the text without scripts.",
+        about: "Whether coding agents find a list of your pages, get them as Markdown, and see the text without running scripts.",
+        text: AGENTS_TEXT,
+    }]
+}
+
+/// The pages of the tools, for `Site.routes`.
+pub fn tools_routes() -> Vec<bloody.Route> {
+    let all = checkers()
+    [bloody.Route {
+        url: "/tools",
+        title: "Free tools for documentation sites",
+        description: "Test the speed of your docs, check them for search engines, and see what coding agents find. For every docs tool, free and without sign-up.",
+        render: site.tools_page,
+    }, bloody.Route {
+        url: all[0].url.clone(), title: all[0].title.clone(), description: all[0].description.clone(), render: site.speed_page,
+    }, bloody.Route {
+        url: all[1].url.clone(), title: all[1].title.clone(), description: all[1].description.clone(), render: site.seo_page,
+    }, bloody.Route {
+        url: all[2].url.clone(), title: all[2].title.clone(), description: all[2].description.clone(), render: site.agents_page,
+    }]
+}
+
+pub fn speed_page(site: bloody.Site, _src: bloody.Source) -> str { tool_page(site, 0) }
+pub fn seo_page(site: bloody.Site, _src: bloody.Source) -> str { tool_page(site, 1) }
+pub fn agents_page(site: bloody.Site, _src: bloody.Source) -> str { tool_page(site, 2) }
+
+/// Markdown as HTML. Its links to other pages of the site follow the site's root.
+priv fn tools_text(site: bloody.Site, text: str) -> str {
+    bloody.markdown.render(text, bloody.markdown.Options { components: site.components.clone() }).html.replace("href=\"/", "href=\"${bloody.html.escape(site.root)}/")
+}
+
+/// What a search engine may know about a tool: only what the page says too.
+priv fn push_tool_data(mut out: std.bytes.Bytes, site: bloody.Site, t: Checker) {
+    out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"WebApplication\",\"name\":")
+    bloody.html.push_json(mut out, t.name)
+    out.push_str(",\"url\":")
+    bloody.html.push_json(mut out, "${site.origin}${site.root}${t.url}")
+    out.push_str(",\"description\":")
+    bloody.html.push_json(mut out, t.description)
+    out.push_str(",\"applicationCategory\":\"DeveloperApplication\",\"operatingSystem\":\"Any\",\"browserRequirements\":\"Needs JavaScript\",\"isAccessibleForFree\":true}</script>\n")
+}
+
+/// The icons that the script puts beside what it writes.
+priv fn push_icons(mut out: std.bytes.Bytes) {
+    for name in ["check", "chevron-down", "external"] {
+        out.push_str("<template data-icon=\"$name\">")
+        out.push_str(bloody.icon(name))
+        out.push_str("</template>")
+    }
+}
+
+priv fn tool_page(site: bloody.Site, at: u64) -> str {
+    let all = checkers()
+    let t = all[at]
+    let root = bloody.html.escape(site.root)
+    let out = std.bytes.Bytes.with_capacity(65536)
+    out.push_str("<style>")
+    out.push_str(TOOLS_STYLE)
+    out.push_str("</style>\n<div class=\"bd-t\" data-test=\"${t.key}\" data-ask=\"$root/api/check\">\n<header class=\"bd-t-head\">\n<nav aria-label=\"Breadcrumb\"><a href=\"$root/tools\">Tools</a></nav>\n<h1>")
+    bloody.html.push_escaped(mut out, t.name)
+    out.push_str("</h1>\n<p class=\"bd-t-lead\">")
+    bloody.html.push_escaped(mut out, t.lead)
+    out.push_str("</p>\n<form class=\"bd-t-form bd-js\" novalidate>\n<label for=\"bd-t-url\">Address of a docs page</label>\n<div class=\"bd-t-field\"><input id=\"bd-t-url\" type=\"text\" inputmode=\"url\" autocomplete=\"url\" autocapitalize=\"none\" autocorrect=\"off\" spellcheck=\"false\" enterkeyhint=\"go\" maxlength=\"2000\" placeholder=\"docs.example.com/guide\" aria-describedby=\"bd-t-wrong bd-t-hint\"><button class=\"bd-button\" type=\"submit\">Test</button></div>\n<p class=\"bd-t-wrong\" id=\"bd-t-wrong\" role=\"alert\"></p>\n<p class=\"bd-t-hint\" id=\"bd-t-hint\">No sign-up, and we keep no list of tests. <a href=\"#privacy\">What happens with the address</a></p>\n</form>\n<noscript><p class=\"bd-t-off\">The test needs JavaScript in your browser. All that it looks at is explained below, so you can check your docs by hand too.</p></noscript>\n</header>\n<p class=\"bd-sr\" role=\"status\"></p>\n<section class=\"bd-t-panel\" aria-label=\"Result\" hidden>\n<div class=\"bd-t-bar\"><a class=\"bd-t-address\" rel=\"nofollow noopener noreferrer\"></a><span class=\"bd-t-now\"></span><button class=\"bd-t-small bd-t-stop\" type=\"button\">Stop</button><button class=\"bd-t-small bd-t-copy\" type=\"button\" hidden>Copy link to this test</button></div>\n<div class=\"bd-t-line\" aria-hidden=\"true\"><span></span></div>\n<div class=\"bd-t-out\"></div>\n<div class=\"bd-t-end\" hidden><p></p><nav aria-label=\"Other tests\"><span>Test the same page:</span>")
+    for i in 0..all.len() {
+        if i == at { continue }
+        out.push_str(" <a data-carry href=\"$root${all[i].url}\">")
+        bloody.html.push_escaped(mut out, all[i].name)
+        out.push_str("</a>")
+    }
+    out.push_str("</nav></div>\n</section>\n")
+    push_icons(mut out)
+    out.push_str("\n<div class=\"bd-t-text bd-prose\">\n")
+    out.push_str(tools_text(site, "${t.text}$PRIVATE_TEXT"))
+    out.push_str("</div>\n<nav class=\"bd-t-more\" aria-labelledby=\"bd-t-more\">\n<h2 id=\"bd-t-more\">More tools</h2>\n")
+    push_tools(mut out, site, t.url)
+    out.push_str("</nav>\n</div>\n")
+    push_tool_data(mut out, site, t)
+    out.push_str("<script>")
+    out.push_str(TOOLS_SCRIPT)
+    out.push_str("</script>\n")
+    out.to_str() ?? ""
+}
+
+/// The list of all tools without the one at `here`. Tools that lie in other files, such as the one that moves docs
+/// to Bloody, are in it as soon as the site has a route for them.
+priv fn push_tools(mut out: std.bytes.Bytes, site: bloody.Site, here: str) {
+    let root = bloody.html.escape(site.root)
+    let own = checkers()
+    out.push_str("<ul class=\"bd-t-list\">\n")
+    for t in own {
+        if t.url != here { push_row(mut out, "$root${t.url}", t.name, t.about) }
+    }
+    for r in site.routes {
+        let known = r.url == "/tools" || r.url == here
+        for t in own { if t.url == r.url { known = true } }
+        if known || !(r.url.starts_with("/tools/") || r.url == "/templates") { continue }
+        push_row(mut out, "$root${bloody.html.escape(r.url)}", r.title, r.description)
+    }
+    out.push_str("</ul>\n")
+}
+
+priv fn push_row(mut out: std.bytes.Bytes, url: str, name: str, about: str) {
+    out.push_str("<li><a href=\"$url\"><b>")
+    bloody.html.push_escaped(mut out, name)
+    out.push_str("</b> <span>")
+    bloody.html.push_escaped(mut out, about)
+    out.push_str("</span>${bloody.icon("chevron-right")}</a></li>\n")
+}
+
+/// The overview.
+pub fn tools_page(site: bloody.Site, _src: bloody.Source) -> str {
+    let out = std.bytes.Bytes.with_capacity(16384)
+    out.push_str("<style>")
+    out.push_str(TOOLS_STYLE)
+    out.push_str("</style>\n<div class=\"bd-t\">\n<header class=\"bd-t-head\">\n<h1>Tools for docs sites</h1>\n<p class=\"bd-t-lead\">They work for every docs site, whatever it is made with. No sign-up and no scores: each finding says what it means and how to fix it.</p>\n</header>\n")
+    push_tools(mut out, site, "")
+    out.push_str("<div class=\"bd-t-text bd-prose\">\n")
+    out.push_str(tools_text(site, ROBOT_TEXT))
+    out.push_str("<p>The tools are made by the people behind <a href=\"${bloody.html.escape(site.root)}/\">Bloody</a>, a docs framework. Their code is in <a href=\"${bloody.html.escape(site.github)}/tree/main/site/functions\">our repository</a>.</p>\n</div>\n</div>\n")
+    out.to_str() ?? ""
+}

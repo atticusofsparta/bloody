@@ -1,0 +1,295 @@
+/// The script of the tools: it asks the server function for a test and shows the parts of the answer as they come.
+/// Everything in an answer may hold words from a stranger's page, so it only ever becomes text, never HTML.
+namespace site
+
+pub const TOOLS_SCRIPT: str = r#"(function () {
+  'use strict';
+  var root = document.querySelector('.bd-t[data-test]');
+  if (!root || !window.ReadableStream || !window.AbortController) return;
+  function find(sel) { return root.querySelector(sel); }
+  var form = find('form'), field = find('input'), wrong = find('.bd-t-wrong'), said = find('[role="status"]');
+  var panel = find('.bd-t-panel'), address = find('.bd-t-address'), now = find('.bd-t-now'), stop = find('.bd-t-stop'), copy = find('.bd-t-copy');
+  var line = find('.bd-t-line span'), out = find('.bd-t-out'), end = find('.bd-t-end');
+  // The test that runs now, and all findings of the last one
+  var running = null, all = [];
+
+  // Building blocks
+  function el(name, cls) {
+    var node = document.createElement(name);
+    if (cls) node.className = cls;
+    for (var i = 2; i < arguments.length; i++) {
+      var child = arguments[i];
+      if (child !== null && child !== undefined && child !== '') node.append(child.nodeType ? child : String(child));
+    }
+    return node;
+  }
+  function icon(name) { return find('template[data-icon="' + name + '"]').content.cloneNode(true); }
+  function part(event, cls) { return el('section', 'bd-t-part' + (cls ? ' ' + cls : ''), event.title ? el('h2', '', event.title) : null); }
+  function note(text) { return text ? el('p', 'bd-t-note', text) : ''; }
+  function kilo(bytes) {
+    if (bytes < 1000) return bytes + ' B';
+    var n = bytes < 1e6 ? bytes / 1000 : bytes / 1e6;
+    return (n < 10 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n)) + (bytes < 1e6 ? ' kB' : ' MB');
+  }
+  function width(share) { var bar = el('span'); bar.style.width = Math.max(0, Math.min(100, share * 100)).toFixed(1) + '%'; return bar; }
+  function room(bar) { var cell = el('td', 'bd-t-room', bar); cell.setAttribute('aria-hidden', 'true'); return cell; }
+  function head(names) {
+    var row = el('tr');
+    names.forEach(function (n) { var cell = el(n.name ? 'th' : 'td', n.cls || '', n.name); if (n.name) cell.scope = 'col'; row.append(cell); });
+    return el('thead', '', row);
+  }
+  function grid(event) { var node = el('table'); node.setAttribute('aria-label', event.title); node.append.apply(node, Array.prototype.slice.call(arguments, 1)); return node; }
+  function first(text) { var cell = el('th', '', text); cell.scope = 'row'; return cell; }
+  function safe(url) { return /^https?:\/\//i.test(url || '') ? url : ''; }
+
+  var LEVELS = { fix: ['Fix', 'bd-badge-danger'], better: ['Improve', 'bd-badge-warning'], note: ['Good to know', 'bd-badge-note'] };
+  function counted(list) {
+    var n = { fix: 0, better: 0, note: 0 };
+    list.forEach(function (f) { if (f.level in n) n[f.level]++; });
+    var words = [];
+    if (n.fix) words.push(n.fix + ' to fix');
+    if (n.better) words.push(n.better + ' to improve');
+    if (n.note) words.push(n.note + ' to know');
+    return words.join(', ');
+  }
+
+  // One function for each kind of part
+  var draw = {
+    facts: function (e) {
+      if (safe(e.address)) { address.textContent = e.address.replace(/^https:\/\//, ''); address.href = e.address; }
+      var list = el('dl', 'bd-t-part bd-t-facts');
+      e.list.forEach(function (f) { list.append(el('div', '', el('dt', '', f.name), el('dd', '', f.value), f.note ? el('dd', '', f.note) : null)); });
+      return list;
+    },
+    findings: function (e) {
+      var node = part(e);
+      all = all.concat(e.list);
+      if (!e.list.length) { node.append(el('p', 'bd-t-none', e.none)); return node; }
+      node.append(el('p', 'bd-t-count', counted(e.list)));
+      var list = el('div'), open = e.list.some(function (f) { return f.level === 'fix'; });
+      e.list.forEach(function (f, i) {
+        var level = LEVELS[f.level] || LEVELS.note;
+        var more = el('div', 'bd-t-more-text', el('p', '', f.why));
+        if (f.seen && f.seen.length) { var seen = el('ul', 'bd-t-seen'); f.seen.forEach(function (s) { seen.append(el('li', '', s)); }); more.append(seen); }
+        more.append(el('p', '', el('b', '', 'What to do: '), f.fix));
+        if (f.code) { var pre = el('pre', '', el('code', '', f.code)); pre.tabIndex = 0; more.append(pre); }
+        if (safe(f.source)) { var link = el('a', '', 'Where this rule is written down'); link.href = f.source; link.rel = 'noopener'; more.append(el('p', '', link)); }
+        var item = el('details', 'bd-t-find', el('summary', '', el('span', 'bd-badge ' + level[1], level[0]), el('h3', '', f.title), icon('chevron-down')), more);
+        item.open = open ? f.level === 'fix' : i === 0;
+        list.append(item);
+      });
+      node.append(list);
+      return node;
+    },
+    sizes: function (e) {
+      var node = part(e), body = el('tbody'), sum = { files: 0, sent: 0, size: 0 };
+      var most = Math.max.apply(null, e.rows.map(function (r) { return r.sent; }).concat(1));
+      e.rows.forEach(function (r) {
+        sum.files += r.files; sum.sent += r.sent; sum.size += r.size;
+        body.append(el('tr', '', first(r.name), el('td', 'bd-t-num', r.files), room(width(r.sent / most)), el('td', 'bd-t-num', kilo(r.sent)), el('td', 'bd-t-num', kilo(r.size))));
+      });
+      node.append(grid(e, head([{ name: 'Kind' }, { name: 'Files', cls: 'bd-t-num' }, { cls: 'bd-t-room' }, { name: 'As sent', cls: 'bd-t-num' }, { name: 'Unpacked', cls: 'bd-t-num' }]), body,
+        el('tfoot', '', el('tr', '', first('All'), el('td', 'bd-t-num', sum.files), room(''), el('td', 'bd-t-num', kilo(sum.sent)), el('td', 'bd-t-num', kilo(sum.size))))), note(e.note));
+      return node;
+    },
+    waits: function (e) {
+      var node = part(e), body = el('tbody'), total = e.rows.reduce(function (n, r) { return n + r.ms; }, 0) || 1, from = 0;
+      e.rows.forEach(function (r) {
+        var bar = width(r.ms / total);
+        bar.style.marginInlineStart = (from / total * 100).toFixed(1) + '%';
+        from += r.ms;
+        body.append(el('tr', '', first(r.name), room(bar), el('td', 'bd-t-num', r.value)));
+      });
+      node.append(el('p', 'bd-t-total', e.total), grid(e, head([{ name: 'Step' }, { cls: 'bd-t-room' }, { name: 'Time', cls: 'bd-t-num' }]), body), note(e.note));
+      return node;
+    },
+    table: function (e) {
+      var wide = e.columns.length > 2, node = part(e, wide ? 'bd-t-wide' : 'bd-t-pair'), body = el('tbody');
+      e.rows.forEach(function (r) {
+        var row = el('tr', '', first(r[0]));
+        r.slice(1).forEach(function (text, i) { var cell = el('td', '', text); cell.dataset.of = e.columns[i + 1]; row.append(cell); });
+        body.append(row);
+      });
+      node.append(grid(e, head(e.columns.map(function (c) { return { name: c }; })), body), note(e.note));
+      return node;
+    },
+    result: function (e) {
+      var node = part(e, 'bd-t-half');
+      node.append(el('div', 'bd-t-found', el('p', '', e.address), el('p', '', e.head), el('p', '', e.text || 'No description. The engine picks a text from the page.')), note(e.note));
+      return node;
+    },
+    card: function (e) {
+      var node = part(e, 'bd-t-half'), box = el('div'), words = note(' ');
+      words.textContent = e.note || '';
+      if (/^https:\/\//i.test(e.image || '')) {
+        var img = new Image();
+        img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        img.onload = function () { if (!e.note) words.textContent = 'The picture has ' + img.naturalWidth + ' by ' + img.naturalHeight + ' pixels' + (img.naturalWidth >= 600 && Math.abs(img.naturalWidth / img.naturalHeight - 1200 / 630) < 0.06 ? ', the shape that most apps are made for.' : '. Most apps are made for 1200 by 630 and cut off the rest.'); };
+        img.onerror = function () { box.replaceChildren(el('p', '', 'Your browser could not load the picture')); };
+        img.src = e.image;
+        box.append(img);
+      } else box.append(el('p', '', 'No picture'));
+      node.append(el('div', 'bd-t-card', box, el('div', '', el('p', '', e.site), el('p', '', e.head), el('p', '', e.text))), words);
+      return node;
+    },
+    outline: function (e) {
+      var node = part(e), list = el('ul', 'bd-t-outline');
+      e.list.forEach(function (h) { var item = el('li', '', el('span', '', 'h' + h.level), h.text || '(empty)'); item.style.setProperty('--level', h.level); list.append(item); });
+      node.append(list, note(e.more ? 'And ' + e.more + ' more.' : ''));
+      return node;
+    },
+    good: function (e) {
+      var node = part(e), list = el('ul', 'bd-t-good');
+      e.list.forEach(function (text) { list.append(el('li', '', icon('check'), el('span', '', text))); });
+      node.append(list);
+      return node;
+    }
+  };
+
+  // What to say when a test does not work, by the name the function gives the reason
+  var REASONS = {
+    dns: ['There is no site by this name', 'Check the spelling. A name that was set up today may not be known everywhere yet.'],
+    connect: ['The server does not answer', 'See whether the page opens on another device, away from your own network. A server that is open only to some countries or networks cannot be tested from here.'],
+    tls: ['The connection is not safe', 'Browsers warn readers about this, so it comes before everything else. Renew the certificate, or ask your host why it does not fit the name.'],
+    slow: ['The site takes too long', 'Your readers wait just as long. Try again in a moment. If it stays like this, look at what the server does before it answers.'],
+    blocked: ['The site does not let the test in', 'If it is yours, allow programs whose User-Agent holds BloodyDocsTools, or test a preview without this protection.'],
+    login: ['The page is behind a login', 'Test a page that everybody can open.'],
+    missing: ['There is no page at this address', 'Open the page in your browser and copy its address from there.'],
+    answer: ['The server answers with an error', 'Try again in a moment. If the page opens in your browser and not here, the server treats programs differently.'],
+    kind: ['This is not a page', 'Pictures, PDFs and data files have nothing that these tests look at.'],
+    redirects: ['The address leads in a circle', 'Readers end up at an error page of their browser. Look at the rules for redirects, in the host and in the docs tool: often one adds a slash and the other takes it away.'],
+    private: ['This page is not on the public internet', 'Publish the page first. A preview is enough, as long as it asks for no login.'],
+    busy: ['One moment, please', 'The limits keep these tools from becoming a burden to the sites that are tested.'],
+    budget: ['The page is too large for this test', 'It asks for more files, or larger ones, than the test may load.'],
+    offline: ['We cannot be reached', 'Check your own connection, then try again.'],
+    ours: ['The test did not work', '']
+  };
+
+  function show(event) {
+    var node = (draw[event.kind] || function () { return null; })(event);
+    if (!node) return;
+    node.dataset.part = event.id;
+    var before = Array.prototype.find.call(out.children, function (c) { return c.dataset.part === event.id; });
+    if (before) before.replaceWith(node); else out.append(node);
+  }
+  function fail(code, message) {
+    var why = REASONS[code] || REASONS.ours, node = part({ title: why[0] }), again = el('button', 'bd-t-small', 'Try again');
+    again.type = 'button';
+    again.onclick = function () { run(field.value); };
+    node.append(el('div', 'bd-t-error', message ? el('p', '', message) : null, why[1] ? el('p', '', why[1]) : null), again);
+    out.prepend(node);
+    said.textContent = why[0] + '. ' + (message || '');
+  }
+  function complain(message) {
+    wrong.textContent = message;
+    field.setAttribute('aria-invalid', 'true');
+    field.focus();
+  }
+  function over() {
+    panel.setAttribute('aria-busy', 'false');
+    now.textContent = '';
+    line.style.width = '0';
+    stop.hidden = true;
+  }
+  function settle(event) {
+    over();
+    copy.hidden = false;
+    var at = new Date(event.at), clock = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    end.hidden = false;
+    end.querySelector('p').textContent = event.again ? 'This is the result from ' + clock + '. A page is tested anew after five minutes.'
+      : 'Tested ' + (event.place ? 'from ' + event.place + ' ' : '') + 'at ' + clock + ', with ' + event.requests + ' requests in ' + (event.took / 1000).toFixed(1) + ' seconds.';
+    said.textContent = 'Done. ' + (counted(all) || 'Nothing found that needs work') + '.';
+  }
+
+  // The tested address stands behind the # of ours, so a link runs the test again and no server learns of it.
+  function toHash(text) { return '#' + encodeURI(text.trim().replace(/^https:\/\//i, '')).replace(/#/g, '%23'); }
+  function fromHash() {
+    var text = location.hash.slice(1);
+    try { text = decodeURIComponent(text); } catch (e) { /* Written by hand: taken as it is. */ }
+    return /[.:]/.test(text) && !document.getElementById(text) ? text : '';
+  }
+
+  async function run(text) {
+    text = text.trim();
+    if (running) running.abort();
+    wrong.textContent = '';
+    field.removeAttribute('aria-invalid');
+    if (!text) { complain('Type the address of a page first, such as docs.example.com.'); return; }
+    field.value = text;
+    var mine = running = new AbortController();
+    var hash = toHash(text), ended = false;
+    if (location.hash !== hash) history.replaceState(history.state, '', hash);
+    root.querySelectorAll('[data-carry]').forEach(function (a) { a.hash = hash; });
+    out.replaceChildren();
+    all = [];
+    end.hidden = copy.hidden = true;
+    stop.hidden = panel.hidden = false;
+    panel.setAttribute('aria-busy', 'true');
+    address.textContent = text.replace(/^https:\/\//i, '');
+    address.removeAttribute('href');
+    now.textContent = said.textContent = 'Asking the site';
+    copy.textContent = 'Copy link to this test';
+    function take(event) {
+      if (event.step) {
+        now.textContent = event.step + (event.total ? ', ' + event.done + ' of ' + event.total : '');
+        line.style.width = event.total ? event.done / event.total * 100 + '%' : '0';
+        if (!event.done && said.textContent !== event.step) said.textContent = event.step;
+      } else if (event.error) { ended = true; over(); fail(event.error.code, event.error.message); }
+      else if (event.done) { ended = true; settle(event); }
+      else show(event);
+    }
+    try {
+      var answer = await fetch(root.dataset.ask, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ test: root.dataset.test, url: text }), signal: mine.signal, cache: 'no-store', credentials: 'omit' });
+      if (!/ndjson/.test(answer.headers.get('content-type') || '')) {
+        var no = null;
+        try { no = (await answer.json()).error; } catch (e) { /* Not ours. */ }
+        if (mine !== running) return;
+        over();
+        if (answer.status === 400 && no) { panel.hidden = true; said.textContent = ''; complain(no.message); } else fail(no ? no.code : answer.status === 429 ? 'busy' : 'ours', no ? no.message : answer.status === 429 ? 'Too many tests were asked for from your network. Try again in a minute.' : 'The server for the tests does not answer as it should. Try again later.');
+        return;
+      }
+      var reader = answer.body.getReader(), decoder = new TextDecoder(), rest = '';
+      for (;;) {
+        var piece = await reader.read();
+        if (mine !== running) return;
+        rest += piece.done ? decoder.decode() + '\n' : decoder.decode(piece.value, { stream: true });
+        var lines = rest.split('\n');
+        rest = lines.pop();
+        lines.forEach(function (l) { if (l) take(JSON.parse(l)); });
+        if (piece.done) break;
+      }
+      if (!ended) { over(); fail('ours', 'The test broke off before it was done.'); }
+    } catch (error) {
+      if (mine !== running || error.name === 'AbortError') return;
+      over();
+      fail(navigator.onLine === false || error instanceof TypeError ? 'offline' : 'ours', '');
+    }
+  }
+
+  form.addEventListener('submit', function (event) { event.preventDefault(); run(field.value); });
+  field.addEventListener('input', function () { wrong.textContent = ''; field.removeAttribute('aria-invalid'); });
+  stop.addEventListener('click', function () {
+    if (running) running.abort();
+    running = null;
+    over();
+    now.textContent = said.textContent = 'Stopped';
+    field.focus();
+  });
+  copy.addEventListener('click', function () {
+    navigator.clipboard.writeText(location.href).then(function () { copy.textContent = 'Copied'; }, function () { copy.textContent = 'Copy it from the address bar'; });
+    setTimeout(function () { copy.textContent = 'Copy link to this test'; }, 2500);
+  });
+  window.addEventListener('beforeprint', function () { out.querySelectorAll('details').forEach(function (d) { d.open = true; }); });
+
+  // Another site that shows this page in a frame shall not start tests with it.
+  function follow() {
+    var text = fromHash();
+    if (!text) return;
+    field.value = text;
+    if (window.top === window) run(text);
+  }
+  window.addEventListener('hashchange', follow);
+  if (document.prerendering) document.addEventListener('prerenderingchange', follow, { once: true }); else follow();
+})();
+"#
