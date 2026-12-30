@@ -99,6 +99,8 @@ Nothing yet.
 
 - Markdown of a page: a link whose words go over two lines kept the path of the file and led nowhere.
 - `get_doc` found no page whose address has letters other than English ones.
+- `get_doc` refused addresses that `search_docs` names when they lead to a function or a setting in a reference, and not
+  to a heading. It answers with the page.
 - Hosting rules: `Accept: text/markdown` works at addresses that end in a version, such as `/docs/v1.2`.
 
 ## 0.3.0 - 2026-12-29
