@@ -1,0 +1,81 @@
+/// `/blood-documentation-generator`: the reference of a Blood package from its comments.
+namespace site
+
+/// `:::entry` around a declaration and its comment: how the reference shows it.
+pub fn entry(p: bloody.Props) -> str {
+    let row = bloody.reference.api(bloody.Props { name: "api", source: p.source.clone() })
+    // Open, because what is in it is what this page is about.
+    "<div class=\"bd-w-entry\">${row.replace("<details class=\"bd-api-row\">", "<details class=\"bd-api-row\" open>")}</div>\n"
+}
+
+pub fn blood_docs_page() -> Written {
+    Written {
+        url: "/blood-documentation-generator",
+        title: "Blood documentation generator: API docs from comments",
+        description: "Make API pages for a package in Blood, the programming language, from its declarations and /// comments, beside guides you write. Open source, with Bloody.",
+        heading: "Docs for Blood packages, from the comments in the code",
+        lead: "A package in Blood says a lot about itself: its declarations, what they need and how they can fail, and the `///` comments above them. Bloody, a docs framework built on Blood, makes API pages from that, and puts them beside the guides you write.",
+        text: r#"## From a comment to a page
+
+This is a function in a package:
+
+```blood title="tidy/rules.blood"
+/// Moves the files of `dir` to where the first rule that fits sends them.
+/// What no rule fits stays where it is. Answers how many files it moved.
+pub fn sort(dir: str, rules: Vec<Rule>) -> u64 needs { std.sys.Fs } fails { Trouble }
+```
+
+And this is its place in the docs. The comment is Markdown, the signature is taken apart, and an address leads to it:
+
+:::entry
+```blood
+fn sort(dir: str, rules: Vec<Rule>) -> u64 needs { std.sys.Fs } fails { Trouble }
+```
+
+Moves the files of `dir` to where the first rule that fits sends them.
+What no rule fits stays where it is. Answers how many files it moved.
+:::
+
+[The API of Bloody](/docs/api) is made this way, all of it.
+
+## What you get
+
+- A page for each topic you choose. A plan says which types and functions belong together, since a reader looks for a subject and not for a file.
+- Types with their fields and cases, functions with what they need and how they fail, and a link from each to its line in the repository.
+- Search that finds a function by its name, next to the guides.
+- The same pages as Markdown, for agents that write code with your package.
+- A list of the public names that are on no page yet.
+
+## How it works
+
+1. A script asks the Blood compiler what your packages declare, and saves it as JSON files that you commit.
+2. The package `bloody.reference` draws pages from those files, so building the site needs neither the compiler nor your code.
+3. In your tests, the same script with `--check` fails when the code and the saved files no longer match.
+
+[Documenting Blood code](/docs/blood-code) has every step, with the plan, the commands and the settings.
+
+## More than a list of functions
+
+A reference answers questions of people who know what they look for. The rest is written by hand, and your code can help there too:
+
+- [`::type`](/docs/blood-code#a-type-on-any-page) shows the fields of one type in the middle of a guide.
+- [`::include`](/docs/writing/includes#include-code) shows a piece of a file. When the file changes, so does the page.
+- [A live view](/docs/writing/live-views) runs an interface written in Blood inside the page, with its source beside it.
+
+## What it doesn't do
+
+It reads Blood and no other language. For those, see [which generator reads what](/open-source-documentation-generators). It is not a place that lists the packages of others: you make a site for your project, and put it where you like. And it is a project of its own, not made by the people who make Blood.
+
+## Start
+
+```sh
+curl -fsSL https://bloodydocs.com/install.sh | sh
+bloody new docs
+```
+
+In the folder of your package, this makes a site in `docs`, with Markdown pages. When you get to the reference, `bloody eject` turns it into the small program that [the guide](/docs/blood-code) goes on from.
+"#,
+    }
+}
+
+pub fn draw_blood_docs(site: bloody.Site, src: bloody.Source) -> str { written_html(site, src, blood_docs_page()) }
