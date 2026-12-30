@@ -173,6 +173,8 @@ These need [a site in Blood](../site-in-blood.md): [components](../customize/com
 
 ## From another tool
 
+[`bloody migrate`](../migrate.md) writes `bloody.json` from the settings of another tool. By hand:
+
 | There | Here |
 |---|---|
 | `name` in a `docs.json` | `title` |

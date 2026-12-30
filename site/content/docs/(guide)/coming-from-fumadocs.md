@@ -48,7 +48,7 @@ Markdown and writes HTML files, and pages cannot run code.
 | `defineI18n`, translations | [`Site.locales`](./writing/languages.md) |
 | Language packs, such as `@fumadocs/language` | [`Locale.of("de")`](./writing/languages.md), for 8 languages besides English |
 | Color themes, such as `ocean.css` | [`palette` and `neutral`](../ui/theme/options.md) in the theme's options |
-| `openGraph` images in a page's metadata | [`image`](./deploy.md#link-previews) in its frontmatter |
+| `openGraph` images in a page's metadata | [`image`](./seo.md#pictures) in its frontmatter, or the picture that a build draws of the title |
 | RSS routes | [`Site.feeds`](./writing/feeds.md) |
 | Orama search | [Built in](./writing/search.md) |
 | The feedback component | [`Site.feedback`](./writing/pages.md#ask-for-feedback) |
@@ -64,19 +64,14 @@ Markdown and writes HTML files, and pages cannot run code.
 
 ## Migrate a site
 
-:::steps
-### Start a new site
+One command does it, and leaves the old folder as it is:
 
-Do the [quick start](./quick-start.md), and delete the pages it made.
+```sh
+bloody migrate my-docs
+```
 
-### Copy the content
-
-Copy `content/docs`, and rename each `.mdx` file to `.md`. The `meta.json` files stay as they are. A `meta.ts` has to become a
-`meta.json`.
-
-### Change the components
-
-Remove the `import` and `export` lines. Then rewrite each JSX element as in the table:
+It copies the pages and the `meta.json` files, rewrites the components as in the table, and reads the title, the links and the repository
+from the options that your layouts share:
 
 ```mdx title="Before"
 <Callout type="warn" title="Careful">
@@ -90,15 +85,11 @@ This moves files.
 :::
 ```
 
-### Check it
+What it cannot translate is marked in the page and listed in `MIGRATION.md`. [Move to Bloody](./migrate.md) goes through the rest, and
+[in your browser](/tools/migrate) you can try it on one page.
 
-```sh
-blood run -- check
-```
-
-It names each file with a component or an icon it does not know, or a link that leads nowhere, and notes each `.mdx` file that is
-still there, since those are not read. It also names each line where JSX, an `import` or an `export` is left, with what to write in its place.
-:::
+When you move pages by hand, rename each `.mdx` file to `.md`, and run `bloody check`. It names each line where JSX, an `import` or an `export` is
+left, with what to write in its place, and notes each `.mdx` file that is still there, since those are not read.
 
 ## What there is not
 
@@ -111,7 +102,7 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Pages rendered on a server, or shown only to some readers | No. Every page is a file |
 | Search by Algolia, Orama Cloud and others | No, only the built-in search |
 | Another key for search | No |
-| Ask AI, an MCP server | No. A menu opens the page in Claude or ChatGPT, and [the Markdown](./language-models.md) is there for other programs |
+| Ask AI | No. A menu opens the page in Claude or ChatGPT. Assistants that read docs themselves have [the Markdown and an MCP server](./language-models.md) |
 | Collections with schemas of their own | No. There is one content folder, and [a blog](./writing/feeds.md) is a folder in it. Unknown keys in frontmatter are kept in `page.extra` as text |
 | Sending readers to the language of their browser | No. The site opens in its first language, and a menu changes it |
 | Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |
@@ -119,7 +110,6 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | All kinds of Mermaid diagram | [Five](../ui/components/mermaid.md): flowcharts, sequences, states, classes and entities |
 | Every language and color theme of Shiki | [Some 35 languages](./writing/code.md#languages), in the colors of the site |
 | Resized and converted pictures | No. Pictures are copied as they are |
-| Pictures for link previews drawn from the title | No. A page or the site names a picture you made |
 | The Spacious layout | No |
 | Installing one component's source with a command | No. [A copy of the packages](./site-in-blood.md#change-the-framework-itself) has all of them, and [each component's page](../ui/components/index.md) says how to put your own in its place |
 | Export as an e-book | No |
