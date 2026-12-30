@@ -1,0 +1,389 @@
+/// What AsciiDoc writes in brackets, `[source%linenums,ruby,title="A, b"]`, and the attributes of a
+/// document, which text refers to as `{name}`.
+namespace bloody.markdown
+
+/// What the lines above a block say about it, or what a macro has in its brackets.
+priv struct AdocAttrs {
+    /// The first value without its shorthand: `source` of `[source#id.role%option]`.
+    style: str = ""
+    id: str = ""
+    roles: Vec<str> = []
+    options: Vec<str> = []
+    /// The values without a name, in their order. The first is as it was written.
+    pos: Vec<str> = []
+    named: Vec<bloody.Attr> = []
+    /// What a reference to the block reads, from `[[id,text]]` or `reftext=`.
+    reftext: str = ""
+    /// The `.Title` line, as it was written.
+    title: str = ""
+    /// The line of the first of these, or 0 when there is none, and the one of the brackets.
+    line: u64 = 0
+    list_line: u64 = 0
+}
+
+/// The value called `name`, or empty.
+priv fn adoc_named(m: AdocAttrs, name: str) -> str {
+    for a in m.named {
+        if a.name == name { return a.value.clone() }
+    }
+    ""
+}
+
+priv fn adoc_has(m: AdocAttrs, name: str) -> bool {
+    for a in m.named {
+        if a.name == name { return true }
+    }
+    false
+}
+
+/// The value called `name`, or the one at `at` among those without a name.
+priv fn adoc_value(m: AdocAttrs, name: str, at: u64) -> str {
+    if adoc_has(m, name) { return adoc_named(m, name) }
+    if at < m.pos.len() { m.pos[at].clone() } else { "" }
+}
+
+priv fn adoc_option(m: AdocAttrs, name: str) -> bool {
+    for o in m.options {
+        if o == name { return true }
+    }
+    // `%name` and `name-option` are the same.
+    adoc_has(m, "$name-option")
+}
+
+priv fn adoc_role(m: AdocAttrs, name: str) -> bool {
+    for r in m.roles {
+        if r == name { return true }
+    }
+    false
+}
+
+priv fn adoc_set_named(mut m: AdocAttrs, name: str, value: str) {
+    for i in 0..m.named.len() {
+        if m.named[i].name == name {
+            m.named[i].value = value.clone()
+            return
+        }
+    }
+    m.named.push(bloody.Attr { name: name.clone(), value: value.clone() })
+}
+
+priv fn adoc_blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\n' || b == '\r' }
+
+/// Where the word at `from` ends that can name an attribute of an element.
+priv fn adoc_key_end(s: str, from: u64) -> u64 {
+    if from >= s.len() || !(is_word(s.byte(from)) || s.byte(from) == '_') { return from }
+    let i = from + 1
+    while i < s.len() && (is_word(s.byte(i)) || s.byte(i) == '_' || s.byte(i) == '-' || s.byte(i) == '.') { i += 1 }
+    i
+}
+
+/// Reads the quoted value whose quote is at `from`. Answers it and where it ends, or the length of
+/// `s` plus one when it is never closed.
+priv fn adoc_quoted(s: str, from: u64) -> (str, u64) {
+    let quote = s.byte(from)
+    let out = std.bytes.Bytes.new()
+    let i = from + 1
+    while i < s.len() {
+        let c = s.byte(i)
+        if c == '\\' && i + 1 < s.len() && s.byte(i + 1) == quote {
+            out.push_byte(quote)
+            i += 2
+            continue
+        }
+        if c == quote { return (out.to_str() ?? "", i + 1) }
+        out.push_byte(c)
+        i += 1
+    }
+    ("", s.len() + 1)
+}
+
+/// Reads the list `text`. With `block`, the first value may hold `style#id.role%option`.
+priv fn adoc_list(text: str, block: bool) -> AdocAttrs {
+    let m = AdocAttrs {}
+    adoc_read_list(mut m, text, block)
+    m
+}
+
+/// Adds what the list `text` says to `m`, over what is there.
+priv fn adoc_read_list(mut m: AdocAttrs, text: str, block: bool) {
+    let n = text.len()
+    let i: u64 = 0
+    let place: u64 = 0
+    // The list of a later line starts its count again.
+    if text.trim().len() > 0 { m.pos = [] }
+    while i < n {
+        while i < n && adoc_blank(text.byte(i)) { i += 1 }
+        if i >= n { break }
+        let c = text.byte(i)
+        let name = ""
+        let value = ""
+        let has_value = false
+        if c == '"' || c == '\'' {
+            let (inner, end) = adoc_quoted(text, i)
+            if end > n || !adoc_ends_value(text, end) {
+                let comma = bloody.html.find_or_end(text, ",", i)
+                name = text[i..comma].trim().clone()
+                i = comma
+            } else {
+                name = inner
+                i = end
+            }
+        } else {
+            let end = adoc_key_end(text, i)
+            let eq = end
+            while eq < n && adoc_blank(text.byte(eq)) { eq += 1 }
+            if end > i && eq < n && text.byte(eq) == '=' {
+                name = text[i..end].clone()
+                has_value = true
+                i = eq + 1
+                while i < n && adoc_blank(text.byte(i)) { i += 1 }
+                if i < n && (text.byte(i) == '"' || text.byte(i) == '\'') {
+                    let (inner, after) = adoc_quoted(text, i)
+                    if after > n {
+                        let comma = bloody.html.find_or_end(text, ",", i)
+                        value = text[i..comma].trim().clone()
+                        i = comma
+                    } else {
+                        value = inner
+                        i = after
+                    }
+                } else {
+                    let comma = bloody.html.find_or_end(text, ",", i)
+                    value = text[i..comma].trim().clone()
+                    i = comma
+                }
+            } else {
+                let comma = bloody.html.find_or_end(text, ",", i)
+                name = text[i..comma].trim().clone()
+                i = comma
+            }
+        }
+        // What stands between a closing quote and the comma is no value.
+        i = bloody.html.find_or_end(text, ",", i)
+        let more = i < n
+        i += 1
+        if has_value {
+            adoc_put(mut m, name, value)
+        } else {
+            if place == 0 && block { adoc_shorthand(mut m, name) }
+            m.pos.push(name)
+            place += 1
+        }
+        if more && text[i..].trim().len() == 0 && !has_value { m.pos.push("") }
+    }
+}
+
+/// Whether nothing but blanks stands between `at` and the comma or the end.
+priv fn adoc_ends_value(s: str, at: u64) -> bool {
+    let i = at
+    while i < s.len() && adoc_blank(s.byte(i)) { i += 1 }
+    i >= s.len() || s.byte(i) == ','
+}
+
+priv fn adoc_put(mut m: AdocAttrs, name: str, value: str) {
+    match name {
+        "id" => { m.id = value.clone() }
+        "role" => { m.roles = adoc_words(value) }
+        "roles" => { m.roles = adoc_words(value) }
+        "opts" | "options" => {
+            for o in value.split(",") {
+                if o.trim().len() > 0 { m.options.push(o.trim().clone()) }
+            }
+        }
+        "reftext" => { m.reftext = value.clone() }
+        "title" => { m.title = value.clone() }
+        "style" => { m.style = value.clone() }
+        _ => adoc_set_named(mut m, name, value)
+    }
+}
+
+/// The number that `text` is, when it is digits and nothing else.
+priv fn adoc_whole(text: str) -> Option<u64> {
+    if text.len() == 0 { return .None }
+    for i in 0..text.len() { if !is_digit(text.byte(i)) { return .None } }
+    .Some(std.num.parse_u64(text) ?? 0)
+}
+
+/// The words of `text`.
+priv fn adoc_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in text.split(" ") {
+        if word.trim().len() > 0 { out.push(word.trim().clone()) }
+    }
+    out
+}
+
+/// Reads `style#id.role%option`, each part of it optional.
+priv fn adoc_shorthand(mut m: AdocAttrs, text: str) {
+    if text.contains(" ") || text.len() == 0 {
+        if text.len() > 0 { m.style = text.clone() }
+        return
+    }
+    let kind: u8 = 0
+    let from: u64 = 0
+    let roles: Vec<str> = []
+    for i in 0..text.len() + 1 {
+        let c = if i < text.len() { text.byte(i) } else { '.' }
+        if c != '#' && c != '.' && c != '%' { continue }
+        let part = text[from..i]
+        if part.len() > 0 {
+            if kind == 0 {
+                m.style = part.clone()
+            } else if kind == '#' {
+                m.id = part.clone()
+            } else if kind == '.' {
+                roles.push(part.clone())
+            } else {
+                m.options.push(part.clone())
+            }
+        }
+        kind = c
+        from = i + 1
+    }
+    if roles.len() > 0 { m.roles = roles }
+}
+
+/// ` id="..." class="..."` for an element, or empty.
+priv fn adoc_marks(id: str, roles: Vec<str>) -> str {
+    let out = ""
+    if id.len() > 0 { out.push(" id=\"${bloody.html.escape(id)}\"") }
+    if roles.len() > 0 { out.push(" class=\"${bloody.html.escape(std.text.join(roles, " "))}\"") }
+    out
+}
+
+/// The attributes that stand for a character, in the HTML of the page. One that AsciiDoc would read
+/// is a reference by number, which is read as nothing but the character.
+priv fn adoc_character(name: str) -> Option<str> {
+    match name {
+        "empty" | "blank" => .Some("")
+        "sp" => .Some(" ")
+        "nbsp" => .Some("&#160;")
+        "zwsp" => .Some("&#8203;")
+        "wj" => .Some("&#8288;")
+        "apos" => .Some("&#39;")
+        "quot" => .Some("&#34;")
+        "lsquo" => .Some("&#8216;")
+        "rsquo" => .Some("&#8217;")
+        "ldquo" => .Some("&#8220;")
+        "rdquo" => .Some("&#8221;")
+        "deg" => .Some("&#176;")
+        "plus" => .Some("&#43;")
+        "brvbar" => .Some("&#166;")
+        "vbar" => .Some("|")
+        "amp" => .Some("&amp;")
+        "lt" => .Some("&lt;")
+        "gt" => .Some("&gt;")
+        "startsb" => .Some("[")
+        "endsb" => .Some("]")
+        "caret" => .Some("^")
+        "asterisk" => .Some("*")
+        "tilde" => .Some("~")
+        "backslash" => .Some("\\")
+        "backtick" => .Some("`")
+        "two-colons" => .Some("::")
+        "two-semicolons" => .Some(";;")
+        "cpp" | "cxx" => .Some("C&#43;&#43;")
+        "pp" => .Some("&#43;&#43;")
+        _ => .None
+    }
+}
+
+/// Built-in attributes that need what a page does not know when it is made: a clock, or where the
+/// files of the author's computer are.
+priv const ADOC_UNKNOWN: str = "localdate localtime localdatetime localyear docdate doctime docdatetime docyear docfile docdir outdir outfile user-home safe-mode-name asciidoctor-version"
+
+/// The attributes every page starts with, but for those that stand for a character.
+priv fn adoc_built_in(opts: Options) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let fixed = [
+        ("backend", "html5"), ("backend-html5", ""), ("basebackend", "html"), ("basebackend-html", ""), ("filetype", "html"), ("filetype-html", ""),
+        ("outfilesuffix", ".html"), ("doctype", "article"), ("doctype-article", ""), ("backend-html5-doctype-article", ""), ("basebackend-html-doctype-article", ""),
+        ("asciidoctor", ""), ("bloody", ""), ("env", "site"), ("env-site", ""), ("site-gen", "bloody"), ("site-gen-bloody", ""), ("experimental", ""),
+        ("attribute-missing", "skip"), ("attribute-undefined", "drop-line"), ("sectids", ""), ("prewrap", ""), ("toc-placement", "auto"),
+        ("appendix-caption", "Appendix"), ("appendix-refsig", "Appendix"), ("chapter-refsig", "Chapter"), ("section-refsig", "Section"),
+        ("example-caption", "Example"), ("figure-caption", "Figure"), ("table-caption", "Table"), ("untitled-label", "Untitled"), ("version-label", "Version"),
+        ("last-update-label", "Last updated"), ("toc-title", "Table of Contents"), ("iconsdir", "./images/icons"),
+    ]
+    for (name, value) in fixed { out.insert(name.clone(), value.clone()) }
+    let slash = opts.file.rfind("/") ?? opts.file.len()
+    let leaf = if slash < opts.file.len() { opts.file[slash + 1..].clone() } else { opts.file.clone() }
+    let dot = leaf.rfind(".") ?? leaf.len()
+    out.insert("docname", leaf[0..dot].clone())
+    out.insert("docfilesuffix", leaf[dot..].clone())
+    for one in opts.vars { out.insert(bloody.html.lower(one.name), adoc_escape(one.value)) }
+    out
+}
+
+/// What the attribute `name` is, as HTML.
+priv fn adoc_attribute(attrs: Map<str, str>, name: str) -> Option<str> {
+    if attrs.lookup(name) is .Some(value) { return .Some(value) }
+    adoc_character(name)
+}
+
+/// What the attribute `name` is, or empty.
+priv fn adoc_get(a: Adoc, name: str) -> str { a.attrs.lookup(name) ?? "" }
+
+priv fn adoc_is_set(attrs: Map<str, str>, name: str) -> bool {
+    attrs.contains(name) || adoc_character(name) is .Some(_)
+}
+
+/// A line that sets or unsets an attribute: `:name: value`, `:!name:` or `:name!:`.
+priv struct AdocEntry {
+    name: str
+    unset: bool
+    value: str
+}
+
+/// Whether `b` can stand in the name of an attribute after its first letter.
+priv fn adoc_name_byte(b: u8) -> bool { is_word(b) || b == '_' || b == '-' }
+
+/// Reads `line` as an entry. The value goes on in the next line when it ends in ` \`.
+priv fn adoc_entry(line: str) -> Option<AdocEntry> {
+    if !line.starts_with(":") || line.len() < 3 { return .None }
+    let i: u64 = 1
+    let unset = false
+    if line.byte(i) == '!' {
+        unset = true
+        i += 1
+    }
+    let from = i
+    if i >= line.len() || !(is_word(line.byte(i)) || line.byte(i) == '_' || line.byte(i) >= 0x80) { return .None }
+    while i < line.len() && (adoc_name_byte(line.byte(i)) || line.byte(i) >= 0x80) { i += 1 }
+    let name = bloody.html.lower(line[from..i])
+    if i < line.len() && line.byte(i) == '!' && !unset {
+        unset = true
+        i += 1
+    }
+    if i >= line.len() || line.byte(i) != ':' { return .None }
+    i += 1
+    if i < line.len() && line.byte(i) != ' ' && line.byte(i) != '\t' { return .None }
+    .Some(AdocEntry { name, unset, value: line[i..].trim().clone() })
+}
+
+/// `text` with the references in it replaced by what the attributes are, as plain text: for what is no
+/// part of the page's text, such as an address or the brackets above a block. One that is not set is
+/// left as it is.
+priv fn adoc_fill(attrs: Map<str, str>, text: str) -> str {
+    if !text.contains("{") { return text.clone() }
+    let out = std.bytes.Bytes.with_capacity(text.len() + 32)
+    let i: u64 = 0
+    while i < text.len() {
+        let open = bloody.html.find_or_end(text, "{", i)
+        out.push_str(text[i..open])
+        if open >= text.len() { break }
+        let end = open + 1
+        while end < text.len() && adoc_name_byte(text.byte(end)) { end += 1 }
+        if end == open + 1 || end >= text.len() || text.byte(end) != '}' {
+            out.push_byte('{')
+            i = open + 1
+            continue
+        }
+        if adoc_attribute(attrs, bloody.html.lower(text[open + 1..end])) is .Some(value) {
+            out.push_str(adoc_unescape(value))
+        } else {
+            out.push_str(text[open..end + 1])
+        }
+        i = end + 1
+    }
+    out.to_str() ?? ""
+}

@@ -1,0 +1,122 @@
+/// The text of an AsciiDoc page.
+namespace bloody.markdown
+
+/// `text` with `<`, `>` and `&` written as HTML has them. Quotes stay, because they are read later.
+priv fn adoc_escape(text: str) -> str {
+    let s: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(s.len() + 16)
+    let copied: u64 = 0
+    for i in 0..s.len() {
+        let c = s[i]
+        if c != '&' && c != '<' && c != '>' { continue }
+        if i > copied { out.push_bytes(s[copied..i]) }
+        out.push_str(if c == '&' { "&amp;" } else if c == '<' { "&lt;" } else { "&gt;" })
+        copied = i + 1
+    }
+    if copied < s.len() { out.push_bytes(s[copied..]) }
+    out.into_str() ?? ""
+}
+
+/// `html`, which holds no tags, as plain text.
+priv fn adoc_unescape(html: str) -> str {
+    if !html.contains("&") { return html.clone() }
+    bloody.html.unescape(adoc_numbers(html, true))
+}
+
+/// `html` with its references to characters by number, and the usual ones by name, as those characters.
+/// Those that mean something in HTML stay, unless `all`.
+priv fn adoc_numbers(html: str, all: bool) -> str {
+    if !html.contains("&") { return html.clone() }
+    let out = std.bytes.Bytes.with_capacity(html.len())
+    let i: u64 = 0
+    while i < html.len() {
+        let at = bloody.html.find_or_end(html, "&", i)
+        out.push_str(html[i..at])
+        if at >= html.len() { break }
+        let end = at + 1
+        while end < html.len() && end < at + 10 && html.byte(end) != ';' { end += 1 }
+        i = at + 1
+        if end >= html.len() || html.byte(end) != ';' {
+            out.push_byte('&')
+            continue
+        }
+        let name = html[at + 1..end]
+        let code = adoc_code_point(name)
+        let means = code == 60 || code == 62 || code == 38 || code == 34
+        if code == 0 || (means && !all) {
+            out.push_byte('&')
+            continue
+        }
+        adoc_push_char(mut out, code)
+        i = end + 1
+    }
+    out.into_str() ?? ""
+}
+
+/// The number of the character that `&name;` stands for, or 0 when it is not known here.
+priv fn adoc_code_point(name: str) -> u64 {
+    if name.starts_with("#x") || name.starts_with("#X") {
+        let n: u64 = 0
+        if name.len() < 3 { return 0 }
+        for i in 2..name.len() {
+            let c = name.byte(i)
+            let d: u64 = if is_digit(c) { (c - '0').to_u64() } else if c >= 'a' && c <= 'f' { (c - 'a').to_u64() + 10 } else if c >= 'A' && c <= 'F' { (c - 'A').to_u64() + 10 } else { return 0 }
+            n = n * 16 + d
+        }
+        return adoc_scalar(n)
+    }
+    if name.starts_with("#") { return adoc_scalar(std.num.parse_u64(name[1..]) ?? 0) }
+    match name {
+        "nbsp" => 160
+        "copy" => 169
+        "reg" => 174
+        "trade" => 8482
+        "deg" => 176
+        "euro" => 8364
+        "sect" => 167
+        "para" => 182
+        "middot" => 183
+        "times" => 215
+        "ndash" => 8211
+        "mdash" => 8212
+        "hellip" => 8230
+        "lsquo" => 8216
+        "rsquo" => 8217
+        "ldquo" => 8220
+        "rdquo" => 8221
+        "bull" => 8226
+        "larr" => 8592
+        "uarr" => 8593
+        "rarr" => 8594
+        "darr" => 8595
+        "lArr" => 8656
+        "rArr" => 8658
+        "check" => 10003
+        "apos" => 39
+        _ => 0
+    }
+}
+
+/// `n` when a character has that number and text can hold it, else 0.
+priv fn adoc_scalar(n: u64) -> u64 {
+    if n < 32 || n > 0x10FFFF || (n >= 0xD800 && n < 0xE000) || (n >= 0x7F && n < 0xA0) { 0 } else { n }
+}
+
+/// Appends the character with the number `n` as UTF-8.
+priv fn adoc_push_char(mut out: std.bytes.Bytes, n: u64) {
+    if n < 0x80 {
+        out.push_byte(n.to_u8())
+    } else if n < 0x800 {
+        out.push_byte((0xC0 + n / 64).to_u8())
+        out.push_byte((0x80 + n % 64).to_u8())
+    } else if n < 0x10000 {
+        out.push_byte((0xE0 + n / 4096).to_u8())
+        out.push_byte((0x80 + n / 64 % 64).to_u8())
+        out.push_byte((0x80 + n % 64).to_u8())
+    } else {
+        out.push_byte((0xF0 + n / 262144).to_u8())
+        out.push_byte((0x80 + n / 4096 % 64).to_u8())
+        out.push_byte((0x80 + n / 64 % 64).to_u8())
+        out.push_byte((0x80 + n % 64).to_u8())
+    }
+}

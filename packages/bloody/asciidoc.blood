@@ -1,0 +1,105 @@
+/// AsciiDoc to HTML for a docs page, by the language as docs.asciidoctor.org describes it.
+///
+/// A page in AsciiDoc has a first step of its own and shares the last with Markdown: this reader writes
+/// the HTML of its blocks and text, sets components, code, formulas and notes aside in the same `Pre`,
+/// and leaves the same marks where they go. So there is one place that calls components, highlights
+/// code, names what search finds and says what is wrong: `markdown_write.blood`.
+namespace bloody.markdown
+
+/// Whether the file called `name` holds AsciiDoc.
+pub fn is_asciidoc(name: str) -> bool { name.ends_with(".adoc") || name.ends_with(".asciidoc") }
+
+/// How long the ending of `name` is when it is the file of a page, `.md`, `.adoc` or `.asciidoc`, and 0
+/// when it is not.
+pub fn page_ending(name: str) -> u64 {
+    if name.ends_with(".md") { return 3 }
+    if name.ends_with(".adoc") { return 5 }
+    if name.ends_with(".asciidoc") { return 9 }
+    0
+}
+
+/// `file` as it would be called if it were written in Markdown, or as it is when it is no page. The same
+/// page can be written in one or the other, and a translation of it in another still.
+pub fn as_markdown(file: str) -> str {
+    let ending = page_ending(file)
+    if ending <= 3 { return file.clone() }
+    "${file[0..file.len() - ending]}.md"
+}
+
+/// A reference that is written when the page has been read, because its text may stand further down.
+priv struct AdocLink {
+    /// The file it leads to, or empty for this page.
+    path: str
+    id: str
+    text: str
+    style: str
+    /// The attributes of its element.
+    more: str
+    line: u64
+}
+
+/// Something a reference can point at.
+priv struct AdocPlace {
+    /// What a reference to it reads, as HTML.
+    text: str
+    /// What it is counted as, such as `Figure 1`.
+    label: str = ""
+}
+
+/// A component whose content is being read, for the blocks in it that are its parts.
+priv struct AdocHolder {
+    id: u64
+    /// What its parts are called, or empty when it has none.
+    part: str
+    /// Whether the entries of a list in it are steps.
+    steps: bool
+    /// How deep the blocks are that stand right in it.
+    depth: u64
+}
+
+/// The page being read.
+priv struct Adoc {
+    /// What the last step reads. Its `out` is HTML.
+    st: Pre
+    attrs: Map<str, str>
+    /// What a line of text has set aside.
+    kept: Vec<str> = []
+    /// What each `id` of the page is called.
+    refs: Map<str, AdocPlace>
+    /// The sections by the `id` that Asciidoctor gives them, and by their titles.
+    autos: Map<str, str>
+    titles: Map<str, str>
+    links: Vec<AdocLink> = []
+    /// The attributes and macros that have been reported as missing.
+    missing: Set<str>
+    /// The line that the text being read starts on.
+    text_line: u64 = 0
+    hard_breaks: bool = false
+    /// By how much the sections being read are deeper than they say, for each file they come from.
+    offsets: Vec<i64> = []
+    /// The number of the section being read, level by level.
+    numbers: Vec<u64>
+    /// Whether the section being read is an appendix, whose number is a letter.
+    appendix: bool = false
+    depth: u64 = 0
+    holders: Vec<AdocHolder> = []
+    /// The callouts of the code block read last.
+    callouts: Vec<u64> = []
+    /// Whether the page is read to be written as Markdown.
+    plain: bool = false
+    title: str = ""
+    /// Whether the section being read lists books.
+    books: bool = false
+}
+
+priv fn new_adoc(opts: Options) -> Adoc {
+    Adoc {
+        st: new_pre(0, opts),
+        attrs: adoc_built_in(opts),
+        refs: Map.new(),
+        autos: Map.new(),
+        titles: Map.new(),
+        missing: Set.new(),
+        numbers: [0, 0, 0, 0, 0, 0, 0],
+    }
+}
