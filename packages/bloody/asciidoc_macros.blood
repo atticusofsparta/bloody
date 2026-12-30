@@ -398,7 +398,8 @@ priv fn adoc_named_macros(mut a: Adoc, opts: Options, move text: str, step: Adoc
         }
         a.st.line = line
         if wanted is .None {
-            adoc_note_macro(mut a, opts, name.clone(), m.open > m.colon + 1)
+            // In `xref:guide:install.adoc[]` it is a part of the macro before it.
+            if from == 0 || s[from - 1] != ':' { adoc_note_macro(mut a, opts, name.clone(), m.open > m.colon + 1) }
             i += 1
             continue
         }
@@ -592,9 +593,38 @@ priv fn adoc_menus(mut a: Adoc, move text: str) -> str {
     out.into_str() ?? ""
 }
 
+/// The files of the images in `src`, the text of a page in AsciiDoc, as it names them: with the folder of
+/// `:imagesdir:`. One that a condition leaves out may be among them.
+pub fn image_names(src: str, opts: Options) -> Vec<str> {
+    let out: Vec<str> = []
+    if !src.contains("image:") { return out }
+    let attrs = adoc_built_in(opts)
+    let at: u64 = 0
+    while at < src.len() {
+        let nl = bloody.html.find_or_end(src, "\n", at)
+        let line = src[at..nl]
+        at = nl + 1
+        if line.starts_with(":") {
+            if adoc_entry(line.trim_end()) is .Some(entry) { adoc_apply(mut attrs, entry) }
+            continue
+        }
+        let from = bloody.html.find_or_end(line, "image:", 0)
+        while from < line.len() {
+            from += if bloody.html.starts_at(line, from + 6, ":") { 7 } else { 6 }
+            let to = bloody.html.find_or_end(line, "[", from)
+            if to >= line.len() { break }
+            if to > from { out.push(adoc_in_images(attrs, adoc_fill(attrs, line[from..to].clone()))) }
+            from = bloody.html.find_or_end(line, "image:", to)
+        }
+    }
+    out
+}
+
 /// `target` in the folder that `:imagesdir:` names, unless it says where it is itself.
-priv fn adoc_image_path(a: Adoc, target: str) -> str {
-    let dir = adoc_unescape(adoc_get(a, "imagesdir"))
+priv fn adoc_image_path(a: Adoc, target: str) -> str { adoc_in_images(a.attrs, target) }
+
+priv fn adoc_in_images(attrs: Map<str, str>, target: str) -> str {
+    let dir = adoc_unescape(attrs.lookup("imagesdir") ?? "")
     if dir.len() == 0 || dir == "." || target.starts_with("/") || has_scheme(target) { return target.clone() }
     if dir.ends_with("/") { "$dir$target" } else { "$dir/$target" }
 }
@@ -611,7 +641,12 @@ priv fn adoc_image_name(target: str) -> str {
 /// follows in braces, as the writer of the page reads it.
 priv fn adoc_image_tag(mut a: Adoc, target: str, m: AdocAttrs, title: str) -> str {
     let alt = if adoc_has(m, "alt") { adoc_named(m, "alt") } else if m.pos.len() > 0 { m.pos[0].clone() } else { "" }
-    let path = adoc_image_path(a, adoc_plain(mut a, target))
+    let named = adoc_plain(mut a, target)
+    if adoc_is_antora(named) {
+        let line = a.st.line
+        report_at(mut a.st, line, "`$named` names a picture the way Antora does, by its module. Write where its file is from this page, such as `image::../images/plan.png[]`.")
+    }
+    let path = adoc_image_path(a, named)
     let said = if alt.len() > 0 { adoc_plain(mut a, alt) } else { adoc_image_name(target) }
     let out = "<img src=\"${bloody.html.escape(path)}\" alt=\"${bloody.html.escape(said)}\""
     if title.len() > 0 { out.push(" title=\"${bloody.html.escape(title)}\"") }
@@ -1058,12 +1093,27 @@ priv fn adoc_ref(mut a: Adoc, target: str, inner: str, macro_: bool) -> str {
     } else {
         id = to.clone()
     }
+    if adoc_is_antora(path) {
+        let line = a.st.line
+        report_at(mut a.st, line, "`$path` names a page the way Antora does, by its module. Write where its file is from this page, such as `xref:../guide/install.adoc[]`.")
+        return if text.len() > 0 { text } else { adoc_escape(path) }
+    }
     let n = a.links.len()
     let style = if adoc_named(m, "xrefstyle").len() > 0 { adoc_named(m, "xrefstyle") } else { adoc_get(a, "xrefstyle") }
     a.links.push(AdocLink { path, id, text: adoc_restore(mut a, text), style, more: "${adoc_marks(m.id, m.roles)}${adoc_window(m)}", line: a.st.line })
     let out = std.bytes.Bytes.new()
     adoc_push_mark(mut out, ADOC_REF, n)
     out.to_str() ?? ""
+}
+
+/// Whether `target` is a resource as Antora names it, `component:module:page.adoc` or `partial$$x.adoc`,
+/// and not the place of a file.
+priv fn adoc_is_antora(target: str) -> bool {
+    if target.contains("$$") {
+        for family in ["page$$", "partial$$", "example$$", "image$$", "attachment$$"] { if target.contains(family) { return true } }
+    }
+    let colon = bloody.html.find_or_end(target, ":", 0)
+    colon > 1 && colon < target.len() && !bloody.html.starts_at(target, colon, "://") && !target.starts_with("data:") && !target.contains(" ")
 }
 
 /// Whether `target` reads like the name of a file: it has an ending and no blanks.
