@@ -1,0 +1,93 @@
+/// The components of the UI in AsciiDoc: each is what its twin in Markdown is.
+namespace bloody.ui
+
+priv fn adoc_drawn(src: str, file: str) -> str {
+    let page = bloody.markdown.render(src, bloody.markdown.Options { file: file.clone(), base_url: "/docs", components: components() })
+    let out = bloody.html.squash(page.html.replace(">", "> ").replace("<", " <"))
+    for one in page.problems { out.push("\nproblem: $one") }
+    for one in page.warnings { out.push("\nwarning: ${one.text}") }
+    out
+}
+
+/// The AsciiDoc that does not become what the Markdown beside it does, or empty.
+priv fn apart(pairs: [(str, str)]) -> str {
+    let wrong = ""
+    for (adoc, md) in pairs {
+        let got = adoc_drawn(adoc, "a.adoc")
+        let want = adoc_drawn(md, "a.md")
+        if got != want { wrong.push("\n$adoc\n    is   $got\n    not  $want") }
+    }
+    wrong
+}
+
+test "callouts" {
+    assert apart([
+        ("NOTE: Some *text*.", ":::note\nSome **text**.\n:::"),
+        ("[TIP]\n.Try it\n====\nOne.\n\n* two\n====", ":::tip[Try it]\nOne.\n\n- two\n:::"),
+        ("[WARNING]\nLook out.", ":::warning\nLook out.\n:::"),
+        ("[IMPORTANT]\nx", ":::important\nx\n:::"),
+        ("[CAUTION]\nx", ":::caution\nx\n:::"),
+        ("[callout,Made it,tone=success,icon=rocket]\n====\nx\n====", ":::callout[Made it]{tone=success icon=rocket}\nx\n:::"),
+        ("[TIP%notitle]\nx", ":::tip{notitle}\nx\n:::"),
+    ]) == ""
+}
+
+test "tabs, steps, cards and rows that open" {
+    assert apart([
+        ("[tabs]\n====\n.Linux\n[tab]\nUse `apt`.\n\n[tab,Mac]\n--\nUse *brew*.\n--\n====", ":::tabs\n::tab[Linux]\nUse `apt`.\n::tab[Mac]\nUse **brew**.\n:::"),
+        ("[tabs,group=os]\n--\nLinux:: Use `apt`.\nMac:: Use *brew*.\n--", ":::tabs{group=os}\n::tab[Linux]\nUse `apt`.\n::tab[Mac]\nUse **brew**.\n:::"),
+        ("[steps]\n. Install it\n+\nLike *this*.\n. Run it", ":::steps\n### Install it\n\nLike **this**.\n\n### Run it\n:::"),
+        ("[steps]\n====\n=== Install it\n\nLike *this*.\n====", ":::steps\n### Install it\n\nLike **this**.\n:::"),
+        ("[cards,cols=2]\n====\n[card,Install,link=install.adoc,icon=download]\nSet it *up*.\n\n.Use\n[card]\nGo.\n====", ":::cards{cols=2}\n::card[Install](install.md){icon=download}\nSet it **up**.\n::card[Use]\nGo.\n:::"),
+        ("[cards]\n--\nlink:install.adoc[Install]:: Set it up.\n--", ":::cards\n::card[Install](install.md)\nSet it up.\n:::"),
+        ("[accordion]\n====\n[item,Is it free?]\nYes.\n\n[item%open,Really?]\nYes.\n====", ":::accordion\n::item[Is it free?]\nYes.\n::item[Really?]{open}\nYes.\n:::"),
+        (".More\n[%collapsible]\n====\nx\n====", ":::details[More]\nx\n:::"),
+        (".More\n[%collapsible%open]\n====\nx\n====", ":::details[More]{open}\nx\n:::"),
+        (".More\n[example%collapsible]\nx", ":::details[More]\nx\n:::"),
+        ("[details,More]\nx", ":::details[More]\nx\n:::"),
+        ("[compare]\n====\n[side,Before,tone=danger]\na\n\n[side,After,tone=tip]\nb\n====", ":::compare\n::side[Before]{tone=danger}\na\n::side[After]{tone=tip}\nb\n:::"),
+    ]) == ""
+}
+
+test "components that read their content themselves" {
+    assert apart([
+        ("[files]\n----\nsrc/\n  main.blood\nREADME.md\n----", ":::files\nsrc/\n  main.blood\nREADME.md\n:::"),
+        ("[files]\nsrc/\n  main.blood", ":::files\nsrc/\n  main.blood\n:::"),
+        (".A flow\n[mermaid]\n----\nflowchart LR\n  a --> b\n----", "```mermaid title=\"A flow\"\nflowchart LR\n  a --> b\n```"),
+        ("[mermaid,flow,svg,target=b,format=svg]\n....\nflowchart LR\n  a --> b\n....", "```mermaid\nflowchart LR\n  a --> b\n```"),
+        ("[source,mermaid]\n----\nflowchart LR\n  a --> b\n----", "```mermaid\nflowchart LR\n  a --> b\n```"),
+    ]) == ""
+}
+
+test "components on a line and in one" {
+    assert apart([
+        ("== A\n\ntoc::[]", "## A\n\n::toc"),
+        ("github::acme/site[description=\"Hi\"]", "::github[acme/site]{description=\"Hi\"}"),
+        ("x badge:[New,tone=tip] y", "x :badge[New]{tone=tip} y"),
+        ("kbd:[Ctrl+K]", ":kbd[Ctrl+K]"),
+        ("icon:rocket[]", ":icon[rocket]"),
+        ("term:[Twin,def=\"The same page\"]", ":term[Twin]{def=\"The same page\"}"),
+    ]) == ""
+}
+
+test "a component in one another, and what stands outside of its component" {
+    assert apart([
+        ("[tabs]\n====\n[tab,A]\n--\n[cards]\n=====\n[card,B]\nx\n=====\n--\n====", ":::tabs\n::tab[A]\n:::cards\n::card[B]\nx\n:::\n:::"),
+        ("* one\n+\n[TIP]\n====\nx\n====", "- one\n\n  :::tip\n  x\n  :::"),
+    ]) == ""
+    let lone = bloody.markdown.render("a\n\n[tab]\nx\n\n[nothing]\n====\ny\n====\n", bloody.markdown.Options { file: "a.adoc", components: components() })
+    assert lone.warnings.len() == 2 && lone.warnings[0].line == 3 && lone.warnings[0].text.contains("`[tabs]`") && lone.warnings[1].line == 6 && lone.warnings[1].text.contains("`nothing`")
+}
+
+test "what components say about their use is worded for AsciiDoc" {
+    for (src, want) in [
+        ("[tabs]\n====\nx\n====", "problem: `[tabs]` has no tabs. Start each one with a `[tab,Label]` line."),
+        ("a badge:[b,tone=no] c", "problem: `badge:[]` has no tone `no`. The tones are `note`, `tip`, `important`, `warning` and `danger`."),
+        (":::tip[A]{icon=x}\nx\n:::", "warning: `:::` starts a component in Markdown, so this is shown as text. In AsciiDoc, write `[tip,A,icon=x]` above a block."),
+    ] {
+        let said = adoc_drawn(src, "a.adoc")
+        assert said[bloody.html.find_or_end(said, "\n", 0) + 1..] == want
+    }
+    // The page shows it too, and what follows it is there.
+    assert adoc_drawn("[tabs]\n====\nx\n====\n\nEnd.", "a.adoc").contains("<code> [tab,Label] </code> line. </div> <p> End. </p>")
+}

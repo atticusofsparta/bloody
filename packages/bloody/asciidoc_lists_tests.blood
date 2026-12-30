@@ -1,0 +1,59 @@
+/// The lists of a page in AsciiDoc.
+namespace bloody.markdown
+
+test "bullets, numbers and what they nest" {
+    assert unlike([
+        ("* one\n* two *b*", "<ul><li>one</li><li>two <strong>b</strong></li></ul>"),
+        ("- one\n- two", "<ul><li>one</li><li>two</li></ul>"),
+        ("* one\n** in\n*** deep\n* two", "<ul><li>one<ul><li>in<ul><li>deep</li></ul></li></ul></li><li>two</li></ul>"),
+        (". a\n.. b\n. c", "<ol><li>a<ol type=\"a\"><li>b</li></ol></li><li>c</li></ol>"),
+        (". a\n* b\n. c", "<ol><li>a<ul><li>b</li></ul></li><li>c</li></ol>"),
+        ("1. a\n2. b", "<ol><li>a</li><li>b</li></ol>"),
+        ("4. four\n5. five", "<ol start=\"4\"><li>four</li><li>five</li></ol>"),
+        ("a. x\nb. y", "<ol type=\"a\"><li>x</li><li>y</li></ol>"),
+        ("i) x\nii) y", "<ol type=\"i\"><li>x</li><li>y</li></ol>"),
+        ("[start=4,upperroman]\n. d", "<ol type=\"I\" start=\"4\"><li>d</li></ol>"),
+        ("[%reversed]\n. x\n. y", "<ol reversed><li>x</li><li>y</li></ol>"),
+        ("[square]\n* s", "<ul style=\"list-style-type: square\"><li>s</li></ul>"),
+        ("[none]\n* n", "<ul style=\"list-style: none\"><li>n</li></ul>"),
+        (".Titled\n* a", "<p class=\"bd-block-title\">Titled</p><ul><li>a</li></ul>"),
+        ("* a\ngoes on\n* b", "<ul><li>a\ngoes on</li><li>b</li></ul>"),
+        ("Text\n* no list", "<p>Text\n* no list</p>"),
+        ("* a\n\n\n* b", "<ul><li>a</li><li>b</li></ul>"),
+        ("* a\n\n//-\n\n* b", "<ul><li>a</li></ul><ul><li>b</li></ul>"),
+        ("*bold* start", "<p><strong>bold</strong> start</p>"),
+    ]) == ""
+}
+
+test "tasks" {
+    assert unlike([
+        ("* [*] done\n* [x] done\n* [ ] open\n* none", "<ul><li><input type=\"checkbox\" disabled checked aria-label=\"Done\"> done</li><li><input type=\"checkbox\" disabled checked aria-label=\"Done\"> done</li><li><input type=\"checkbox\" disabled aria-label=\"To do\"> open</li><li>none</li></ul>"),
+    ]) == ""
+}
+
+test "what a plus takes into an item" {
+    assert unlike([
+        ("* a\n+\nmore\n* b", "<ul><li><p>a</p><p>more</p></li><li>b</li></ul>"),
+        ("* a\n+\n====\nx\n\ny\n====\n+\nz\n* b", "<ul><li><p>a</p><div class=\"bd-example\"><p>x</p><p>y</p></div><p>z</p></li><li>b</li></ul>"),
+        ("* a\n+\n--\nx\n\ny\n--\n* b", "<ul><li><p>a</p><p>x</p><p>y</p></li><li>b</li></ul>"),
+        ("* a\n** b\n\n+\nto a", "<ul><li>a<ul><li>b</li></ul><p>to a</p></li></ul>"),
+        ("* a\n\n literal\n\n* b", "<ul><li><p>a</p><figure class=\"bd-code\" data-lang=\"\"><pre tabindex=\"0\"><code><span class=\"bd-line\">literal</span></code></pre></figure></li><li>b</li></ul>"),
+        (". {empty}\n+\nx", "<ol><li><p>x</p></li></ol>"),
+    ]) == ""
+}
+
+test "terms and what they mean" {
+    assert unlike([
+        ("CPU:: The brain.\nHard drive::\nPermanent storage.", "<dl><dt>CPU</dt><dd>The brain.</dd><dt>Hard drive</dt><dd>Permanent storage.</dd></dl>"),
+        ("a::\nb:: Both.", "<dl><dt>a</dt><dt>b</dt><dd>Both.</dd></dl>"),
+        ("a:: x\n\nb:: y", "<dl><dt>a</dt><dd>x</dd><dt>b</dt><dd>y</dd></dl>"),
+        ("a:: x\nin::: deep\nb:: y", "<dl><dt>a</dt><dd>x<dl><dt>in</dt><dd>deep</dd></dl></dd><dt>b</dt><dd>y</dd></dl>"),
+        ("a;; x", "<dl><dt>a</dt><dd>x</dd></dl>"),
+        ("a::\n* one\n* two\nb:: y", "<dl><dt>a</dt><dd><ul><li>one</li><li>two</li></ul></dd><dt>b</dt><dd>y</dd></dl>"),
+        ("*a* `b`:: x", "<dl><dt><strong>a</strong> <code>b</code></dt><dd>x</dd></dl>"),
+        ("[horizontal]\na:: b", "<dl class=\"bd-horizontal\"><dt>a</dt><dd>b</dd></dl>"),
+        ("[horizontal,labelwidth=25]\na:: b", "<dl class=\"bd-horizontal\" style=\"--bd-term: 25%\"><dt>a</dt><dd>b</dd></dl>"),
+        ("[qanda]\nWhat is it?::\nAn answer.", "<ol class=\"bd-qanda\"><li><p class=\"bd-question\">What is it?</p><p>An answer.</p></li></ol>"),
+        ("std::vec is no term", "<p>std::vec is no term</p>"),
+    ]) == ""
+}

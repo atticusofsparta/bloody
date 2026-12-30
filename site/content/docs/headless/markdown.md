@@ -23,7 +23,8 @@ test "a page is rendered" {
 
 `site.render(source, index)` does it for a page of a site, with the options filled in.
 
-It reads everything that [the guides](../(guide)/writing/markdown.md) describe. `math: true` in its options turns on `$...$`. An error in a page is not a failure: it is in
+It reads everything that [the guides](../(guide)/writing/markdown.md) describe, and [AsciiDoc](../(guide)/writing/asciidoc.md) when
+`file` ends in `.adoc` or `.asciidoc`. `math: true` in its options turns on `$...$`. An error in a page is not a failure: it is in
 `problems`, and shown in the HTML where it is.
 
 ## Components
@@ -68,7 +69,7 @@ lines:
 | `bd-line` | Each line |
 
 Footnotes, formulas and rows written as `<details>` have classes of their own, and `bloody.ui.PROSE_STYLE` is the stylesheet for
-them.
+them. What only pages in AsciiDoc hold is in `bloody.ui.ASCIIDOC_STYLE`.
 
 ## As plain Markdown
 

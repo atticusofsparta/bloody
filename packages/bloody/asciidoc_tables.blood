@@ -1,0 +1,491 @@
+/// The tables of an AsciiDoc page: cells after a `|`, or the lines of CSV and DSV data, with columns that
+/// `cols=` describes and cells that say how wide, how high and in which style they are.
+namespace bloody.markdown
+
+/// How a column or a cell looks. What is 0 is not said.
+@derive(Copy, Eq)
+priv struct AdocLook {
+    /// `<`, `^` or `>`.
+    across: u8 = 0
+    down: u8 = 0
+    /// The letter of the style: `a`, `d`, `e`, `h`, `l`, `m`, `s` or `v`.
+    style: u8 = 0
+}
+
+@derive(Copy)
+priv struct AdocColumn {
+    look: AdocLook
+    /// How wide it is next to the others, or in hundredths; 0 for as wide as what it holds.
+    width: u64 = 1
+}
+
+priv struct AdocCell {
+    look: AdocLook
+    wide: u64 = 1
+    high: u64 = 1
+    text: str
+    /// Which line of the table it starts on.
+    row: u64
+}
+
+/// The most columns a table has here, and the most times one cell is repeated. More of them is a slip.
+priv const ADOC_COLUMNS: u64 = 200
+
+/// Reads `<`, `^` and `>` at `at`, and those after a dot. Answers where they end.
+priv fn adoc_read_align(s: str, at: u64, mut look: AdocLook) -> u64 {
+    let i = at
+    if i < s.len() && (s.byte(i) == '<' || s.byte(i) == '^' || s.byte(i) == '>') {
+        look.across = s.byte(i)
+        i += 1
+    }
+    if i + 1 < s.len() && s.byte(i) == '.' && (s.byte(i + 1) == '<' || s.byte(i + 1) == '^' || s.byte(i + 1) == '>') {
+        look.down = s.byte(i + 1)
+        i += 2
+    }
+    i
+}
+
+priv fn adoc_is_cell_style(b: u8) -> bool { b == 'a' || b == 'd' || b == 'e' || b == 'h' || b == 'l' || b == 'm' || b == 's' || b == 'v' }
+
+/// Reads the columns that `text` lists: `1,2a,>3`, `3*`, `3*^.>m` or `4`. What cannot be read is put in
+/// `wrong`.
+priv fn adoc_columns(text: str, mut wrong: str) -> Vec<AdocColumn> {
+    let out: Vec<AdocColumn> = []
+    let list = text.replace(" ", "")
+    if adoc_whole(list) is .Some(n) {
+        for _ in 0..std.num.min(n, ADOC_COLUMNS) { out.push(AdocColumn { look: AdocLook {} }) }
+        return out
+    }
+    for spec in list.split(if list.contains(",") { "," } else { ";" }) {
+        let column = AdocColumn { look: AdocLook {} }
+        let i: u64 = 0
+        let times: u64 = 1
+        let digits: u64 = 0
+        while digits < spec.len() && is_digit(spec.byte(digits)) { digits += 1 }
+        if digits > 0 && digits < spec.len() && spec.byte(digits) == '*' {
+            times = std.num.min(std.num.parse_u64(spec[0..digits]) ?? 1, ADOC_COLUMNS)
+            i = digits + 1
+        }
+        i = adoc_read_align(spec, i, mut column.look)
+        let from = i
+        while i < spec.len() && is_digit(spec.byte(i)) { i += 1 }
+        if i > from { column.width = std.num.min(std.num.parse_u64(spec[from..i]) ?? 1, 100000) }
+        if i < spec.len() && spec.byte(i) == '%' { i += 1 }
+        if i == from && i < spec.len() && spec.byte(i) == '~' {
+            column.width = 0
+            i += 1
+        }
+        if i < spec.len() && adoc_is_cell_style(spec.byte(i)) {
+            column.look.style = spec.byte(i)
+            i += 1
+        }
+        if i < spec.len() && wrong.len() == 0 { wrong = spec.clone() }
+        for _ in 0..times { if out.len() < ADOC_COLUMNS { out.push(column) } }
+    }
+    out
+}
+
+/// Reads what stands before the `|` of a cell, such as `2.3+^.>s` or `3*`. Answers how many times the
+/// cell is there, or 0 when `s` is no such thing.
+priv fn adoc_cell_spec(s: str, mut cell: AdocCell) -> u64 {
+    let i: u64 = 0
+    let times: u64 = 1
+    while i < s.len() && (is_digit(s.byte(i)) || s.byte(i) == '.') { i += 1 }
+    if i > 0 && i < s.len() && (s.byte(i) == '+' || s.byte(i) == '*') {
+        let dot = bloody.html.find_or_end(s[0..i], ".", 0)
+        let across = std.num.parse_u64(s[0..dot]) ?? 1
+        if s.byte(i) == '*' {
+            if dot < i { return 0 }
+            times = std.num.min(across, 1000)
+        } else {
+            cell.wide = std.num.max(std.num.min(across, ADOC_COLUMNS), 1)
+            if dot < i { cell.high = std.num.max(std.num.min(std.num.parse_u64(s[dot + 1..i]) ?? 1, 10000), 1) }
+        }
+        i += 1
+    } else {
+        i = 0
+    }
+    i = adoc_read_align(s, i, mut cell.look)
+    if i < s.len() && adoc_is_cell_style(s.byte(i)) {
+        cell.look.style = s.byte(i)
+        i += 1
+    }
+    if i < s.len() || i == 0 { 0 } else { std.num.max(times, 1) }
+}
+
+/// How often a line ends in `s` before `to`, counted on from `from`, where `count` have.
+priv fn adoc_row_at(s: str, from: u64, to: u64, count: u64) -> u64 { count + adoc_lines_between(s, from, to) }
+
+/// Reads the cells of `text`, each after a `sep`.
+priv fn adoc_cells(text: str, sep: str, mut before: bool) -> Vec<AdocCell> {
+    let out: Vec<AdocCell> = []
+    let n = text.len()
+    let cell = AdocCell { look: AdocLook {}, text: "", row: 0 }
+    let times: u64 = 0
+    let from: u64 = 0
+    let counted: u64 = 0
+    let row: u64 = 0
+    let escaped = false
+    let i: u64 = 0
+    while true {
+        let at = bloody.html.find_or_end(text, sep, i)
+        if at < n && at > 0 && text.byte(at - 1) == '\\' {
+            escaped = true
+            i = at + sep.len()
+            continue
+        }
+        // What stands right before the mark is about the cell after it.
+        let end = at
+        let next = AdocCell { look: AdocLook {}, text: "", row: 0 }
+        let next_times: u64 = 1
+        if at < n {
+            let start = at
+            while start > from && !adoc_blank(text.byte(start - 1)) { start -= 1 }
+            if start < at && at - start < 24 && (start > from || from == 0) {
+                let found = adoc_cell_spec(text[start..at], mut next)
+                if found > 0 {
+                    next_times = found
+                    end = start
+                } else {
+                    next = AdocCell { look: AdocLook {}, text: "", row: 0 }
+                }
+            }
+        }
+        let inner = text[from..end].clone()
+        if times == 0 && inner.trim().len() > 0 {
+            // The first cell has no mark before it.
+            before = true
+            times = 1
+        }
+        if times > 0 {
+            cell.text = if escaped { inner.replace("\\$sep", sep) } else { inner.clone() }
+            for _ in 1..times { out.push(cell.clone()) }
+            out.push(cell)
+        }
+        if at >= n { break }
+        escaped = false
+        row = adoc_row_at(text, counted, at, row)
+        counted = at
+        next.row = row
+        cell = next
+        times = next_times
+        from = at + sep.len()
+        i = from
+    }
+    out
+}
+
+/// Reads the cells of `text`, whose rows are lines and whose cells stand between `sep`. With `quoted`,
+/// one in quotes can hold both.
+priv fn adoc_data_cells(text: str, sep: str, quoted: bool, mut widths: Vec<u64>) -> Vec<AdocCell> {
+    let out: Vec<AdocCell> = []
+    let n = text.len()
+    let row: u64 = 0
+    let i: u64 = 0
+    let count: u64 = 0
+    while i <= n {
+        if i < n && count == 0 && text.byte(i) == '\n' {
+            row += 1
+            i += 1
+            continue
+        }
+        if i == n && count == 0 { break }
+        let start = i
+        let line = row
+        while start < n && (text.byte(start) == ' ' || (text.byte(start) == '\t' && sep != "\t")) { start += 1 }
+        let cell = AdocCell { look: AdocLook {}, text: "", row: line }
+        if quoted && start < n && text.byte(start) == '"' {
+            let value = std.bytes.Bytes.new()
+            let at = start + 1
+            while at < n {
+                let c = text.byte(at)
+                if c == '"' {
+                    if at + 1 < n && text.byte(at + 1) == '"' { at += 1 } else { break }
+                }
+                if c == '\n' { row += 1 }
+                value.push_byte(c)
+                at += 1
+            }
+            cell.text = value.to_str() ?? ""
+            i = std.num.min(at + 1, n)
+            while i < n && text.byte(i) != '\n' && !bloody.html.starts_at(text, i, sep) { i += 1 }
+        } else {
+            let at = i
+            while at < n && text.byte(at) != '\n' && !(bloody.html.starts_at(text, at, sep) && !(!quoted && at > i && text.byte(at - 1) == '\\')) { at += 1 }
+            cell.text = text[i..at].trim().clone()
+            if !quoted { cell.text = cell.text.replace("\\$sep", sep) }
+            i = at
+        }
+        out.push(cell)
+        count += 1
+        if i < n && text.byte(i) != '\n' {
+            i += sep.len()
+            if i < n { continue }
+            // A line that ends in a mark has an empty cell after it.
+            out.push(AdocCell { look: AdocLook {}, text: "", row })
+            count += 1
+        }
+        widths.push(count)
+        count = 0
+        row += 1
+        i += 1
+    }
+    out
+}
+
+/// A row of cells that are written, and whether it is short of some.
+priv struct AdocRow {
+    cells: Vec<AdocCell>
+    /// The column each cell stands in.
+    at: Vec<u64>
+}
+
+/// Puts `cells` into rows of `columns`.
+priv fn adoc_grid(move cells: Vec<AdocCell>, columns: u64, mut short: bool, mut wide: bool) -> Vec<AdocRow> {
+    let out: Vec<AdocRow> = []
+    // How many rows more a cell from above goes on in each column.
+    let held: Vec<u64> = []
+    // Which row and cell of it the one that stands in each column is.
+    let from: Vec<(u64, u64)> = []
+    for _ in 0..columns {
+        held.push(0)
+        from.push((0, 0))
+    }
+    let row = AdocRow { cells: [], at: [] }
+    let at: u64 = 0
+    while at < columns && held[at] > 0 { at += 1 }
+    for cell in cells {
+        let one = cell.clone()
+        let room: u64 = 0
+        while at + room < columns && held[at + room] == 0 { room += 1 }
+        if one.wide > room {
+            wide = true
+            one.wide = std.num.max(room, 1)
+        }
+        for k in at..std.num.min(at + one.wide, columns) {
+            held[k] = one.high
+            from[k] = (out.len(), row.cells.len())
+        }
+        row.at.push(at)
+        at += one.wide
+        row.cells.push(one)
+        while at < columns && held[at] > 0 { at += 1 }
+        while at >= columns {
+            out.push(std.mem.replace(mut row, AdocRow { cells: [], at: [] }))
+            let least: u64 = 0
+            for k in 0..columns {
+                if held[k] > 0 { held[k] -= 1 }
+                if k == 0 || held[k] < least { least = held[k] }
+            }
+            // Rows in which every column goes on from above hold nothing, so they are no rows.
+            if least > 0 {
+                for k in 0..columns {
+                    let (r, c) = from[k]
+                    if k == 0 || from[k - 1] != from[k] { out[r].cells[c].high -= least }
+                    held[k] -= least
+                }
+            }
+            at = 0
+            while at < columns && held[at] > 0 { at += 1 }
+        }
+    }
+    if row.cells.len() > 0 {
+        short = true
+        out.push(row)
+    }
+    out
+}
+
+/// Writes the table between the lines `at` and `end`. A line of it that is a comment is none of its text.
+priv fn adoc_table(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, at: u64, end: u64, move m: AdocAttrs) {
+    let own: Vec<Row> = []
+    for i in at..end {
+        let line: view str = src[rows[i].start..rows[i].end]
+        if i == at || !line.starts_with("//") || line.starts_with("///") { own.push(rows[i]) }
+    }
+    adoc_push_table(mut a, opts, src, own, 0, own.len(), m)
+}
+
+priv fn adoc_push_table(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, at: u64, end: u64, move m: AdocAttrs) {
+    let opener: view str = src[rows[at].start..rows[at].end]
+    let line = rows[at].line
+    let about = if m.list_line > 0 { m.list_line } else { line }
+    if m.style.len() > 0 { adoc_note_style(mut a, opts, m) }
+    let mark = opener.byte(0)
+    let format = adoc_named(m, "format")
+    if format.len() == 0 { format = if mark == ',' { "csv" } else if mark == ':' { "dsv" } else { "psv" } }
+    let sep = adoc_named(m, "separator")
+    if sep == "\\t" || (sep.len() == 0 && format == "tsv") { sep = "\t" }
+    if sep.len() == 0 { sep = if format == "csv" { "," } else if format == "dsv" { ":" } else if mark == '!' { "!" } else { "|" } }
+    if !(format == "psv" || format == "csv" || format == "dsv" || format == "tsv") {
+        a.st.warnings.push(Remark { line: about, text: "A table has no format `$format`. They are `psv`, `csv`, `tsv` and `dsv`." })
+        format = "psv"
+    }
+    let from = at + 1
+    let blank = from < end && rows[from].start == rows[from].end
+    while from < end && rows[from].start == rows[from].end { from += 1 }
+    if from >= end {
+        a.st.warnings.push(Remark { line, text: "This table is empty." })
+        return
+    }
+    let text = adoc_text(src, rows, from, end, false)
+    let wrong = ""
+    let columns = if adoc_named(m, "cols").len() > 0 { adoc_columns(adoc_named(m, "cols"), mut wrong) } else { [] }
+    if wrong.len() > 0 { a.st.warnings.push(Remark { line: about, text: "`cols` cannot be read at `$wrong`. A column is a width such as `2`, with `<`, `^` or `>` before it and the letter of a style after it." }) }
+    let sized = columns.len() > 0 && !adoc_option(m, "autowidth")
+    let widths: Vec<u64> = []
+    let unmarked = false
+    let cells = if format == "psv" { adoc_cells(text, sep, mut unmarked) } else { adoc_data_cells(text, sep, format != "dsv", mut widths) }
+    if unmarked { a.st.warnings.push(Remark { line: rows[from].line, text: "The first cell of this table has no `$sep` before it." }) }
+    if cells.len() == 0 { return }
+    // Without `cols`, the first line says how many columns there are.
+    if columns.len() == 0 {
+        let count: u64 = 0
+        for c in cells { if c.row == cells[0].row { count += c.wide } }
+        if widths.len() > 0 { count = widths[0] }
+        for _ in 0..std.num.min(count, ADOC_COLUMNS) { columns.push(AdocColumn { look: AdocLook {} }) }
+    }
+    let header = adoc_option(m, "header")
+    if !header && !blank && !adoc_option(m, "noheader") && from + 1 < end && rows[from + 1].start == rows[from + 1].end {
+        // The first line is the head when a blank one follows and its last cell does not go on after it.
+        header = true
+        for c in cells {
+            if format == "psv" && c.row == 0 { header = !c.text.trim().contains("\n") }
+        }
+    }
+    let short = false
+    let wide = false
+    let grid = adoc_grid(cells, columns.len(), mut short, mut wide)
+    if short { a.st.warnings.push(Remark { line: rows[from + std.num.min(grid[grid.len() - 1].cells[0].row, end - from - 1)].line, text: "The last row of this table has fewer cells than its ${columns.len()} columns." }) }
+    if wide { a.st.warnings.push(Remark { line, text: "A cell of this table is wider than the columns there are left for it." }) }
+    let footer = adoc_option(m, "footer") && grid.len() > if header { 1 } else { 0 }
+
+    let title = adoc_titled(mut a, opts, m, "table")
+    let looks = ""
+    let width = adoc_named(m, "width")
+    let sizes = std.num.parse_u64(width.replace("%", "")) ?? 0
+    if sizes > 0 && sizes < 100 { looks = " style=\"width: $sizes%\"" } else if adoc_option(m, "autowidth") && !adoc_role(m, "stretch") { looks = " style=\"width: auto\"" }
+    for name in ["frame", "grid", "stripes"] {
+        let value = if adoc_has(m, name) { adoc_named(m, name) } else { adoc_unescape(adoc_get(a, "table-$name")) }
+        if value.len() > 0 && value != "all" || (name == "stripes" && value == "all") { looks.push(" data-$name=\"${bloody.html.escape(if value == "topbot" { "ends" } else { value })}\"") }
+    }
+    let roles = m.roles.clone()
+    if looks.len() > 0 { roles.push("bd-lined") }
+    if !header { roles.push("bd-bare") }
+    a.st.out.push_str("<table${adoc_marks(m.id, roles)}$looks>\n")
+    if title.len() > 0 { a.st.out.push_str("<caption class=\"bd-caption\">$title</caption>\n") }
+    if sized {
+        let sum: u64 = 0
+        let auto = false
+        for c in columns {
+            sum += c.width
+            if c.width == 0 { auto = true }
+        }
+        a.st.out.push_str("<colgroup>")
+        for c in columns {
+            // Next to a column as wide as what it holds, the others are in hundredths of the table.
+            let hundredth = if auto || sum == 0 { c.width * 100 } else { c.width * 10000 / sum }
+            if hundredth == 0 { a.st.out.push_str("<col>") } else { a.st.out.push_str("<col style=\"width: ${hundredth / 100}${if hundredth % 100 > 0 { ".${if hundredth % 100 < 10 { "0" } else { "" }}${hundredth % 100}" } else { "" }}%\">") }
+        }
+        a.st.out.push_str("</colgroup>\n")
+    }
+    for r in 0..grid.len() {
+        let head = header && r == 0
+        let foot = footer && r + 1 == grid.len()
+        if head { a.st.out.push_str("<thead>\n") } else if foot { a.st.out.push_str("<tfoot>\n") } else if r == (if header { 1 } else { 0 }) { a.st.out.push_str("<tbody>\n") }
+        a.st.out.push_str("<tr>")
+        for k in 0..grid[r].cells.len() {
+            let column = columns[std.num.min(grid[r].at[k], columns.len() - 1)].look
+            let cell = grid[r].cells[k].clone()
+            adoc_push_cell(mut a, opts, rows, from, end, cell, column, head)
+        }
+        a.st.out.push_str("</tr>\n")
+        if head { a.st.out.push_str("</thead>\n") } else if foot { a.st.out.push_str("</tfoot>\n") } else if r + 1 == grid.len() || (footer && r + 2 == grid.len()) { a.st.out.push_str("</tbody>\n") }
+    }
+    a.st.out.push_str("</table>\n")
+}
+
+/// Writes one cell. `from` is the line the table's text starts at.
+priv fn adoc_push_cell(mut a: Adoc, opts: Options, rows: Vec<Row>, from: u64, end: u64, move cell: AdocCell, column: AdocLook, head: bool) {
+    let across = if cell.look.across > 0 { cell.look.across } else { column.across }
+    let down = if cell.look.down > 0 { cell.look.down } else { column.down }
+    let style = if cell.look.style > 0 { cell.look.style } else { column.style }
+    if head && cell.look.style == 0 { style = 'd' }
+    let tag = if head || style == 'h' { "th" } else { "td" }
+    a.st.out.push_str("<$tag")
+    if tag == "th" && !head { a.st.out.push_str(" scope=\"row\"") }
+    if cell.wide > 1 { a.st.out.push_str(" colspan=\"${cell.wide}\"") }
+    if cell.high > 1 { a.st.out.push_str(" rowspan=\"${cell.high}\"") }
+    let looks = ""
+    if across == '^' { looks = "text-align: center" } else if across == '>' { looks = "text-align: right" } else if across == '<' && cell.look.across > 0 && column.across > 0 { looks = "text-align: left" }
+    if down == '^' || down == '>' {
+        if looks.len() > 0 { looks.push("; ") }
+        looks.push(if down == '^' { "vertical-align: middle" } else { "vertical-align: bottom" })
+    }
+    if looks.len() > 0 { a.st.out.push_str(" style=\"$looks\"") }
+    a.st.out.push_str(">")
+    // The lines before the text of the cell.
+    let skipped: u64 = 0
+    let text = cell.text.trim_end().clone()
+    let start: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' {
+            skipped += 1
+            start = i + 1
+        } else if !adoc_blank(text.byte(i)) {
+            break
+        }
+    }
+    text = text[start..].clone()
+    let first = from + cell.row + skipped
+    let line = rows[std.num.min(first, end - 1)].line
+    a.st.line = line
+    if style == 'a' {
+        let inner = adoc_rows(text)
+        for k in 0..inner.len() { inner[k].line = rows[std.num.min(first + k, end - 1)].line }
+        if inner.len() > 0 {
+            // The first line starts after the mark, and that is no indent.
+            while inner[0].start < inner[0].end && adoc_blank(text.byte(inner[0].start)) { inner[0].start += 1 }
+            a.st.out.push_byte('\n')
+            let books = a.holders.len()
+            a.holders.push(AdocHolder { id: 0, part: "", steps: false, depth: 0 })
+            adoc_blocks(mut a, opts, text, inner, 0, inner.len(), .Block)
+            a.holders.truncate(books)
+        }
+    } else if style == 'l' {
+        a.st.out.push_str("<pre class=\"bd-literal\">")
+        let shown = adoc_escape(if text.starts_with(" ") && !text.contains("\n") { text.trim() } else { text })
+        a.st.out.push_str(shown)
+        a.st.out.push_str("</pre>")
+    } else {
+        let (open, close) = match style {
+            's' => ("<strong>", "</strong>")
+            'e' => ("<em>", "</em>")
+            'm' => ("<code>", "</code>")
+            _ => ("", "")
+        }
+        let parts: Vec<str> = []
+        let lines: Vec<u64> = []
+        let k: u64 = 0
+        let part = ""
+        for one in text.split("\n") {
+            if one.trim().len() == 0 {
+                if part.len() > 0 { parts.push(std.mem.take(mut part)) }
+            } else {
+                if part.len() == 0 { lines.push(rows[std.num.min(first + k, end - 1)].line) } else { part.push("\n") }
+                part.push(one.trim())
+            }
+            k += 1
+        }
+        if part.len() > 0 { parts.push(part) }
+        for p in 0..parts.len() {
+            let html = adoc_words_of(mut a, opts, parts[p], lines[p])
+            if parts.len() > 1 { a.st.out.push_str("<p>") }
+            a.st.out.push_str(open)
+            a.st.out.push_str(html)
+            a.st.out.push_str(close)
+            if parts.len() > 1 { a.st.out.push_str("</p>") }
+        }
+    }
+    a.st.out.push_str("</$tag>")
+}

@@ -119,7 +119,7 @@ priv fn folder_markdown(site: Site, src: Source, url: str) -> str {
     let out = with_index(site, "# ${folder_name(src, url)}\n\n")
     out.push("These pages are in ${site.full_url(url)}.\n\n")
     for page in src.pages {
-        if in_lists(page) && parent_of(page.url) == url { out.push(listed_page(site, page)) }
+        if in_lists(page) && parent_of(page.url) == url { out.push(listed_page(site, src, page)) }
     }
     for inner in src.folders.keys_view() {
         if parent_of(inner) != url { continue }
@@ -129,9 +129,26 @@ priv fn folder_markdown(site: Site, src: Source, url: str) -> str {
 }
 
 /// The line of a list that names `page`, with the address of its Markdown and what it is about.
-priv fn listed_page(site: Site, page: Page) -> str {
-    let about = if page.description.len() > 0 { bloody.html.squash(page.description) } else { opening_words(page.body) }
+priv fn listed_page(site: Site, src: Source, page: Page) -> str {
+    let about = if page.description.len() > 0 { bloody.html.squash(page.description) } else { opening_of(site, src, page) }
     "- [${page.title}](${site.full_url(site.markdown_url(page.url))})${if about.len() > 0 { ": $about" } else { "" }}\n"
+}
+
+/// What `page` says first, for one without a description.
+priv fn opening_of(site: Site, src: Source, page: Page) -> str {
+    if !bloody.markdown.is_asciidoc(page.file) { return opening_words(page.body) }
+    let opts = bloody.markdown.Options { file: page.file.clone(), base_url: src.base_url.clone(), vars: site.vars.clone(), components: site.all_components() }
+    let body = bloody.markdown.render(page.body, opts)
+    if page.body.contains("[]") {
+        // A link without words reads as the title of its page, and only the few that are linked are looked up.
+        for href in body.links {
+            let url = split_target(href).path.clone()
+            if src.find(url) is .Some(at) { opts.titles.insert(url, src.pages[at].title.clone()) }
+        }
+        if opts.titles.len() > 0 { body = bloody.markdown.render(page.body, opts) }
+    }
+    let text = body.opening(FIRST_WORDS)
+    if text.ends_with(":") { text[0..text.len() - 1].clone() } else { text }
 }
 
 /// How much of a page's text stands for a description that it does not have, in bytes.

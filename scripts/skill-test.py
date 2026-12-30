@@ -6,7 +6,7 @@
 PROGRAM is a `bloody` that is built already. Without one, this builds it. For the skill in skills/bloody and for the AGENTS.md of a new
 site this looks at four things:
 
-  - every example in Markdown is put into a new site, which has to pass its check without a note
+  - every example in Markdown and AsciiDoc is put into a new site, which has to pass its check without a note
   - every example of a settings file or a `meta.json` is used in place of the site's own
   - every command and option that is named is one the program has, and none of its commands is missing
   - every component, and every setting of a page and of a `meta.json`, is explained
@@ -56,7 +56,7 @@ def try_examples(work, file, name):
     """Puts each example of `file` into a site of its own."""
     count = 0
     for lang, title, text in fences(file.read_text(encoding="utf-8")):
-        if lang not in ("md", "json"):
+        if lang not in ("md", "asciidoc", "json"):
             continue
         count += 1
         site = new_site(work, f"{name}-{count}")
@@ -67,7 +67,7 @@ def try_examples(work, file, name):
             continue
         if lang == "md" and not text.startswith("---\n"):
             text = f"---\ntitle: Sample\n---\n\n{text}"
-        if at.startswith("content/docs/") and at.endswith(".md"):
+        if at.startswith("content/docs/") and at.endswith((".md", ".adoc")):
             listed = site / "content/docs/meta.json"
             listed.write_text('{ "pages": ["index", "..."] }\n', encoding="utf-8")
         (site / at).parent.mkdir(parents=True, exist_ok=True)

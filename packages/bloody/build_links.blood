@@ -194,7 +194,13 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.
             let text = written_in(file, page)
             for one in lost {
                 let line = line_of(text, one.name)
-                out.push(Error { path: if line == 0 { file.clone() } else { "$file:$line" }, message: one.value.clone() })
+                let place = if line == 0 { file.clone() } else { "$file:$line" }
+                // What is not in the page's file is in one that it includes.
+                if line == 0 && includes(text, page.file) {
+                    let within = line_of(page.body, one.name)
+                    if within > 0 { place = site.origins_of(page, [within])[0].clone() }
+                }
+                out.push(Error { path: place, message: one.value.clone() })
             }
         }
         for node in src.tree { check_node(here, known, node, mut files, mut out) }
@@ -330,13 +336,13 @@ priv fn Site.origins_of(site: Site, page: Page, lines: Vec<u64>) -> Vec<str> nee
         }
     }
     // Without an include the page is the end of its file, and all its lines are as far from there.
-    let whole = page.body.len() > 0 && !text.contains("::include") && text.ends_with(page.body)
+    let whole = page.body.len() > 0 && !includes(text, page.file) && text.ends_with(page.body)
     let above = if whole { line_at(text, text.len() - page.body.len()) - 1 } else { 0 }
     for line in lines {
         let origin = if whole {
             bloody.markdown.Origin { file: file.clone(), line: if line > 0 { line + above } else { 0 } }
         } else {
-            bloody.markdown.trace_line(text, file, page.body, line)
+            bloody.markdown.trace_page(text, file, including_of(site), page.body, line)
         }
         out.push(if origin.line == 0 { origin.file } else { "${origin.file}:${origin.line}" })
     }
@@ -478,13 +484,18 @@ priv fn written_in(file: str, page: Page) -> str needs { std.sys.Fs } {
 }
 
 /// The line of `text` that links to `href`: the first that holds its last part. 0 when none does. A link
-/// to a folder can be written as its `index.md`, so the heading counts before the name of the page.
+/// to a folder can be written as its `index.md`, so the heading counts before the name of the page. A page
+/// in AsciiDoc is linked by its `.adoc` file too, and a part of one by its name in `<<` and `>>`.
 priv fn line_of(text: str, href: str) -> u64 {
     let target = split_target(href)
     let id = target.id
     let leaf = leaf_of(target.path)
-    for needle in ["($href", "$leaf.md#$id", "$leaf#$id", "(#$id", "#$id", "/$leaf.md", "$leaf.md", "/$leaf", leaf.clone()] {
-        if needle.len() < 2 || (id.len() == 0 && needle.contains("#")) || (leaf.len() == 0 && !needle.contains("#")) { continue }
+    for needle in [
+        "($href", ":$href", "$leaf.md#$id", "$leaf.adoc#$id", "$leaf#$id", "(#$id", "#$id", "<<$id", "xref:$id",
+        "/$leaf.md", "$leaf.md", "/$leaf.adoc", "$leaf.adoc", "/$leaf", leaf.clone(),
+    ] {
+        let part = needle.contains("#") || needle.starts_with("<<") || needle.starts_with("xref:")
+        if needle.len() < 2 || (id.len() == 0 && part) || (leaf.len() == 0 && !part) { continue }
         let at = find_whole(text, needle)
         if at < text.len() { return line_at(text, at) }
     }

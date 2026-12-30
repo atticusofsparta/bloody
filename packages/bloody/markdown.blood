@@ -71,7 +71,8 @@ pub struct Remark {
 pub struct Options {
     /// The address the content directory is served under, such as `/docs`.
     pub base_url: str = ""
-    /// The page's file relative to the content directory, such as `guide/install.md`.
+    /// The page's file relative to the content directory, such as `guide/install.md`. Its ending says
+    /// whether it is Markdown or AsciiDoc.
     pub file: str = ""
     /// Components the page can call. The first with a name is the one that name calls.
     pub components: Vec<bloody.Component> = []
@@ -82,6 +83,8 @@ pub struct Options {
     /// The address of each page that is not where its file says, such as a translation, by the
     /// address a link to its file has.
     pub pages: Map<str, str> = Map.new()
+    /// The title of each page by its address, for references in AsciiDoc that have no text of their own.
+    pub titles: Map<str, str> = Map.new()
     /// The size of the images that are at hand, by address. An image that is written with its size
     /// does not move the text under it when it arrives.
     pub sizes: Map<str, bloody.Size> = Map.new()
@@ -99,8 +102,9 @@ pub fn to_html(src: str) -> str {
     md.to_html_with(src, md_opts)
 }
 
-/// Renders the Markdown `src`.
+/// Renders `src`, which is AsciiDoc when `opts.file` says so, and else Markdown.
 pub fn render(src: str, opts: Options) -> Rendered {
+    if is_asciidoc(opts.file) { return render_adoc(src.clone(), opts) }
     let st = read(src, opts)
     let md_opts = md.Options.plain()
     md_opts.unsafe_html = true
@@ -158,14 +162,15 @@ priv fn address(path: str, file: str, base_url: str) -> str {
     url
 }
 
-/// The address a link in the page at `file` points to. A relative link to a `.md` file becomes
-/// that page's address under `base_url`; anything else is kept.
+/// The address a link in the page at `file` points to. A relative link to the file of a page, `.md` or
+/// `.adoc`, becomes that page's address under `base_url`; anything else is kept.
 pub fn resolve_link(href: str, file: str, base_url: str) -> str {
     if href.starts_with("#") || href.starts_with("/") || has_scheme(href) { return href.clone() }
     let hash = bloody.html.find_or_end(href, "#", 0)
     let path = href[0..hash]
-    if !path.ends_with(".md") { return href.clone() }
-    let stem = path[0..path.len() - 3]
+    let ending = page_ending(path)
+    if ending == 0 { return href.clone() }
+    let stem = path[0..path.len() - ending]
     let url = address(if stem == "index" { "" } else if stem.ends_with("/index") { stem[0..stem.len() - 6] } else { stem }, file, base_url)
     if url.len() == 0 { url.push("/") }
     url.push(href[hash..])
@@ -175,7 +180,7 @@ pub fn resolve_link(href: str, file: str, base_url: str) -> str {
 /// The address a link written as `href` leads to: `resolve_link`, with `Options.pages`, and with other
 /// files found from where the page's file is.
 priv fn link_target(href: str, opts: Options) -> str {
-    if is_near(href) && !href[0..bloody.html.find_or_end(href, "#", 0)].ends_with(".md") { return resolve_file(href, opts.file, opts.base_url) }
+    if is_near(href) && page_ending(href[0..bloody.html.find_or_end(href, "#", 0)]) == 0 { return resolve_file(href, opts.file, opts.base_url) }
     let url = resolve_link(href, opts.file, opts.base_url)
     if opts.pages.len() == 0 || !url.starts_with("/") { return url }
     let hash = bloody.html.find_or_end(url, "#", 0)

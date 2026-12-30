@@ -22,6 +22,8 @@ Some *slanted* and **strong** text, `code`, and ~~a mistake~~.
 
 HTML is passed through as you wrote it. Markdown inside an HTML block needs a blank line before and after it.
 
+A page can be in [AsciiDoc](./asciidoc.md) instead.
+
 For what Markdown has no way to write, there are [components](./components.md). Code has [a page of its
 own](./code.md).
 

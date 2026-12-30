@@ -1,0 +1,552 @@
+/// AsciiDoc to HTML for a docs page, by the language as docs.asciidoctor.org describes it.
+///
+/// A page in AsciiDoc has a first step of its own and shares the last with Markdown: this reader writes
+/// the HTML of its blocks and text, sets components, code, formulas and notes aside in the same `Pre`,
+/// and leaves the same marks where they go. So there is one place that calls components, highlights
+/// code, names what search finds and says what is wrong: `markdown_write.blood`.
+///
+/// `asciidoc_lines.blood` puts in what a page includes and leaves out what its conditions say,
+/// `asciidoc_blocks.blood` reads blocks, `asciidoc_lists.blood` and `asciidoc_tables.blood` what their
+/// names say, `asciidoc_call.blood` the site's components, and `asciidoc_text.blood` and
+/// `asciidoc_macros.blood` what stands in a line. `asciidoc_plain.blood` writes a page as Markdown, for
+/// those who read that.
+namespace bloody.markdown
+
+/// Whether the file called `name` holds AsciiDoc.
+pub fn is_asciidoc(name: str) -> bool { name.ends_with(".adoc") || name.ends_with(".asciidoc") }
+
+/// How long the ending of `name` is when it is the file of a page, `.md`, `.adoc` or `.asciidoc`, and 0
+/// when it is not.
+pub fn page_ending(name: str) -> u64 {
+    if name.ends_with(".md") { return 3 }
+    if name.ends_with(".adoc") { return 5 }
+    if name.ends_with(".asciidoc") { return 9 }
+    0
+}
+
+/// `file` as it would be called if it were written in Markdown, or as it is when it is no page. The same
+/// page can be written in one or the other, and a translation of it in another still.
+pub fn as_markdown(file: str) -> str {
+    let ending = page_ending(file)
+    if ending <= 3 { return file.clone() }
+    "${file[0..file.len() - ending]}.md"
+}
+
+/// A reference that is written when the page has been read, because its text may stand further down.
+priv struct AdocLink {
+    /// The file it leads to, or empty for this page.
+    path: str
+    id: str
+    text: str
+    style: str
+    /// The attributes of its element.
+    more: str
+    line: u64
+}
+
+/// Something a reference can point at.
+priv struct AdocPlace {
+    /// What a reference to it reads, as HTML.
+    text: str
+    /// What it is counted as, such as `Figure 1`.
+    label: str = ""
+}
+
+/// A component whose content is being read, for the blocks in it that are its parts.
+priv struct AdocHolder {
+    id: u64
+    /// What its parts are called, or empty when it has none.
+    part: str
+    /// Whether the entries of a list in it are steps.
+    steps: bool
+    /// How deep the blocks are that stand right in it.
+    depth: u64
+}
+
+/// The page being read.
+priv struct Adoc {
+    /// What the last step reads. Its `out` is HTML.
+    st: Pre
+    attrs: Map<str, str>
+    /// What a line of text has set aside.
+    kept: Vec<str> = []
+    /// What each `id` of the page is called.
+    refs: Map<str, AdocPlace>
+    /// The sections by the `id` that Asciidoctor gives them, and by their titles.
+    autos: Map<str, str>
+    /// The number that the next section with the same title gets.
+    repeats: Map<str, u64>
+    titles: Map<str, str>
+    links: Vec<AdocLink> = []
+    /// The attributes and macros that have been reported as missing.
+    missing: Set<str>
+    /// How many bytes attributes have added to the text.
+    added: u64 = 0
+    /// The line that the text being read starts on.
+    text_line: u64 = 0
+    hard_breaks: bool = false
+    /// By how much the sections being read are deeper than they say, for each file they come from.
+    offsets: Vec<i64> = []
+    /// The number of the section being read, level by level.
+    numbers: Vec<u64>
+    /// Whether the section being read is an appendix, whose number is a letter.
+    appendix: bool = false
+    depth: u64 = 0
+    holders: Vec<AdocHolder> = []
+    /// The callouts of the code block read last.
+    callouts: Vec<u64> = []
+    /// Whether the page is read to be written as Markdown.
+    plain: bool = false
+    title: str = ""
+    /// Whether the section being read lists books.
+    books: bool = false
+    /// What the header sets, in its order.
+    said: Vec<AdocSaid> = []
+}
+
+/// An attribute that the header of a page sets, or takes away.
+priv struct AdocSaid {
+    name: str
+    unset: bool
+    line: u64
+}
+
+/// What a page in AsciiDoc says about itself before its text starts.
+pub struct Head {
+    /// The page's title without its formatting, or empty when it has none.
+    pub title: str = ""
+    /// The attributes it sets, as plain text. One that is taken away has a `!` after its name.
+    pub attributes: Vec<bloody.Attr> = []
+    /// The line each of them is on.
+    pub lines: Vec<u64> = []
+    /// How many lines there are before the page's text.
+    pub length: u64 = 0
+}
+
+/// Reads the header of `src`, the text of a page in AsciiDoc without its front matter: the title, the
+/// lines about its author and its revision, and the attributes.
+pub fn read_head(src: str, opts: Options) -> Head {
+    let a = new_adoc(opts)
+    let text = adoc_clean(src)
+    let rows = adoc_shown_rows(mut a, text)
+    let from = adoc_header(mut a, opts, text, rows)
+    let out = Head { length: if from < rows.len() { rows[from].line - 1 } else { count_lines(text) } }
+    let title = if a.title.len() > 0 { adoc_inline(mut a, opts, a.title.clone(), adoc_normal(), 1) } else { adoc_get(a, "doctitle") }
+    out.title = bloody.html.squash(adoc_plain(mut a, title))
+    // What is said last counts.
+    let last: Map<str, u64> = Map.new()
+    for i in 0..a.said.len() { last.insert(a.said[i].name.clone(), i) }
+    for i in 0..a.said.len() {
+        let name = a.said[i].name.clone()
+        if (last.lookup(name) ?? i) != i { continue }
+        out.lines.push(a.said[i].line)
+        if a.said[i].unset {
+            out.attributes.push(bloody.Attr { name: "$name!", value: "" })
+        } else {
+            let value = adoc_get(a, name)
+            out.attributes.push(bloody.Attr { name, value: adoc_plain(mut a, value) })
+        }
+    }
+    out
+}
+
+priv fn new_adoc(opts: Options) -> Adoc {
+    Adoc {
+        st: new_pre(0, opts),
+        attrs: adoc_built_in(opts),
+        refs: Map.new(),
+        autos: Map.new(),
+        repeats: Map.new(),
+        titles: Map.new(),
+        missing: Set.new(),
+        numbers: [0, 0, 0, 0, 0, 0, 0],
+    }
+}
+
+/// `src` without the characters this reader marks its places with.
+priv fn adoc_clean(src: str) -> str {
+    let private = false
+    let s: [u8] = src
+    for i in 0..s.len() {
+        if s[i] == 0xEE && i + 2 < s.len() && s[i + 1] == 0x80 && s[i + 2] < 0xA0 && s[i + 2] != ADOC_REPORT && s[i + 2] != ADOC_DEEPER && s[i + 2] != ADOC_BACK { private = true }
+    }
+    if !private { return src.clone() }
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    let i: u64 = 0
+    while i < s.len() {
+        if s[i] == 0xEE && i + 2 < s.len() && s[i + 1] == 0x80 && s[i + 2] < 0xA0 && s[i + 2] != ADOC_REPORT && s[i + 2] != ADOC_DEEPER && s[i + 2] != ADOC_BACK {
+            i += 3
+            continue
+        }
+        out.push_byte(s[i])
+        i += 1
+    }
+    out.into_str() ?? ""
+}
+
+/// Reads the page `src` into HTML with marks.
+priv fn read_adoc(src: str, opts: Options, plain: bool) -> Adoc {
+    let a = new_adoc(opts)
+    a.plain = plain
+    let text = adoc_clean(src)
+    let rows = adoc_shown_rows(mut a, text)
+    let from = adoc_header(mut a, opts, text, rows)
+    adoc_blocks(mut a, opts, text, rows, from, rows.len(), .Page)
+    adoc_end_notes(mut a, opts)
+    a
+}
+
+/// Renders the AsciiDoc `src`.
+priv fn render_adoc(move src: str, opts: Options) -> Rendered {
+    let a = read_adoc(src, opts, false)
+    for i in 0..a.st.reports.len() {
+        let html = on_line(bloody.problem(a.st.reports[i]), a.st.report_lines[i])
+        a.st.out.push_str(html)
+    }
+    let html = std.mem.replace(mut a.st.out, std.bytes.Bytes.new()).into_str() ?? ""
+    html = name_tasks(adoc_with_links(mut a, opts, html), opts.labels)
+    for i in 0..a.st.uses.len() {
+        if a.st.uses[i].props.title.contains("\u{E005}") {
+            let title = std.mem.take(mut a.st.uses[i].props.title)
+            a.st.uses[i].props.title = adoc_with_links(mut a, opts, title)
+        }
+    }
+    let page = write(html, mut a.st, opts)
+    if page.html.contains("\u{E007}") { page.html = adoc_with_callouts(page.html) }
+    adoc_reword(mut page, opts)
+    page
+}
+
+/// The notes of the page, at its end, as `write_notes` leaves them for Markdown.
+priv fn adoc_end_notes(mut a: Adoc, opts: Options) {
+    let list: u64 = 0
+    let listed = false
+    let next: u64 = 0
+    while next < a.st.numbered.len() {
+        let at = a.st.numbered[next]
+        next += 1
+        if a.st.notes[at].line == 0 {
+            let name = a.st.notes[at].name.clone()
+            let line = a.st.notes[at].ref_line
+            report_at(mut a.st, line, "There is no footnote `$name`. Write its text where it is first named: `footnote:$name[...]`.")
+            continue
+        }
+        if !listed {
+            listed = true
+            list = a.st.uses.len()
+            a.st.uses.push(Use { kind: .Notes, props: Call {}, component: 0, owner: 0, line: a.st.notes[at].line })
+            adoc_mark(mut a, 'o', list)
+        }
+        let id = a.st.uses.len()
+        a.st.uses.push(Use { kind: .Part, props: Call { label: "$at" }, component: 0, owner: list, line: a.st.notes[at].line })
+        adoc_mark(mut a, 'o', id)
+        a.st.out.push_str("<p>")
+        let text = if a.st.notes[at].lines.len() > 0 { a.st.notes[at].lines[0].clone() } else { "" }
+        a.st.out.push_str(text)
+        a.st.out.push_str("</p>\n")
+        adoc_mark(mut a, 'c', id)
+    }
+    if listed { adoc_mark(mut a, 'c', list) }
+}
+
+/// Writes the block mark of `kind` for use `id`.
+priv fn adoc_mark(mut a: Adoc, kind: u8, id: u64) {
+    a.st.out.push_str(BLOCK_MARK)
+    a.st.out.push_byte(kind)
+    a.st.out.push_byte(':')
+    a.st.out.push_u64(id)
+    a.st.out.push_str("-->\n")
+}
+
+/// `html` with its references written.
+priv fn adoc_with_links(mut a: Adoc, opts: Options, move html: str) -> str {
+    let mark = adoc_mark_start(ADOC_REF)
+    if !html.contains(mark) { return html }
+    let out = std.bytes.Bytes.with_capacity(html.len() + 256)
+    let i: u64 = 0
+    while i < html.len() {
+        let at = bloody.html.find_or_end(html, mark, i)
+        out.push_str(html[i..at])
+        if at >= html.len() { break }
+        let (n, end) = adoc_mark_at(html, at, ADOC_REF)
+        if end == at || n >= a.links.len() {
+            i = at + 3
+            continue
+        }
+        i = end
+        let link = std.mem.replace(mut a.links[n], AdocLink { path: "", id: "", text: "", style: "", more: "", line: 0 })
+        let (href, shown) = adoc_target(mut a, opts, link)
+        out.push_str("<a href=\"")
+        bloody.html.push_escaped(mut out, href)
+        out.push_byte('"')
+        out.push_str(link.more)
+        out.push_byte('>')
+        // The text of a section may hold a reference too, and a link holds no link.
+        out.push_str(if shown.contains(mark) { without_marks(shown) } else { shown })
+        out.push_str("</a>")
+        a.links[n] = link
+    }
+    out.into_str() ?? ""
+}
+
+/// The address of `link`, and what it reads.
+priv fn adoc_target(mut a: Adoc, opts: Options, link: AdocLink) -> (str, str) {
+    if link.path.len() > 0 {
+        let id = adoc_far_id(a, link.id, link.path)
+        let href = if id.len() > 0 { "${link.path}#$id" } else { link.path.clone() }
+        if link.text.len() > 0 { return (href, link.text.clone()) }
+        let url = link_target(link.path, opts)
+        if opts.titles.lookup(url) is .Some(title) { return (href, bloody.html.escape(title)) }
+        return (href, bloody.html.escape(href))
+    }
+    if link.id.len() == 0 || link.id == "top" { return ("#${link.id}", if link.text.len() > 0 { link.text.clone() } else { "[^top]" }) }
+    let id = link.id.clone()
+    if !a.refs.contains(id) {
+        if a.autos.lookup(id) is .Some(own) {
+            id = own
+        } else if a.titles.lookup(bloody.html.squash(id)) is .Some(own) {
+            id = own
+        }
+    }
+    let href = "#$id"
+    if link.text.len() > 0 { return (href, link.text.clone()) }
+    if a.refs.lookup(id) is .Some(place) {
+        if place.label.len() > 0 && link.style == "full" { return (href, "${place.label}, \u{201C}${place.text}\u{201D}") }
+        if place.label.len() > 0 && link.style == "short" { return (href, place.label.clone()) }
+        if place.text.len() > 0 { return (href, place.text.clone()) }
+    }
+    (href, "[${bloody.html.escape(link.id)}]")
+}
+
+/// `id`, a place in the page `path`, as this framework names it: Asciidoctor calls the section
+/// "Set it up" `_set_it_up`, and here it is `set-it-up`.
+priv fn adoc_far_id(a: Adoc, id: str, path: str) -> str {
+    if !id.starts_with("_") || !is_asciidoc(path) || a.attrs.contains("idprefix") || a.attrs.contains("idseparator") { return id.clone() }
+    let out = id.replace("_", "-")
+    while out.starts_with("-") { out = out[1..].clone() }
+    if out.len() == 0 { id.clone() } else { out }
+}
+
+/// `html` with the numbers of the callouts in its code.
+priv fn adoc_with_callouts(html: str) -> str {
+    let mark = adoc_mark_start(ADOC_CALLOUT)
+    let out = std.bytes.Bytes.with_capacity(html.len() + 256)
+    let i: u64 = 0
+    while i < html.len() {
+        let at = bloody.html.find_or_end(html, mark, i)
+        out.push_str(html[i..at])
+        if at >= html.len() { break }
+        let (n, end) = adoc_mark_at(html, at, ADOC_CALLOUT)
+        i = if end > at { end } else { at + 3 }
+        // The number is drawn by the style sheet, so that it is not copied with the code.
+        if end > at { out.push_str("<i class=\"bd-conum\" data-value=\"$n\"></i>") }
+    }
+    out.into_str() ?? ""
+}
+
+/// Sets what `entry`, on line `line`, says.
+priv fn adoc_set(mut a: Adoc, opts: Options, entry: AdocEntry, line: u64) {
+    if entry.unset {
+        if entry.name == "leveloffset" { a.offsets = [] }
+        let _ = a.attrs.remove(entry.name)
+        return
+    }
+    if entry.name == "leveloffset" {
+        let now = adoc_offset(a)
+        a.offsets = [adoc_moved(now, entry.value)]
+        return
+    }
+    let value = entry.value.clone()
+    if value.starts_with("pass:") && value.ends_with("]") {
+        let open = bloody.html.find_or_end(value, "[", 0)
+        let subs = AdocSubs { chars: false }
+        let wrong = adoc_read_subs(value[5..open], mut subs)
+        if wrong.len() == 0 {
+            let inner = adoc_inside(value[open + 1..value.len() - 1].clone())
+            let html = adoc_inline(mut a, opts, inner, subs, line)
+            a.attrs.insert(entry.name.clone(), html)
+            return
+        }
+    }
+    let full = false
+    if value.contains("{") { let _ = adoc_fill_to(a.attrs, value, mut full) }
+    adoc_apply(mut a.attrs, entry)
+    if full {
+        report_at(mut a.st, line, "With the attributes in it, `:${entry.name}:` is longer than ${ADOC_FILLED / 1024} KB, so some of them are left in it as they are written.")
+    }
+}
+
+/// By how much the sections being read are deeper than they say.
+priv fn adoc_offset(a: Adoc) -> i64 {
+    if a.offsets.len() > 0 { a.offsets[a.offsets.len() - 1] } else { 0 }
+}
+
+/// `now` as `text` changes it: `+1` and `-1` count from it, and `2` stands for itself.
+priv fn adoc_moved(now: i64, text: str) -> i64 {
+    let digits = if text.starts_with("+") || text.starts_with("-") { text[1..].clone() } else { text.clone() }
+    let n: i64 = std.num.min(std.num.parse_u64(digits.trim()) ?? 0, 6).to_i64()
+    if text.starts_with("+") { return now + n }
+    if text.starts_with("-") { return now - n }
+    n
+}
+
+/// The place of the page's title among `rows`, or their number when it has none: only attributes,
+/// comments and what stands in brackets can come before it.
+priv fn adoc_title_row(src: str, rows: Vec<Row>) -> u64 {
+    let i: u64 = 0
+    while i < rows.len() {
+        let line: view str = src[rows[i].start..rows[i].end]
+        if line.len() == 0 || (line.starts_with("[") && line.ends_with("]")) {
+            i += 1
+            continue
+        }
+        if line.starts_with("//") {
+            if adoc_fence(line) == .Comment {
+                let end = i + 1
+                while end < rows.len() && src[rows[end].start..rows[end].end] != line { end += 1 }
+                i = end
+            }
+            i += 1
+            continue
+        }
+        if line.starts_with(":") && adoc_entry(line) is .Some(entry) {
+            // Where sections are moved down, what looks like the title is one of them.
+            if entry.name == "leveloffset" && !entry.unset { return rows.len() }
+            while adoc_goes_on(entry.value) && i + 1 < rows.len() {
+                i += 1
+                entry.value = src[rows[i].start..rows[i].end].clone()
+            }
+            i += 1
+            continue
+        }
+        let title = (line.starts_with("= ") || line.starts_with("# ")) && line[2..].trim().len() > 0
+        return if title || adoc_under(src, rows, i, rows.len()) == '=' { i } else { rows.len() }
+    }
+    i
+}
+
+/// Reads the page's title, its author, its revision and the attributes after them. Answers the place
+/// of the first line after the header.
+priv fn adoc_header(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>) -> u64 {
+    let at = adoc_title_row(src, rows)
+    let i: u64 = 0
+    if at >= rows.len() {
+        // Attributes can stand at the top of a page without a title too.
+        while i < rows.len() {
+            let line: view str = src[rows[i].start..rows[i].end]
+            if line.len() > 0 && !line.starts_with(":") && !line.starts_with("//") { break }
+            let next = adoc_header_line(mut a, opts, src, rows, i)
+            if next == i { break }
+            i = next
+        }
+        return std.num.min(i, rows.len())
+    }
+    while i < at { i = adoc_header_line(mut a, opts, src, rows, i) }
+    let line: view str = src[rows[at].start..rows[at].end]
+    let marked = line.starts_with("= ") || line.starts_with("# ")
+    let title = if marked { line[2..].trim().clone() } else { line.to_owned() }
+    i = if marked { at + 1 } else { at + 2 }
+    a.title = title.clone()
+    let shown = adoc_inline(mut a, opts, title, AdocSubs { chars: true, attributes: true }, rows[at].line)
+    a.attrs.insert("doctitle", shown)
+    let said: u64 = 0
+    while i < rows.len() && rows[i].end > rows[i].start {
+        let next: view str = src[rows[i].start..rows[i].end]
+        if next.starts_with("//") || next.starts_with(":") {
+            let after = adoc_header_line(mut a, opts, src, rows, i)
+            if after == i { break }
+            i = after
+            continue
+        }
+        if adoc_line_mark(next, 0) > 0 { break }
+        let text = adoc_unescape(adoc_fill(a.attrs, next.to_owned()))
+        if said == 0 {
+            adoc_authors(mut a, text)
+            a.said.push(AdocSaid { name: "author", unset: false, line: rows[i].line })
+        } else if said == 1 {
+            adoc_revision(mut a, text)
+            if a.attrs.contains("revdate") { a.said.push(AdocSaid { name: "revdate", unset: false, line: rows[i].line }) }
+        } else {
+            break
+        }
+        said += 1
+        i += 1
+    }
+    i
+}
+
+/// Reads line `i` when it is an attribute or a comment. Answers the line after it, or `i` when it is
+/// neither.
+priv fn adoc_header_line(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64) -> u64 {
+    let line: view str = src[rows[i].start..rows[i].end]
+    if line.starts_with(":") && adoc_entry(line) is .Some(entry) {
+        let at = i
+        while adoc_goes_on(entry.value) && at + 1 < rows.len() {
+            at += 1
+            entry.value = adoc_with_line(entry.value, src[rows[at].start..rows[at].end])
+        }
+        a.said.push(AdocSaid { name: entry.name.clone(), unset: entry.unset, line: rows[i].line })
+        adoc_set(mut a, opts, entry, rows[i].line)
+        return at + 1
+    }
+    if line.starts_with("//") {
+        if adoc_fence(line) != .Comment { return i + 1 }
+        let end = i + 1
+        while end < rows.len() && src[rows[end].start..rows[end].end] != line { end += 1 }
+        return end + 1
+    }
+    if line.len() == 0 || line.starts_with("[") { i + 1 } else { i }
+}
+
+/// Reads `Ann B. Writer <ann@example.com>; Bob Editor`.
+priv fn adoc_authors(mut a: Adoc, text: str) {
+    let count: u64 = 0
+    let all: Vec<str> = []
+    for one in text.split(";") {
+        let author = one.trim()
+        if author.len() == 0 { continue }
+        count += 1
+        let end = ""
+        if count > 1 { end = "_$count" }
+        let open = bloody.html.find_or_end(author, "<", 0)
+        let name = bloody.html.squash(author[0..open])
+        if open < author.len() && author.ends_with(">") { a.attrs.insert("email$end", adoc_escape(author[open + 1..author.len() - 1])) }
+        let parts = name.split(" ")
+        let words: Vec<str> = []
+        for part in parts { words.push(part.replace("_", " ")) }
+        let whole = std.text.join(words, " ")
+        let initials = ""
+        for word in words { if word.len() > 0 && word.byte(0) < 0x80 { initials.push(word[0..1]) } }
+        a.attrs.insert("author$end", adoc_escape(whole))
+        a.attrs.insert("firstname$end", adoc_escape(words[0]))
+        if words.len() == 3 { a.attrs.insert("middlename$end", adoc_escape(words[1])) }
+        if words.len() > 1 { a.attrs.insert("lastname$end", adoc_escape(words[words.len() - 1])) }
+        a.attrs.insert("authorinitials$end", adoc_escape(initials))
+        all.push(whole)
+    }
+    a.attrs.insert("authorcount", "$count")
+    a.attrs.insert("authors", adoc_escape(std.text.join(all, ", ")))
+}
+
+/// Reads `v1.0, 2026-12-28: A remark`.
+priv fn adoc_revision(mut a: Adoc, text: str) {
+    let colon = bloody.html.find_or_end(text, ":", 1)
+    let head = text[0..colon].trim().clone()
+    let remark = if colon < text.len() { text[colon + 1..].trim().clone() } else { "" }
+    let comma = bloody.html.find_or_end(head, ",", 0)
+    let number = ""
+    let date = ""
+    if comma < head.len() {
+        number = head[0..comma].trim().clone()
+        date = head[comma + 1..].trim().clone()
+    } else if head.starts_with("v") && head.len() > 1 && is_digit(head.byte(1)) {
+        number = head.clone()
+    } else {
+        date = head.clone()
+    }
+    let from: u64 = 0
+    while from < number.len() && !is_digit(number.byte(from)) { from += 1 }
+    if from < number.len() { a.attrs.insert("revnumber", adoc_escape(number[from..])) }
+    if date.len() > 0 { a.attrs.insert("revdate", adoc_escape(date)) }
+    if remark.len() > 0 { a.attrs.insert("revremark", adoc_escape(remark)) }
+}

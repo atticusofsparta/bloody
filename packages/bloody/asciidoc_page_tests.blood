@@ -1,0 +1,189 @@
+/// Pages in AsciiDoc as part of a site: beside Markdown, in other languages, in the dev server and in
+/// what `check` says.
+namespace bloody
+
+/// What `with_header` makes of the page `text`, or why it could not.
+priv fn adoc_fields(text: str) -> str {
+    let site = Site { theme: Theme.plain(), vars: [Attr { name: "product", value: "Tidy & Co" }] }
+    try {
+        let one = parse_page(site, Found { file: "guide/a.adoc", path: "guide/a.md", lang: "en", text: text.clone() }, "guide/a")?
+        let p = one.page
+        "${p.title}|${p.description}|${p.icon}|${std.text.join(p.tags, ",")}|${std.text.join(p.keywords, ",")}|${p.updated}|${p.toc} ${p.index} ${p.full} ${one.draft}"
+    } catch { Error { path, message } => "$path: $message" }
+}
+
+test "the header fills the fields of a page" {
+    assert adoc_fields("= Install _it_ & go\nAnn Writer <ann@example.org>\nv1.2, 2026-02-03\n:description: How to install {product}, # and all.\n:keywords: setup, download\n:page-icon: rocket\n:page-tags: [a, \"b, c\"]\n\nText.\n") == "Install it & go|How to install Tidy & Co, # and all.|rocket|a,b, c|setup,download|2026-02-03|true true false false"
+    assert adoc_fields(":description: No title.\n:page-draft:\n:!toc:\n\nText.") == "A|No title.|||||false true false true"
+    assert adoc_fields("= T\n:page-noindex:\n:page-toc: false\n:page-full: true\n") == "T||||||false false true false"
+    assert adoc_fields("= T\n:revdate: March 2026\n") == "T||||||true true false false"
+    assert adoc_fields("= T\n:description: One \\\n  that goes on.\n") == "T|One that goes on.|||||true true false false"
+    assert adoc_fields("= The icon:name[] macro\n").starts_with("The ")
+    assert adoc_fields("Text without anything.").starts_with("A||")
+    assert adoc_fields("// Comment\n:x: y\n\n= {x}: {product}\n").starts_with("y: Tidy & Co|")
+}
+
+test "front matter counts before the header" {
+    assert adoc_fields("---\ntitle: Mine\ntags: [x]\ndraft: false\n---\n= Other\n:page-tags: y\n:page-draft:\n:description: Hi\n") == "Mine|Hi||x|||true true false false"
+    assert adoc_fields("---\ndescription: \":var[product]\"\n---\n\n= A title\n") == "A title|Tidy & Co|||||true true false false"
+}
+
+test "what a header says wrongly is said with its line" {
+    assert adoc_fields("---\ntitle: T\n---\n\n= T\n:page-draft: maybe\n") == "content/docs/guide/a.adoc:6: `draft` should be `true` or `false`, not `maybe`"
+    assert adoc_fields("= T\n:page-descripton: x\n") == "content/docs/guide/a.adoc:2: `descripton` is not a setting; did you mean `description`?"
+    assert adoc_fields("= T\n:page-layout: wide\n").starts_with("T|")
+}
+
+/// The files of a site in both languages.
+priv fn mixed_site() -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/work/content/docs/_parts")?
+    std.sys.write_text("/work/content/docs/_parts/shared.adoc", "== Shared part\n\nShared *text*, see xref:nowhere.adoc[].\n\n{lost}\n")?
+    site_with([
+        File { path: "index.md", text: "---\ntitle: Welcome\n---\n\nSee [the guide](guide/start.adoc#set-it-up), [again](guide/start.md) and [more](guide/more.asciidoc).\n" },
+        File { path: "guide/start.adoc", text: "= Start here\n:description: The first steps.\n:keywords: begin\n\nBack to xref:../index.md[]. On to xref:more.asciidoc#_the_rest[] and xref:more.adoc[].\n\n== Set it up\n\n[source,bash]\n----\nnpm install\n----\n\nNOTE: Mind this.\n" },
+        File { path: "guide/more.asciidoc", text: "= More\n\n== The rest\n\nText.\n" },
+        File { path: "guide/meta.json", text: "{ \"title\": \"Guide\", \"pages\": [\"start.adoc\", \"more\"] }" },
+    ])?
+}
+
+test "a site has pages in both languages, and links between them" {
+    provide { std.sys.MemFs } {
+        let site = mixed_site()?
+        site.origin = "https://example.com"
+        assert build_error(site) == ""
+        let home = std.sys.Fs.read_text("/work/out/docs/index.html")?
+        assert home.contains("href=\"/docs/guide/start#set-it-up\"") && home.contains("href=\"/docs/guide/start\"") && home.contains("href=\"/docs/guide/more\"")
+        let page = std.sys.Fs.read_text("/work/out/docs/guide/start.html") ?? std.sys.Fs.read_text("/work/out/docs/guide/start/index.html")?
+        assert page.contains("<h1>Start here") && page.contains("<a href=\"/docs\">Welcome</a>") && page.contains("<a href=\"/docs/guide/more#the-rest\">") && page.contains("<a href=\"/docs/guide/more\">More</a>")
+        assert page.contains("<h2 id=\"set-it-up\"") && page.contains("npm")
+        let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
+        assert llms.contains("[Start here](https://example.com/docs/guide/start.md): The first steps.")
+        let twin = std.sys.Fs.read_text("/work/out/docs/guide/start.md")?
+        assert twin.starts_with("# Start here\n\nSource: https://example.com/docs/guide/start\n") && twin.contains("> The first steps.\n\nBack to [Welcome](https://example.com/docs.md). On to [More](https://example.com/docs/guide/more.md#the-rest) and") && twin.contains("## Set it up\n\n```bash\nnpm install\n```\n") && !twin.contains(":keywords:")
+        let sources = site.load_all()?
+        assert sources[0].pages.len() == 3 && sources[0].pages[1].title == "Start here" && sources[0].pages[1].path == "guide/start" && sources[0].pages[1].file == "guide/start.adoc"
+        assert site.notes(sources, [site.render_all(sources[0])]) == []
+        let found = index_in("/work/out/assets/search.json")?
+        assert found.contains("\"Start here\"") && found.contains("Set it up")
+    }
+}
+
+test "the same page twice, a page beside its translation, and files that are no pages" {
+    provide { std.sys.MemFs } {
+        let twice = site_with([File { path: "a.md", text: "# A\n" }, File { path: "a.adoc", text: "= A\n" }])?
+        assert build_error(twice).contains("is the same page in the same language as `a.adoc`")
+    }
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "a.md", text: "# One\n\nHello.\n" }, File { path: "a.de.adoc", text: "= Eins\n\nHallo, xref:b.adoc[].\n" },
+            File { path: "b.adoc", text: "= Two\n\nxref:a.adoc[]\n" }, File { path: "b.de.md", text: "# Zwei\n\n[Eins](a.md)\n" },
+            File { path: "c.asc", text: "= Three\n" }, File { path: "d.adoc", text: "= Draft\n:page-draft:\n" },
+        ])?
+        site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+        assert build_error(site) == ""
+        let sources = site.load_all()?
+        assert sources[0].pages.len() == 2 && sources[0].pages[0].title == "One" && sources[0].pages[1].title == "Two"
+        assert sources[1].pages[0].title == "Eins" && sources[1].pages[1].title == "Zwei" && !sources[1].pages[0].fallback
+        assert site.in_language("de").render(sources[1], 0).html.contains("<a href=\"/de/docs/b\">Zwei</a>")
+        assert site.render(sources[0], 1).html.contains("<a href=\"/docs/a\">One</a>")
+        assert sources[0].notes.len() == 1 && sources[0].notes[0].path == "/work/content/docs/c.asc" && sources[0].notes[0].message.contains("`.adoc`")
+    }
+}
+
+test "what llms.txt has of a page in AsciiDoc" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "a.adoc", text: "= One\n\nText.\n" }, File { path: "b.adoc", text: "= Two\n:page-llms: false\n\nText.\n" },
+            File { path: "c.adoc", text: "= Three\n:page-llms: optional\n\nText.\n" }, File { path: "d.adoc", text: "= Four\n:page-noindex:\n\nText.\n" },
+            File { path: "e.adoc", text: "= Five\n:tool: Tidy\n\n// A remark.\n[.lead]\n{tool} sorts xref:a.adoc[the files] of xref:c.adoc[] in a *folder* by what is in them.\n\nMore.\n" },
+        ])?
+        let list = text_of(site.respond("/llms.txt"))
+        assert list.contains("[One](/docs/a.md)") && !list.contains("Two") && !list.contains("Four")
+        assert list.contains("## Optional\n\n- [Three](/docs/c.md)")
+        // The start of the text stands for a description.
+        assert list.contains("[Five](/docs/e.md): Tidy sorts the files of Three in a folder by what is in them.\n")
+    }
+}
+
+test "what is wrong has the file and the line it was written on, in what a page includes too" {
+    provide { std.sys.MemFs } {
+        let site = mixed_site()?
+        std.sys.write_text("/work/content/docs/guide/bad.adoc", "---\ntitle: Bad\n---\n\n:x: 1\n\nLinks to xref:gone.adoc[here] and <<nothing>>.\n\ninclude::../_parts/shared.adoc[]\n\n{unknown} and image:lost.png[].\n\nxref:admin:page.adoc[]\n\n====\nopen\n")?
+        let sources = site.load_all()?
+        let rendered: Vec<Vec<bloody.markdown.Rendered>> = [site.render_all(sources[0])]
+        let said: Vec<str> = []
+        for one in site.problems(sources, rendered) { said.push("${one.path.replace("/work/content/docs/", "")} ${one.message[0..std.num.min(one.message.len(), 34)]}") }
+        said.sort()
+        assert std.text.join(said, "\n") == "_parts/shared.adoc:3 links to `/docs/guide/nowhere`, bu\nguide/bad.adoc:11 shows `/docs/guide/lost.png`, but \nguide/bad.adoc:13 `admin:page.adoc` names a page the\nguide/bad.adoc:15 This block is never closed, so all\nguide/bad.adoc:7 links to `#nothing`, but `/docs/gu\nguide/bad.adoc:7 links to `/docs/guide/gone`, but t"
+        let notes = site.notes(sources, rendered)
+        assert notes.len() == 3 && notes[1].path == "/work/content/docs/_parts/shared.adoc:5" && notes[2].path == "/work/content/docs/guide/bad.adoc:11"
+    }
+}
+
+test "a page may include what is in the site's folder and nothing else" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/src")?
+        std.sys.write_text("/work/src/a.rb", "puts 1\n")?
+        std.sys.write_text("/other.txt", "secret\n")?
+        let site = site_with([File { path: "a.adoc", text: "= A\n\n----\ninclude::../../src/a.rb[]\n----\n\ninclude::../../../other.txt[]\n" }])?
+        let src = site.load_all()?[0].clone()
+        assert src.included == ["/work/src/a.rb"]
+        let page = site.render(src, 0)
+        assert page.html.contains("puts") && !page.html.contains("secret") && page.problems.len() == 1 && page.problems[0].contains("outside of the site's folder")
+    }
+}
+
+test "the dev server shows a changed page in AsciiDoc" {
+    provide { std.sys.MemFs } {
+        let site = dev_site()?
+        std.sys.write_text("/dev/docs/two.adoc", "= Two\n:x: 1\n\nFirst {x}.\n")?
+        std.sys.write_text("/dev/docs/_part.adoc", "Part one.\n")?
+        std.sys.write_text("/dev/docs/three.adoc", "= Three\n\ninclude::_part.adoc[]\n")?
+        let server = Server.new(site)
+        assert server.refresh() && !server.refresh()
+        assert text_of(server.respond("/docs/two")).contains("First 1.") && text_of(server.respond("/docs/three")).contains("Part one.")
+        std.sys.write_text("/dev/docs/two.adoc", "= Two\n:x: 1\n\nSecond, and more {x}.\n")?
+        assert server.refresh() && text_of(server.respond("/docs/two")).contains("Second, and more 1.")
+        // An attribute of the header changes the text.
+        std.sys.write_text("/dev/docs/two.adoc", "= Two and a half\n:x: 12345\n\nSecond, and more {x}.\n")?
+        assert server.refresh() && text_of(server.respond("/docs/two")).contains("Second, and more 12345.") && text_of(server.respond("/llms.txt")).contains("Two and a half")
+        std.sys.write_text("/dev/docs/_part.adoc", "Part one has changed.\n")?
+        assert server.refresh() && text_of(server.respond("/docs/three")).contains("Part one has changed.")
+    }
+}
+
+test "pictures of a page in AsciiDoc keep their place" {
+    let names = bloody.markdown.image_names(":imagesdir: ../img\n:pic: b\n\nimage::a.png[A,300]\n\nText image:{pic}.svg[] and image:/c.png[]\n\n:imagesdir:\n\nimage::d.png[]\n", bloody.markdown.Options { file: "guide/a.adoc" })
+    assert names == ["../img/a.png", "../img/b.svg", "/c.png", "d.png"]
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "a.adoc", text: "= A\n\nimage::p.svg[]\n" }, File { path: "p.svg", text: "<svg width=\"40\" height=\"30\"></svg>" }])?
+        let src = site.load_all()?[0].clone()
+        let html = site.render(src, 0).html
+        assert html.contains("width=\"40\"") && html.contains("height=\"30\"")
+    }
+}
+
+test "the header says to search engines what front matter does" {
+    let site = Site { theme: Theme.plain(), base_url: "/docs" }
+    let text = "= Install\n:page-search-title: Install Tidy on Linux\n:page-robots: noarchive\n:page-canonical: /docs/other\n:page-redirect-from: [/old, /older]\n:page-image-alt: A cat\n:page-date: 2026-02-03\n\nText.\n"
+    let page = parse_page(site, Found { file: "a.adoc", path: "a.md", lang: "en", text }, "a")?.page
+    assert page.search_title == "Install Tidy on Linux" && page.robots == "noarchive" && page.canonical == "/docs/other"
+    assert std.text.join(page.redirect_from, " ") == "/old /older"
+    assert page.image_alt == "A cat"
+    assert page.date == "2026-02-03"
+    assert adoc_fields("= T\n:page-redirect-from: old\n").contains("guide/a.adoc:2: `redirectFrom` holds addresses")
+}
+
+test "a page that includes has the day of its own file" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "a.adoc", text: "= A\n\ninclude::_part.adoc[]\n" }, File { path: "_part.adoc", text: "A part.\n" }])?
+        site.dates = "/work/bloody.dates"
+        let days: Map<str, str> = Map.new()
+        days.insert("a.adoc", "2026-02-02")
+        std.sys.write_text(site.dates, dates_text(site, site.load_all()?, days, [], "2026-03-03").0)?
+        assert add_noted(mut site) == 1
+        let src = site.load()?
+        assert src.pages[src.find("/docs/a").get()?].updated == "2026-02-02"
+        assert src.pages[src.find("/docs/a").get()?].body.contains("A part.")
+    }
+}

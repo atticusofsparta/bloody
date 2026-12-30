@@ -172,3 +172,45 @@ Version 2 is out.
 `::ui` runs a view written in Blood, and only in a site that is a program: https://bloodydocs.com/docs/writing/live-views.md
 
 Each component has a page with all its settings: `https://bloodydocs.com/docs/ui/components/tabs.md`, and so on.
+
+## In AsciiDoc
+
+A page that ends in `.adoc` calls the same components. The name in brackets stands above a block: what is between two lines of `====`, or one
+paragraph, list or listing. The label comes after the name, `link=` is the address, and a flag starts with `%`.
+
+```asciidoc title="content/docs/sample.adoc"
+= Sample
+
+NOTE: Something good to know. So with `TIP`, `IMPORTANT`, `WARNING` and `CAUTION`.
+
+[steps]
+. Write a page
++
+Add a file.
+. Look at it
+
+[tabs]
+====
+[tab,macOS]
+One version.
+
+[tab,Linux]
+Another one, badge:[New,tone=tip] and with kbd:[Ctrl+K].
+====
+
+[cards]
+====
+[card,Writing pages,link=writing.md,icon=pencil]
+A sentence about the page.
+====
+
+.What most can skip
+[%collapsible]
+====
+It opens with a click.
+====
+
+github::anomalyco/blood[description="A systems language"]
+```
+
+What AsciiDoc has a way of its own to write is written that way. All of it: https://bloodydocs.com/docs/writing/asciidoc.md

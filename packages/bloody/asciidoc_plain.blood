@@ -1,0 +1,701 @@
+/// A page in AsciiDoc as Markdown, for readers that are programs. The page is read as for a browser, so
+/// that includes, attributes and references are what they are there, and the HTML of its blocks and text
+/// is written as Markdown. A component is what it is in the Markdown of any other page.
+namespace bloody.markdown
+
+/// An element of the page that is being written.
+priv struct AdocMd {
+    /// The name of its tag, or `page`, `use` for a component and `part`.
+    name: str
+    /// Its start tag.
+    tag: str = ""
+    /// For a component or a part: its place in `uses`.
+    id: u64 = 0
+    /// The blocks in it, as Markdown.
+    text: str = ""
+    /// The words after them that are in no block of their own.
+    words: str = ""
+    /// Whether a paragraph or another block than a list stands right in it.
+    loose: bool = false
+    /// For a list: the number of its next item, and by how much the one after differs.
+    number: u64 = 1
+    /// The level of the last heading before it, and how many steps it has had.
+    level: u64 = 1
+    steps: u64 = 0
+    /// The terms of an entry, before what they mean.
+    terms: Vec<str> = []
+    parts: Vec<bloody.Part> = []
+}
+
+/// A table that is being written.
+priv struct AdocMdTable {
+    rows: Vec<Vec<str>> = []
+    /// Which of the rows are its head.
+    heads: u64 = 0
+    aligns: Vec<str> = []
+    /// How many rows more the cells of each column go on in.
+    held: Vec<u64> = []
+}
+
+priv struct AdocMds {
+    open: Vec<AdocMd>
+    tables: Vec<AdocMdTable> = []
+    level: u64 = 1
+    given: bloody.Props
+}
+
+/// How many elements can stand in each other before more are read as if they were not there.
+priv const ADOC_MD_DEEPEST: u64 = 200
+
+/// The page `src`, in AsciiDoc, as `to_markdown` writes one in Markdown.
+priv fn adoc_to_markdown(src: str, opts: Options) -> str {
+    let a = read_adoc(src, opts, true)
+    let html = std.mem.replace(mut a.st.out, std.bytes.Bytes.new()).into_str() ?? ""
+    html = adoc_with_links(mut a, opts, html)
+    for i in 0..a.st.uses.len() {
+        if a.st.uses[i].props.title.contains("\u{E005}") {
+            let title = std.mem.take(mut a.st.uses[i].props.title)
+            a.st.uses[i].props.title = adoc_with_links(mut a, opts, title)
+        }
+    }
+    let page = adoc_md(mut a, opts, html).trim().clone()
+    if page.len() > 0 { page.push("\n") }
+    page
+}
+
+/// `html`, which this reader wrote, as Markdown.
+priv fn adoc_md(mut a: Adoc, opts: Options, html: str) -> str {
+    let w = AdocMds { open: [AdocMd { name: "page" }], given: bloody.Props { labels: opts.labels.clone() } }
+    let i: u64 = 0
+    while i < html.len() {
+        let c = html.byte(i)
+        if c == '<' {
+            i = adoc_md_tag(mut w, mut a, opts, html, i)
+            continue
+        }
+        if c == 0xEE {
+            let (id, end) = adoc_mark_at(html, i, 0x80)
+            if end > i {
+                i = end
+                let said = if id < a.st.uses.len() { adoc_md_inline(mut w, mut a, opts, id) } else { "" }
+                adoc_md_words(mut w, said)
+                // Nothing stands for an icon that only decorates, not even the space after it.
+                if said.len() == 0 && i < html.len() && html.byte(i) == ' ' { i += 1 }
+                continue
+            }
+            i += 3
+            continue
+        }
+        let end = i
+        while end < html.len() && html.byte(end) != '<' && html.byte(end) != 0xEE { end += 1 }
+        if end == i { end += 1 }
+        let linked = false
+        for one in w.open { if one.name == "a" { linked = true } }
+        let text = bloody.html.unescape(html[i..end])
+        adoc_md_words(mut w, if w.open[w.open.len() - 1].name == "code" { text } else { adoc_md_escape(text, linked) })
+        i = end
+    }
+    while w.open.len() > 1 { adoc_md_close(mut w, mut a, opts) }
+    adoc_md_flush(mut w)
+    std.mem.take(mut w.open[0].text)
+}
+
+/// `html`, a stretch of text without blocks, as Markdown.
+priv fn adoc_md_line(mut a: Adoc, opts: Options, html: str) -> str { adoc_md(mut a, opts, html).trim().clone() }
+
+/// Adds `text` to the words of the element that is open.
+priv fn adoc_md_words(mut w: AdocMds, text: str) {
+    let top = w.open.len() - 1
+    w.open[top].words.push(text)
+}
+
+/// `text` with a `\` before what Markdown would read. A mark inside of a word is left alone.
+priv fn adoc_md_escape(text: str, linked: bool) -> str {
+    let s: [u8] = text
+    let out = std.bytes.Bytes.with_capacity(s.len() + 16)
+    for i in 0..s.len() {
+        let c = s[i]
+        let next: u8 = if i + 1 < s.len() { s[i + 1] } else { ' ' }
+        let marks = match c {
+            '\\' => !(is_word(next) || next == ' ')
+            '`' => true
+            '*' => !(next == ' ' && i > 0 && s[i - 1] == ' ')
+            '_' => !(i > 0 && is_word(s[i - 1]) && is_word(next)) && !(next == ' ' && i > 0 && s[i - 1] == ' ')
+            '<' => is_word(next) || next == '/' || next == '!'
+            '[' => linked || next == '^'
+            ']' => linked || next == '(' || next == '['
+            '~' => next == '~'
+            '&' => is_word(next) || next == '#'
+            _ => false
+        }
+        if marks { out.push_byte('\\') }
+        out.push_byte(c)
+    }
+    out.to_str() ?? ""
+}
+
+/// `text`, a paragraph, with a `\` where a line would start something else in Markdown.
+priv fn adoc_md_paragraph(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 8)
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i].trim_start()
+        if i > 0 { out.push_byte('\n') }
+        let digits: u64 = 0
+        while digits < line.len() && is_digit(line.byte(digits)) { digits += 1 }
+        let first: u8 = if line.len() > 0 { line.byte(0) } else { ' ' }
+        let second: u8 = if line.len() > 1 { line.byte(1) } else { ' ' }
+        if digits > 0 && digits < 10 && digits < line.len() && (line.byte(digits) == '.' || line.byte(digits) == ')') && (digits + 1 == line.len() || line.byte(digits + 1) == ' ') {
+            out.push_str(line[0..digits])
+            out.push_byte('\\')
+            out.push_str(line[digits..])
+            continue
+        }
+        let marks = match first {
+            '#' => heading_level(line) > 0
+            '>' | '|' => true
+            '-' | '+' => second == ' ' || line.trim_end().len() == leading(line, first)
+            '=' => line.trim_end().len() == leading(line, '=')
+            _ => false
+        }
+        if marks { out.push_byte('\\') }
+        out.push_str(line)
+    }
+    out.to_str() ?? ""
+}
+
+/// Makes a paragraph of the words that wait in the element that is open.
+priv fn adoc_md_flush(mut w: AdocMds) {
+    let top = w.open.len() - 1
+    let words = std.mem.take(mut w.open[top].words)
+    if words.trim().len() == 0 { return }
+    adoc_md_push(mut w.open[top].text, adoc_md_paragraph(words.trim()), "\n\n")
+}
+
+/// Appends `block` to `text`, after `gap` when there is something before it.
+priv fn adoc_md_push(mut text: str, block: str, gap: str) {
+    if block.len() == 0 { return }
+    if text.len() > 0 { text.push(gap) }
+    text.push(block)
+}
+
+/// Adds `block` to the element that is open.
+priv fn adoc_md_block(mut w: AdocMds, block: str) {
+    let top = w.open.len() - 1
+    // A list can stand right under the words of the item it is in.
+    let close = w.open[top].name == "li" && w.open[top].words.trim().len() > 0 && w.open[top].text.len() == 0
+    adoc_md_flush(mut w)
+    if block.trim().len() == 0 { return }
+    let listed = !block.contains("\n\n") && (block.starts_with("- ") || (is_digit(block.byte(0)) && adoc_md_is_item(block)))
+    if !(close && listed) { w.open[top].loose = true }
+    adoc_md_push(mut w.open[top].text, block, if close && listed { "\n" } else { "\n\n" })
+}
+
+/// Whether `block` starts with the number of an item.
+priv fn adoc_md_is_item(block: str) -> bool {
+    let digits: u64 = 0
+    while digits < block.len() && is_digit(block.byte(digits)) { digits += 1 }
+    digits > 0 && bloody.html.starts_at(block, digits, ". ")
+}
+
+/// `text` with `lead` before each line but the first.
+priv fn adoc_md_led(text: str, lead: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 16)
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        if i > 0 {
+            out.push_byte('\n')
+            if lines[i].len() > 0 { out.push_str(lead) }
+        }
+        out.push_str(lines[i])
+    }
+    out.to_str() ?? ""
+}
+
+/// What the attribute `name` of the start tag `tag` is, or empty.
+priv fn adoc_md_attr(tag: str, name: str) -> str {
+    let needle = " $name=\""
+    let at = bloody.html.find_or_end(tag, needle, 0)
+    if at >= tag.len() { return "" }
+    let from = at + needle.len()
+    bloody.html.unescape(tag[from..bloody.html.find_or_end(tag, "\"", from)])
+}
+
+/// Reads the tag or the comment at `at`. Answers where it ends.
+priv fn adoc_md_tag(mut w: AdocMds, mut a: Adoc, opts: Options, html: str, at: u64) -> u64 {
+    if bloody.html.starts_at(html, at, "<!--") {
+        let end = std.num.min(bloody.html.find_or_end(html, "-->", at) + 3, html.len())
+        if bloody.html.starts_at(html, at, "<!--bd:raw-->") {
+            // What is passed through is the page's own HTML, which Markdown can hold too.
+            let close = bloody.html.find_or_end(html, "<!--bd:end-->", end)
+            adoc_md_block(mut w, html[end..close].trim())
+            return std.num.min(close + 13, html.len())
+        }
+        if bloody.html.starts_at(html, at, BLOCK_MARK) && at + 9 < end && html.byte(at + 8) == ':' {
+            let id = std.num.parse_u64(html[at + 9..end - 3]) ?? a.st.uses.len()
+            if id < a.st.uses.len() { adoc_md_mark(mut w, mut a, opts, html.byte(at + 7), id) }
+        }
+        return end
+    }
+    let end = std.num.min(adoc_tag_end(html, at), html.len())
+    let closes = at + 1 < html.len() && html.byte(at + 1) == '/'
+    let from = if closes { at + 2 } else { at + 1 }
+    let to = from
+    while to < end && is_word(html.byte(to)) { to += 1 }
+    let name = bloody.html.lower(html[from..to])
+    if closes {
+        let k = w.open.len()
+        while k > 1 {
+            k -= 1
+            // A component holds what is in it, whatever a tag in it says.
+            if w.open[k].name == name || w.open[k].name == "use" || w.open[k].name == "part" { break }
+        }
+        if k < w.open.len() && w.open[k].name == name && name != "page" {
+            while w.open.len() > k + 1 { adoc_md_close(mut w, mut a, opts) }
+            // The byte after it says how a mark can stand there.
+            let next: u8 = if end < html.len() { html.byte(end) } else { ' ' }
+            if name == "strong" || name == "em" { adoc_md_marked(mut w, next) } else { adoc_md_close(mut w, mut a, opts) }
+        } else if !adoc_md_knows(name) {
+            adoc_md_words(mut w, html[at..end])
+        }
+        return end
+    }
+    let tag = html[at..end].clone()
+    let in_cell = w.tables.len() > 0
+    match name {
+        "br" => {
+            adoc_md_words(mut w, if in_cell { "<br>" } else { "\\\n" })
+            return if end < html.len() && html.byte(end) == '\n' { end + 1 } else { end }
+        }
+        "hr" => {
+            adoc_md_block(mut w, "---")
+            return end
+        }
+        "input" => {
+            adoc_md_words(mut w, if tag.contains(" checked") { "[x]" } else { "[ ]" })
+            return end
+        }
+        "col" | "colgroup" => return end
+        "img" => {
+            let title = adoc_md_attr(tag, "title")
+            let alt = adoc_md_escape(adoc_md_attr(tag, "alt"), true)
+            let to = plain_target(adoc_md_attr(tag, "src"), opts)
+            adoc_md_words(mut w, "![$alt](${adoc_md_target(to)}${if title.len() > 0 { " \"${title.replace("\"", "\\\"")}\"" } else { "" }})")
+            // Its size stands in braces after it.
+            if end < html.len() && html.byte(end) == '{' {
+                let close = bloody.html.find_or_end(html, "}", end)
+                if close < html.len() { return close + 1 }
+            }
+            return end
+        }
+        "video" | "audio" | "iframe" => {
+            let said = adoc_md_attr(tag, "title")
+            adoc_md_block(mut w, "[${if said.len() > 0 { adoc_md_escape(said, true) } else if name == "audio" { "Audio" } else { "Video" }}](${adoc_md_target(adoc_md_attr(tag, "src"))})")
+            return end
+        }
+        "pre" => {
+            let close = bloody.html.find_or_end(html, "</pre>", end)
+            adoc_md_pre(mut w, mut a, opts, html[end..close])
+            return std.num.min(close + 6, html.len())
+        }
+        "code" => {
+            // What is in code stands as it is, without the formatting in it.
+            let close = bloody.html.find_or_end(html, "</code>", end)
+            adoc_md_words(mut w, adoc_md_code(bloody.html.strip_tags(without_marks(html[end..close].clone())), in_cell))
+            return std.num.min(close + 7, html.len())
+        }
+        _ => ()
+    }
+    if !adoc_md_knows(name) {
+        adoc_md_words(mut w, tag)
+        return end
+    }
+    if w.open.len() >= ADOC_MD_DEEPEST { return end }
+    if name == "table" { w.tables.push(AdocMdTable {}) }
+    if name == "thead" && in_cell { w.tables[w.tables.len() - 1].heads = 1 }
+    if name == "tr" && in_cell { w.tables[w.tables.len() - 1].rows.push([]) }
+    let one = AdocMd { name: name.clone(), tag, level: w.level }
+    if name == "ol" { one.number = std.num.parse_u64(adoc_md_attr(one.tag, "start")) ?? 1 }
+    w.open.push(one)
+    end
+}
+
+/// Whether `name` is an element that `adoc_md_close` can write, or leaves out.
+priv fn adoc_md_knows(name: str) -> bool {
+    match name {
+        "p" | "div" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "li" | "dl" | "dt" | "dd" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th" | "caption" => true
+        "blockquote" | "figure" | "figcaption" | "aside" | "section" | "strong" | "em" | "a" | "span" | "kbd" | "cite" | "i" | "s" | "del" => true
+        "pre" | "code" | "br" | "hr" | "img" | "input" | "col" | "colgroup" | "video" | "audio" | "iframe" => true
+        _ => false
+    }
+}
+
+/// `target` as the address of a link: one with blanks or brackets stands in `<` and `>`.
+priv fn adoc_md_target(target: str) -> str {
+    if target.contains(" ") || target.contains("(") || target.contains(")") { "<$target>" } else { target.clone() }
+}
+
+/// `text` as code in a line.
+priv fn adoc_md_code(text: str, in_cell: bool) -> str {
+    let code = text.replace("\n", " ")
+    if in_cell { code = code.replace("|", "\\|") }
+    if code.len() == 0 { return "" }
+    let longest: u64 = 0
+    let run: u64 = 0
+    for i in 0..code.len() {
+        run = if code.byte(i) == '`' { run + 1 } else { 0 }
+        longest = std.num.max(longest, run)
+    }
+    if longest == 0 { return "`$code`" }
+    let bar = "`".repeat(longest + 1)
+    "$bar $code $bar"
+}
+
+/// Closes a `strong` or an `em`, before the byte `next`. Where Markdown would not read its marks, it
+/// stays HTML.
+priv fn adoc_md_marked(mut w: AdocMds, next: u8) {
+    let one = w.open.pop() ?? return
+    let inner = "${one.text}${one.words}"
+    let text = inner.trim()
+    if text.len() == 0 { return }
+    let mark = if one.name == "strong" { "**" } else { "*" }
+    let top = w.open.len() - 1
+    let words: view str = w.open[top].words
+    let before: u8 = if words.len() > 0 { words.byte(words.len() - 1) } else { ' ' }
+    let starts = text.byte(0)
+    let ends = text.byte(text.len() - 1)
+    let tight = (adoc_md_is_word(before) && !adoc_md_is_word(starts)) || (adoc_md_is_word(next) && !adoc_md_is_word(ends)) || text.contains("\n\n") || (before == '*' && mark == "*")
+    let lead = inner[0..inner.len() - inner.trim_start().len()]
+    let rest = inner[inner.trim_end().len()..]
+    adoc_md_words(mut w, if tight { "$lead<${one.name}>$text</${one.name}>$rest" } else { "$lead$mark$text$mark$rest" })
+}
+
+priv fn adoc_md_is_word(b: u8) -> bool { is_word(b) || b >= 0x80 || b == '_' }
+
+/// Ends the element that is open last, and adds what it is in Markdown to the one around it.
+priv fn adoc_md_close(mut w: AdocMds, mut a: Adoc, opts: Options) {
+    let top = w.open.len() - 1
+    let name = w.open[top].name.clone()
+    if name == "use" || name == "part" {
+        adoc_md_end_use(mut w, mut a, opts)
+        return
+    }
+    if name == "strong" || name == "em" {
+        adoc_md_marked(mut w, ' ')
+        return
+    }
+    let inline = name == "a" || name == "span" || name == "kbd" || name == "cite" || name == "i" || name == "s" || name == "del" || name == "dt" || name == "caption"
+    if !inline { adoc_md_flush(mut w) }
+    let one = w.open.pop() ?? return
+    let text = one.text
+    match name {
+        "a" => {
+            let to = plain_target(adoc_md_attr(one.tag, "href"), opts)
+            let words = one.words.clone()
+            adoc_md_words(mut w, if to.len() == 0 { words } else if words == adoc_md_escape(to, true) && has_scheme(to) { "<$to>" } else { "[${words.trim()}](${adoc_md_target(to)})" })
+        }
+        "s" | "del" | "span" if name != "span" || one.tag.contains("line-through") => adoc_md_words(mut w, if one.words.trim().len() > 0 { "~~${one.words.trim()}~~" } else { "" })
+        "span" | "kbd" | "cite" | "i" => adoc_md_words(mut w, one.words)
+        "p" => {
+            let titled = one.tag.contains("bd-block-title") || one.tag.contains("bd-question")
+            adoc_md_block(mut w, if titled && text.len() > 0 { strong(text) } else { text })
+        }
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+            let level = (name.byte(1) - '0').to_u64()
+            w.level = level
+            if text.len() == 0 { return }
+            let number = ""
+            let at = adoc_md_use(w)
+            if at > 0 && level == 3 && a.st.uses[w.open[at].id].props.name == "steps" {
+                w.open[at].steps += 1
+                number = " ${w.open[at].steps}."
+            }
+            adoc_md_block(mut w, "${"######"[0..level]}$number ${text.replace("\n", " ")}")
+        }
+        "li" => adoc_md_item(mut w, text, one.loose)
+        "dt" => {
+            let last = w.open.len() - 1
+            w.open[last].terms.push(strong(one.words.trim()))
+        }
+        "dd" => adoc_md_entry(mut w, text, one.loose && !text.starts_with("**"))
+        "ul" | "ol" | "dl" => {
+            if one.terms.len() > 0 { adoc_md_push(mut text, "- ${std.text.join(one.terms, ", ")}", "\n") }
+            adoc_md_block(mut w, text)
+        }
+        "blockquote" => {
+            // The lines of a verse end where they end.
+            let top = w.open.len() - 1
+            if w.open[top].tag.contains("bd-verse") { text = text.replace("\n", "\\\n").replace("\n\\\n", "\n\n").replace("\\\n\n", "\n\n") }
+            adoc_md_block(mut w, if text.len() > 0 { quote(text) } else { "" })
+        }
+        "figcaption" => {
+            let top = w.open.len() - 1
+            if w.open[top].tag.contains("bd-quote") {
+                let more = quote(text.replace("\\\n", ", "))
+                w.open[top].text.push("\n>\n$more")
+            } else if text.len() > 0 {
+                adoc_md_block(mut w, strong(text))
+            }
+        }
+        "caption" => {
+            // It stands before the table.
+            let top = w.open.len() - 1
+            w.open[top].terms.push(strong(one.words.trim()))
+        }
+        "td" | "th" => adoc_md_cell(mut w, if name == "th" && one.tag.contains("scope=\"row\"") && text.len() > 0 { strong(text) } else { text }, one.tag)
+        "tr" | "thead" | "tbody" | "tfoot" => ()
+        "table" => {
+            let table = w.tables.pop() ?? return
+            for title in one.terms { adoc_md_block(mut w, title) }
+            let nested = false
+            for around in w.open { if around.name == "table" { nested = true } }
+            adoc_md_block(mut w, adoc_md_table(table, nested))
+        }
+        _ => adoc_md_block(mut w, text)
+    }
+}
+
+/// The place in `open` of the component around what is being written, or 0.
+priv fn adoc_md_use(w: AdocMds) -> u64 {
+    let k = w.open.len()
+    while k > 1 {
+        k -= 1
+        if w.open[k].name == "use" { return k }
+    }
+    0
+}
+
+/// Adds `text` as an item to the list that is open.
+priv fn adoc_md_item(mut w: AdocMds, text: str, loose: bool) {
+    let top = w.open.len() - 1
+    let list = w.open[top].name == "ol"
+    let mark = if list { "${w.open[top].number}. " } else { "- " }
+    let reversed = w.open[top].tag.contains(" reversed")
+    if list && !(reversed && w.open[top].number == 0) { if reversed { w.open[top].number -= 1 } else { w.open[top].number += 1 } }
+    let wide = loose || text.contains("\n\n")
+    if wide { w.open[top].loose = true }
+    let gap = if w.open[top].loose { "\n\n" } else { "\n" }
+    adoc_md_push(mut w.open[top].text, "$mark${adoc_md_led(text, " ".repeat(mark.len()))}".trim_end(), gap)
+}
+
+/// Adds what the terms before it mean to the list of terms that is open.
+priv fn adoc_md_entry(mut w: AdocMds, text: str, loose: bool) {
+    let top = w.open.len() - 1
+    let terms = std.text.join(w.open[top].terms, ", ")
+    w.open[top].terms = []
+    let blocks = text.starts_with("- ") || text.starts_with("1. ") || text.starts_with("```") || text.starts_with("> ")
+    let said = if text.len() == 0 { "- $terms" } else if blocks { "- $terms:\n\n  ${adoc_md_led(text, "  ")}" } else { "- $terms: ${adoc_md_led(text, "  ")}" }
+    if loose || said.contains("\n\n") { w.open[top].loose = true }
+    let gap = if w.open[top].loose { "\n\n" } else { "\n" }
+    adoc_md_push(mut w.open[top].text, said, gap)
+}
+
+/// Adds `text` as a cell to the row that is open.
+priv fn adoc_md_cell(mut w: AdocMds, text: str, tag: str) {
+    let n = w.tables.len()
+    if n == 0 || w.tables[n - 1].rows.len() == 0 { return }
+    let r = w.tables[n - 1].rows.len() - 1
+    // Columns that a cell of a row above goes on in stay empty.
+    adoc_md_held(mut w.tables[n - 1], r)
+    let at = w.tables[n - 1].rows[r].len()
+    let wide = std.num.min(std.num.parse_u64(adoc_md_attr(tag, "colspan")) ?? 1, ADOC_COLUMNS)
+    let high = std.num.parse_u64(adoc_md_attr(tag, "rowspan")) ?? 1
+    let inner = std.bytes.Bytes.new()
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        // A cell is one line: its blocks and the items of its lists are parted by breaks.
+        let line = lines[i].trim()
+        if line.len() == 0 { continue }
+        if inner.len() > 0 { inner.push_str(if lines[i - 1].len() == 0 || line.starts_with("- ") || adoc_md_is_item(line) { "<br>" } else { " " }) }
+        inner.push_str(adoc_md_bars(line))
+    }
+    let align = adoc_md_attr(tag, "style")
+    for k in at..at + std.num.max(wide, 1) {
+        w.tables[n - 1].rows[r].push(if k == at { inner.to_str() ?? "" } else { "" })
+        while w.tables[n - 1].held.len() <= k { w.tables[n - 1].held.push(0) }
+        w.tables[n - 1].held[k] = high
+        while w.tables[n - 1].aligns.len() <= k { w.tables[n - 1].aligns.push(if align.contains("text-align: center") { ":-:" } else if align.contains("text-align: right") { "--:" } else { "---" }) }
+    }
+}
+
+/// Fills the columns of row `r` that cells above it go on in, up to one that is free.
+priv fn adoc_md_held(mut table: AdocMdTable, r: u64) {
+    if r > 0 && table.rows[r].len() == 0 {
+        for k in 0..table.held.len() { if table.held[k] > 0 { table.held[k] -= 1 } }
+    }
+    while r > 0 && table.rows[r].len() < table.held.len() && table.held[table.rows[r].len()] > 0 { table.rows[r].push("") }
+}
+
+/// `line` with a `\` before each `|` that has none.
+priv fn adoc_md_bars(line: str) -> str {
+    if !line.contains("|") { return line.clone() }
+    let out = std.bytes.Bytes.with_capacity(line.len() + 8)
+    for i in 0..line.len() {
+        if line.byte(i) == '|' && (i == 0 || line.byte(i - 1) != '\\') { out.push_byte('\\') }
+        out.push_byte(line.byte(i))
+    }
+    out.to_str() ?? ""
+}
+
+/// `table` as Markdown, or as lines when it stands in a cell of another.
+priv fn adoc_md_table(table: AdocMdTable, nested: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let columns: u64 = 0
+    for row in table.rows { columns = std.num.max(columns, row.len()) }
+    if columns == 0 { return "" }
+    if nested {
+        for row in table.rows {
+            if out.len() > 0 { out.push_str("\n\n") }
+            out.push_str(std.text.join(row, " \u{B7} "))
+        }
+        return out.to_str() ?? ""
+    }
+    // Markdown has no table without a head.
+    if table.heads == 0 { adoc_md_row(mut out, [], columns) }
+    for r in 0..table.rows.len() {
+        if r == table.heads { adoc_md_rule(mut out, table, columns) }
+        adoc_md_row(mut out, table.rows[r], columns)
+    }
+    if table.rows.len() <= table.heads { adoc_md_rule(mut out, table, columns) }
+    (out.to_str() ?? "").trim_end().clone()
+}
+
+priv fn adoc_md_rule(mut out: std.bytes.Bytes, table: AdocMdTable, columns: u64) {
+    for k in 0..columns {
+        out.push_str(if k < table.aligns.len() { "| ${table.aligns[k]} " } else { "| --- " })
+    }
+    out.push_str("|\n")
+}
+
+priv fn adoc_md_row(mut out: std.bytes.Bytes, cells: Vec<str>, columns: u64) {
+    for k in 0..columns {
+        out.push_str("| ")
+        if k < cells.len() && cells[k].len() > 0 {
+            out.push_str(cells[k])
+            out.push_byte(' ')
+        }
+    }
+    out.push_str("|\n")
+}
+
+/// Writes what is between `<pre>` and its end: a block of code, or text whose lines count.
+priv fn adoc_md_pre(mut w: AdocMds, mut a: Adoc, opts: Options, inner: str) {
+    let text = bloody.html.strip_tags(without_marks(adoc_md_callouts(inner)))
+    let start = "<code class=\"language-bdcode-"
+    if inner.starts_with(start) {
+        let id = std.num.parse_u64(inner[start.len()..bloody.html.find_or_end(inner, "\"", start.len())]) ?? a.st.fences.len()
+        if id < a.st.fences.len() {
+            let fence = a.st.fences[id].clone()
+            fence.code.text = text
+            for form in fence_forms(fence, adoc_md_ticks(fence.code.text), mut w.given, opts) { adoc_md_block(mut w, form) }
+            return
+        }
+    }
+    if text.trim().len() == 0 { return }
+    let bar = adoc_md_ticks(text)
+    adoc_md_block(mut w, "$bar\n${text.trim_end()}\n$bar")
+}
+
+/// The backticks around `code`: more than there are in it one after the other.
+priv fn adoc_md_ticks(code: str) -> str {
+    let longest: u64 = 2
+    let run: u64 = 0
+    for i in 0..code.len() {
+        run = if code.byte(i) == '`' { run + 1 } else { 0 }
+        longest = std.num.max(longest, run)
+    }
+    "`".repeat(longest + 1)
+}
+
+/// `html` with the callouts of its code as they are written.
+priv fn adoc_md_callouts(html: str) -> str {
+    let mark = adoc_mark_start(ADOC_CALLOUT)
+    if !html.contains(mark) { return html.clone() }
+    let out = std.bytes.Bytes.with_capacity(html.len())
+    let i: u64 = 0
+    while i < html.len() {
+        let at = bloody.html.find_or_end(html, mark, i)
+        out.push_str(html[i..at])
+        if at >= html.len() { break }
+        let (n, end) = adoc_mark_at(html, at, ADOC_CALLOUT)
+        i = if end > at { end } else { at + 3 }
+        if end > at { out.push_str("&lt;$n&gt;") }
+    }
+    out.to_str() ?? ""
+}
+
+/// What the use `id` in a line of text is in Markdown.
+priv fn adoc_md_inline(mut w: AdocMds, mut a: Adoc, opts: Options, id: u64) -> str {
+    match a.st.uses[id].kind {
+        .Reference => "[^${a.st.notes[a.st.uses[id].owner].number}]"
+        .Formula => "$$${a.st.uses[id].props.source}$$"
+        .Equation => "$$$$${a.st.uses[id].props.source}$$$$"
+        .Component => {
+            let call = a.st.uses[id].props.clone()
+            let title = std.mem.take(mut call.title)
+            if title.len() > 0 { call.label = adoc_md_line(mut a, opts, title) }
+            inline_form(a.st.uses[id].component, call, mut w.given, opts)
+        }
+        _ => ""
+    }
+}
+
+/// Reads the mark of a block: `kind` says whether the use `id` starts, ends or is all of itself.
+priv fn adoc_md_mark(mut w: AdocMds, mut a: Adoc, opts: Options, kind: u8, id: u64) {
+    if kind == 'c' {
+        let k = w.open.len()
+        while k > 1 {
+            k -= 1
+            if (w.open[k].name == "use" || w.open[k].name == "part") && w.open[k].id == id {
+                while w.open.len() > k { adoc_md_close(mut w, mut a, opts) }
+                return
+            }
+        }
+        return
+    }
+    if a.st.uses[id].kind == .Equation {
+        adoc_md_block(mut w, "$$$$\n${a.st.uses[id].props.source.trim()}\n$$$$")
+        return
+    }
+    if w.open.len() >= ADOC_MD_DEEPEST { return }
+    let part = a.st.uses[id].kind == .Part
+    w.open.push(AdocMd { name: if part { "part" } else { "use" }, id, level: w.level })
+    // A tab becomes a heading, and what is in it goes below that.
+    if part && a.st.uses[id].props.name == "tab" {
+        let around = adoc_md_use(w)
+        w.level = w.open[around].level + 1
+    }
+    if kind == 'l' { adoc_md_close(mut w, mut a, opts) }
+}
+
+/// Ends the component or the part that is open last.
+priv fn adoc_md_end_use(mut w: AdocMds, mut a: Adoc, opts: Options) {
+    adoc_md_flush(mut w)
+    let one = w.open.pop() ?? return
+    let call = a.st.uses[one.id].props.clone()
+    let title = std.mem.take(mut call.title)
+    if title.len() > 0 { call.label = adoc_md_line(mut a, opts, title) }
+    if a.st.uses[one.id].kind == .Notes {
+        adoc_md_block(mut w, one.text)
+        return
+    }
+    if one.name == "part" {
+        let top = w.open.len() - 1
+        if a.st.uses[a.st.uses[one.id].owner].kind == .Notes {
+            let at = std.num.parse_u64(call.label) ?? 0
+            adoc_md_push(mut w.open[top].text, "[^${a.st.notes[at].number}]: ${adoc_md_led(one.text, "    ")}", "\n")
+            return
+        }
+        w.open[top].parts.push(bloody.Part { label: call.label, target: call.target, attrs: call.attrs, body: one.text })
+        return
+    }
+    w.level = one.level
+    let found = a.st.uses[one.id].component
+    let frame = new_frame(call, found)
+    frame.level = one.level
+    frame.raw = found < opts.components.len() && opts.components[found].raw
+
+    frame.props.body = one.text
+    frame.props.parts = one.parts
+    adoc_md_block(mut w, form_of(frame, mut w.given, opts).trim())
+}

@@ -67,6 +67,7 @@ language:
 |---|---|
 | `install.md` | `/docs/install` |
 | `install.de.md` or `de/install.md` | `/de/docs/install` |
+| `install.de.adoc` | the same, in [AsciiDoc](./asciidoc.md), also when the page is in Markdown |
 | `guides/meta.json` | names the folder in English |
 | `guides/meta.de.json` or `de/guides/meta.json` | names it in German |
 

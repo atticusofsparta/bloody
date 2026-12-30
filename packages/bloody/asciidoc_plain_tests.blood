@@ -1,0 +1,80 @@
+/// Pages in AsciiDoc as Markdown.
+namespace bloody.markdown
+
+priv fn adoc_plainly(src: str, components: bool) -> str {
+    let opts = Options {
+        file: "guide/a.adoc", base_url: "/docs",
+        components: if components { [bloody.Component { name: "tabs", render: parts_of, part: "tab" }, bloody.Component { name: "tip", render: shout }, bloody.Component { name: "raw", render: shout, raw: true, fence: true }] } else { [] },
+    }
+    to_markdown(src, opts).trim_end().clone()
+}
+
+/// The AsciiDoc that does not become the Markdown beside it, the first of them, or empty.
+priv fn misread(pairs: [(str, str)], components: bool) -> str {
+    for (src, want) in pairs {
+        let got = adoc_plainly(src, components)
+        if got != want { return "is $got\nnot $want" }
+    }
+    ""
+}
+
+test "text" {
+    assert misread([
+        ("Some *bold*, _em_, `code` and *_both_*.", "Some **bold**, *em*, `code` and ***both***."),
+        ("**b**old and w__o__rd and **(x)**y", "**b**old and w*o*rd and <strong>(x)</strong>y"),
+        ("H~2~O, x^2^, #mark#, [.line-through]#gone#, [.lead]#role#", "H<sub>2</sub>O, x<sup>2</sup>, <mark>mark</mark>, ~~gone~~, role"),
+        ("Break +\nhere", "Break\\\nhere"),
+        ("2 * 3 * 4, snake_case_name, \\*no*, array[0](y) and <tag>", "2 * 3 * 4, snake_case_name, \\*no\\*, array[0\\](y) and \\<tag>"),
+        ("`a|b`, `+`x`+` and `+<b>&amp;</b>+`", "`a|b`, `` `x` `` and `<b>&amp;</b>`"),
+        ("One\n# two\n+ three\n12. four", "One\n\\# two\n\\+ three\n12\\. four"),
+        ("https://example.org, https://example.org[Site], mailto:a@example.org[Ann], link:x.adoc[X]", "<https://example.org>, [Site](https://example.org), [Ann](mailto:a@example.org), [X](/docs/guide/x)"),
+        ("xref:../b.adoc#_set_up[B [1\\]], <<part>>\n\n== Part", "[B \\[1\\]](/docs/b#set-up), [Part](#part)\n\n## Part"),
+        ("image::../a b.png[A \"cat\",300]\n\n.Dogs\nimage::d.png[]", "![A \"cat\"](</docs/a b.png>)\n\n![d](/docs/guide/d.png)\n\n**Figure 1. Dogs**"),
+        ("A note.footnote:[It *is*.] And footnote:x[Named] again footnote:x[].", "A note.[^1] And [^2] again [^2].\n\n[^1]: It **is**.\n[^2]: Named"),
+        ("(((a, b)))Text ((shown))", "Text shown"),
+        ("stem:[a^2] and\n\n[stem]\n++++\nb = c\n++++", "$$a^{2}$$ and\n\n$$$$\nb = c\n$$$$"),
+        ("kbd:[Ctrl+C], btn:[OK], menu:File[Save]", "Ctrl+C, **OK**, **File** \u{203A} **Save**"),
+        ("pass:[<u>x</u>] y\n\n++++\n<b>*raw*</b>\n++++", "<u>x</u> y\n\n<b>*raw*</b>"),
+    ], false) == ""
+}
+
+test "blocks" {
+    assert misread([
+        ("= Title\nAnn\n:x: 1\n\n== A *b*\n\n.Said\nText {x}.\n\n'''", "## A **b**\n\n**Said**\n\nText 1.\n\n---"),
+        ("[source,ruby,subs=\"+quotes\"]\n----\nputs 1 # <1>\n----\n<1> *One*", "```ruby\nputs 1 <1>\n```\n\n1. **One**"),
+        (".a \"b\"\n[source,rust]\n----\n```x\n----", "````rust title='a \"b\"'\n```x\n````"),
+        (" literal\n   more", "```\nliteral\n  more\n```"),
+        ("[quote,Ann,Book]\n____\nOne.\n\nTwo.\n____", "> One.\n>\n> Two.\n>\n> \u{2014} Ann, *Book*".replace("*Book*", "Book")),
+        ("[verse,Carl]\n____\na\nb\n\nc\n____", "> a\\\n> b\n>\n> c\n>\n> \u{2014} Carl"),
+        ("****\nSide.\n****\n\n--\nOpen.\n--", "Side.\n\nOpen."),
+        ("* a\n** b\n* c\n+\nmore\n+\n----\nx\n----", "- a\n  - b\n\n- c\n\n  more\n\n  ```\n  x\n  ```"),
+        ("[start=9]\n. a\n. b\n.. c", "9. a\n10. b\n    1. c"),
+        ("* [x] done\n* [ ] open", "- [x] done\n- [ ] open"),
+        ("CPU:: Brain\nDisk::\n* a\n* b", "- **CPU**: Brain\n\n- **Disk**:\n\n  - a\n  - b"),
+        ("[qanda]\nWhat?::\nThat.", "1. **What?**\n\n   That."),
+    ], false) == ""
+}
+
+test "tables" {
+    assert misread([
+        ("[%header,cols=\"1,^1,>1\"]\n|===\n|A |B |C\n|1 |x \\| y |z\n2+|wide a|\n* one\n* two\n|===", "| A | B | C |\n| --- | :-: | --: |\n| 1 | x \\| y | z |\n| wide | | - one<br>- two |"),
+        ("|===\n.2+|high |2\n|3\n|===", "| | |\n| --- | --- |\n| high | 2 |\n| | 3 |"),
+        (".Names\n|===\n|a\n\nb\nc\n|===", "**Table 1. Names**\n\n| |\n| --- |\n| a<br>b c |"),
+    ], false) == ""
+}
+
+test "components" {
+    assert misread([
+        ("TIP: Do *it*.", "> **Tip**\n>\n> Do **it**."),
+        ("== In\n\n[tabs]\n====\n[tab,Linux]\nUse `a`.\n\n[tab,_Mac_]\n--\nUse b.\n--\n====\n\nAfter.", "## In\n\n### Linux\n\nUse `a`.\n\n### *Mac*\n\nUse b.\n\nAfter."),
+        ("[raw]\n----\n*as* it is\n----", "```raw\n*as* it is\n```"),
+        ("[source,raw]\n----\nx <1>\n----", "```raw\nx <1>\n```"),
+        ("* a\n+\n[TIP]\n====\nx\n====", "- a\n\n  > **Tip**\n  >\n  > x"),
+    ], true) == ""
+}
+
+test "a page that no element of ends, and marks that are not the reader's" {
+    let opts = Options { file: "a.adoc" }
+    assert to_markdown("++++\n<!--bd:o:0--><!--bd:c:9--><!--bd:l:77-->\n++++\n\npass:[<strong>] a pass:[</em></p></x>] b", opts).contains("b")
+    assert render("++++\n<!--bd:o:0--><!--bd:c:9--><!--bd:l:77-->\n++++\n\nb", opts).html.contains("<p>b</p>")
+}

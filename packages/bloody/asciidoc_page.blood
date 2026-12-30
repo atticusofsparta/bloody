@@ -1,0 +1,114 @@
+/// What a page in AsciiDoc says about itself: its front matter, when it has any, and its header. The
+/// attributes of a header fill the same fields as front matter does, through the same code.
+///
+///     = Install it
+///     :description: How to install it.
+///     :keywords: setup, download
+///     :page-icon: rocket
+///
+/// Front matter counts before the header. `:page-*:` names a field, with hyphens where the field has a
+/// capital letter; `:!toc:` takes the table of contents away; and a revision's day, when it is written
+/// as `2026-12-28`, is the day the page last changed.
+namespace bloody
+
+/// What the pages of `site` may include, and what their conditions go by.
+priv fn including_of(site: Site) -> bloody.markdown.Including {
+    let folders: Vec<str> = []
+    if site.content.starts_with("/") {
+        // A site that is not in the folder the program runs in is the one around its content.
+        let above = parent_of(site.content)
+        folders.push(if above.ends_with("/content") { parent_of(above) } else { above })
+    } else {
+        folders.push(".")
+        folders.push(site.content.clone())
+    }
+    bloody.markdown.Including { folders, vars: site.vars.clone() }
+}
+
+/// `fm`, the front matter of the page `f`, with what the header of its text `body` says besides. The text
+/// starts on line `first`, and keeps the header, which sets attributes for the rest.
+priv fn with_header(site: Site, f: Found, move fm: Frontmatter, body: str, first: u64) -> Frontmatter fails { BadFrontmatter } {
+    let stated: Set<str> = Set.new()
+    for line in f.text[0..f.text.len() - body.len()].clone().split("\n") {
+        if is_setting(line) { stated.insert(line[0..setting_colon(line)].trim().clone()) }
+    }
+    if stated.contains("noindex") { stated.insert("index") }
+    if stated.contains("index") { stated.insert("noindex") }
+    let head = bloody.markdown.read_head(body, bloody.markdown.Options { file: f.file.clone(), vars: site.vars.clone() })
+    for i in 0..head.attributes.len() {
+        let one = head.attributes[i]
+        let key = field_of(one.name)
+        if key.len() == 0 || stated.contains(key) || (key == "title" && head.title.len() > 0) { continue }
+        set_from_header(mut fm, key, one, head.lines[i] + first - 1)?
+    }
+    if fm.title.len() == 0 { fm.title = head.title.clone() }
+    fm
+}
+
+/// The field that the attribute `name` fills, or empty.
+priv fn field_of(name: str) -> str {
+    match name {
+        "description" | "keywords" | "title" => name.clone()
+        "revdate" => "updated"
+        "toc!" => "toc"
+        "author" => named_field("author")
+        _ => {
+            if !name.starts_with("page-") || name.len() == 5 { return "" }
+            let own = name[5..].clone().replace("!", "")
+            let field = named_field(own)
+            if field.len() > 0 { field } else { own }
+        }
+    }
+}
+
+/// The field of front matter called `name`, whatever its capital letters and its hyphens, or empty.
+priv fn named_field(name: str) -> str {
+    let wanted = bloody.html.lower(name.replace("-", "").replace("_", ""))
+    for one in SETTINGS.split(" ") {
+        if bloody.html.lower(one) == wanted { return one.clone() }
+    }
+    ""
+}
+
+/// Sets the field `key` to what the attribute `one`, on line `line` of the file, says.
+priv fn set_from_header(mut fm: Frontmatter, key: str, one: Attr, line: u64) fails { BadFrontmatter } {
+    if key == "updated" && one.name == "revdate" {
+        // A revision's day is written for readers, in any way.
+        fm.updated = setting_day(key, one.value, line) ?? ""
+        return
+    }
+    let off = one.name.ends_with("!")
+    if off || one.value.len() == 0 {
+        // An attribute without a value is a flag where the field is one, and empty where it is text.
+        let empty = fm.clone()
+        let text = try {
+            set_field(mut empty, key, Setting.Text(""), line)?
+            true
+        } catch { BadFrontmatter { .. } => false }
+        if !text {
+            set_field(mut fm, key, Setting.Text(if off { "false" } else { "true" }), line)?
+        } else if !off {
+            fm = empty
+        }
+        return
+    }
+    let list = one.value.starts_with("[") && one.value.ends_with("]")
+    let setting = if list { read_setting([one.value.clone()], 0, one.value)?.0 } else { Setting.Text(one.value.clone()) }
+    set_field(mut fm, key, setting, line)?
+}
+
+/// Whether a page of `src` is written in AsciiDoc.
+priv fn has_asciidoc(src: Source) -> bool {
+    for page in src.pages { if bloody.markdown.is_asciidoc(page.file) { return true } }
+    false
+}
+
+/// Whether `text`, the page `file`, may include other files.
+priv fn includes(text: str, file: str) -> bool {
+    if bloody.markdown.is_asciidoc(file) { text.contains("include::") } else { text.contains("::include") }
+}
+
+/// The pictures that `page` shows, as its text names them.
+priv fn pictures_of(site: Site, page: Page) -> Vec<str> {
+    if bloody.markdown.is_asciidoc(page.file) { bloody.markdown.image_names(page.body, bloody.markdown.Options { file: page.file.clone(), vars: site.vars.clone() }) } else { image_targets(page.body) }
+}

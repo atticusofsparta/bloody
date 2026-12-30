@@ -54,11 +54,13 @@ priv struct Plain {
     given: bloody.Props
 }
 
-/// The page `src` as plain Markdown, for language models and other programs. Callouts become
+/// The page `src` as plain Markdown, for language models and other programs, also when it is in AsciiDoc,
+/// which `Options.file` says. Callouts become
 /// quotes, tabs become headed sections, cards become a list of links, `[!code]` notes go or make
 /// the block a `diff`, and links are the addresses of pages. A component with a `markdown`
 /// function is what that answers, and any other is its content.
 pub fn to_markdown(src: str, opts: Options) -> str {
+    if is_asciidoc(opts.file) { return adoc_to_markdown(src, opts) }
     plain_page(src, opts, false)
 }
 
@@ -668,19 +670,25 @@ priv fn end_fence(mut st: Plain, opts: Options) {
     let reports: Vec<str> = []
     let fence = read_info(mut reports, st.info, opts)
     fence.code.text = st.code.to_str_range(0, if st.code.len() > 0 { st.code.len() - 1 } else { 0 }) ?? ""
-    let ticks = st.fence_len
+    let bar = ""
+    for _ in 0..st.fence_len { bar.push(if st.fence_char == '~' { "~" } else { "`" }) }
     let first = st.fence_first.clone()
     let lead = st.fence_lead.clone()
     st.fence_len = 0
-    if has_text(fence.component, opts) {
-        let form = ask_text(fence.component, Call { name: fence.code.lang.clone(), attrs: fence.attrs.clone(), source: fence.code.text.clone() }, mut st.given, opts)
+    for form in fence_forms(fence, bar, mut st.given, opts) {
         add_led(mut st, form, first, lead)
-        return
-    }
-    if fence.code.tab.len() > 0 {
-        add_led(mut st, "**${fence.code.tab}**", first, lead)
         first = lead.clone()
     }
+}
+
+/// The blocks that `fence` is in Markdown, without what it says about how to show it: its code between
+/// lines of `bar`, and the name of its tab before that.
+priv fn fence_forms(fence: Fence, bar: str, mut given: bloody.Props, opts: Options) -> Vec<str> {
+    if has_text(fence.component, opts) {
+        return [ask_text(fence.component, Call { name: fence.code.lang.clone(), attrs: fence.attrs.clone(), source: fence.code.text.clone() }, mut given, opts)]
+    }
+    let forms: Vec<str> = []
+    if fence.code.tab.len() > 0 { forms.push("**${fence.code.tab}**") }
     let (text, lang) = if fence.code.lang == "add" {
         (bloody.highlight.add_versions(fence.code.text)[0].text.clone(), "sh")
     } else if is_npm(fence.code) {
@@ -688,12 +696,21 @@ priv fn end_fence(mut st: Plain, opts: Options) {
     } else {
         bloody.highlight.plain(fence.code)
     }
-    let bar = ""
-    for i in 0..ticks { bar.push(if st.fence_char == '~' { "~" } else { "`" }) }
     let out = "$bar$lang"
-    if fence.code.title.len() > 0 { out.push(" title=\"${fence.code.title}\"") }
+    if fence.code.title.len() > 0 {
+        let title = fence.code.title
+        if title.contains("\"") && !title.contains("'") { out.push(" title='$title'") } else { out.push(" title=\"${title.replace("\"", "'")}\"") }
+    }
     out.push("\n$text\n$bar")
-    add_led(mut st, out, first, lead)
+    forms.push(out)
+    forms
+}
+
+/// What `call`, a component in a line of text, is in Markdown. Nothing stands for an icon that only
+/// decorates.
+priv fn inline_form(found: u64, move call: Call, mut given: bloody.Props, opts: Options) -> str {
+    if has_text(found, opts) { return ask_text(found, call, mut given, opts) }
+    if call.name == "icon" { attr_value(call.attrs, "label") ?? "" } else { call.label.clone() }
 }
 
 /// The address of a link or an image written as `target`.
@@ -783,16 +800,10 @@ priv fn plain_words(line: str, mut given: bloody.Props, opts: Options) -> str {
                     out.push_str(line[copied..i])
                     copied = d.end
                     i = d.end
-                    if known && has_text(found, opts) {
-                        out.push_str(ask_text(found, props_of(d), mut given, opts))
-                    } else if d.name != "icon" {
-                        out.push_str(d.label)
-                    } else if attr_value(d.attrs, "label") is .Some(meaning) {
-                        out.push_str(meaning)
-                    } else if copied < line.len() && line.byte(copied) == ' ' {
-                        // Nothing stands for an icon that only decorates, not even the space after it.
-                        copied += 1
-                    }
+                    let bare = d.name == "icon" && !(known && has_text(found, opts)) && attr_value(d.attrs, "label") is .None
+                    out.push_str(inline_form(if known { found } else { opts.components.len() }, props_of(d), mut given, opts))
+                    // Not even the space after an icon that only decorates is left.
+                    if bare && copied < line.len() && line.byte(copied) == ' ' { copied += 1 }
                     continue
                 }
             }

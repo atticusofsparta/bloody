@@ -1,0 +1,56 @@
+/// AsciiMath as LaTeX. The formulas are those of asciimath.org.
+namespace bloody.markdown
+
+test "formulas in AsciiMath" {
+    let cases = [
+        ("sum_(i=1)^n i^3=((n(n+1))/2)^2", "\\sum_{i = 1}^{n} i^{3} = \\left( \\frac{n \\left( n + 1 \\right)}{2} \\right)^{2}"),
+        ("sqrt(4) = 2", "\\sqrt{4} = 2"),
+        ("[[a,b],[c,d]]((n),(k))", "\\left[ \\begin{matrix} a & b \\\\ c & d \\end{matrix} \\right] \\left( \\begin{matrix} n \\\\ k \\end{matrix} \\right)"),
+        ("2/3 + x^2/y_1", "\\frac{2}{3} + \\frac{x^{2}}{y_{1}}"),
+        ("root(3)(x) != oo", "\\sqrt[3]{x} \\ne \\infty"),
+        ("int_0^1 f(x)dx", "\\int_{0}^{1} f \\left( x \\right) {dx}"),
+        ("f'(x) = dy/dx", "f ' \\left( x \\right) = \\frac{{dy}}{{dx}}"),
+        ("(dq)/(dp)", "\\frac{d q}{d p}"),
+        ("lim_(N->oo) sum_(i=0)^N", "\\lim_{N \\to \\infty} \\sum_{i = 0}^{N}"),
+        ("ubrace(1+2)_(\"4 terms\")", "\\underbrace{1 + 2}_{\\text{4 terms}}"),
+        ("{(2x,+,17y),(x,-,y):}", "\\left\\{ \\begin{matrix} 2 x & + & 17 y \\\\ x & - & y \\end{matrix} \\right."),
+        ("[[a,|,b],[c,|,d]]", "\\left[ \\begin{array}{c|c} a & b \\\\ c & d \\end{array} \\right]"),
+        ("|x| + abs(y) + floor(z) + norm(vec v)", "\\left| x \\right| + \\left| y \\right| + \\left\\lfloor z \\right\\rfloor + \\left\\Vert \\vec{v} \\right\\Vert"),
+        ("AA x in RR", "\\forall x \\in \\mathbb{R}"),
+        ("bb \"A\" xx bbb(R) and text(if) p", "\\mathbf{\\text{A}} \\times \\mathbb{R} \\text{\u{A0}and\u{A0}} \\text{if} p"),
+        ("sin x/2, sin^2 x, lcm(a,b)", "\\frac{\\sin x}{2} , \\sin^{2} x , \\operatorname{lcm} \\left( a , b \\right)"),
+        ("\\alpha <= beta => gamma", "\\alpha \\le \\beta \\implies \\gamma"),
+        ("H_2O", "H_{2} O"),
+        ("(a,b] 50% & #", "\\left( a , b \\right] 50 \\% \\& \\#"),
+        ("(: x :)", "\\left\\langle x \\right\\rangle"),
+        ("a | b) c", "a \\mid b ) c"),
+        ("x_", "x"),
+        ("^2", "{}^{2}"),
+        ("(a + b", "( a + b"),
+        ("", ""),
+    ]
+    for (said, want) in cases {
+        let got = ascii_math(said)
+        assert "$said: $got" == "$said: $want"
+        // What is made can be read.
+        assert "$said ${std.text.join(bloody.math.draw(got, true).problems, ";")}" == "$said "
+    }
+}
+
+test "every name of AsciiMath is one that formulas here know" {
+    for table in [ADOC_MATH, ADOC_MATH_SIGNS, ADOC_MATH_WORDS, ADOC_MATH_FORMS] {
+        let words = table.trim().split(" ")
+        for i in 0..words.len() {
+            if i % 2 == 1 || words[i] == "rightarrowtail" || words[i] == ">->" || words[i] == "cancel" { continue }
+            let said = if words[i + 1].starts_with("l") { "${words[i]} x )" } else if words[i + 1].starts_with("r") { "( x ${words[i]}" } else { "${words[i]}(x)(y)" }
+            assert "${words[i]} ${std.text.join(bloody.math.draw(ascii_math(said), true).problems, ";")}" == "${words[i]} "
+        }
+    }
+}
+
+test "a formula of any kind ends" {
+    for part in ["(", "[[", "|", "(|", "sqrt", "frac", "a/", "x_", "[[a,", "\"", "sin ", "{:", "\\", "((a),(b)),"] {
+        assert ascii_math(part.repeat(ADOC_MATH_LONGEST / part.len())).len() > 0
+        let _ = bloody.math.draw(ascii_math(part.repeat(40)), true)
+    }
+}

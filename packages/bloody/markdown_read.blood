@@ -168,13 +168,14 @@ priv fn push_private(mut out: std.bytes.Bytes, last: u8) {
 /// U+E002 follows a bracket that a heading escaped, so that `\[toc]` is not taken for a marker.
 priv const GUARD: u8 = 0x82
 
-priv fn read(src: str, opts: Options) -> Pre {
+/// What the first step starts with, for a page of `size` bytes.
+priv fn new_pre(size: u64, opts: Options) -> Pre {
     let has_inline = false
     for c in opts.components {
         if c.inline { has_inline = true }
     }
-    let st = Pre {
-        out: std.bytes.Bytes.with_capacity(src.len() + 256),
+    Pre {
+        out: std.bytes.Bytes.with_capacity(size + 256),
         fences: [],
         uses: [],
         stack: [],
@@ -208,6 +209,10 @@ priv fn read(src: str, opts: Options) -> Pre {
         next_inline: 0,
         given: bloody.Props { labels: opts.labels.clone() },
     }
+}
+
+priv fn read(src: str, opts: Options) -> Pre {
+    let st = new_pre(src.len(), opts)
     let at: u64 = 0
     while at < src.len() {
         let nl = bloody.html.find_or_end(src, "\n", at)
