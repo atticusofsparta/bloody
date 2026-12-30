@@ -5,6 +5,12 @@ its release until you move it to another one.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.3.2 - 2026-12-30
+
+[All commits since 0.3.1](https://github.com/madster456/bloody/compare/v0.3.1...v0.3.2)
+
 ### Added
 
 - **`bloody migrate FOLDER`** moves the docs of another tool to Bloody, into a new folder: Docusaurus, Mintlify, Fumadocs,
@@ -29,11 +35,6 @@ its release until you move it to another one.
 - The footer of the docs UI lists the links of a menu too, in a list of their own. Before, a page that was only in a menu
   was in no footer.
 - The program is about 1.4 MB larger, 0.7 MB packed: the part that migrates, and the templates.
-
-### Fixed
-
-- `get_doc` answered that there is no such section for some addresses that `search_docs` had just named, such as those of a
-  type in a reference. If the function of `bloody hosting HOST --mcp` is on your host, write it again.
 
 ## 0.3.1 - 2026-12-30
 
