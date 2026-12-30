@@ -58,6 +58,13 @@ say(page.tool === 'docusaurus' && page.text.includes(':::tip[Fast]') && page.tex
 const shown = await ask('show', { url: '/docs' })
 say(shown.url === '/docs' && /<h1[^>]*>Install/.test(shown.html) && !/<link rel="stylesheet"|<script[^>]* src=|bloody-scroll/.test(shown.html.replace(/<script>[^]*?document\.write[^]*?<\/script>/, '')), 'it is shown as one document', shown.html.slice(0, 600))
 
+// The examples that the page offers, each in the format of its tool
+const examples = JSON.parse(readFileSync(new URL('../site/public/migrate/examples.json', import.meta.url), 'utf8'))
+for (const [name, text] of Object.entries(examples)) {
+  const one = await ask('page', { name: 'page.mdx', text, tool: '' }), wrong = (await ask('check')).problems
+  say(one.tool === name && !one.left.length && !one.notes.length && !wrong.length, 'the example for ' + one.name + ' is moved whole', JSON.stringify([one.tool, one.left, one.notes, wrong]))
+}
+
 const PNG = 'not really a picture'
 const project = [
   ['kit-main/mkdocs.yml', 'site_name: Kit\nnav:\n  - index.md\n  - Use: use.md\n'],
