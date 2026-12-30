@@ -1,0 +1,194 @@
+/// Reading a folder of Markdown, and a book of GitBook or mdBook, whose contents are a page of their own.
+namespace bloody.migrate
+
+/// A folder of Markdown that no tool's settings are in: its files are its sidebar.
+priv fn read_folder(given: Given, root: str) -> Plan {
+    let p = new_plan(.Other, root)
+    let content = root.clone()
+    for name in ["docs", "content/docs", "content", "documentation", "src/content/docs"] {
+        if content == root && count_pages(given, joined(root, name)) > 0 { content = joined(root, name) }
+    }
+    p.content = [content.clone()]
+    p.places = [""]
+    p.statics = [(joined(root, "public"), "/"), (joined(root, "static"), "/")]
+    for file in files_under(given, content) {
+        let path = if content.len() > 0 { file[content.len() + 1..].clone() } else { file.clone() }
+        if !is_shown(path) || (content == root && is_project_file(path)) { continue }
+        let at = add_page(mut p, given, file, "", "/${url_path(path)}")
+        read_order(mut p, at)
+    }
+    read_package(mut p, given)
+    p.navs = [Nav { lang: "", items: by_folders(p, "", content, false) }]
+    p
+}
+
+priv fn count_pages(given: Given, folder: str) -> u64 {
+    let n: u64 = 0
+    for file in files_under(given, folder) {
+        if is_shown(file) { n += 1 }
+    }
+    n
+}
+
+/// Whether `path` is a file that projects have at their top for GitHub.
+priv fn is_project_file(path: str) -> bool {
+    one_of(bloody.html.lower(path), "license.md contributing.md code_of_conduct.md security.md claude.md agents.md")
+}
+
+/// The address of the page in the file `path`: without its ending, and without `index` or `README`.
+priv fn url_path(path: str) -> str {
+    let bare = without_ending(path)
+    let leaf = bloody.html.lower(leaf_of(bare))
+    if leaf == "index" || leaf == "readme" { folder_of(bare) } else { bare }
+}
+
+/// Reads the keys that say where the page added last stands, by the names that tools give them.
+priv fn read_order(mut p: Plan, at: u64) {
+    let last = p.pages.len() - 1
+    let order = text_of_any(p.tree, at, "sidebar_position sidebar.order order weight nav_order position")
+    if order.len() > 0 { p.pages[last].order = order_of(order) }
+    let short = text_of_any(p.tree, at, "sidebar_label sidebarTitle sidebar.label linkTitle")
+    if short.len() > 0 { p.pages[last].short = short }
+    if flag_at(p.tree, at, "sidebar.hidden") || flag_at(p.tree, at, "hidden") { p.pages[last].hidden = true }
+}
+
+/// The name, the line about it and the repository in `package.json`, for what the settings lack.
+priv fn read_package(mut p: Plan, given: Given) {
+    let file = joined(p.root, "package.json")
+    let .Some(text) = given.text(file) else { return }
+    let at = read_json(mut p.tree, file, text)
+    if p.title.len() == 0 {
+        let name = text_at(p.tree, at, "name")
+        p.title = bloody.html.title_case(leaf_of(name))
+    }
+    if p.github.len() == 0 { p.github = repository_of(text_of_any(p.tree, at, "repository.url repository")) }
+}
+
+/// Reads JSON, comments and all, and answers its value.
+priv fn read_json(mut t: Tree, file: str, text: str) -> u64 {
+    let given = Given.new([bloody.File { path: "x.json", text: text.clone() }], [])
+    let mods = Modules { all: [module_of("x.json", given.files[0].text)] }
+    mods.all[0].path = file.clone()
+    exported(mut t, mods, 0, 0)
+}
+
+/// A book: `SUMMARY.md` lists its pages.
+priv fn read_gitbook(given: Given, root: str) -> Plan {
+    let p = new_plan(.GitBook, root)
+    let content = root.clone()
+    let summary = "SUMMARY.md"
+    let first = "README.md"
+    let settings = first_file(given, root, ".gitbook.yaml .gitbook.yml")
+    if settings.len() > 0 {
+        let wrong = ""
+        let at = read_yaml(mut p.tree, settings, given.text(settings) ?? "", mut wrong)
+        let folder = text_at(p.tree, at, "root")
+        if folder.len() > 0 { content = joined(root, folder) }
+        let named = text_at(p.tree, at, "structure.summary")
+        if named.len() > 0 { summary = joined("", named) }
+        let start = text_at(p.tree, at, "structure.readme")
+        if start.len() > 0 { first = joined("", start) }
+        for one in items_in(p.tree, child(p.tree, at, "redirects")) {
+            let to = joined("", text_of(p.tree, one))
+            add_move(mut p, p.tree.nodes[one].key.clone(), "/${url_path(to)}", false)
+        }
+    }
+    let book = joined(root, "book.toml")
+    if given.has(book) {
+        let text = given.text(book) ?? ""
+        p.title = toml_text(text, "title")
+        p.description = toml_text(text, "description")
+        p.github = repository_of(toml_text(text, "git-repository-url"))
+        let src = toml_text(text, "src")
+        content = joined(root, if src.len() > 0 { src } else { "src" })
+    }
+    p.content = [content.clone()]
+    p.places = [""]
+    let list = joined(content, summary)
+    p.done = [list.clone(), settings, book]
+    let text = given.text(list) ?? ""
+    for file in files_under(given, content) {
+        let path = if content.len() > 0 { file[content.len() + 1..].clone() } else { file.clone() }
+        if !is_shown(path) || file == list || (content == root && is_project_file(path)) { continue }
+        let _ = add_page(mut p, given, file, "", if path == first { "/" } else { "/${url_path(path)}" })
+    }
+    if p.title.len() == 0 {
+        let start = page_of_file(p, joined(content, first))
+        if start > 0 { p.title = p.pages[start - 1].title.clone() }
+    }
+    if text.len() == 0 {
+        p.navs = [Nav { lang: "", items: by_folders(p, "", content, false) }]
+        return p
+    }
+    p.navs = [Nav { lang: "", items: summary_items(p, content, text) }]
+    p
+}
+
+/// The text of `name` in a file of TOML, as far as a line says it.
+priv fn toml_text(text: str, name: str) -> str {
+    for line in text.split("\n") {
+        let row = line.trim()
+        if !row.starts_with(name) { continue }
+        let rest = row[name.len()..].trim()
+        if rest.starts_with("=") { return unquoted(rest[1..].trim().clone()) }
+    }
+    ""
+}
+
+/// The entries of a summary: a list of links, one in another by indent, under headings.
+priv fn summary_items(p: Plan, content: str, text: str) -> Vec<Item> {
+    let out: Vec<Item> = []
+    // What the entries stand in, the innermost last, each with the indent of its line. The first is the
+    // heading around them, or nothing.
+    let open: Vec<Item> = [Item { sort: .Group }]
+    let dents: Vec<u64> = [0]
+    for line in text.split("\n") {
+        let row = line.trim()
+        let level = heading_level(row)
+        if level > 0 {
+            let name = plain_text(row[level..].trim().clone())
+            while open.len() > 1 { close_last(mut open, mut dents) }
+            out.push(open[0].clone())
+            open = [Item { sort: .Group, text: if level < 2 && one_of(bloody.html.lower(name), "summary contents") || bloody.html.lower(name) == "table of contents" { "" } else { name } }]
+            continue
+        }
+        let at = bloody.html.find_or_end(row, "[", 0)
+        if at >= row.len() || (at > 0 && item_mark(row) == 0) { continue }
+        let close = closing(row, at)
+        if byte_at(row, close) != '(' { continue }
+        let end = closing(row, close)
+        let name = plain_text(row[at + 1..close - 1].clone())
+        let target = row[close + 1..end - 1].trim().clone()
+        target = target[0..bloody.html.find_or_end(target, " \"", 0)].clone().replace("<", "").replace(">", "")
+        let item = Item { sort: .Folder, text: name }
+        if is_outside(target) {
+            item.sort = .Link
+            item.url = target
+        } else if target.len() > 0 {
+            item.page = page_of_file(p, joined(content, decoded(target[0..bloody.html.find_or_end(target, "#", 0)].clone())))
+            if item.page == 0 { continue }
+        }
+        let dent = indent_of(line) + 1
+        while dents.len() > 1 && dents[dents.len() - 1] >= dent { close_last(mut open, mut dents) }
+        open.push(item)
+        dents.push(dent)
+    }
+    while open.len() > 1 { close_last(mut open, mut dents) }
+    out.push(open[0].clone())
+    let all: Vec<Item> = []
+    for one in out {
+        if one.items.len() == 0 { continue }
+        if one.text.len() > 0 { all.push(one.clone()) } else { all.append_cloned(one.items) }
+    }
+    all
+}
+
+/// Ends the last of the entries that are open, and puts it into the one around it.
+priv fn close_last(mut open: Vec<Item>, mut dents: Vec<u64>) {
+    let last = open[open.len() - 1].clone()
+    open.truncate(open.len() - 1)
+    dents.truncate(dents.len() - 1)
+    if last.sort == .Folder && last.items.len() == 0 { last.sort = .Page }
+    let at = open.len() - 1
+    open[at].items.push(last)
+}
