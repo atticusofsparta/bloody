@@ -403,7 +403,7 @@ priv fn adoc_named_macros(mut a: Adoc, opts: Options, move text: str, step: Adoc
         a.st.line = line
         if wanted is .None {
             // In `xref:guide:install.adoc[]` it is a part of the macro before it.
-            if from == 0 || s[from - 1] != ':' { adoc_note_macro(mut a, opts, name.clone(), m.open > m.colon + 1) }
+            if from == 0 || s[from - 1] != ':' { adoc_note_macro(mut a, opts, text[from..i].clone(), m.open > m.colon + 1) }
             i += 1
             continue
         }
@@ -417,7 +417,7 @@ priv fn adoc_named_macros(mut a: Adoc, opts: Options, move text: str, step: Adoc
         out.push_bytes(s[copied..from])
         let target = text[m.colon + 1..m.open].clone()
         let inner = adoc_inside(text[m.open + 1..m.close].clone())
-        let html = adoc_macro_html(mut a, opts, name.clone(), target, inner)
+        let html = adoc_macro_html(mut a, opts, text[from..i].clone(), target, inner)
         if name == "indexterm" { out.push_str(html) } else if html.len() > 0 { adoc_keep(mut a, mut out, html) }
         copied = m.close + 1
         line += adoc_lines_between(text, i, copied)
@@ -479,7 +479,7 @@ priv fn adoc_macro_html(mut a: Adoc, opts: Options, name: str, target: str, inne
 priv fn adoc_component_attrs(m: AdocAttrs, first: u64) -> Vec<bloody.Attr> {
     let attrs: Vec<bloody.Attr> = []
     if m.id.len() > 0 { attrs.push(bloody.Attr { name: "id", value: m.id.clone() }) }
-    for r in m.roles { add_class(mut attrs, r.clone()) }
+    for r in m.roles { add_class(mut attrs, r) }
     for one in m.named { attrs.push(one.clone()) }
     for o in m.options { attrs.push(bloody.Attr { name: o.clone() }) }
     for i in first..m.pos.len() {
