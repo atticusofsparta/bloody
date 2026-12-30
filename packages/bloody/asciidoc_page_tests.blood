@@ -58,6 +58,8 @@ test "a site has pages in both languages, and links between them" {
         assert page.contains("<h2 id=\"set-it-up\"") && page.contains("npm")
         let llms = std.sys.Fs.read_text("/work/out/llms.txt")?
         assert llms.contains("[Start here](https://example.com/docs/guide/start.md): The first steps.")
+        let twin = std.sys.Fs.read_text("/work/out/docs/guide/start.md")?
+        assert twin.starts_with("# Start here\n\nSource: https://example.com/docs/guide/start\n") && twin.contains("> The first steps.\n\nBack to [Welcome](https://example.com/docs.md). On to [More](https://example.com/docs/guide/more.md#the-rest) and") && twin.contains("## Set it up\n\n```bash\nnpm install\n```\n") && !twin.contains(":keywords:")
         let sources = site.load_all()?
         assert sources[0].pages.len() == 3 && sources[0].pages[1].title == "Start here" && sources[0].pages[1].path == "guide/start" && sources[0].pages[1].file == "guide/start.adoc"
         assert site.notes(sources, [site.render_all(sources[0])]) == []
@@ -85,6 +87,18 @@ test "the same page twice, a page beside its translation, and files that are no 
         assert site.in_language("de").render(sources[1], 0).html.contains("<a href=\"/de/docs/b\">Zwei</a>")
         assert site.render(sources[0], 1).html.contains("<a href=\"/docs/a\">One</a>")
         assert sources[0].notes.len() == 1 && sources[0].notes[0].path == "/work/content/docs/c.asc" && sources[0].notes[0].message.contains("`.adoc`")
+    }
+}
+
+test "what llms.txt has of a page in AsciiDoc" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "a.adoc", text: "= One\n\nText.\n" }, File { path: "b.adoc", text: "= Two\n:page-llms: false\n\nText.\n" },
+            File { path: "c.adoc", text: "= Three\n:page-llms: optional\n\nText.\n" }, File { path: "d.adoc", text: "= Four\n:page-noindex:\n\nText.\n" },
+        ])?
+        let list = text_of(site.respond("/llms.txt"))
+        assert list.contains("[One](/docs/a.md)") && !list.contains("Two") && !list.contains("Four")
+        assert list.contains("## Optional\n\n- [Three](/docs/c.md)")
     }
 }
 
