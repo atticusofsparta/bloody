@@ -312,7 +312,7 @@ priv fn colon_in_text(w: World, mut st: Sheet, mut out: std.bytes.Bytes, text: s
         }
         if w.tool == .MkDocs && (name.starts_with("material-") || name.starts_with("fontawesome-") || name.starts_with("octicons-") || name.starts_with("simple-")) {
             let icon = icon_for(name)
-            if icon.len() > 0 { out.push_str(":icon[$icon]") } else { drop(mut st, "The icon `$name`") }
+            if icon.len() > 0 { out.push_str(":icon[$icon]") } else { no_icon(mut st, name) }
             let next = end + 1
             // `{ .lg .middle }` behind an icon.
             if byte_at(text, next) == '{' { next = closing(text, next) }
@@ -576,6 +576,17 @@ priv fn tag_in_text(w: World, mut st: Sheet, mut out: std.bytes.Bytes, text: str
                 }
             }
         }
+        if tag.name == "i" && attr_text(tag, "class").starts_with("fa-") {
+            // GitBook writes an icon with its name in it.
+            if content_to(text, tag, st.mdx) is .Some(ends) {
+                let name = attr_text(tag, "class")[3..].clone()
+                if text[tag.end..ends.0].trim() == ":$name:" {
+                    let icon = icon_for(name)
+                    if icon.len() > 0 { out.push_str(":icon[$icon]") } else { no_icon(mut st, name) }
+                    return ends.1
+                }
+            }
+        }
         out.push_str(html_tag(w, mut st, tag, line))
         return tag.end
     }
@@ -616,7 +627,7 @@ priv fn word_component(w: World, mut st: Sheet, tag: Tag, inner: str, source: st
             let wanted = attr_text(tag, "icon name")
             let icon = icon_for(wanted)
             if icon.len() == 0 {
-                drop(mut st, "The icon `${if wanted.len() > 0 { wanted } else { name }}`")
+                no_icon(mut st, if wanted.len() > 0 { wanted } else { name })
                 return ""
             }
             return ":icon[$icon]"
@@ -663,7 +674,7 @@ priv fn word_component(w: World, mut st: Sheet, tag: Tag, inner: str, source: st
     if inner.trim().len() == 0 && is_icon(st, name) {
         let icon = icon_for(name)
         if icon.len() == 0 {
-            drop(mut st, "The icon `$name`")
+            no_icon(mut st, name)
             return ""
         }
         return ":icon[$icon]"

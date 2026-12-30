@@ -278,10 +278,6 @@ priv fn special(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, from: 
         let code = fence_body(cut(part, from, to), indent)
         let after = std.num.min(to + 1, s.len())
         let info = read_info(w.tool, text[marks..].clone())
-        if info.lang == "mdx-code-block" {
-            push_block(mut f, lead, blocks(w, mut st, part_of(code, no + 1)))
-            return .Some(after)
-        }
         let whole = code_of(w, mut st, code, no)
         // Code can follow its line at once.
         if f.gap { push_gap(mut f) }
@@ -290,6 +286,29 @@ priv fn special(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, from: 
         f.gap = false
         f.prose = false
         return .Some(after)
+    }
+    if b == '>' {
+        // A quote with blocks in it: they are read as what stands anywhere, and quoted again.
+        let to = from
+        let rows: Vec<str> = []
+        let nos: Vec<u64> = []
+        while to < s.len() {
+            let row = s[to..line_end(s, to)].trim_start().clone()
+            if !row.starts_with(">") { break }
+            rows.push(if row.starts_with("> ") { row[2..].clone() } else { row[1..].clone() })
+            nos.push(line_at(part, to))
+            to = std.num.min(line_end(s, to) + 1, s.len())
+        }
+        let some = false
+        for row in rows {
+            if fence_len(row) > 0 || row.starts_with(":::") || (row.starts_with("<") && is_block_tag(row[1..std.num.max(word_to(row, 1), 1)].clone()) && row.len() > 1 && row.byte(1) >= 'A' && row.byte(1) <= 'Z') { some = true }
+        }
+        if some {
+            let out: Vec<str> = []
+            for row in blocks(w, mut st, Part { text: joined_with(rows, "\n"), nos }).split("\n") { out.push(if row.len() > 0 { "> $row" } else { ">" }) }
+            push_block(mut f, lead, joined_with(out, "\n"))
+            return .Some(to)
+        }
     }
     if text.starts_with("$$$$") && (st.math || w.math) {
         let close = if text.len() > 2 && text[2..].contains("$$$$") { end } else { std.num.min(line_end(s, bloody.html.find_or_end(s, "$$$$", from + 2)), s.len()) }
@@ -380,7 +399,7 @@ priv const SIBLINGS: [(str, str); 7] = [
     ("Step Steps.Step", "Steps"),
     ("ParamField ResponseField", "Fields"),
     ("TabItem Tab View", "Tabs"),
-    ("Folder File", "Files"),
+    ("Folder File FileTree.Folder FileTree.File", "Files"),
     ("CodeBlockTab", "CodeBlockTabs"),
 ]
 
@@ -396,6 +415,12 @@ priv fn element_at(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, fro
                 push_block(mut f, lead, shown)
                 return .Some(after_element(s, found.1))
             }
+        }
+    }
+    if tag.name == "table" && attr_text(tag, "data-view") == "cards" {
+        if content_to(s, tag, st.mdx) is .Some(found) {
+            push_block(mut f, lead, card_table(w, mut st, s[tag.end..found.0].clone(), no))
+            return .Some(after_element(s, found.1))
         }
     }
     if one_of(tag.name, RAW) {
@@ -479,6 +504,68 @@ priv fn figure(w: World, mut st: Sheet, inner: str, no: u64) -> str {
     let one = Tag { name: tag.name.clone(), attrs: tag.attrs.clone(), end: tag.end }
     if words.len() > 0 { one.attrs.push(Attr { name: "caption", value: words }) }
     picture(w, mut st, one, no)
+}
+
+/// The cards of GitBook, which are the rows of a table: `text` is what is in it.
+priv fn card_table(w: World, mut st: Sheet, text: str, no: u64) -> str {
+    // What the head says about a column: where the card leads, a picture, or nothing to show.
+    let heads: Vec<str> = []
+    let out = ":::cards\n"
+    let first = true
+    for row in inside_of(text, "tr") {
+        if first {
+            first = false
+            let at: u64 = 0
+            while at < row.len() {
+                at = bloody.html.find_or_end(row, "<th", at)
+                let .Some(tag) = read_tag(row, at) else { break }
+                heads.push(if attr_of(tag, "data-card-target") is .Some(_) { "to" } else if attr_of(tag, "data-card-cover") is .Some(_) { "cover" } else if attr_of(tag, "data-hidden") is .Some(_) { "hidden" } else { "" })
+                at = tag.end
+            }
+            continue
+        }
+        let title = ""
+        let icon = ""
+        let to = ""
+        let body: Vec<str> = []
+        let cells = inside_of(row, "td")
+        for i in 0..cells.len() {
+            let head = if i < heads.len() { heads[i].clone() } else { "" }
+            let link = bloody.html.find_or_end(cells[i], "<a", 0)
+            if head == "to" || head == "cover" {
+                if read_tag(cells[i], link) is .Some(tag) {
+                    let url = written_url(w, mut st, tag, "href", no, false)
+                    if head == "to" { to = url } else if url.len() > 0 { body.insert(0, "![]($url)") ?? () }
+                }
+                continue
+            }
+            if head == "hidden" { continue }
+            let said = inline(w, mut st, cells[i], no).trim().clone()
+            for name in ["h2", "h3", "h4", "h5", "p", "strong"] { said = said.replace("<$name>", "").replace("</$name>", "").trim().clone() }
+            if said.starts_with(":icon[") {
+                let close = bloody.html.find_or_end(said, "]", 0)
+                icon = said[6..close].clone()
+                said = said[std.num.min(close + 1, said.len())..].trim().clone()
+            }
+            if said.len() == 0 { continue }
+            if title.len() == 0 { title = said.replace("**", "") } else { body.push(said) }
+        }
+        out.push("::card[${label(if title.len() > 0 { title } else { "Card" })}]${if to.len() > 0 { "($to)" } else { "" }}${if icon.len() > 0 { "{icon=$icon}" } else { "" }}\n${joined_with(body, "\n\n")}\n\n")
+    }
+    "${out.trim_end()}\n:::"
+}
+
+/// What is in each element `name` of `text`, in order.
+priv fn inside_of(text: str, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = bloody.html.find_or_end(text, "<$name", 0)
+    while at < text.len() {
+        let .Some(tag) = read_tag(text, at) else { break }
+        let end = bloody.html.find_or_end(text, "</$name>", tag.end)
+        if tag.name == name { out.push(text[tag.end..end].clone()) }
+        at = bloody.html.find_or_end(text, "<$name", if tag.name == name { end } else { tag.end })
+    }
+    out
 }
 
 /// Where the next thing starts after spaces and line ends.

@@ -606,3 +606,94 @@ test "the tool of a page is guessed" {
     assert guess("a.mdx", "<Note>x</Note>") == .Mintlify
     assert guess("a.md", "Plain") == .Other
 }
+
+test "blocks in a quote, fences that say no Markdown, and own components around a tree" {
+    let out = page("a.mdx", r##"# Notes
+
+> Read this first.
+>
+> ```js filename="a.js"
+> run()
+> ```
+
+> [!TIP]
+> Short.
+
+```mdx-code-block
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+<Tabs>
+<TabItem value="a" label="A">
+```
+
+One
+
+```mdx-code-block
+</TabItem>
+</Tabs>
+```
+
+<Window url="https://a.b/<x>">
+
+Text in it.
+
+</Window>
+"##, .Docusaurus)
+    assert out.text == r##"---
+title: Notes
+---
+
+> Read this first.
+>
+> ```js title="a.js"
+> run()
+> ```
+
+> [!TIP]
+> Short.
+
+:::tabs
+::tab[A]
+
+One
+
+:::
+
+<!-- Not moved: <Window url="https://a.b/<x>"> stood around what follows. -->
+
+Text in it.
+
+<!-- The end of Window. -->
+"##
+    assert out.left.len() == 1
+}
+
+test "GitBook: a frame around code, and cards that are a table" {
+    let out = page("a.md", r##"# Start
+
+{% code title="run.sh" lineNumbers="true" %}
+```bash
+./run
+```
+{% endcode %}
+
+<table data-view="cards"><thead><tr><th></th><th></th><th data-hidden data-card-target data-type="content-ref"></th></tr></thead><tbody><tr><td><h4><i class="fa-globe">:globe:</i></h4></td><td><h4>Sites</h4></td><td><a href="https://a.b">Sites</a></td></tr><tr><td><strong>Files</strong></td><td>All of them.</td><td></td></tr></tbody></table>
+"##, .GitBook).text
+    assert out == r##"---
+title: Start
+---
+
+```bash title="run.sh" lineNumbers
+./run
+```
+
+:::cards
+::card[Sites](https://a.b){icon=globe}
+
+
+::card[Files]
+All of them.
+:::
+"##
+}

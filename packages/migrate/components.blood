@@ -103,7 +103,7 @@ priv fn icon_of(mut st: Sheet, tag: Tag) -> str {
     if name.len() == 0 { return "" }
     // A picture of its own is no name.
     let icon = icon_for(name)
-    if icon.len() == 0 { drop(mut st, "The icon `${short_code(name)}`") }
+    if icon.len() == 0 { no_icon(mut st, short_code(name)) }
     icon
 }
 
@@ -163,6 +163,17 @@ priv fn component(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, l
         "Snippet" | "Include" => {
             let file = attr_text(tag, "file path src")
             if file.len() > 0 { return include(w, mut st, tag, if w.tool == .Mintlify && !file.starts_with("/") { "/snippets/$file" } else { file }, line) }
+        }
+        "CodeFrame" => {
+            // GitBook's frame around a block of code, whose title it has.
+            let at = bloody.html.find_or_end(inner.text, "```", 0)
+            if at < inner.text.len() {
+                let end = line_end(inner.text, at)
+                let title = attr_text(tag, "title")
+                let more = "${if title.len() > 0 && !inner.text[at..end].contains("title=") { " title=\"${title.replace("\"", "'")}\"" } else { "" }}${if attr_text(tag, "lineNumbers") == "true" { " lineNumbers" } else { "" }}"
+                return blocks(w, mut st, Part { text: "${inner.text[0..end]}$more${inner.text[end..]}", nos: inner.nos.clone() })
+            }
+            return blocks(w, mut st, inner)
         }
         "CodeBlock" | "Code" | "DynamicCodeBlock" | "SyntaxHighlighter" | "Pre" => {
             let code = code_block(w, mut st, tag, inner, line)
@@ -485,7 +496,9 @@ priv fn steps(w: World, mut st: Sheet, inner: Part, line: u64) -> str {
     }
     if !some {
         let body = blocks(w, mut st, inner)
-        return step_headings(body)
+        let made = step_headings(body)
+        if made == body && body.len() > 0 { say(mut st, "Steps that were written as a list with numbers stay such a list: `:::steps` takes headings") }
+        return made
     }
     let out: Vec<str> = []
     let titled = true
@@ -879,8 +892,10 @@ priv fn unknown(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, lin
     let mark = leave(mut st, line, what)
     let body = if inner.text.trim().len() > 0 && !inner.text.trim().starts_with("{") { blocks(w, mut st, inner) } else { "" }
     if body.trim().len() > 0 {
-        let close = bloody.html.find_or_end(source, ">", 0)
-        let open = if tag.end > 0 && tag.end <= source.len() { source[0..tag.end].clone() } else { source[0..std.num.min(close + 1, source.len())].clone() }
+        // Where the tag ends in `source`, which need not be the text that it was read from.
+        let first = bloody.html.find_or_end(source, "<", 0)
+        let end = if read_tag(source, first) is .Some(one) { one.end } else { std.num.min(bloody.html.find_or_end(source, ">", 0) + 1, source.len()) }
+        let open = source[0..end].clone()
         return "$mark<!-- Not moved: ${bloody.html.squash(open).replace("--", "- -")} stood around what follows. -->\n\n${body.trim_end()}\n\n<!-- The end of $name. -->"
     }
     let marks = "```"

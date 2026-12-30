@@ -4,6 +4,9 @@ namespace bloody.migrate
 /// How many names of files a list in the report has at most.
 priv const LISTED: u64 = 60
 
+/// With more places than this the report says first what there is most of.
+priv const MANY: u64 = 12
+
 /// `n` things, each a `word`.
 priv fn count_of(n: u64, word: str) -> str {
     if n == 1 { "1 $word" } else if word.ends_with("s") { "$n ${word}es" } else { "$n ${word}s" }
@@ -17,6 +20,31 @@ priv fn report(p: Plan, w: World, given: Given, made: Made, parts: Vec<str>, opt
     let places = made.left.len()
     out.push_str(if places == 0 { "Nothing was left over in them." } else { "${count_of(places, "place")} ${if places == 1 { "needs a look: it is" } else { "need a look: they are" }} listed below." })
     out.push_str(" This file is for you, and the site does not need it.\n\nRun `bloody check` to see what is wrong, and `bloody dev` to look at the site.\n")
+
+    // What there is most of, which is worth doing first.
+    let kinds: Vec<(u64, str)> = []
+    for one in made.left {
+        if one.to.len() == 0 { continue }
+        let known = false
+        for kind in mut kinds {
+            if kind.1 == one.what {
+                kind.0 += 1
+                known = true
+            }
+        }
+        if !known { kinds.push((1, one.what.clone())) }
+    }
+    if made.left.len() > MANY && kinds.len() > 1 && kinds.len() < made.left.len() {
+        kinds.sort_by { a, b => if a.0 == b.0 { std.text.cmp(a.1, b.1) } else { b.0.cmp(a.0) } }
+        out.push_str("\n## What there is most of\n\n| Places | What |\n|---:|---|\n")
+        for i in 0..std.num.min(kinds.len(), 20) { out.push_str("| ${kinds[i].0} | ${kinds[i].1.replace("|", "\\|")} |\n") }
+        if kinds.len() > 20 { out.push_str("\nThe other ${count_of(kinds.len() - 20, "kind")} are in the list of the pages.\n") }
+    }
+    for kind in kinds {
+        if !kind.1.ends_with("of a package") { continue }
+        out.push_str("\nA component of your own can be one here too, written in Blood: https://bloodydocs.com/docs/customize/components\n")
+        break
+    }
 
     // The pages first, each with its places in order.
     let seen: Vec<str> = []
@@ -40,9 +68,13 @@ priv fn report(p: Plan, w: World, given: Given, made: Made, parts: Vec<str>, opt
         out.push_str("\n## Links that led nowhere\n\nNo page or file of the docs has these addresses.${if w.origin.len() > 0 { " Those that start with a slash are written in full now, with `${w.origin}` before them, and lead to what is there." } else { "" }} `bloody check` names the others, and the site is built once they lead somewhere.\n\n")
         for one in made.lost { out.push_str("- `${one.what}` in `${one.to}` (`${one.file}:${one.line}`)\n") }
     }
-    if made.dropped.len() > 0 {
+    if made.dropped.len() + made.icons.len() > 0 {
         out.push_str("\n## Left out\n\nPages had these, and there is no counterpart here.\n\n")
         for one in made.dropped { out.push_str("- $one\n") }
+        let names = made.icons.clone()
+        names.sort()
+        for one in mut names { one = "`$one`" }
+        if names.len() > 0 { out.push_str("- ${if names.len() == 1 { "The icon" } else { "The icons" }} ${joined_with(names, ", ")}\n") }
     }
     if made.notes.len() > 0 {
         out.push_str("\n## Good to know\n\n")
