@@ -7,8 +7,12 @@ namespace bloody
 /// description and its text, with components written out as plain Markdown. Links to pages lead to
 /// their Markdown, and with an `origin` every address is a whole one.
 pub fn Site.page_markdown(site: Site, src: Source, index: u64) -> str {
+    whole_twin(site, src, src.pages[index])
+}
+
+/// `page`, which need not be in `src`, as Markdown.
+priv fn whole_twin(site: Site, src: Source, page: Page) -> str {
     let opts = render_options(site, src)
-    let page = src.pages[index]
     "${with_index(site, twin_top(site, page))}${twin_text(site, src, page, mut opts)}"
 }
 
@@ -108,7 +112,7 @@ priv fn markdown_address(site: Site, src: Source, url: str) -> str {
     if url.starts_with("//") { return url.clone() }
     let cut = std.num.min(bloody.html.find_or_end(url, "#", 0), bloody.html.find_or_end(url, "?", 0))
     let page = url[0..cut].clone()
-    let known = src.find(page) is .Some(_) || src.folders.contains(page) || site.facts.contains(page)
+    let known = src.find(page) is .Some(_) || src.folders.contains(page) || site.facts.contains(page) || has_markdown(site, page)
     if !known { return site.full_url(url) }
     "${site.full_url(site.markdown_url(page))}${url[cut..]}"
 }
@@ -254,7 +258,7 @@ priv fn all_under(nodes: Vec<Node>, start: str) -> bool {
 
 /// The Markdown that a build writes besides that of the pages: a list for each folder without a
 /// page, and every folder's as `index.md` in the folder too, where some programs look for it. The
-/// home page, when the program draws it, has `index`, the text of `llms.txt`.
+/// home page, when the program draws it and says nothing in Markdown, has `index`, the text of `llms.txt`.
 priv fn folder_twins(site: Site, src: Source, index: str) -> Vec<File> {
     let out: Vec<File> = []
     for url in src.folders.keys_view() {
@@ -265,7 +269,7 @@ priv fn folder_twins(site: Site, src: Source, index: str) -> Vec<File> {
         out.push(File { path: "$local/index.md", text })
     }
     let home = site.route_url("/")
-    if src.find(if home.len() == 0 { "/" } else { home }) is .None {
+    if src.find(if home.len() == 0 { "/" } else { home }) is .None && !has_markdown(site, home) {
         out.push(File { path: "${lang_prefix(site)}/index.md", text: index.clone() })
     }
     out

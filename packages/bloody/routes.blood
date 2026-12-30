@@ -1,0 +1,32 @@
+/// Routes that say in Markdown what they show: for what does not read HTML they are pages like the others.
+/// Search finds them, a program gets them at their address with `.md`, and `llms.txt` and the MCP server name them.
+namespace bloody
+
+/// The routes of `site` that have Markdown, as pages. They are in no `Source`, so no list for readers has them.
+priv fn route_pages(site: Site, src: Source) -> Vec<Page> {
+    let out: Vec<Page> = []
+    for route in site.routes {
+        let .Some(says) = route.markdown else { continue }
+        out.push(Page {
+            url: site.route_url(route.url), file: "", title: if route.title.len() > 0 { route.title.clone() } else { site.title.clone() },
+            description: route.description.clone(), icon: "", full: false, body: says(site, src).clone(), path: route.url.clone(),
+            updated: route.updated.clone(), index: !robots_hide(robots_said(site, route.robots, true)) && route.canonical.len() == 0,
+            robots: route.robots.clone(),
+        })
+    }
+    out
+}
+
+/// Whether the route at `url`, with the site's root and the language, has Markdown.
+priv fn has_markdown(site: Site, url: str) -> bool {
+    if site.find_route(url) is .Some(i) { site.routes[i].markdown is .Some(_) } else { false }
+}
+
+/// The Markdown of the route at `url`, as `Site.page_markdown` writes that of a page.
+priv fn route_markdown(site: Site, src: Source, url: str) -> Option<str> {
+    if !has_markdown(site, url) { return .None }
+    for page in route_pages(site, src) {
+        if page.url == url { return .Some(whole_twin(site, src, page)) }
+    }
+    .None
+}

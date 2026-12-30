@@ -251,6 +251,10 @@ priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Render
     for i in 0..src.pages.len() {
         if src.pages[i].index { ix.add(src.pages[i], bodies[i]) }
     }
+    let opts = render_options(site, src)
+    for page in route_pages(site, src) {
+        if page.index { ix.add(page, bloody.markdown.render(page.body, opts)) }
+    }
     let files = ix.files()
     files[0].path = asset_file(site, files[0].path)
     files
@@ -421,6 +425,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
             let at = here.local_path(here.route_url(here.routes[i].url))
             drawn.push(Drawn { file: if at == "/" || at.len() == 0 { "index.html" } else { "$at/index.html" }, html: here.draw_route(src, i, false).clone() })
         }
+        for page in route_pages(here, src) { put(mut out, decode_address(here.local_path(here.markdown_url(page.url))), whole_twin(here, src, page))? }
         let copying = Watch.began("media")
         put_media(mut out, here, media)?
         Watch.ended(copying)
