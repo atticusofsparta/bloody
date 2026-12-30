@@ -26,7 +26,8 @@ its release until you move it to another one.
 
 - **A picture for link previews for every page,** drawn by the build: 1200 by 630, with the page's title, its folder,
   and the site's name, logo, colors and typeface. `cards` changes how they look or turns them off, and in a site in
-  Blood `Cards.draw` makes them. A page's own `image` wins. They need `origin`.
+  Blood `Cards.draw` makes them. A page's own `image` wins. They need `origin`. Titles in Arabic, Hebrew and the scripts
+  of India have the site's picture and none of their own.
 - **Redirects.** `redirects` in the settings is for one address or a whole folder with `*`, and `redirectFrom` at the
   top of a page for its old addresses. `serve`, `dev` and `preview` answer `308` or `307`, `hosting` writes rules for
   Vercel, Cloudflare Pages and Netlify, and other hosts get a page that leads on. `check` finds loops, chains, and those
@@ -47,7 +48,9 @@ its release until you move it to another one.
 
 - **MCP server and search on Vercel, Cloudflare Pages and Netlify:** `bloody hosting HOST --mcp` prints one function
   without packages that answers as `bloody serve` does. `"serve": { "online": true }` says that the site has it.
-  `llms.txt`, the skill, each Markdown page and `/.well-known` then name it.
+  `llms.txt`, the skill, each Markdown page and `/.well-known` then name it. For Cloudflare Pages and Netlify it is
+  tested with a stand-in for the host only, and on Cloudflare's free plan, 10 ms of computing time can be too little for
+  big sites.
 - "Add to your coding agent" in the menu of a page, on a site with an MCP server: links for Cursor and VS Code, and
   commands to copy for Claude Code and Codex.
 - `/.well-known/search?q=` answers a search as Markdown, for agents without MCP.
@@ -65,6 +68,9 @@ its release until you move it to another one.
 
 ### Changed
 
+- **Write the hosting files again** with `bloody hosting HOST` to get the redirects and the new headers, and on Netlify
+  also `bloody hosting netlify-redirects > public/_redirects`. Netlify and hosts that only read `_redirects` answer
+  `301` and `302`.
 - The address of a folder without a page of its own, such as `/docs/guides`, and of the top of a site without a home
   page answer with a redirect in place of a page that leads on, wherever the host can.
 - A page without a `description` tells search engines the start of its first paragraph, and no longer the site's
@@ -88,15 +94,6 @@ its release until you move it to another one.
 - Markdown of a page: a link whose words go over two lines kept the path of the file and led nowhere.
 - `get_doc` found no page whose address has letters other than English ones.
 - Hosting rules: `Accept: text/markdown` works at addresses that end in a version, such as `/docs/v1.2`.
-
-### Known
-
-- Write the hosting files again (`bloody hosting HOST`) to get the redirects and the new headers, and on Netlify also
-  `bloody hosting netlify-redirects > public/_redirects`. Netlify and hosts that only read `_redirects` answer `301` and
-  `302`.
-- Titles in Arabic, Hebrew and the scripts of India have the site's picture and none of their own.
-- On Cloudflare's free plan, 10 ms of computing time can be too little for the MCP function on big sites. On Cloudflare
-  Pages and Netlify the function is tested with a stand-in for the host only.
 
 ## 0.3.0 - 2026-12-29
 
