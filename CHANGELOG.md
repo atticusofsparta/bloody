@@ -5,6 +5,12 @@ its release until you move it to another one.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.3.1 - 2026-12-30
+
+[All commits since 0.3.0](https://github.com/madster456/bloody/compare/v0.3.0...v0.3.1)
+
 ### Added
 
 **AsciiDoc**
