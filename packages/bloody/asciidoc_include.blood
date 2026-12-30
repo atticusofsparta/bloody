@@ -57,6 +57,8 @@ priv struct AdocExpand {
     runs: Vec<AdocRun> = []
     files: Vec<str>
     read: Vec<str> = []
+    /// What is wrong with each file that could not be read.
+    unread: Map<str, str>
     /// The files being read, the page first.
     open: Vec<str>
     gate: AdocGate
@@ -77,6 +79,7 @@ priv fn adoc_expand(text: str, path: str, given: Including) -> AdocExpand needs 
         out: std.bytes.Bytes.with_capacity(text.len() + 1024),
         line: 1,
         files: [path.clone()],
+        unread: Map.new(),
         open: [std.path.normalize(path)],
         gate: new_gate(adoc_built_in(Options { file: path.clone(), vars: given.vars.clone() })),
     }
@@ -152,14 +155,21 @@ priv fn adoc_include(mut x: AdocExpand, said: AdocDirective, from: u64) needs { 
         return
     }
     if !x.read.contains(file) { x.read.push(file.clone()) }
-    let text = try {
-        bloody.read_text(file)?
-    } catch {
-        bloody.Error { path: _, message } => {
-            let more = if adoc_is_antora(target) { " It names a file the way Antora does, by its module: write where the file is from this one." } else { "" }
-            if !optional { adoc_refuse(mut x, "`include::$written[]` cannot be read: `$file` $message.$more") }
-            return
+    let text = ""
+    if !x.unread.contains(file) {
+        text = try {
+            bloody.read_text(file)?
+        } catch {
+            bloody.Error { path: _, message } => {
+                x.unread.insert(file.clone(), message)
+                ""
+            }
         }
+    }
+    if x.unread.lookup(file) is .Some(message) {
+        let more = if adoc_is_antora(target) { " It names a file the way Antora does, by its module: write where the file is from this one." } else { "" }
+        if !optional { adoc_refuse(mut x, "`include::$written[]` cannot be read: `$file` $message.$more") }
+        return
     }
     if text.starts_with("\u{FEFF}") { text = text[3..].clone() }
     if x.full { return }
