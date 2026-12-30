@@ -1,4 +1,9 @@
-/// The lists of an AsciiDoc page.
+/// The lists of an AsciiDoc page: bullets, numbers, tasks, terms with what they mean, questions with
+/// answers, and the notes on the callouts of code.
+///
+/// What belongs to an item is found first, line by line, as the language's own rules have it: a line
+/// that holds only `+` takes the block after it in, and a list of another kind goes inside. Those lines
+/// are then read as blocks.
 namespace bloody.markdown
 
 @derive(Copy, Eq)
@@ -25,7 +30,580 @@ priv struct AdocItem {
 
 priv fn adoc_no_item() -> AdocItem { AdocItem { kind: .Nothing, mark: "", text: 0 } }
 
-/// Reads `line` as the start of an item. Until lists are read, none is.
-priv fn adoc_item(line: str) -> AdocItem { adoc_no_item() }
+/// Reads `line` as the start of an item.
+priv fn adoc_item(line: str) -> AdocItem {
+    let n = line.len()
+    let i: u64 = 0
+    while i < n && (line.byte(i) == ' ' || line.byte(i) == '\t') { i += 1 }
+    if i >= n { return adoc_no_item() }
+    let c = line.byte(i)
+    let end = i
+    let mark = ""
+    let kind: AdocItemKind = .Nothing
+    let number: u64 = 0
+    if c == '*' || c == '-' || c == '.' {
+        end = i + leading(line[i..], c)
+        if !(c == '-' && end > i + 1) {
+            kind = if c == '.' { .Number } else { .Bullet }
+            mark = line[i..end].clone()
+        }
+    } else if bloody.html.starts_at(line, i, "\u{2022}") {
+        end = i + 3
+        kind = .Bullet
+        mark = "\u{2022}"
+    } else if is_digit(c) {
+        while end < n && is_digit(line.byte(end)) { end += 1 }
+        if end < n && line.byte(end) == '.' {
+            number = std.num.parse_u64(line[i..end]) ?? 0
+            end += 1
+            kind = .Number
+            mark = "1."
+        }
+    } else if is_word(c) && i + 1 < n && (line.byte(i + 1) == '.' || c == 'i' || c == 'v' || c == 'x' || c == 'I' || c == 'V' || c == 'X') {
+        if line.byte(i + 1) == '.' {
+            end = i + 2
+            kind = .Number
+            mark = if c >= 'a' { "a." } else { "A." }
+            number = (c - if c >= 'a' { 'a' } else { 'A' }).to_u64() + 1
+        } else {
+            while end < n && (line.byte(end) == 'i' || line.byte(end) == 'v' || line.byte(end) == 'x' || line.byte(end) == 'I' || line.byte(end) == 'V' || line.byte(end) == 'X') { end += 1 }
+            if end < n && line.byte(end) == ')' {
+                number = adoc_roman(bloody.html.lower(line[i..end]))
+                end += 1
+                kind = .Number
+                mark = if c >= 'a' { "i)" } else { "I)" }
+            }
+        }
+    } else if c == '<' && i == 0 {
+        end = 1
+        while end < n && is_digit(line.byte(end)) { end += 1 }
+        if end == 1 && end < n && line.byte(end) == '.' { end += 1 }
+        if end > 1 && end < n && line.byte(end) == '>' {
+            number = std.num.parse_u64(line[1..end]) ?? 0
+            end += 1
+            kind = .Callout
+            mark = "<1>"
+        }
+    }
+    if kind != .Nothing && end < n && (line.byte(end) == ' ' || line.byte(end) == '\t') {
+        while end < n && (line.byte(end) == ' ' || line.byte(end) == '\t') { end += 1 }
+        if end < n { return AdocItem { kind, mark, text: end, number } }
+    }
+    adoc_term(line, i)
+}
 
-priv fn adoc_list_block(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64, to: u64, move m: AdocAttrs, item: AdocItem) -> u64 { i + 1 }
+/// Reads `line`, whose text starts at `from`, as a term: `Term::`, `Term:: what it means`, and with
+/// `:::`, `::::` or `;;` for lists inside a list.
+priv fn adoc_term(line: str, from: u64) -> AdocItem {
+    let n = line.len()
+    if line.starts_with("//") && !line.starts_with("///") { return adoc_no_item() }
+    let i = from + 1
+    while i + 1 < n {
+        let c = line.byte(i)
+        if (c != ':' && c != ';') || line.byte(i + 1) != c {
+            i += 1
+            continue
+        }
+        let end = i + leading(line[i..], c)
+        let count = end - i
+        let fits = if c == ';' { count == 2 } else { count <= 4 }
+        if fits && (end == n || line.byte(end) == ' ' || line.byte(end) == '\t') {
+            let text = end
+            while text < n && (line.byte(text) == ' ' || line.byte(text) == '\t') { text += 1 }
+            return AdocItem { kind: .Term, mark: line[i..end].clone(), text, term: from, term_end: i }
+        }
+        i = end
+    }
+    adoc_no_item()
+}
+
+/// The number that `text` is in Roman digits, up to 39.
+priv fn adoc_roman(text: str) -> u64 {
+    let sum: u64 = 0
+    let last: u64 = 0
+    let i = text.len()
+    while i > 0 {
+        i -= 1
+        let v: u64 = match text.byte(i) { 'i' => 1, 'v' => 5, _ => 10 }
+        if v < last { sum = if sum > v { sum - v } else { 0 } } else { sum += v }
+        last = v
+    }
+    sum
+}
+
+/// Whether `line` starts an item of the same list as `item`.
+priv fn adoc_is_sibling(line: str, item: AdocItem) -> bool {
+    let other = adoc_item(line)
+    other.kind == item.kind && other.mark == item.mark
+}
+
+/// Collects the lines of the item that starts at line `at`, after that one. Answers the first line that
+/// is no part of it. `has_text` says whether the item has a text yet: a term takes what follows it, over
+/// blank lines too, until it has.
+priv fn adoc_item_rows(src: str, rows: Vec<Row>, at: u64, to: u64, item: AdocItem, move has_text: bool, mut out: Vec<Row>) -> u64 {
+    // Whether a `+` waits for its block, and whether two in a row have made it void.
+    let waiting = false
+    let frozen = false
+    let nested = false
+    let term = item.kind == .Term
+    let detached: u64 = 1000000000
+    let i = at
+    while i < to {
+        let row = rows[i]
+        let line: view str = src[row.start..row.end]
+        if adoc_line_mark(line, 0) > 0 { break }
+        let plus = line == "+"
+        let count = out.len()
+        let after_plus = count > 0 && adoc_line(src, out[count - 1]) == "+"
+        let after_blank = count > 0 && out[count - 1].start == out[count - 1].end
+        if !plus && line.len() > 0 && adoc_is_sibling(line, item) { break }
+        if after_plus {
+            if !waiting && !frozen {
+                waiting = true
+                has_text = true
+                if !nested { out[count - 1].start = out[count - 1].end }
+            }
+            if plus {
+                if !frozen {
+                    frozen = true
+                    waiting = false
+                    out.push(row)
+                }
+                i += 1
+                continue
+            }
+        }
+        let kind = adoc_fence(line)
+        if kind != .Nothing {
+            if !waiting { break }
+            let end = i + 1
+            while end < to && !adoc_closes(adoc_line(src, rows[end]), line, kind) { end += 1 }
+            for k in i..std.num.min(end + 1, to) { out.push(rows[k]) }
+            i = end + 1
+            waiting = false
+            frozen = false
+            continue
+        }
+        if term && !waiting && adoc_is_list_line(line) {
+            // Brackets go with the list after them, and to nothing else in here.
+            let next = i + 1
+            while next < to && (rows[next].start == rows[next].end || (adoc_is_list_line(adoc_line(src, rows[next])) && adoc_fence(adoc_line(src, rows[next])) == .Nothing)) { next += 1 }
+            if next >= to { break }
+            let follower: view str = src[rows[next].start..rows[next].end]
+            if adoc_item(follower).kind == .Nothing || adoc_is_sibling(follower, item) { break }
+            for k in i..next { out.push(rows[k]) }
+            i = next
+            nested = true
+            out.push(rows[i])
+            i += 1
+            continue
+        }
+        if waiting && line.len() > 0 {
+            if line.starts_with(" ") || line.starts_with("\t") {
+                // Text that is indented goes in as a whole, whatever its lines look like.
+                while i < to {
+                    let one: view str = src[rows[i].start..rows[i].end]
+                    if one.len() == 0 || one == "+" || (term && adoc_is_sibling(one, item)) { break }
+                    out.push(rows[i])
+                    i += 1
+                }
+                waiting = false
+                continue
+            }
+            if !(adoc_is_title_line(line) || adoc_is_list_line(line) || (line.starts_with(":") && adoc_entry(line) is .Some(_))) {
+                let inner = adoc_item(line)
+                if inner.kind != .Nothing && inner.kind != .Callout && (!nested || inner.kind == .Term) {
+                    nested = true
+                    if inner.kind == .Term && inner.text >= line.len() { has_text = false }
+                }
+                waiting = false
+            }
+            out.push(row)
+            i += 1
+            continue
+        }
+        if after_blank {
+            if line.len() == 0 {
+                while i < to && rows[i].start == rows[i].end { i += 1 }
+                if i >= to { break }
+                let next: view str = src[rows[i].start..rows[i].end]
+                if next != "+" && adoc_is_sibling(next, item) { break }
+                continue
+            }
+            if plus {
+                detached = count
+                out.push(row)
+                i += 1
+                continue
+            }
+            if has_text {
+                let inner = adoc_item(line)
+                if inner.kind != .Nothing && inner.kind != .Callout {
+                    out.push(row)
+                    nested = true
+                    if inner.kind == .Term && inner.text >= line.len() { has_text = false }
+                    i += 1
+                } else if line.starts_with(" ") || line.starts_with("\t") {
+                    while i < to {
+                        let one: view str = src[rows[i].start..rows[i].end]
+                        if one.len() == 0 || one == "+" || (term && adoc_is_sibling(one, item)) { break }
+                        out.push(rows[i])
+                        i += 1
+                    }
+                } else {
+                    break
+                }
+                continue
+            }
+            if !nested { out.truncate(count - 1) }
+            out.push(row)
+            has_text = true
+            i += 1
+            continue
+        }
+        if line.len() > 0 { has_text = true }
+        if !plus && line.len() > 0 {
+            let inner = adoc_item(line)
+            if inner.kind != .Nothing && inner.kind != .Callout && (!nested || inner.kind == .Term) {
+                nested = true
+                if inner.kind == .Term && inner.text >= line.len() { has_text = false }
+            }
+        }
+        out.push(row)
+        i += 1
+    }
+    if detached < out.len() { out[detached].start = out[detached].end }
+    while out.len() > 0 && out[out.len() - 1].start == out[out.len() - 1].end { out.truncate(out.len() - 1) }
+    if out.len() > 0 && adoc_line(src, out[out.len() - 1]) == "+" { out.truncate(out.len() - 1) }
+    while out.len() > 0 && out[out.len() - 1].start == out[out.len() - 1].end { out.truncate(out.len() - 1) }
+    i
+}
+
+/// The text of an item: what stands after its mark, and the lines right under it. Answers it with how
+/// many of `inner` it took.
+priv fn adoc_item_text(src: str, move first: str, inner: Vec<Row>) -> (str, u64) {
+    let text = first
+    let i: u64 = 0
+    while i < inner.len() {
+        let line: view str = src[inner[i].start..inner[i].end]
+        if line.starts_with("//") && !line.starts_with("///") && adoc_fence(line) == .Nothing {
+            i += 1
+            continue
+        }
+        if adoc_ends_paragraph(src, inner[i], true) { break }
+        if text.len() > 0 { text.push("\n") }
+        text.push(line.trim_start())
+        i += 1
+    }
+    (text, i)
+}
+
+/// Whether the lines from `from` hold more than another list.
+priv fn adoc_is_loose(src: str, inner: Vec<Row>, from: u64) -> bool {
+    for i in from..inner.len() {
+        let line: view str = src[inner[i].start..inner[i].end]
+        if line.len() == 0 || line.starts_with("//") || adoc_is_list_line(line) || adoc_is_title_line(line) { continue }
+        return adoc_item(line).kind == .Nothing || line.starts_with("+")
+    }
+    false
+}
+
+/// Reads the list that starts at line `i` with `item`.
+priv fn adoc_list_block(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64, to: u64, move m: AdocAttrs, item: AdocItem) -> u64 {
+    let holders = a.holders.len()
+    let direct = holders > 0 && a.holders[holders - 1].depth == a.depth && m.style.len() == 0
+    if direct && item.kind == .Term && (a.holders[holders - 1].part.len() > 0 || a.holders[holders - 1].steps) { return adoc_list_parts(mut a, opts, src, rows, i, to, item) }
+    if direct && item.kind == .Number && a.holders[holders - 1].steps { return adoc_list_parts(mut a, opts, src, rows, i, to, item) }
+    match item.kind {
+        .Term => adoc_terms_list(mut a, opts, src, rows, i, to, m, item)
+        .Callout => adoc_callout_list(mut a, opts, src, rows, i, to, m, item)
+        _ => adoc_items_list(mut a, opts, src, rows, i, to, m, item)
+    }
+}
+
+/// The place after the blank lines and comments from `i`, when an item like `item` is there; else `to`
+/// plus one.
+priv fn adoc_next_item(src: str, rows: Vec<Row>, i: u64, to: u64, item: AdocItem) -> u64 {
+    let at = i
+    while at < to && rows[at].start == rows[at].end { at += 1 }
+    if at < to && adoc_is_sibling(adoc_line(src, rows[at]), item) { at } else { to + 1 }
+}
+
+/// Writes the text of an item and the blocks after it, as the content of its element.
+priv fn adoc_item_body(mut a: Adoc, opts: Options, src: str, inner: Vec<Row>, used: u64, before: str, text: str, line: u64) {
+    let loose = adoc_is_loose(src, inner, used)
+    if loose && text.len() + before.len() > 0 { a.st.out.push_str("<p>") }
+    a.st.out.push_str(before)
+    let html = adoc_words_of(mut a, opts, text, line)
+    a.st.out.push_str(html)
+    if loose && text.len() + before.len() > 0 { a.st.out.push_str("</p>") }
+    if used >= inner.len() { return }
+    a.st.out.push_byte('\n')
+    adoc_blocks(mut a, opts, src, inner, used, inner.len(), .Item)
+}
+
+/// Reads a list of bullets or numbers.
+priv fn adoc_items_list(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, m: AdocAttrs, item: AdocItem) -> u64 {
+    let title = adoc_titled(mut a, opts, m, "")
+    adoc_push_title(mut a, title)
+    let marks = adoc_marks(m.id, m.roles)
+    let tag = if item.kind == .Number { "ol" } else { "ul" }
+    let books = m.style == "bibliography" || (item.kind == .Bullet && a.books)
+    let looks = ""
+    if item.kind == .Number {
+        let style = if m.style.len() > 0 {
+            m.style.clone()
+        } else {
+            match item.mark {
+                "1." | "." => "arabic"
+                ".." | "a." => "loweralpha"
+                "..." | "i)" => "lowerroman"
+                "...." | "A." => "upperalpha"
+                "....." | "I)" => "upperroman"
+                _ => "arabic"
+            }
+        }
+        match style {
+            "arabic" => ()
+            "loweralpha" => { looks = " type=\"a\"" }
+            "upperalpha" => { looks = " type=\"A\"" }
+            "lowerroman" => { looks = " type=\"i\"" }
+            "upperroman" => { looks = " type=\"I\"" }
+            "decimal" => { looks = " style=\"list-style-type: decimal-leading-zero\"" }
+            "lowergreek" => { looks = " style=\"list-style-type: lower-greek\"" }
+            "none" | "no-bullet" | "unstyled" | "unnumbered" => { looks = " style=\"list-style: none\"" }
+            _ => adoc_note_style(mut a, opts, m)
+        }
+        let start = std.num.parse_u64(adoc_named(m, "start")) ?? 0
+        if start == 0 && item.number > 1 { start = item.number }
+        if start > 1 || adoc_named(m, "start") == "0" { looks.push(" start=\"$start\"") }
+        if adoc_option(m, "reversed") { looks.push(" reversed") }
+    } else {
+        match m.style {
+            "" | "bibliography" => ()
+            "disc" | "circle" | "square" => { looks = " style=\"list-style-type: ${m.style}\"" }
+            "none" | "no-bullet" | "unstyled" => { looks = " style=\"list-style: none\"" }
+            _ => adoc_note_style(mut a, opts, m)
+        }
+    }
+    a.st.out.push_str("<$tag$marks$looks>\n")
+    let live = adoc_option(m, "interactive")
+    let i = from
+    let after = to
+    while i < to {
+        let row = rows[i]
+        let line: view str = src[row.start..row.end]
+        let own = adoc_item(line)
+        let inner: Vec<Row> = []
+        i = adoc_item_rows(src, rows, i + 1, to, own, true, mut inner)
+        after = i
+        let first = line[own.text..].clone()
+        let before = ""
+        if item.kind == .Bullet && first.starts_with("[") {
+            if first.starts_with("[ ] ") || first.starts_with("[x] ") || first.starts_with("[*] ") || first.starts_with("[X] ") {
+                before = "<input type=\"checkbox\"${if live { "" } else { " disabled" }}${if first.starts_with("[ ") { "" } else { " checked" }}> "
+                first = first[4..].clone()
+            } else if first.starts_with("[[[") && (books || first.contains("]]]")) {
+                let close = bloody.html.find_or_end(first, "]]]", 0)
+                let entry = first[3..close]
+                let comma = bloody.html.find_or_end(entry, ",", 0)
+                if close < first.len() && adoc_is_id(entry[0..comma]) {
+                    let id = entry[0..comma].clone()
+                    let shown = "[${bloody.html.escape(if comma < entry.len() { entry[comma + 1..].trim().clone() } else { id })}]"
+                    a.refs.insert(id.clone(), AdocPlace { text: shown.clone() })
+                    before = "<span id=\"${bloody.html.escape(id)}\"></span>$shown "
+                    first = first[close + 3..].trim_start().clone()
+                }
+            }
+        }
+        let (text, used) = adoc_item_text(src, first, inner)
+        a.st.out.push_str("<li>")
+        adoc_item_body(mut a, opts, src, inner, used, before, text, row.line)
+        a.st.out.push_str("</li>\n")
+        i = adoc_next_item(src, rows, i, to, item)
+        if i > to { break }
+    }
+    a.st.out.push_str("</$tag>\n")
+    after
+}
+
+/// An entry of a list of terms: the terms, and the lines that say what they mean.
+priv struct AdocEntryOf {
+    terms: Vec<str>
+    lines: Vec<u64>
+    text: str
+    text_line: u64
+    inner: Vec<Row>
+    used: u64
+    /// The first line after it.
+    next: u64
+    after: u64
+}
+
+/// Reads the entry that starts at line `i`. Terms with nothing between them share what they mean.
+priv fn adoc_term_entry(src: str, rows: Vec<Row>, i: u64, to: u64, item: AdocItem) -> AdocEntryOf {
+    let e = AdocEntryOf { terms: [], lines: [], text: "", text_line: rows[i].line, inner: [], used: 0, next: to + 1, after: to }
+    let at = i
+    while at < to {
+        let line: view str = src[rows[at].start..rows[at].end]
+        let own = adoc_item(line)
+        e.terms.push(line[own.term..own.term_end].trim().clone())
+        e.lines.push(rows[at].line)
+        let first = line[own.text..].clone()
+        let inner: Vec<Row> = []
+        let end = adoc_item_rows(src, rows, at + 1, to, own, first.len() > 0, mut inner)
+        e.after = end
+        e.next = adoc_next_item(src, rows, end, to, item)
+        e.text_line = if first.len() > 0 || inner.len() == 0 { rows[at].line } else { inner[0].line }
+        // Without a text of its own, the lines after it start with one only when no blank line or `+` is
+        // between.
+        let (text, used) = adoc_item_text(src, first, inner)
+        e.text = text
+        e.used = used
+        e.inner = inner
+        if e.text.len() > 0 || e.inner.len() > 0 || e.next > to { return e }
+        at = e.next
+    }
+    e
+}
+
+/// Writes what an entry says: its text alone, or with the blocks after it.
+priv fn adoc_meaning(mut a: Adoc, opts: Options, src: str, e: AdocEntryOf) {
+    adoc_item_body(mut a, opts, src, e.inner, e.used, "", e.text, e.text_line)
+}
+
+/// Reads a list of terms, or of questions with `[qanda]`.
+priv fn adoc_terms_list(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, m: AdocAttrs, item: AdocItem) -> u64 {
+    let title = adoc_titled(mut a, opts, m, "")
+    adoc_push_title(mut a, title)
+    let asked = m.style == "qanda"
+    if m.style.len() > 0 && m.style != "horizontal" && !asked { adoc_note_style(mut a, opts, m) }
+    let looks = ""
+    if m.style == "horizontal" {
+        let width = std.num.parse_u64(adoc_named(m, "labelwidth").replace("%", "")) ?? 0
+        if width > 0 && width < 100 { looks = " style=\"--bd-term: $width%\"" }
+    }
+    let class = if asked { "bd-qanda" } else if m.style == "horizontal" { "bd-horizontal" } else { "" }
+    let tag = if asked { "ol" } else { "dl" }
+    a.st.out.push_str("<$tag${adoc_classes(m, class)}$looks>\n")
+    let i = from
+    let after = to
+    while i < to {
+        let e = adoc_term_entry(src, rows, i, to, item)
+        if asked { a.st.out.push_str("<li>\n") }
+        for k in 0..e.terms.len() {
+            let html = adoc_words_of(mut a, opts, e.terms[k], e.lines[k])
+            a.st.out.push_str(if asked { "<p class=\"bd-question\">" } else { "<dt>" })
+            a.st.out.push_str(html)
+            a.st.out.push_str(if asked { "</p>\n" } else { "</dt>\n" })
+        }
+        if e.text.len() > 0 || e.inner.len() > 0 {
+            if asked {
+                if e.text.len() > 0 && !adoc_is_loose(src, e.inner, e.used) {
+                    // An answer is a paragraph also when it stands alone.
+                    let html = adoc_words_of(mut a, opts, e.text, e.text_line)
+                    a.st.out.push_str("<p>")
+                    a.st.out.push_str(html)
+                    a.st.out.push_str("</p>\n")
+                    adoc_blocks(mut a, opts, src, e.inner, e.used, e.inner.len(), .Item)
+                } else {
+                    adoc_meaning(mut a, opts, src, e)
+                }
+            } else {
+                a.st.out.push_str("<dd>")
+                adoc_meaning(mut a, opts, src, e)
+                a.st.out.push_str("</dd>\n")
+            }
+        }
+        if asked { a.st.out.push_str("</li>\n") }
+        after = e.after
+        i = e.next
+        if i > to { break }
+    }
+    a.st.out.push_str("</$tag>\n")
+    after
+}
+
+/// Reads a list in a component whose entries are its parts, `Linux:: ...`, or its steps.
+priv fn adoc_list_parts(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, item: AdocItem) -> u64 {
+    let steps = a.holders[a.holders.len() - 1].steps
+    let i = from
+    let after = to
+    while i < to {
+        a.st.line = rows[i].line
+        if item.kind == .Term {
+            let e = adoc_term_entry(src, rows, i, to, item)
+            for k in 0..e.terms.len() {
+                a.st.line = e.lines[k]
+                if steps {
+                    adoc_section(mut a, opts, e.terms[k].clone(), 3, AdocAttrs {}, .Page, false)
+                    if k + 1 < e.terms.len() { continue }
+                }
+                let id: u64 = if steps { 0 } else { adoc_open_part(mut a, opts, AdocAttrs {}, 0, e.terms[k]) }
+                a.holders.push(AdocHolder { id, part: "", steps: false, depth: 0 })
+                if k + 1 == e.terms.len() {
+                    if e.text.len() > 0 {
+                        let html = adoc_words_of(mut a, opts, e.text, e.text_line)
+                        a.st.out.push_str("<p>")
+                        a.st.out.push_str(html)
+                        a.st.out.push_str("</p>\n")
+                    }
+                    adoc_blocks(mut a, opts, src, e.inner, e.used, e.inner.len(), .Item)
+                    if !steps { a.st.uses[id].props.source = "${e.text}\n${adoc_text(src, e.inner, e.used, e.inner.len(), false)}\n" }
+                }
+                a.holders.truncate(a.holders.len() - 1)
+                if !steps { adoc_close_use(mut a, id) }
+            }
+            after = e.after
+            i = e.next
+        } else {
+            let line: view str = src[rows[i].start..rows[i].end]
+            let own = adoc_item(line)
+            let inner: Vec<Row> = []
+            let at = rows[i].line
+            i = adoc_item_rows(src, rows, i + 1, to, own, true, mut inner)
+            after = i
+            let (text, used) = adoc_item_text(src, line[own.text..].clone(), inner)
+            a.st.line = at
+            adoc_section(mut a, opts, text.replace("\n", " "), 3, AdocAttrs {}, .Page, false)
+            a.holders.push(AdocHolder { id: 0, part: "", steps: false, depth: 0 })
+            adoc_blocks(mut a, opts, src, inner, used, inner.len(), .Item)
+            a.holders.truncate(a.holders.len() - 1)
+            i = adoc_next_item(src, rows, i, to, item)
+        }
+        if i > to { break }
+    }
+    after
+}
+
+/// Reads the notes on the callouts of the code before it.
+priv fn adoc_callout_list(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, m: AdocAttrs, item: AdocItem) -> u64 {
+    let title = adoc_titled(mut a, opts, m, "")
+    adoc_push_title(mut a, title)
+    a.st.out.push_str("<ol${adoc_classes(m, "bd-callouts")}>\n")
+    let known = a.callouts.clone()
+    let next: u64 = 1
+    let i = from
+    let after = to
+    while i < to {
+        let line: view str = src[rows[i].start..rows[i].end]
+        let own = adoc_item(line)
+        let at = rows[i].line
+        let number = if own.number > 0 { own.number } else { next }
+        next = number + 1
+        let found = false
+        for n in known { if n == number { found = true } }
+        if !found { a.st.warnings.push(Remark { line: at, text: "No code above has the callout `<$number>`." }) }
+        let inner: Vec<Row> = []
+        i = adoc_item_rows(src, rows, i + 1, to, own, true, mut inner)
+        after = i
+        let (text, used) = adoc_item_text(src, line[own.text..].clone(), inner)
+        a.st.out.push_str("<li value=\"$number\">")
+        adoc_item_body(mut a, opts, src, inner, used, "", text, at)
+        a.st.out.push_str("</li>\n")
+        i = adoc_next_item(src, rows, i, to, item)
+        if i > to { break }
+    }
+    a.st.out.push_str("</ol>\n")
+    after
+}
