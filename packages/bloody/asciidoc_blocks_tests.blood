@@ -1,10 +1,11 @@
 /// The header, the sections and the blocks of a page in AsciiDoc.
 namespace bloody.markdown
 
-/// The HTML of `src` without the anchors of its headings and the line ends between its elements.
+/// The HTML of `src` without the anchors of its headings, the line ends between its elements and the
+/// class of tables without a head.
 priv fn adoc_shape(src: str) -> str {
     let out = std.bytes.Bytes.new()
-    let html = adoc_html(src)
+    let html = adoc_html(src).replace(" class=\"bd-bare\"", "").replace(" bd-bare\"", "\"")
     let at: u64 = 0
     while at < html.len() {
         let next = bloody.html.find_or_end(html, "<a class=\"bd-anchor\"", at)
@@ -57,11 +58,11 @@ test "sections, their names and their numbers" {
 test "paragraphs" {
     assert unlike([
         ("One\ntwo.\n\n\nThree.", "<p>One\ntwo.</p><p>Three.</p>"),
-        ("[.lead]\nLead.", "<p class=\"lead\">Lead.</p>"),
+        ("[.lead]\nLead.", "<p class=\"lead bd-as-lead\">Lead.</p>"),
         (".Title\nText.", "<p class=\"bd-block-title\">Title</p><p>Text.</p>"),
         ("Text\n// a comment\nmore.", "<p>Text\nmore.</p>"),
         ("[abstract]\nShort.", "<div class=\"bd-abstract\"><p>Short.</p></div>"),
-        ("[.text-center#x]\nMiddle.", "<p id=\"x\" class=\"text-center\">Middle.</p>"),
+        ("[.text-center#x]\nMiddle.", "<p id=\"x\" class=\"text-center bd-as-text-center\">Middle.</p>"),
         ("[subs=-quotes]\nA *b*.", "<p>A *b*.</p>"),
         ("a\n\n'''\n\nb\n\n---\n\nc\n\n***\n\nd", "<p>a</p><hr><p>b</p><hr><p>c</p><hr><p>d</p>"),
         ("a\n\n<<<\n\nb", "<p>a</p><div style=\"break-after: page\"></div><p>b</p>"),

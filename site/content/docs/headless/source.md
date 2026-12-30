@@ -1,6 +1,6 @@
 ---
 title: Content source
-description: Load Markdown files, or pages that your program makes, as a list of pages with their settings.
+description: Load Markdown and AsciiDoc files, or pages that your program makes, as a list of pages with their settings.
 icon: folder
 ---
 
