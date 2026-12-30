@@ -13,7 +13,7 @@ api/_check/           its parts. A host such as Vercel makes no function out of 
   handler.mjs         who gets an answer, and in which form
   speed.mjs seo.mjs agents.mjs    the three tests, with all that they say about a page
 serve.mjs             the site and the function on your own computer
-tests/                run them with: node --test "site/functions/tests/*.test.mjs"
+tests/                run them with: node --test site/functions/tests/*.test.mjs
 ```
 
 To try it, build the site and run `node site/functions/serve.mjs`. It is then at http://localhost:3346/tools.
@@ -32,6 +32,18 @@ To try it, build the site and run `node site/functions/serve.mjs`. It is then at
 3. The project must run Node 20 or newer. A rule that sends all addresses to a file must leave out `/api/`.
 4. In the project's firewall, add a rule for the path `/api/check` that lets 20 requests a minute through from one address,
    and answers more of them with 429. See "Limits" for the reason.
+
+5. See that it works:
+
+   ```sh
+   curl -i https://bloodydocs.com/api/check                  # 405: only POST
+   curl -i https://bloodydocs.com/api/_check/handler.mjs     # 404: a part and no function
+   curl -i https://bloodydocs.com/api/check -H 'Origin: https://bloodydocs.com' \
+     -H 'Content-Type: application/json' -d '{"test":"speed","url":"http://169.254.169.254/"}'   # 400, "private"
+   ```
+
+   Then open `/tools/docs-speed-test#bloodydocs.com/docs`. The parts of the result have to appear one after the other. When
+   they come all at once, something in between collects the answer.
 
 ## Safety
 
