@@ -109,6 +109,14 @@ test "a page for each tag holds all of its operations" {
     assert meta.contains("\"root\": true") && meta.contains("[\"index\", \"pets\"") && !meta.contains("icon")
 }
 
+test "the Markdown of an operation has what its page shows of keys and examples" {
+    let api = PETS.replace("scheme: bearer}", "scheme: bearer, description: A token from your account.}")
+    let page = page_at(parse(api, "api", Options { origin: "https://pets.test" }).files(), "api/pets/get-pet.md")
+    let text = bloody.markdown.to_markdown(page, bloody.markdown.Options { components: components() })
+    assert text.contains("- Bearer token in the header `Authorization: Bearer …`\n  - A token from your account.\n")
+    assert text.contains("Example `\"Rex\"`): What it is called.")
+}
+
 test "an operation shows what it takes, what it answers and who may call it" {
     let files = parse(PETS, "api", Options { origin: "https://pets.test" }).files()
     let done = drawn(page_at(files, "api/pets/get-pet.md"))

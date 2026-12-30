@@ -40,7 +40,7 @@ If `bloody` is not there: `curl -fsSL https://bloodydocs.com/install.sh | sh` pu
 | `bloody dev` | Serves the site on port 3000 and shows what is saved. It runs until it is stopped, so start it in the background |
 | `bloody preview` | Serves what `build` wrote, in the same way |
 | `bloody serve out` | Serves a built site in production, with search and an MCP server |
-| `bloody hosting vercel` | Prints rules for a host: `vercel`, `cloudflare` or `netlify` |
+| `bloody hosting vercel` | Prints rules for a host: `vercel`, `cloudflare` or `netlify`. With `--mcp`, the function that is the site's MCP server there |
 | `bloody schema` | Prints the JSON Schema of `bloody.json`: every setting, with what it does |
 | `bloody eject` | Turns `bloody.json` into a program in Blood. There is no way back, so ask first |
 | `bloody help` | Lists the commands and their options |

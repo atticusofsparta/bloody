@@ -1,0 +1,895 @@
+/// The MCP server and search for hosts that serve files and run functions, as one file of JavaScript
+/// that needs no package. It does what `serve_mcp.blood` and `search_ask.blood` do, function by function,
+/// and `scripts/hosting-test.mjs` compares their answers. A change there is made here too.
+namespace bloody
+
+/// The function for `host`: where the site answers, the part that is the same for all hosts, and how that
+/// one calls it. The addresses are those in the built folder, without `Site.root`.
+priv fn server_function(site: Site, host: str) -> str {
+    let words = if site.serve.search.len() > 0 { SEARCH_AT } else { "" }
+    let mcp = [json_text(one) for one in site.serve.mcp]
+    let at = "// Where this site answers, as its settings say. Print the file again when they change.\nconst AT = { root: ${json_text(site.root)}, mcp: [${std.text.join(mcp, ", ")}], search: ${json_text(site.serve.search)}, words: ${json_text(words)} };\nconst VERSION = \"$VERSION\";\n"
+    match host {
+        "vercel" => "// Written by `bloody hosting vercel --mcp`. Keep it as public/api/mcp.mjs.\n$at$SERVER$VERCEL_CALLS"
+        "netlify" => "// Written by `bloody hosting netlify --mcp`. Keep it as netlify/functions/mcp.mjs.\n$at$SERVER$NETLIFY_CALLS"
+        _ => "$at$SERVER"
+    }
+}
+
+/// Whether the published site answers questions besides files.
+priv fn has_server(site: Site) -> bool { site.serve.online && (site.serve.mcp.len() > 0 || site.serve.search.len() > 0) }
+
+priv const VERCEL_CALLS: str = r#"
+export default {
+  fetch(request) {
+    const { origin } = new URL(request.url);
+    return answer(request, (path) => fetch(origin + path));
+  },
+};
+"#
+
+priv const NETLIFY_CALLS: str = r#"
+export default (request) => {
+  const { origin } = new URL(request.url);
+  return answer(request, (path) => fetch(origin + path));
+};
+
+export const config = { path: [...AT.mcp, AT.search, AT.words].filter(Boolean) };
+"#
+
+priv const SERVER: str = r##"
+const QUESTION_MOST = 2000;
+const PATH_MOST = 500;
+const RESULTS = 6;
+const RESULTS_MOST = 20;
+const PAGE_MOST = 60000;
+const LIST_MOST = 300;
+const BODY_MOST = 262144;
+const KEPT = 300000;
+
+// Text is held as its bytes in UTF-8, a character for each, so that lengths and cuts are the same as
+// those of `bloody serve`.
+const packed = (data) => {
+  let out = "";
+  for (let i = 0; i < data.length; i += 8192) out += String.fromCharCode.apply(null, data.subarray(i, i + 8192));
+  return out;
+};
+const bytesOf = (text) => (/[^\x00-\x7f]/.test(text) ? packed(new TextEncoder().encode(text)) : text);
+const unpacked = (bytes) => Uint8Array.from(bytes, (c) => c.charCodeAt(0));
+const string = (value) => (typeof value === "string" ? bytesOf(value) : "");
+const lower = (text) => text.replace(/[A-Z]+/g, (some) => some.toLowerCase());
+const trim = (text) => text.replace(/^[ \t-\r]+/, "").replace(/[ \t-\r]+$/, "");
+const squash = (text) => trim(text.replace(/[ \t\r\n]+/g, " "));
+const boundary = (text, at) => {
+  while (at > 0 && at < text.length && (text.charCodeAt(at) & 0xc0) === 0x80) at -= 1;
+  return Math.min(at, text.length);
+};
+const cut = (text, most) => text.slice(0, boundary(text, most));
+const orEnd = (at, text) => (at < 0 ? text.length : at);
+
+const decoded = (text) => {
+  if (!text.includes("%")) return text;
+  const out = text.replace(/%([0-9a-f]{2})/gi, (_, two) => String.fromCharCode(parseInt(two, 16)));
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(unpacked(out));
+    return out;
+  } catch {
+    return text;
+  }
+};
+const encoded = (path) => path.replace(/[^A-Za-z0-9\/_.~!$&'()*+,;=:@-]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0"));
+
+// ---- Words ----
+
+const COMMON = new Set("a an and are as at be by for from has have if in into is it its of on or so that the their then there these this to was when which will with you your".split(" "));
+// The letters U+00C0 to U+017F without their accents.
+const FOLD = "aaaaaaaceeeeiiiidnooooo ouuuuytsaaaaaaaceeeeiiiidnooooo ouuuuytyaaaaaaccccccccddddeeeeeeeeeegggggggghhhhiiiiiiiiiiiijjkkkllllllllllnnnnnnnnnoooooooorrrrrrssssssssttttttuuuuuuuuuuuuwwyyyzzzzzzs";
+const [GAP, LOWER, UPPER, DIGIT, UNDERSCORE, DENSE] = [0, 1, 2, 3, 4, 5];
+
+const kindOf = (c) => {
+  if (c < 0xc0) return c === 0xaa || c === 0xb5 || c === 0xba ? LOWER : GAP;
+  if (c === 0xd7 || c === 0xf7) return GAP;
+  if (c < 0x2000) return LOWER;
+  if (c < 0x2c00 || (c >= 0x3000 && c < 0x3040)) return GAP;
+  if ((c >= 0x3040 && c < 0xa000) || (c >= 0xac00 && c < 0xd7b0) || (c >= 0xf900 && c < 0xfb00)) return DENSE;
+  return c >= 0xd800 ? GAP : LOWER;
+};
+
+const NOTHING = { kind: GAP, size: 1, code: 0 };
+const ASCII = Array.from({ length: 128 }, (_, code) => {
+  const c = String.fromCharCode(code);
+  return { kind: /[a-z]/.test(c) ? LOWER : /[A-Z]/.test(c) ? UPPER : /[0-9]/.test(c) ? DIGIT : c === "_" ? UNDERSCORE : GAP, size: 1, code };
+});
+
+const charAt = (bytes, at) => {
+  if (at >= bytes.length) return NOTHING;
+  const c = bytes.charCodeAt(at);
+  if (c < 128) return ASCII[c];
+  const size = c >= 240 ? 4 : c >= 224 ? 3 : 2;
+  if (at + size > bytes.length) return NOTHING;
+  let code = c & (size === 4 ? 7 : size === 3 ? 15 : 31);
+  for (let i = 1; i < size; i++) code = (code << 6) | (bytes.charCodeAt(at + i) & 63);
+  return { kind: kindOf(code), size, code };
+};
+
+const folded = ({ code }) => {
+  if (code < 128) return String.fromCharCode(code).toLowerCase();
+  if (code >= 0xc0 && code < 0x180) return FOLD[code - 0xc0];
+  return bytesOf(String.fromCodePoint(code).toLowerCase());
+};
+
+// The words of a text without accents: a name such as `makeDir` or `std.vec.push_all` is there whole and
+// in its parts, and a run of Chinese, Japanese or Korean as its pairs of letters.
+const isLetter = (kind) => kind !== GAP && kind !== DENSE;
+const wordsOf = (bytes) => {
+  const out = [];
+  // Most words are letters alone, and this is faster for them.
+  const plain = /[A-Za-z0-9][a-z0-9]*(?=\.?(?:[^A-Za-z0-9_.\x80-\xff]|$))/y;
+  let whole = "";
+  let part = "";
+  let parts = 0;
+  let before = GAP;
+  let last = NOTHING;
+  let at = 0;
+  while (at <= bytes.length) {
+    if (!whole && !isLetter(before)) {
+      plain.lastIndex = at;
+      const found = plain.exec(bytes);
+      if (found) {
+        out.push(found[0].toLowerCase());
+        at += found[0].length;
+        last = charAt(bytes, at - 1);
+        before = last.kind;
+      }
+    }
+    const ch = charAt(bytes, at);
+    const inside = ch.code === 46 && whole.length > 0 && before !== GAP && isLetter(charAt(bytes, at + 1).kind);
+    const next = charAt(bytes, at + ch.size).kind;
+    const splits = ch.kind === UPPER && (before === LOWER || before === DIGIT || (before === UPPER && next === LOWER));
+    if ((!isLetter(ch.kind) || splits || ch.kind === UNDERSCORE) && part) {
+      out.push(part);
+      part = "";
+      parts += 1;
+    }
+    if (isLetter(ch.kind)) {
+      const letter = folded(ch);
+      if (ch.kind !== UNDERSCORE) part += letter;
+      whole += letter;
+    } else if (inside) {
+      whole += ".";
+    } else {
+      if (parts > 1) out.push(whole);
+      whole = "";
+      parts = 0;
+    }
+    if (ch.kind === DENSE) {
+      const pair = (before === DENSE ? folded(last) : "") + folded(ch);
+      if (before === DENSE || next !== DENSE) out.push(pair);
+    }
+    before = ch.kind;
+    last = ch;
+    at += ch.size;
+  }
+  return out;
+};
+
+// How much of a word its other forms share: `handl` of handle, handles, handling.
+const ENDINGS = ["ations", "ation", "ings", "ing", "ers", "er", "ed", "es", "ly", "e"];
+const stem = (word) => {
+  const size = word.replace(/[\x80-\xbf]/g, "").length;
+  for (const ending of ENDINGS) {
+    if (size < ending.length + 3 || !word.endsWith(ending)) continue;
+    const n = word.length - ending.length;
+    if (!/[aeiouy]/.test(word.slice(0, n))) break;
+    return !/[aeioulsz\x80-\xff]/.test(word[n - 1]) && word[n - 2] === word[n - 1] ? n - 1 : n;
+  }
+  return size > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.length - 1 : word.length;
+};
+
+// ---- Search ----
+
+// Numbers as the build writes them: in base 32, the smallest digit first, with one half of these letters
+// for a digit that more follow.
+const DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const VALUES = [];
+[...DIGITS].forEach((c, i) => (VALUES[c.charCodeAt(0)] = i));
+const numbers = (text) => {
+  const out = [];
+  let n = 0;
+  let unit = 1;
+  for (let i = 0; i < text.length; i++) {
+    const v = VALUES[text.charCodeAt(i)];
+    if (v > 31) {
+      n += (v - 32) * unit;
+      unit *= 32;
+    } else {
+      out.push(n + v * unit);
+      n = 0;
+      unit = 1;
+    }
+  }
+  return out;
+};
+
+// The passages of a language, each a section of a page or what one starts with: which page each is on,
+// which file has its text, how many words it has, and which words are where.
+const libraryOf = (raw) => {
+  const spread = (counts) => counts.flatMap((n, i) => Array(n).fill(i));
+  const sizes = numbers(raw.sizes);
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  return { pages: raw.pages, pageOf: spread(numbers(raw.counts)), textOf: spread(numbers(raw.texts)), sizes, words: raw.words.split(" "), uses: raw.uses.split(" "), usual: Math.max(sizes.length ? total / sizes.length : 1, 1) };
+};
+
+// The words of the library that `word` can stand for, and how much each counts.
+const formsOf = ({ words }, word) => {
+  const out = [];
+  const root = word.slice(0, stem(word));
+  let low = 0;
+  let high = words.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (words[middle] < root) low = middle + 1;
+    else high = middle;
+  }
+  for (; low < words.length && words[low].startsWith(root) && out.length < 200; low++) {
+    const other = words[low];
+    if (other === word) out.push([low, 1]);
+    else if (stem(other) === root.length) out.push([low, 0.85]);
+    else if (word.length >= 3 && other.startsWith(word)) out.push([low, 0.45]);
+  }
+  return out;
+};
+
+// The numbers of the passages that answer the question, the best first.
+const ask = (library, question, most, wanted) => {
+  const { pages, pageOf, sizes, uses, usual } = library;
+  let asked = [...new Set(wordsOf(question))].slice(0, 24);
+  const telling = asked.filter((word) => !COMMON.has(word));
+  if (telling.length) asked = telling;
+  const scores = new Map();
+  for (const word of asked) {
+    const best = new Map();
+    for (const [k, like] of formsOf(library, word)) {
+      const list = numbers(uses[k]);
+      let at = 0;
+      for (let i = 0; i < list.length; i += 2) {
+        at += list[i];
+        const count = list[i + 1] / 2;
+        const score = (like * count * 2.2) / (count + 1.2 * (0.4 + (0.6 * sizes[at]) / usual));
+        if (score > (best.get(at) ?? 0)) best.set(at, score);
+      }
+    }
+    const rare = Math.log(1 + (sizes.length - best.size + 0.5) / (best.size + 0.5));
+    for (const [at, score] of best) {
+      const sum = scores.get(at) ?? [0, 0];
+      scores.set(at, [sum[0] + score * rare, sum[1] + 1]);
+    }
+  }
+  const found = [];
+  for (const [at, [score, hits]] of scores) {
+    if (!wanted(pages[pageOf[at]])) continue;
+    const share = hits / asked.length;
+    found.push({ at, score: score * (0.25 + 0.75 * share * share) });
+  }
+  found.sort((a, b) => b.score - a.score || a.at - b.at);
+  const out = [];
+  const ofPage = new Map();
+  for (const { at } of found) {
+    if (out.length >= most) break;
+    const before = ofPage.get(pageOf[at]) ?? 0;
+    if (before >= 2) continue;
+    ofPage.set(pageOf[at], before + 1);
+    out.push(at);
+  }
+  return out;
+};
+
+// The part of `text` around the first word of the question in it, cut between words.
+const excerpt = (text, question, most) => {
+  if (text.length <= most) return text;
+  const low = lower(text);
+  let from = text.length;
+  for (const word of wordsOf(question)) {
+    if (COMMON.has(word) || word.length < 2) continue;
+    from = Math.min(from, orEnd(low.indexOf(word.slice(0, stem(word))), text));
+  }
+  const quarter = Math.floor(most / 4);
+  from = from >= text.length || from < quarter ? 0 : from - quarter;
+  if (from + most > text.length) from = text.length - most;
+  let start = boundary(text, from);
+  let end = boundary(text, Math.min(start + most, text.length));
+  if (start > 0) {
+    const space = orEnd(text.indexOf(" ", start), text);
+    if (space < end) start = space + 1;
+  }
+  if (end < text.length) {
+    const space = text.slice(start, end).lastIndexOf(" ");
+    if (space >= 0) end = start + space;
+  }
+  return (start > 0 ? "... " : "") + trim(text.slice(start, end)) + (end < text.length ? " ..." : "");
+};
+
+// ---- The site ----
+
+// What the build wrote for this, and what was read of it, for as long as this copy of the function lives.
+let kept;
+
+const readText = async (read, path) => {
+  const response = await read(local(path));
+  if (!response.ok) {
+    await response.body?.cancel();
+    return undefined;
+  }
+  return packed(new Uint8Array(await response.arrayBuffer()));
+};
+
+// An address on the site without the folder the site is in, which the files know nothing of.
+const local = (path) => (AT.root && (path + "/").startsWith(AT.root + "/") ? path.slice(AT.root.length) : path);
+
+const siteOf = async (read, anew) => {
+  if (!anew && kept && Date.now() - kept.since < KEPT) return kept;
+  const text = await readText(read, "/assets/docs-server.json");
+  if (text === undefined) {
+    if (kept) return kept;
+    throw new Error("assets/docs-server.json is not there: build the site with `serve.online`");
+  }
+  if (kept?.text === text) kept.since = Date.now();
+  else {
+    const record = JSON.parse(text);
+    if (record.form !== 2) throw new Error("this function is of another release than the site: print it again with `bloody hosting`");
+    kept = { text, record, since: Date.now(), pages: new Map(record.pages.map((page) => [page.url, page])), moves: new Map(record.moves.map(({ url, to }) => [url, to])), files: new Map() };
+  }
+  return kept;
+};
+
+// A file that search was built to, made into what `form` makes of it. It is named after what is in it, so
+// when it is gone the site was published anew, and what is known of the site is old.
+const fileOf = (site, read, path, form = (it) => it) => {
+  if (site.files.size > 500) site.files.clear();
+  if (!site.files.has(path)) {
+    const made = readText(read, path).then((text) => {
+      if (text !== undefined) return form(JSON.parse(text));
+      if (kept === site) kept = undefined;
+      throw new Error(path + " cannot be read");
+    });
+    made.catch(() => site.files.delete(path));
+    site.files.set(path, made);
+  }
+  return site.files.get(path);
+};
+const libraryIn = (site, read, language) => fileOf(site, read, site.record.libraries[language], libraryOf);
+
+// The passages with the numbers `all`, from the files that have them.
+const passagesAt = async (site, read, language, all) => {
+  const { pages, pageOf, textOf } = await libraryIn(site, read, language);
+  return Promise.all(
+    all.map(async (at) => {
+      const items = await fileOf(site, read, site.record.texts[language][textOf[at]]);
+      const item = items[at - textOf.indexOf(textOf[at])];
+      const url = pages[pageOf[at]];
+      const [anchor, heading, text] = item.length === 4 ? ["", "", item[3]] : [item[0] || item[1], item[1], item[2]];
+      return { url, title: site.pages.get(url)?.title ?? "", heading, anchor, text };
+    }),
+  );
+};
+
+// ---- The tools ----
+
+const parentOf = (path) => path.slice(0, Math.max(path.lastIndexOf("/"), 0));
+const leafOf = (path) => path.slice(path.lastIndexOf("/") + 1);
+const whereIs = (it) => (it.anchor ? it.url + "#" + it.anchor : it.url);
+const versionsOf = ({ record }) => [...new Set(record.pages.map((page) => page.version).filter(Boolean))];
+const exampleOf = ({ record }) => (record.pages.find((page) => page.listed && parentOf(page.url).length > record.docs.length) ?? record.pages[record.pages.length - 1])?.url ?? "/docs";
+
+const toolsOf = (site) => {
+  const { title, languages } = site.record;
+  const versions = versionsOf(site);
+  const language = { type: "string", description: `Only pages in this language: ${languages.join(", ")}. Without it, ${languages[0]}.` };
+  const version = { type: "string", description: versions.length ? `Only pages of this version of the docs: ${versions.join(", ")}.` : "These docs have a single version, so this changes nothing." };
+  return [
+    {
+      name: "search_docs",
+      description: `Search the documentation of ${title}. Answers the sections that fit a question best, each with its address and an excerpt. Read one with get_doc.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          query: { type: "string", minLength: 1, maxLength: QUESTION_MOST, description: "A question, or words and names to look for" },
+          limit: { type: "integer", minimum: 1, maximum: RESULTS_MOST, default: RESULTS, description: "How many sections to answer" },
+          language,
+          version,
+        },
+        required: ["query"],
+      },
+    },
+    {
+      name: "get_doc",
+      description: `Read a page of the documentation of ${title} as Markdown, or one section of it.`,
+      inputSchema: {
+        type: "object",
+        properties: { path: { type: "string", minLength: 1, maxLength: PATH_MOST, description: `The address of the page as search_docs and list_docs name it, such as ${exampleOf(site)}. With #anchor at its end, only that section` } },
+        required: ["path"],
+      },
+    },
+    {
+      name: "list_docs",
+      description: `List the pages of the documentation of ${title} with their addresses and what each is about.`,
+      inputSchema: { type: "object", properties: { directory: { type: "string", maxLength: PATH_MOST, description: `Only pages under this address, such as ${parentOf(exampleOf(site))}` }, language, version } },
+    },
+  ];
+};
+
+// What a tool says when it cannot do what it is asked.
+class Refusal extends Error {}
+
+const chosenIn = (site, language, version) => {
+  const { languages } = site.record;
+  const out = { language: 0, version: "" };
+  if (language) {
+    const it = lower(language);
+    out.language = languages.findIndex((one) => it === lower(one) || it.startsWith(lower(one) + "-"));
+    if (out.language < 0) throw new Refusal(`There are no pages in the language \`${cut(language, 32)}\`, only in ${languages.join(", ")}.`);
+  }
+  const versions = versionsOf(site);
+  if (version && versions.length) {
+    out.version = versions.filter((one) => lower(one) === lower(version)).pop() ?? "";
+    if (!out.version) throw new Refusal(`There is no version \`${cut(version, 32)}\`, only ${versions.join(", ")}.`);
+  }
+  return out;
+};
+
+const questionProblem = (query) => {
+  if (!query) return "is missing: write a question, or words to look for";
+  return query.length > QUESTION_MOST ? `is longer than ${QUESTION_MOST} characters` : "";
+};
+const limitIn = (text) => {
+  if (text.startsWith("-")) return 1;
+  const n = /^\+?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN;
+  if (Number.isNaN(n)) return RESULTS;
+  return n >= 1 ? Math.min(Math.floor(n), RESULTS_MOST) : 1;
+};
+
+const foundIn = async (site, read, query, limit, chosen) => {
+  const found = ask(await libraryIn(site, read, chosen.language), query, limit, (url) => {
+    const page = site.pages.get(url);
+    return page !== undefined && page.listed && (!chosen.version || page.version === chosen.version);
+  });
+  return passagesAt(site, read, chosen.language, found);
+};
+
+const searchText = async (site, read, query, limit, chosen) => {
+  const found = await foundIn(site, read, query, limit, chosen);
+  if (!found.length) return `Nothing was found for \`${query}\`. Try fewer or other words, or see all pages with list_docs.`;
+  return found
+    .map((it, i) => {
+      const version = chosen.version ? "" : (site.pages.get(it.url)?.version ?? "");
+      const text = excerpt(it.text, query, 500);
+      return `${i + 1}. ${it.title}${it.heading ? " > " + it.heading : ""}${version ? ` (${version})` : ""}\n   ${site.record.origin}${whereIs(it)}\n${text ? `   ${text}\n` : ""}`;
+    })
+    .join("\n");
+};
+
+const nearestOf = (site, path, most) => {
+  let bare = path;
+  for (const ending of [".md", ".mdx", ".html", ".txt", "/", "/index"]) if (bare.endsWith(ending)) bare = bare.slice(0, -ending.length);
+  const words = wordsOf(leafOf(bare)).filter((word) => word.length > 1);
+  const scores = [];
+  site.record.pages.forEach((page, at) => {
+    if (!page.listed) return;
+    let score = 0;
+    if (page.url === bare) score += 8;
+    if (leafOf(page.url) === leafOf(bare)) score += 4;
+    if (bare.length > 1 && page.url.startsWith(bare + "/")) score += 2;
+    const own = wordsOf(leafOf(page.url) + " " + page.title);
+    for (const word of words) if (own.includes(word)) score += 2;
+    if (near(leafOf(bare), leafOf(page.url), 2)) score += 3;
+    if (score && parentOf(page.url) === parentOf(bare)) score += 1;
+    if (score) scores.push([page, score, at]);
+  });
+  return scores
+    .sort((a, b) => b[1] - a[1] || a[2] - b[2])
+    .slice(0, most)
+    .map(([page]) => page);
+};
+
+// Whether no more than `most` letters are missing, extra, other or swapped between two words.
+const near = (a, b, most) => {
+  if (Math.abs(a.length - b.length) > most) return false;
+  let older = [];
+  let above = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1] ? 0 : 1;
+      row[j] = Math.min(above[j] + 1, row[j - 1] + 1, above[j - 1] + same);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) row[j] = Math.min(row[j], older[j - 2] + 1);
+    }
+    [older, above] = [above, row];
+  }
+  return above[b.length] <= most;
+};
+
+// The page that `path` means, and its Markdown. One that is in no list is not known here, but its file
+// is there for whoever has its address.
+const pageMeant = async (site, read, path) => {
+  const { origin, root, docs } = site.record;
+  let it = origin && path.startsWith(origin) ? path.slice(origin.length) : path;
+  const scheme = it.indexOf("://");
+  if (scheme >= 0) {
+    const rest = it.slice(scheme + 3);
+    it = it.startsWith("http") ? rest.slice(orEnd(rest.indexOf("/"), rest)) : "/" + rest;
+  }
+  it = decoded(it.slice(0, orEnd(it.indexOf("?"), it)));
+  if (!it.startsWith("/")) it = "/" + it;
+  for (const ending of [".md", ".mdx", "/index", "/"]) if (it.length > ending.length && it.endsWith(ending)) it = it.slice(0, -ending.length);
+  if (it === "/index") it = "/";
+  const all = (it === "/" ? [root || "/", docs] : [it, root + it, docs + it]).map(encoded);
+  const to = [it, docs + it].map((url) => site.moves.get(encoded(url))).find(Boolean);
+  const page = all.map((url) => site.pages.get(url)).find(Boolean) ?? site.pages.get(to);
+  if (page) return { page, text: await readText(read, "/" + encoded(page.file)) };
+  if (it === "/" || /[\x00-\x1f\\]|\/\/|\/\.|\.\w+$|\/404$/.test(it)) return undefined;
+  for (const url of to ? [to] : new Set(all)) {
+    if (!url.startsWith(root + "/")) continue;
+    const text = await readText(read, url + ".md");
+    if (text !== undefined && !/^\s*<(!doctype|html)/i.test(text)) return { page: { url, file: decoded(url.slice(root.length + 1)) + ".md", title: /^# (.*)/.exec(text)?.[1] ?? url, lang: "" }, text };
+  }
+  return undefined;
+};
+
+// The headings of a page, with the anchors that search notes, in the same order.
+const headingsOf = async (site, read, page, text) => {
+  const language = Math.max(site.record.languages.indexOf(page.lang), 0);
+  const { pages, pageOf } = await libraryIn(site, read, language);
+  const place = pages.indexOf(page.url);
+  const all = place < 0 ? [] : [...pageOf.keys()].slice(pageOf.indexOf(place), pageOf.lastIndexOf(place) + 1);
+  const known = (await passagesAt(site, read, language, all)).filter((one) => one.heading).map((one) => [wordsOf(one.heading).join(" "), one.anchor]);
+  const out = [];
+  let fence = "";
+  let next = 0;
+  let at = 0;
+  while (at < text.length) {
+    const end = orEnd(text.indexOf("\n", at), text);
+    const line = trim(text.slice(at, end));
+    const ticks = /^(`+|~+)?/.exec(line)[0];
+    if (fence) {
+      if (ticks.startsWith(fence) && line === ticks) fence = "";
+    } else if (ticks.length >= 3) {
+      fence = ticks;
+    } else {
+      const found = /^(#{1,6}) (.*)$/.exec(line);
+      if (found) {
+        const words = wordsOf(trim(found[2].replace(/\[#[^[]*\]$/, ""))).join(" ");
+        const k = known.findIndex(([name], i) => i >= next && name === words);
+        if (k >= 0) next = k + 1;
+        // The first line is the title of the page.
+        if (at > 0) out.push({ at, depth: found[1].length, anchor: k >= 0 ? known[k][1] : "" });
+      }
+    }
+    at = end + 1;
+  }
+  return out;
+};
+
+const sectionsText = (page, headings) => {
+  const all = headings.filter((one) => one.anchor);
+  return all.length ? "\nIts sections:\n" + all.slice(0, 100).map((one) => `- ${page.url}#${one.anchor}\n`).join("") : "";
+};
+
+const docText = async (site, read, path) => {
+  const { origin, root } = site.record;
+  const hash = orEnd(path.indexOf("#"), path);
+  const anchor = decoded(path.slice(hash + 1));
+  const bare = path.slice(0, hash);
+  const found = await pageMeant(site, read, bare);
+  if (!found) {
+    const close = nearestOf(site, bare, 5);
+    throw new Refusal(`No page is at \`${bare}\`.` + (close.length ? " Pages with an address like it:\n" + close.map((page) => `- ${page.url} (${page.title})\n`).join("") : " Find one with search_docs or list_docs."));
+  }
+  const { page, text } = found;
+  if (text === undefined) throw new Refusal(`The page at \`${page.url}\` cannot be read.`);
+  if (!anchor && text.length <= PAGE_MOST) return text;
+  const headings = await headingsOf(site, read, page, text);
+  const short = (part) => {
+    if (part.length <= PAGE_MOST) return part;
+    const end = boundary(part, PAGE_MOST);
+    const newline = part.slice(0, end).lastIndexOf("\n");
+    const line = newline < 0 ? end : newline;
+    return `${part.slice(0, line)}\n\n[The rest is cut: these are ${line} of ${part.length} bytes. All of it is at ${origin}${root}/${encoded(page.file)}]${sectionsText(page, headings)}`;
+  };
+  if (!anchor) return short(text);
+  const k = headings.findIndex((one) => one.anchor === anchor);
+  if (k < 0) throw new Refusal(`\`${page.url}\` has no section \`#${cut(anchor, 100)}\`.${sectionsText(page, headings)}`);
+  const end = headings.slice(k + 1).find((one) => one.depth <= headings[k].depth)?.at ?? text.length;
+  return `From "${page.title}", ${origin}${page.url}#${anchor}\n\n${short(trim(text.slice(headings[k].at, end)))}\n`;
+};
+
+const listText = (site, directory, chosen) => {
+  const { origin, root, docs, languages } = site.record;
+  let under = origin && directory.startsWith(origin) ? directory.slice(origin.length) : directory;
+  under = under.replace(/\/+$/, "");
+  if (under && !under.startsWith("/")) under = "/" + under;
+  let pages = [];
+  for (const within of [under, docs + under, root + under]) {
+    pages = site.record.pages.filter((page) => page.listed && page.lang === languages[chosen.language] && (!chosen.version || page.version === chosen.version) && (!within || page.url === within || page.url.startsWith(within + "/")));
+    if (pages.length) break;
+  }
+  if (!pages.length) return `No page is under \`${cut(directory, 100)}\`. Without \`directory\`, list_docs shows all of them.`;
+  const out = origin ? `The addresses are on ${origin}\n\n` : "";
+  if (pages.length <= LIST_MOST) return out + pages.map((page) => `- ${page.url}: ${page.title}${page.description ? ". " + page.description : ""}\n`).join("");
+  const folders = new Map();
+  for (const page of pages) folders.set(parentOf(page.url), (folders.get(parentOf(page.url)) ?? 0) + 1);
+  return `${out}${pages.length} pages, too many to list at once. These are their folders: name one as \`directory\`, or use search_docs.\n\n${[...folders].slice(0, 1000).map(([folder, count]) => `- ${folder}: ${count} pages\n`).join("")}`;
+};
+
+const callTool = async (site, read, name, given) => {
+  const text = (key) => string(given[key]);
+  const chosen = chosenIn(site, text("language"), text("version"));
+  if (name === "search_docs") {
+    const query = trim(text("query"));
+    const bad = questionProblem(query);
+    if (bad) throw new Refusal("`query` " + bad);
+    return searchText(site, read, query, given.limit === undefined ? RESULTS : limitIn(typeof given.limit === "string" ? given.limit : JSON.stringify(given.limit)), chosen);
+  }
+  if (name === "get_doc") {
+    const path = trim(text("path"));
+    if (!path) throw new Refusal(`\`path\` is missing: name a page, such as \`${exampleOf(site)}\``);
+    if (path.length > PATH_MOST) throw new Refusal(`\`path\` is longer than ${PATH_MOST} characters`);
+    return docText(site, read, path);
+  }
+  return listText(site, trim(text("directory")), chosen);
+};
+
+// ---- Answers ----
+
+const JSON_TYPE = "application/json; charset=utf-8";
+const FIRST_WITH_META = "2026-07-28";
+const VERSIONS = [FIRST_WITH_META, "2025-11-25", "2025-06-18"];
+const META = "io.modelcontextprotocol/";
+
+const respond = (status, headers, body) => new Response(body === undefined ? null : unpacked(body), { status, headers: { "X-Content-Type-Options": "nosniff", ...headers } });
+const wrong = (status, id, code, message, data) => respond(status, { "Content-Type": JSON_TYPE, "Cache-Control": "no-store" }, JSON.stringify({ jsonrpc: "2.0", id, error: { code, message, data } }));
+const forOrigin = (request) => {
+  const origin = request.headers.get("origin");
+  return origin ? { "Access-Control-Allow-Origin": origin } : {};
+};
+
+// Whether the page that asks from a browser may: the site's own, those the settings name, and any on the
+// computer of whoever asks. Programs that are no browser name no origin.
+const mayAsk = ({ record }, request) => {
+  const origin = lower(request.headers.get("origin") ?? "");
+  if (!origin || origin === new URL(request.url).origin || origin === lower(record.origin)) return true;
+  return record.origins.some((one) => one === "*" || origin === lower(one)) || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,15})?$/.test(origin);
+};
+
+const answerMcp = async (request, read) => {
+  const site = await siteOf(read);
+  if (!mayAsk(site, request)) return wrong(403, null, -32600, "Pages from this origin may not ask here. The site's `serve.origins` lets them.");
+  const { method } = request;
+  let out;
+  if (method === "OPTIONS") {
+    out = respond(204, {
+      Allow: "GET, HEAD, POST, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Mcp-Session-Id, Last-Event-ID",
+      "Access-Control-Max-Age": "86400",
+    });
+  } else if (method === "POST") {
+    out = await answerMessage(request, site, read);
+  } else {
+    const isRead = method === "GET" || method === "HEAD";
+    if (isRead && !(request.headers.get("accept") ?? "").includes("text/event-stream")) {
+      const { title, origin, mcp } = site.record;
+      const about = { name: title, protocol: "Model Context Protocol, streamable HTTP: send messages with POST", url: origin + mcp[0], tools: toolsOf(site) };
+      out = respond(200, { "Content-Type": JSON_TYPE, "Cache-Control": "no-cache" }, JSON.stringify(about) + "\n");
+    } else {
+      out = wrong(405, null, -32000, isRead ? "There is no stream here: send each message with POST." : "Send each message with POST. There are no sessions to end.");
+      out.headers.set("Allow", "GET, POST, OPTIONS");
+    }
+  }
+  for (const [name, value] of Object.entries(forOrigin(request))) {
+    out.headers.set(name, value);
+    out.headers.set("Access-Control-Expose-Headers", "MCP-Protocol-Version");
+  }
+  out.headers.set("Vary", "Origin, Accept");
+  return out;
+};
+
+// The body, or nothing when it is longer than one may be.
+const bodyOf = async (request) => {
+  if (Number(request.headers.get("content-length") ?? 0) > BODY_MOST) return undefined;
+  const parts = [];
+  let size = 0;
+  const reader = request.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > BODY_MOST) {
+      await reader.cancel();
+      return undefined;
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+};
+
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+const isText = (value) => typeof value === "string";
+
+// What `given` has to have and has not. `kinds` says of each name what its value is.
+const lacks = (given, before, prefix, kinds) => {
+  for (const [name, is] of Object.entries(kinds)) {
+    const value = given[prefix + name];
+    if (value === undefined) return `missing ${before}${name}`;
+    if (!is(value)) return `${before}${name} must be a ${is === isText ? "string" : "JSON object"}`;
+  }
+  return "";
+};
+
+// What the headers say other than the message, or nothing when they agree.
+const headerMismatch = (request, message, version) => {
+  const header = (name) => request.headers.get(name) ?? "";
+  const told = header("mcp-protocol-version");
+  if (!told) return "the MCP-Protocol-Version header is missing";
+  if (told !== version) return `MCP-Protocol-Version is \`${told}\` and the message says \`${version}\``;
+  const method = header("mcp-method");
+  if (!method) return "the Mcp-Method header is missing";
+  if (method !== string(message.method)) return `Mcp-Method is \`${method}\` and the message says \`${string(message.method)}\``;
+  if (message.method !== "tools/call") return "";
+  let name = header("mcp-name");
+  if (!name) return "the Mcp-Name header is missing";
+  const coded = /^=\?base64\?(.*)\?=$/.exec(name);
+  if (coded) {
+    try {
+      name = atob(coded[1]);
+    } catch {
+      name = "";
+    }
+  }
+  const meant = string(message.params?.name);
+  return name === meant ? "" : `Mcp-Name is \`${name}\` and the message says \`${meant}\``;
+};
+
+// Every request brings what is needed to answer it, and every answer is a single message of JSON.
+const answerMessage = async (request, site, read) => {
+  const kind = lower(request.headers.get("content-type") ?? "");
+  if (kind && !kind.startsWith("application/json")) return wrong(415, null, -32600, "A message is JSON: send it as application/json.");
+  const body = await bodyOf(request);
+  if (!body) return wrong(413, null, -32600, `The body is longer than ${BODY_MOST} bytes.`);
+  let message;
+  try {
+    message = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body));
+  } catch {}
+  if (!isObject(message)) return wrong(400, null, -32700, "This is not a JSON-RPC message.");
+  const { params } = message;
+  const method = string(message.method);
+  const given = typeof message.id === "string" || typeof message.id === "number" ? message.id : null;
+  const id = typeof given === "string" ? bytesOf(given) : given;
+  const meta = isObject(params) && isObject(params._meta) ? params._meta : {};
+  const named = string(meta[META + "protocolVersion"]);
+  const header = request.headers.get("mcp-protocol-version") ?? "";
+  const modern = named !== "" || header >= FIRST_WITH_META;
+  if (modern) {
+    const bad = headerMismatch(request, message, named);
+    if (bad) return wrong(400, id, -32020, "Header mismatch: " + bad);
+  }
+  const version = modern ? named : header;
+  if (version && version !== "2025-03-26" && !VERSIONS.includes(version)) return wrong(400, id, -32022, "Unsupported protocol version", { supported: VERSIONS, requested: version });
+  if (id === null && method) return respond(202, {});
+  if (!method) return modern ? wrong(400, id, -32600, "A message needs a method.") : respond(202, {});
+  if (message.jsonrpc !== "2.0") return refusal(400, id, -32600, "Invalid Request");
+
+  const { record } = site;
+  const server = { name: record.title || "Docs", version: VERSION };
+  const instructions = `The documentation of ${record.title}${record.description ? ` (${record.description})` : ""}. Ask search_docs first: it answers sections with their addresses. get_doc reads a page, or with \`#anchor\` a section of it, as Markdown. list_docs shows what there is.`;
+  const result = (value, keeps) => {
+    const more = modern ? { resultType: "complete", ...(keeps ? { ttlMs: KEPT, cacheScope: "public" } : {}), _meta: { [META + "serverInfo"]: server } } : {};
+    return respond(200, { "Content-Type": JSON_TYPE, "Cache-Control": "no-store" }, JSON.stringify({ jsonrpc: "2.0", result: { ...more, ...value }, id }));
+  };
+  const known = modern ? ["server/discover", "tools/list", "tools/call"] : ["initialize", "ping", "tools/list", "tools/call"];
+  if (!known.includes(method)) return refusal(modern ? 404 : 200, id, -32601, "Method not found: " + method);
+  if (params !== undefined && !isObject(params)) return refusal(200, id, -32602, "params must be a JSON object");
+  const bad = modern ? lacks(meta, "_meta." + META, META, { clientCapabilities: isObject }) : method !== "initialize" ? "" : !params ? "initialize requires a params object" : lacks(params, "", "", { protocolVersion: isText, capabilities: isObject, clientInfo: isObject }) || lacks(params.clientInfo, "clientInfo.", "", { name: isText, version: isText });
+  if (bad) return refusal(200, id, -32602, bad);
+  if (method === "ping") return result({});
+  if (method === "server/discover") return result({ supportedVersions: VERSIONS, capabilities: { tools: {} }, instructions }, true);
+  if (method === "initialize") {
+    const protocolVersion = VERSIONS.slice(1).includes(params.protocolVersion) ? params.protocolVersion : VERSIONS[1];
+    return result({ protocolVersion, capabilities: { tools: {} }, serverInfo: server, instructions });
+  }
+  const tools = toolsOf(site);
+  const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  if (method === "tools/list") return result({ tools: tools.map((tool) => ({ ...tool, annotations })) }, true);
+  if (!params) return refusal(200, id, -32602, "tools/call requires a params object");
+  if (!isText(params.name)) return refusal(200, id, -32602, params.name === undefined ? "missing tool name" : "tool name must be a string");
+  const name = bytesOf(params.name);
+  if (!tools.some((tool) => tool.name === name)) return refusal(200, id, -32602, "unknown tool: " + name);
+  if (params.arguments !== undefined && !isObject(params.arguments)) return refusal(200, id, -32602, "tool arguments must be a JSON object");
+  try {
+    const text = await callTool(site, read, name, params.arguments ?? {});
+    return result({ content: [{ type: "text", text }] });
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    return result({ content: [{ type: "text", text: error.message }], isError: true });
+  }
+};
+const refusal = (status, id, code, message) => respond(status, { "Content-Type": JSON_TYPE, "Cache-Control": "no-store" }, JSON.stringify({ jsonrpc: "2.0", error: { code, message }, id }));
+
+// Search with `?q=`, as JSON, or with `inWords` as Markdown.
+const answerSearch = async (request, read, inWords) => {
+  const said = (status, body, headers) => {
+    const type = inWords ? "text/markdown; charset=utf-8" : JSON_TYPE;
+    return respond(status, { "Content-Type": type, "Cache-Control": status === 200 ? "public, max-age=60" : "no-store", Vary: "Origin", ...headers }, body);
+  };
+  const refused = (status, why, headers) => said(status, inWords ? why + "\n" : JSON.stringify({ error: why }) + "\n", headers);
+  const site = await siteOf(read);
+  if (!mayAsk(site, request)) return refused(403, "Pages from this origin may not ask here.");
+  const cors = forOrigin(request);
+  if (request.method === "OPTIONS") return respond(204, { Allow: "GET, HEAD, OPTIONS", "Access-Control-Allow-Methods": "GET, OPTIONS", Vary: "Origin", ...cors });
+  if (request.method !== "GET" && request.method !== "HEAD") return refused(405, "Search with GET.", { Allow: "GET, HEAD, OPTIONS", ...cors });
+  const params = request.url.slice(orEnd(request.url.indexOf("?"), request.url) + 1).split("&");
+  const text = (name) => decoded(bytesOf((params.find((one) => one.startsWith(name + "=")) ?? "").slice(name.length + 1).replaceAll("+", " ")));
+  const query = trim(text("q"));
+  const bad = questionProblem(query);
+  if (bad) return refused(400, "`q` " + bad, cors);
+  const { origin, root, docs } = site.record;
+  try {
+    const chosen = chosenIn(site, text("language"), text("version"));
+    const found = await foundIn(site, read, query, text("limit") ? limitIn(text("limit")) : inWords ? RESULTS : 10, chosen);
+    if (!inWords) {
+      const results = found.map((it) => {
+        const slug = it.url === docs ? "" : it.url.startsWith(docs + "/") ? it.url.slice(docs.length + 1) : it.url;
+        return "\n" + JSON.stringify({ title: it.title, heading: it.heading, url: origin + whereIs(it), slug, snippet: excerpt(it.text, query, 240) });
+      });
+      return said(200, `{"results":[${results.join(",")}\n]}\n`, cors);
+    }
+    let out = `# Search results\n\nFor: ${squash(query)}\n`;
+    if (!found.length) out += `\nNothing was found. Try fewer or other words, or see all pages in ${origin}${root}/llms.txt\n`;
+    for (const it of found) {
+      const page = site.pages.get(it.url);
+      const part = excerpt(it.text, query, 500);
+      out += `\n## ${it.title}${it.heading ? " > " + it.heading : ""}\n\nSource: ${origin}${whereIs(it)}\n${page ? `Markdown: ${origin}${root}/${encoded(page.file)}\n` : ""}${part ? `\n${part}\n` : ""}`;
+    }
+    return said(200, out, cors);
+  } catch (error) {
+    if (error instanceof Refusal) return refused(400, error.message, cors);
+    throw error;
+  }
+};
+
+// Which of the three `url` is for. A host that calls this under another address says it in
+// `at`.
+const meantBy = (url) => {
+  const said = url.searchParams.get("at");
+  if (said === "search" || said === "words") return said;
+  const path = local(url.pathname.replace(/\/$/, ""));
+  if (AT.search && path === AT.search) return "search";
+  if (AT.words && path === AT.words) return "words";
+  return "mcp";
+};
+
+// Answers a request. `read` fetches a file of the site by its address.
+const answer = async (request, read) => {
+  const at = meantBy(new URL(request.url));
+  for (let again = false; ; again = true) {
+    try {
+      const asked = again || request.method !== "POST" ? request : request.clone();
+      const out = await (at === "mcp" ? answerMcp(asked, read) : answerSearch(asked, read, at === "words"));
+      return request.method === "HEAD" ? new Response(null, out) : out;
+    } catch (error) {
+      // The site may have been published anew in between, and then its files have other names.
+      if (!again) continue;
+      console.error("bloody:", error);
+      const why = "The docs cannot be read now. Try again in a minute.";
+      const out = at === "mcp" ? wrong(503, null, -32603, why) : respond(503, { "Content-Type": JSON_TYPE, "Cache-Control": "no-store" }, JSON.stringify({ error: why }) + "\n");
+      out.headers.set("Retry-After", "60");
+      return out;
+    }
+  }
+};
+"##

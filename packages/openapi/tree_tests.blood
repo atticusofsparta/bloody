@@ -41,3 +41,19 @@ test "a file that cannot be read says where" {
     let _ = read_tree("{\n  \"a\": 1,\n  oops\n}") catch { bloody.Error { message, .. } => { said = message.clone(); new_tree() } }
     assert said == "is not JSON: something is wrong in line 3"
 }
+
+test "a published file has no notes of its author" {
+    let api = parse("# A note\nopenapi: 3.0.0\nx-internal: ask Kim\npaths:\n  /a:\n    get:\n      x-owner: team\n      x-codeSamples: [{lang: sh, source: x}]\n      responses:\n        '200':\n          headers: {x-left: {schema: {type: integer}}}\n          content:\n            application/json:\n              example: {x-kept: 1}\n              schema: {type: object, properties: {x-id: {type: string, x-secret: 1}}}\n", "api", Options {})
+    let text = public_json(api.tree)
+    assert text == "{\"openapi\":\"3.0.0\",\"paths\":{\"/a\":{\"get\":{\"x-codeSamples\":[\n  {\n    \"lang\": \"sh\",\n    \"source\": \"x\"\n  }\n],\"responses\":{\"200\":{\"headers\":{\"x-left\":{\"schema\":{\"type\":\"integer\"}}},\"content\":{\"application/json\":{\"example\":{\n  \"x-kept\": 1\n},\"schema\":{\"type\":\"object\",\"properties\":{\"x-id\":{\"type\":\"string\"}}}}}}}}}}}\n"
+}
+
+test "the pages of an API lead to its description" {
+    let site = bloody.Site { theme: bloody.Theme.plain(), root: "/x" }
+    add_text(mut site, "a.yaml", "openapi: 3.0.0\ninfo: {title: Pets}\nservers: [{url: 'https://pets.example/v1'}]\npaths: {/a: {get: {responses: {}}}}\n", "(guide)/pets", Options {})
+    assert site.apis.len() == 1 && site.apis[0].url == "/docs/pets.json" && site.apis[0].page == "/docs/pets" && site.apis[0].title == "Pets" && site.apis[0].server == "https://pets.example/v1"
+    assert site.files.any(|file| file.path == "(guide)/pets/index.md" && file.text.contains("[OpenAPI](/x/docs/pets.json)"))
+    let quiet = bloody.Site { theme: bloody.Theme.plain() }
+    add_text(mut quiet, "a.yaml", "openapi: 3.0.0\npaths: {/a: {get: {responses: {}}}}\n", "pets", Options { publish: false })
+    assert quiet.apis.len() == 0 && !quiet.files[0].text.contains("OpenAPI]")
+}

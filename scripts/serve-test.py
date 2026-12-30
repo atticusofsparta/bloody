@@ -157,6 +157,40 @@ def noise():
     assert call("search_docs", {"query": "a " * 999})["content"][0]["text"]
 
 
+def for_programs():
+    """What a program that reads the site for somebody asks, and that one answer leads to the next."""
+    status, head, listed = get(b"/llms.txt")
+    assert status == 200 and listed.startswith(b"# ")
+    assert b'</llms.txt>; rel="describedby"' in get(page)[1]
+    status, head, markdown = get(page, b"Accept: text/markdown\r\n")
+    assert status == 200 and b"Content-Type: text/markdown" in head and markdown == get(page + b".md")[2]
+    status, head, lost = get(b"/docs/no-such-page", b"Accept: text/markdown\r\n")
+    assert status == 404 and len(lost) < 1000 and b"/llms.txt" in lost
+    # The files under /.well-known: each is JSON, and a page of another site may read it.
+    known = {}
+    for name in ["mcp.json", "mcp/server-card.json", "ai-catalog.json", "api-catalog", "agent-skills/index.json"]:
+        status, head, body = get(f"/.well-known/{name}".encode())
+        if status == 404:
+            continue
+        assert status == 200 and b"json" in head and b"Access-Control-Allow-Origin: *" in head, (name, head)
+        known[name] = json.loads(body)
+    server_at = next(iter(known["mcp.json"]["mcpServers"].values()))["url"]
+    assert known["mcp/server-card.json"]["remotes"][0]["url"] == server_at
+    here = lambda url: re.sub(r"^https?://[^/]+", "", url).encode()
+    for entry in known.get("ai-catalog.json", {}).get("entries", []):
+        assert get(here(entry["url"]))[0] == 200, entry
+    for link in known.get("api-catalog", {}).get("linkset", []):
+        json.loads(get(here(link["service-desc"][0]["href"]))[2])
+    for skill in known.get("agent-skills/index.json", {}).get("skills", []):
+        assert get(here(skill["url"]))[0] == 200, skill
+    # The same search in three forms.
+    first = json.loads(get(b"/api/search?q=start+a+site&limit=1")[2])["results"][0]["url"]
+    status, head, found = get(b"/.well-known/search?q=start+a+site")
+    assert status == 200 and b"Content-Type: text/markdown" in head and first.split("#")[0].encode() in found
+    assert first.split("#")[0] in call("search_docs", {"query": "start a site"})["content"][0]["text"]
+    print(f"serve-test: programs find {', '.join(known)}")
+
+
 def crowded():
     """Callers that rest, that drip and that do not take their answer hold up no other."""
     before = memory(server)
@@ -253,7 +287,7 @@ server = start([program, "serve", folder, "--port", str(port)])
 try:
     text = get(page)[2]
     assert text.rstrip().endswith(b"</html>")
-    for check in [same_answers, refused, noise, crowded, told_to_stop]:
+    for check in [same_answers, refused, noise, for_programs, crowded, told_to_stop]:
         check()
 finally:
     if server.poll() is None:

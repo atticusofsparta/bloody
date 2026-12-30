@@ -507,6 +507,7 @@ priv fn push_list(mut out: str, rows: Vec<Row>, depth: u64, l: Labels) {
             for choice in row.choices { values.push("`${choice.value}`") }
             facts.push("${if values.len() > 1 { l.one_of } else { l.always }} ${std.text.join(values, " ")}")
         }
+        if row.example.len() > 0 { facts.push("${l.example} `${row.example}`") }
         if facts.len() > 0 { out.push(" (${std.text.join(facts, ", ")})") }
         if row.doc.len() > 0 { out.push(": ${row.doc.replace("\n", " ")}") }
         out.push("\n")
@@ -562,12 +563,15 @@ priv fn auth_markdown(p: bloody.Props) -> str {
     let out = ""
     for way in access.ways {
         let words: Vec<str> = []
+        // What each key is for, where a token comes from and what it has to allow, under it.
+        let more = ""
         for key in way.keys {
-            let scopes: Vec<str> = []
-            for scope in key.scopes { scopes.push("`${scope.value}`") }
-            words.push("${key.title} ${place_of(key, l)}${if scopes.len() > 0 { ": ${std.text.join(scopes, " ")}" } else { "" }}")
+            words.push("${key.title} ${place_of(key, l)}")
+            if key.doc.len() > 0 { more.push("  - ${bloody.html.squash(key.doc)}\n") }
+            for link in key.links { more.push("  - ${link.value}: <${link.doc}>\n") }
+            for scope in key.scopes { more.push("  - `${scope.value}`${if scope.doc.len() > 0 { ": ${bloody.html.squash(scope.doc)}" } else { "" }}\n") }
         }
-        out.push(if words.len() == 0 { "- ${l.no_key}\n" } else { "- ${std.text.join(words, " ${l.and} ")}\n" })
+        out.push(if words.len() == 0 { "- ${l.no_key}\n" } else { "- ${std.text.join(words, " ${l.and} ")}\n$more" })
     }
     out
 }

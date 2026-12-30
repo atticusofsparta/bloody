@@ -61,5 +61,5 @@ and the rest. https://bloodydocs.com/docs/writing/languages.md
 `bloody build` writes `out`, which any host for static files can serve. Do not publish without being asked to.
 
 - Every host, with what to write for each: https://bloodydocs.com/docs/deploy.md
-- For agents, `bloody hosting vercel`, `cloudflare` or `netlify` prints rules with which that host sends Markdown to who asks for it.
+- For agents, `bloody hosting vercel`, `cloudflare` or `netlify` prints rules with which that host sends Markdown to who asks for it. With `--mcp` it prints a function that is an MCP server and a search there; set `"serve": { "online": true }` too, and only where that function or `bloody serve` runs.
 - `skills` names a folder of skills to publish with the site. https://bloodydocs.com/docs/language-models.md
