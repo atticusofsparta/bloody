@@ -276,8 +276,17 @@ priv fn adoc_grid(move cells: Vec<AdocCell>, columns: u64, mut short: bool, mut 
     out
 }
 
-/// Writes the table between the lines `at` and `end`.
+/// Writes the table between the lines `at` and `end`. A line of it that is a comment is none of its text.
 priv fn adoc_table(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, at: u64, end: u64, move m: AdocAttrs) {
+    let own: Vec<Row> = []
+    for i in at..end {
+        let line: view str = src[rows[i].start..rows[i].end]
+        if i == at || !line.starts_with("//") || line.starts_with("///") { own.push(rows[i]) }
+    }
+    adoc_push_table(mut a, opts, src, own, 0, own.len(), m)
+}
+
+priv fn adoc_push_table(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, at: u64, end: u64, move m: AdocAttrs) {
     let opener: view str = src[rows[at].start..rows[at].end]
     let line = rows[at].line
     let about = if m.list_line > 0 { m.list_line } else { line }
