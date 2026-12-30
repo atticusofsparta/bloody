@@ -9,6 +9,12 @@ priv fn as_table(p: bloody.Props) -> str {
     "TABLE ${p.label} $n ${p.source.trim()}${p.body.trim()}"
 }
 
+priv fn as_list(p: bloody.Props) -> str {
+    let out = "${p.label}: ${p.source.trim()}"
+    for part in p.parts { out.push(" ${part.target}") }
+    out
+}
+
 priv fn as_word(p: bloody.Props) -> str {
     "<${p.label}>"
 }
@@ -34,6 +40,19 @@ priv fn plain(src: str) -> str {
 test "plain Markdown stays as it was written" {
     let text = "Some *text*, `code` and \\`more\\`.\n\n- one\n  - two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n1. x\n\n   ```sh\n   ls\n     -a\n   ```\n\n> quoted\n"
     assert plain(text) == text
+}
+
+test "a link whose words go over two lines leads where it should" {
+    assert plain("See [the\npage](./usage.md#top) and\nmore.\n") == "See [the\npage](/docs/guide/usage#top) and\nmore.\n"
+}
+
+test "a component is given the text its label names, and whole addresses" {
+    let options = Options {
+        base_url: "/docs", file: "guide/install.md",
+        components: [bloody.Component { name: "fact", render: bloody.markdown.as_html, part: "to", data: [bloody.Attr { name: "size", value: "Three." }], markdown: .Some(bloody.markdown.as_list) }],
+    }
+    assert to_markdown("::fact[size]\n", options) == "size: Three.\n"
+    assert to_markdown(":::fact[size]\n::to[Use](./usage.md)\n:::\n", options) == "size: Three. /docs/guide/usage\n"
 }
 
 test "callouts become quotes" {
