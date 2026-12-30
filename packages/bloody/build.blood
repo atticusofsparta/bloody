@@ -180,7 +180,11 @@ pub fn Site.stylesheet(site: Site) -> str {
 
 /// What the renderer needs to know to render the pages of `src`: everything but the page's file.
 priv fn render_options(site: Site, src: Source) -> bloody.markdown.Options {
+    let titles: Map<str, str> = Map.new()
+    // Only AsciiDoc has links that read as the title of the page they lead to.
+    if has_asciidoc(src) { for page in src.pages { titles.insert(page.url.clone(), page.title.clone()) } }
     bloody.markdown.Options {
+        titles,
         base_url: src.base_url.clone(),
         components: site.all_components(),
         views: src.views.clone(),
@@ -197,7 +201,7 @@ priv fn render_options(site: Site, src: Source) -> bloody.markdown.Options {
 priv fn moved_pages(src: Source) -> Map<str, str> {
     let out: Map<str, str> = Map.new()
     for page in src.pages {
-        for file in [page.file[0..page.file.len() - 3].clone(), page.path.clone()] {
+        for file in [page.file[0..page.file.len() - bloody.markdown.page_ending(page.file)].clone(), page.path.clone()] {
             let made = bloody.markdown.resolve_link("${leaf_of(file)}.md", "$file.md", src.base_url)
             if made != page.url && src.find(made) is .None { out.insert(made, page.url.clone()) }
         }
@@ -205,7 +209,7 @@ priv fn moved_pages(src: Source) -> Map<str, str> {
     out
 }
 
-/// Renders the Markdown of the page at `index`.
+/// Renders the text of the page at `index`.
 pub fn Site.render(site: Site, src: Source, index: u64) -> bloody.markdown.Rendered {
     let opts = render_options(site, src)
     opts.file = src.pages[index].file.clone()

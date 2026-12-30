@@ -8,12 +8,15 @@ pub struct Found {
     /// Relative to the content folder.
     pub file: str
     /// `file` without its language: `guide/install.md` for `guide/install.de.md` and for
-    /// `de/guide/install.md`.
+    /// `de/guide/install.md`. A page in AsciiDoc is called as if it were Markdown here, since a page can
+    /// be translated from one to the other.
     pub path: str
     /// The language it is in: the default one unless its name or first folder says otherwise.
     pub lang: str
     pub text: str
     pub generated: bool = false
+    /// Whether `text` has files in it that the page includes, so that its lines are not those of `file`.
+    pub joined: bool = false
 }
 
 /// What the content folder and the site's own files hold.
@@ -147,27 +150,32 @@ priv fn leaf_of(path: str) -> str {
 /// with `_` or `.` are neither.
 priv fn is_content(name: str) -> bool {
     if name.starts_with(".") || name.starts_with("_") { return false }
-    name.ends_with(".md") || name == "meta.json" || (name.starts_with("meta.") && name.ends_with(".json"))
+    is_page_file(name) || name == "meta.json" || (name.starts_with("meta.") && name.ends_with(".json"))
 }
+
+/// Whether `name` is what the file of a page is called: it is Markdown or AsciiDoc.
+priv fn is_page_file(name: str) -> bool { bloody.markdown.page_ending(name) > 0 }
 
 /// Reads every page and `meta.json` under `root`, appending them to `out`. In a folder whose name
 /// starts with `_`, or in one inside it, `aside` is set and there are no pages.
-priv fn read_folder(root: str, rel: str, aside: bool, mut out: Content, mut texts: Texts) needs { std.sys.Fs } fails { Error } {
+priv fn read_folder(site: Site, rel: str, aside: bool, mut out: Content, mut texts: Texts) needs { std.sys.Fs } fails { Error } {
+    let root = site.content
     for entry in list_dir(join_path(root, rel))? {
         if entry.name.starts_with(".") { continue }
         let file = join_path(rel, entry.name)
         if entry.kind is .Dir {
-            read_folder(root, file, aside || entry.name.starts_with("_"), mut out, mut texts)?
+            read_folder(site, file, aside || entry.name.starts_with("_"), mut out, mut texts)?
         } else if is_content(entry.name) {
             if aside { continue }
             let path = join_path(root, file)
             let text = text_from(path, mut texts)?
             // Only a page has lines that include.
-            if entry.name.ends_with(".md") { text = bloody.markdown.expand_noting(text, path, mut out.included) }
-            out.files.push(Found { file, path: "", lang: "", text })
+            let whole = if is_page_file(entry.name) { bloody.markdown.expand_page(text, path, including_of(site), mut out.included) } else { text.clone() }
+            let joined = whole.len() != text.len()
+            out.files.push(Found { file, path: "", lang: "", text: whole, joined })
         } else if unread_page(entry.name) is .Some(why) {
             if !aside { out.notes.push(Error { path: join_path(root, file), message: why }) }
-        } else if !entry.name.ends_with(".md") {
+        } else if !is_page_file(entry.name) {
             out.media.push(file)
         }
     }
@@ -176,8 +184,11 @@ priv fn read_folder(root: str, rel: str, aside: bool, mut out: Content, mut text
 /// What to say of a file that somebody may take for a page, and that is not read as one.
 priv fn unread_page(name: str) -> Option<str> {
     if name.starts_with("_") { return .None }
-    if name.ends_with(".mdx") { return .Some("is not read, because pages are `.md` files: rename it, and write its components the way Bloody does, such as `:::tip`") }
-    if name.ends_with(".markdown") { return .Some("is not read, because pages are `.md` files: rename it") }
+    if name.ends_with(".mdx") { return .Some("is not read, because pages are `.md` or `.adoc` files: rename it to `.md`, and write its components the way Bloody does, such as `:::tip`") }
+    if name.ends_with(".markdown") { return .Some("is not read, because pages are `.md` or `.adoc` files: rename it to `.md`") }
+    for ending in [".asc", ".ad"] {
+        if name.ends_with(ending) { return .Some("is not read: a page in AsciiDoc is an `.adoc` file. Rename it") }
+    }
     .None
 }
 
@@ -192,7 +203,7 @@ priv fn read_again(site: Site, mut texts: Texts) -> Content needs { std.sys.Fs }
     let content = Content {}
     // A site may be made of its own files alone.
     if file_exists(site.content) {
-        read_folder(site.content, "", false, mut content, mut texts)?
+        read_folder(site, "", false, mut content, mut texts)?
     } else if site.files.len() == 0 && site.routes.len() == 0 {
         fail nothing_yet(site, "is not there, so the site has no pages.")
     }
@@ -213,8 +224,9 @@ priv fn read_again(site: Site, mut texts: Texts) -> Content needs { std.sys.Fs }
             fail Error { path: join_path(site.content, f.path), message: "is written twice: in the content folder and by the program, or twice by the program" }
         }
         seen.insert(f.path.clone(), true)
-        let text = if f.path.ends_with(".md") { bloody.markdown.expand_noting(f.text, join_path(site.content, f.path), mut content.included) } else { f.text.clone() }
-        files.push(Found { file: f.path.clone(), path: "", lang: "", text, generated: true })
+        let text = if is_page_file(f.path) { bloody.markdown.expand_page(f.text, join_path(site.content, f.path), including_of(site), mut content.included) } else { f.text.clone() }
+        let joined = text.len() != f.text.len()
+        files.push(Found { file: f.path.clone(), path: "", lang: "", text, generated: true, joined })
     }
     for f in mut files {
         let (path, lang) = split_language(site, f.file)
@@ -226,8 +238,9 @@ priv fn read_again(site: Site, mut texts: Texts) -> Content needs { std.sys.Fs }
     content
 }
 
-/// Takes the language off `file`: a first folder named after one, or `.de` before the extension.
-priv fn split_language(site: Site, file: str) -> (str, str) {
+/// Takes the language off `written`: a first folder named after one, or `.de` before the extension.
+priv fn split_language(site: Site, written: str) -> (str, str) {
+    let file = bloody.markdown.as_markdown(written)
     for locale in site.locales {
         let code = locale.code
         if file.starts_with("$code/") { return (file[code.len() + 1..].clone(), code.clone()) }
@@ -457,9 +470,10 @@ priv fn picture_url(site: Site, base_url: str, file: str, image: str) -> str {
     address_of(base_url, from_folder(parent_of(file), image))
 }
 
-/// Reads the page `f`, whose path without its language and `.md` is `path`.
+/// Reads the page `f`, whose path without its language and its ending is `path`.
 priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
     let file = join_path(site.content, f.file)
+    let asciidoc = bloody.markdown.is_asciidoc(f.file)
     let doc = try {
         split_frontmatter(f.text)?
     } catch {
@@ -469,8 +483,20 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
     let title = plain_title(site, fm.title, file, line_with(f.text, "title:"))?
     let description = plain_title(site, fm.description, file, line_with(f.text, "description:"))?
     let body = doc.body
+    if asciidoc {
+        fm = Frontmatter { title, description, ..fm }
+        fm = try {
+            with_header(site, f, fm, body, doc.line)?
+        } catch {
+            // What the page includes above that line has lines of its own.
+            BadFrontmatter { line, message } => fail Error { path: if f.joined { file } else { "$file:$line" }, message },
+        }
+        title = fm.title.clone()
+        description = fm.description.clone()
+    }
     if title.len() == 0 {
-        let (heading, rest) = split_heading(body)
+        // The header of a page in AsciiDoc has been read, and stays in its text.
+        let (heading, rest) = if asciidoc { ("", body.clone()) } else { split_heading(body) }
         if heading.len() > 0 {
             title = plain_title(site, heading, file, line_with(f.text, "# "))?
             body = rest
@@ -823,10 +849,15 @@ priv fn note_unlisted(mut ld: Loader, listing: Listing, mentioned: Map<str, bool
         if key == index || mentioned.contains(key) || !shows_pages(ld, key) { continue }
         let name = leaf_of(if key.ends_with("/") { key[0..key.len() - 1].clone() } else { key.clone() })
         ld.notes.push(Error {
-            path: join_path(ld.content, if key.ends_with("/") { key.clone() } else { "$key.md" }),
+            path: join_path(ld.content, if key.ends_with("/") { key.clone() } else { file_of(ld, key) }),
             message: "is not in `pages` of the `meta.json` beside it, so the sidebar leaves it out: add `$name` there, or `!$name` to say that it is meant",
         })
     }
+}
+
+/// The file of the page at the path `key`.
+priv fn file_of(ld: Loader, key: str) -> str {
+    if ld.parsed_at.lookup(key) is .Some(at) { ld.parsed[at].page.file.clone() } else { "$key.md" }
 }
 
 /// Whether `key`, a page or a folder with a final `/`, has a page to show that no other `meta.json`

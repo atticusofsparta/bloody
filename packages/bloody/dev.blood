@@ -258,19 +258,19 @@ priv fn put_texts(mut s: Server, found: Vec<Change>) -> bool needs { std.sys.Fs 
     let texts: Vec<str> = []
     let pages: Vec<Page> = []
     for one in found {
-        if one.moved || !(one.use is .Content) || !one.path.ends_with(".md") { return false }
+        if one.moved || !(one.use is .Content) || !is_page_file(one.path) { return false }
         let file = one.path[join_path(s.site.content, "-").len() - 1..].clone()
         let .Some(old) = s.texts.kept.lookup(one.path) else { return false }
         let text = read_text(one.path) ?? return false
         // What it includes is looked at again, and the places of its pictures are kept by their size.
-        if text.contains("::include") || old.contains("::include") { return false }
-        let front = settings_of(text) ?? return false
-        if front != (settings_of(old) ?? return false) { return false }
+        if includes(text, file) || includes(old, file) { return false }
+        let front = settings_of(text, file) ?? return false
+        if front != (settings_of(old, file) ?? return false) { return false }
         let was = parse_page(s.site, Found { file: file.clone(), path: "", lang: "", text: old }, file) ?? return false
         let now = parse_page(s.site, Found { file: file.clone(), path: "", lang: "", text: text.clone() }, file) ?? return false
         if now.page.title != was.page.title { return false }
-        let pictures = image_targets(was.page.body)
-        for target in image_targets(now.page.body) {
+        let pictures = pictures_of(s.site, was.page)
+        for target in pictures_of(s.site, now.page) {
             if !pictures.contains(target) { return false }
         }
         texts.push(text)
@@ -287,10 +287,15 @@ priv fn put_texts(mut s: Server, found: Vec<Change>) -> bool needs { std.sys.Fs 
     true
 }
 
-/// The lines of `text` that are settings, before its Markdown.
-priv fn settings_of(text: str) -> str fails { BadFrontmatter } {
+/// The lines of `text`, the page `file`, that say something about it: its front matter, and the header
+/// of a page in AsciiDoc.
+priv fn settings_of(text: str, file: str) -> str fails { BadFrontmatter } {
     let doc = split_frontmatter(text)?
-    text[0..text.len() - doc.body.len()].clone()
+    let from = text.len() - doc.body.len()
+    if !bloody.markdown.is_asciidoc(file) { return text[0..from].clone() }
+    let head = bloody.markdown.read_head(doc.body, bloody.markdown.Options { file: file.clone() })
+    for _ in 0..head.length { from = std.num.min(bloody.html.find_or_end(text, "\n", from) + 1, text.len()) }
+    text[0..from].clone()
 }
 
 /// The rendered page at `index` of the source at `which`, rendered now if it changed.
