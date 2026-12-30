@@ -120,7 +120,7 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
       else if (down || up || e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
         menu.open = true;
-        var items = all('.bd-sheet a, .bd-sheet button', menu), at = items.indexOf(doc.activeElement);
+        var items = all('.bd-sheet a, .bd-sheet button, .bd-sheet summary', menu).filter(function (it) { return it.getClientRects().length; }), at = items.indexOf(doc.activeElement);
         var to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : at < 0 ? (down ? 0 : items.length - 1) : (at + (down ? 1 : -1) + items.length) % items.length;
         if (items[to]) items[to].focus();
       }
@@ -374,6 +374,20 @@ pub const LAYOUT_SCRIPT: str = r#"(function () {
         ? navigator.clipboard.write([new ClipboardItem({ 'text/plain': source.then(function (t) { return new Blob([t], { type: 'text/plain' }); }) })])
         : source.then(function (t) { return navigator.clipboard.writeText(t); });
       written.then(function () { say('done', button.dataset.done); }, function () { say('failed', button.dataset.failed); });
+    });
+  });
+
+  // Copy the command that adds the site's MCP server to a program
+  each('.bd-copy-text', function (button) {
+    var note = button.querySelector('small'), usual = note.textContent, timer;
+    function say(words) {
+      note.textContent = words;
+      clearTimeout(timer);
+      timer = setTimeout(function () { note.textContent = usual; }, 1800);
+    }
+    button.addEventListener('click', function () {
+      if (!navigator.clipboard) return say(button.dataset.failed);
+      navigator.clipboard.writeText(button.dataset.copy).then(function () { say(button.dataset.done); }, function () { say(button.dataset.failed); });
     });
   });
 

@@ -45,6 +45,9 @@ pub struct Frontmatter {
     pub redirect_from: Vec<str> = []
     /// What the page says about itself besides in the words of schema.org: JSON-LD.
     pub structured_data: str = ""
+    /// Whether `llms.txt` names the page: `llms: false` leaves it out, and `llms: optional` puts it at the
+    /// end, with what a reader can do without.
+    pub llms: InLlms = .Listed
     /// Every other setting, as it was written, for a theme of your own.
     pub extra: Vec<Attr> = []
 }
@@ -72,7 +75,7 @@ priv enum Setting {
     List(Vec<str>)
 }
 
-priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image imageAlt date searchTitle robots canonical redirectFrom structuredData"
+priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image imageAlt date searchTitle robots canonical redirectFrom structuredData llms"
 
 /// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter is all
 /// Markdown.
@@ -419,6 +422,14 @@ priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fa
         fm.structured_data = setting_text(key, setting, line)?
         let wrong = data_problem(fm.structured_data)
         if wrong.len() > 0 { fail BadFrontmatter { line, message: "`structuredData` $wrong" } }
+    } else if key == "llms" {
+        let text = setting_text(key, setting, line)?
+        fm.llms = match text {
+            "true" => .Listed
+            "false" => .LeftOut
+            "optional" => .Optional
+            _ => fail BadFrontmatter { line, message: "`$key` should be `true`, `false` or `optional`, not `$text`" }
+        }
     } else if key == "tags" {
         fm.tags = setting_list(setting)
     } else if key == "keywords" {

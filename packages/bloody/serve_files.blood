@@ -140,40 +140,33 @@ priv fn between(text: str, before: str, after: str) -> str {
     text[from..bloody.html.find_or_end(text, after, from)].clone()
 }
 
-/// Names the MCP server and search in the files that say how to read the docs. The build does not, since a
-/// static host has neither.
+/// Names the MCP server and search in the files that say how to read the docs. The build does not, unless
+/// `Serve.online` says that the published site has them, since a host for files has neither.
 priv fn tell_of_server(mut h: Hosted) needs { std.sys.Fs } {
-    let mcp = if h.record.mcp.len() > 0 { "${h.record.origin}${h.record.mcp[0]}" } else { "" }
-    let said = ""
-    if mcp.len() > 0 { said.push("To search these docs and read single pages, there is an MCP server at $mcp (streamable HTTP, no sign-in), with the tools `search_docs`, `get_doc` and `list_docs`.") }
-    if h.record.search.len() > 0 {
-        if said.len() > 0 { said.push(" ") }
-        said.push("`GET ${h.record.origin}${h.record.search}?q=words` answers a search as JSON.")
-    }
+    if h.record.online { return }
+    let said = server_said(h.record)
     if said.len() == 0 { return }
     for url in h.record.told.clone() {
         let local = local_to(h, url)
         let text = text_of_file(h, local)
-        // After what the site is, and before the first list.
-        let at = bloody.html.find_or_end(text, "\n## ", 0)
-        if at == text.len() { continue }
-        let more = "${text[0..at]}\n$said\n${text[at..]}"
+        let more = with_server(text, said)
+        if more == text { continue }
         // The home page as Markdown is the same, unless there is a page with a text of its own.
         let home = "${local[0..local.len() - 8]}index.md"
         if text_of_file(h, home) == text { h.changed.insert(home, more.clone()) }
         h.changed.insert(local, more)
     }
     tell_in_skill(mut h, said)
-    if mcp.len() == 0 || h.record.origin.len() == 0 || h.files.contains(MCP_FILE) { return }
-    // The form that programs with an `mcp.json` of their own read.
-    let name = docs_name(h.record.title, h.record.origin)
-    let text = "{\n  \"mcpServers\": {\n    \"$name\": {\n      \"type\": \"http\",\n      \"url\": ${json_text(mcp)},\n      \"transport\": \"streamable-http\"\n    }\n  }\n}\n"
-    h.files.insert(MCP_FILE.clone(), Shelved { path: "", size: text.len(), modified: 0 })
-    h.changed.insert(MCP_FILE.clone(), text)
+    for file in server_files(h.record) {
+        // A file of the site at this address comes first.
+        if h.files.contains(file.path) { continue }
+        h.files.insert(file.path.clone(), Shelved { path: "", size: file.text.len(), modified: 0 })
+        h.changed.insert(file.path.clone(), file.text.clone())
+    }
+    if !h.record.catalog || h.record.mcp.len() == 0 { return }
+    let catalog = text_of_file(h, CATALOG_FILE)
+    if catalog.contains(ENTRIES) { h.changed.insert(CATALOG_FILE.clone(), catalog.replace(ENTRIES, "$ENTRIES${card_entry(h.record)},\n")) }
 }
-
-/// Where a program can look up the site's MCP server. A file of the site at this address comes first.
-priv const MCP_FILE: str = "/.well-known/mcp.json"
 
 /// Adds `said` to the skill that the build made, and its new digest to the list of skills.
 priv fn tell_in_skill(mut h: Hosted, said: str) needs { std.sys.Fs } {
@@ -182,9 +175,7 @@ priv fn tell_in_skill(mut h: Hosted, said: str) needs { std.sys.Fs } {
     let list = "/$SKILLS_AT/index.json"
     let text = text_of_file(h, own)
     if text.len() == 0 { return }
-    // Before the list of pages that it ends with.
-    let at = bloody.html.find_or_end(text, "\n## ", 0)
-    let more = "${text[0..at]}\n$said\n${text[at..]}"
+    let more = with_server(text, said)
     if text_of_file(h, "/skill.md") == text { h.changed.insert("/skill.md", more.clone()) }
     let skills = text_of_file(h, list)
     if skills.len() == 0 { return }
@@ -246,7 +237,8 @@ priv fn file_or_page(mut h: Hosted, request: Request, local: str, asked: str) ->
         let url = "${h.record.root}$folder"
         return sent_on(308, "${encoded(if url.len() == 0 { "/" } else { url })}$asked")
     }
-    let kind = content_type(local)
+    let own = well_known_type(local)
+    let kind = if own.len() > 0 { own } else { content_type(local) }
     let keep = if local.starts_with("/assets/search/") || asked.contains("v=") && local.starts_with("/assets/") || has_hash(leaf_of(local)) {
         FOREVER
     } else if kind.starts_with("image/") || kind.starts_with("font/") || kind.starts_with("video/") {
@@ -254,7 +246,10 @@ priv fn file_or_page(mut h: Hosted, request: Request, local: str, asked: str) ->
     } else {
         ASK_AGAIN
     }
-    let more = quiet_line(h.quiet, "${h.record.root}$local")
+    // A program in a page of another site may read these too.
+    let more = if local.starts_with("/.well-known/") { "Access-Control-Allow-Origin: *\r\n" } else { "" }
+    if local == APIS_FILE { more.push("Link: <${h.record.root}$APIS_FILE>; rel=\"api-catalog\"\r\n") }
+    more.push(quiet_line(h.quiet, "${h.record.root}$local"))
     // The Markdown of a page is the page once more.
     if local.ends_with(".md") && h.record.origin.len() > 0 {
         for page in h.record.pages {
@@ -280,6 +275,8 @@ priv fn page_answer(mut h: Hosted, request: Request, twin: str, at: str, markdow
     if h.files.contains("/llms.txt") {
         more.push("Link: <${h.record.root}/llms.txt>; rel=\"describedby\"; type=\"text/markdown\"")
         if twin.len() > 0 { more.push(", <${h.record.root}${encoded(twin)}>; rel=\"alternate\"; type=\"text/markdown\"") }
+        // A site without a home page leads from its top to a page, which says it instead.
+        if at.len() == 0 || h.moves.lookup(if h.record.root.len() > 0 { h.record.root } else { "/" }) == .Some("${h.record.root}$at") { more.push(home_links(h.record.root, h.files.contains(CATALOG_FILE), h.files.contains(APIS_FILE))) }
         more.push("\r\n")
     }
     if !markdown { return by_kind(give(mut h, request, "$at/index.html", Manner { kind: HTML.clone(), keep: ASK_AGAIN.clone(), more })) }

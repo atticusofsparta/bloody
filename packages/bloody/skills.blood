@@ -148,7 +148,7 @@ priv fn docs_skill(site: Site, src: Source) -> Option<Skill> {
     let count: u64 = 0
     for page in src.pages {
         if count == FIRST_PAGES { break }
-        if !page.index || bloody.search.is_aside(page) { continue }
+        if !in_full(src, page) { continue }
         first.push(listed_page(site, page))
         count += 1
     }
@@ -259,13 +259,13 @@ priv fn octal(n: u64, width: u64) -> str {
     out
 }
 
-/// `llms`, the text of an `llms.txt`, with the skills of the site at its end.
+/// `llms`, the text of an `llms.txt`, with the skills of the site after its pages.
 priv fn with_skills(site: Site, llms: str, skills: Vec<Skill>, front: str) -> str {
     if skills.len() == 0 { return llms.clone() }
-    let out = "$llms\n## Skills for agents\n\n"
+    let out = "\n## Skills for agents\n\n"
     for skill in skills {
         let path = if skill.name == front { "/skill.md" } else { "/$SKILLS_AT/${skill.name}/SKILL.md" }
         out.push("- [${skill.name}](${site.full_url(site.in_root(path))}): ${bloody.html.squash(skill.description)}\n")
     }
-    out
+    before_optional(llms, out)
 }

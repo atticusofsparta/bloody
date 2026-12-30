@@ -124,6 +124,7 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloody.Site, page: bloody.P
             out.push_str("</span></a>")
         }
     }
+    push_connect(mut out, site, words)
     if site.edit_address(page).len() > 0 {
         out.push_str("<a class=\"bd-option\" target=\"_blank\" rel=\"noreferrer noopener\" href=\"")
         esc(mut out, site.edit_address(page))
@@ -135,6 +136,44 @@ priv fn push_actions(mut out: std.bytes.Bytes, site: bloody.Site, page: bloody.P
     }
     out.push_str("</div></details></div>")
     push_repository(mut out, site)
+}
+
+/// The part of that menu that gives the site's MCP server to a program that writes code: links that Cursor
+/// and VS Code open, and commands for those that live in a terminal.
+priv fn push_connect(mut out: std.bytes.Bytes, site: bloody.Site, words: bloody.Labels) {
+    if !wants(site, "assistants") { return }
+    let .Some(server) = site.mcp_server() else { return }
+    out.push_str("<details class=\"bd-connect\"><summary class=\"bd-option\">")
+    out.push_str(glyph("plug"))
+    out.push_str("<span>")
+    esc(mut out, words.connect)
+    out.push_str("</span>")
+    out.push_str(glyph("chevron-down"))
+    out.push_str("</summary>")
+    let url = std.bytes.Bytes.new()
+    std.json.push_str(mut url, server.url)
+    let quoted = url.to_str() ?? "\"\""
+    let cursor = "cursor://anysphere.cursor-deeplink/mcp/install?name=${server.name}&config="
+    std.url.encode_component(mut cursor, std.enc.base64_str(std.bytes.of_str("{\"url\":$quoted}"), .Standard))
+    let code = "vscode:mcp/install?"
+    std.url.encode_component(mut code, "{\"name\":\"${server.name}\",\"type\":\"http\",\"url\":$quoted}")
+    for (name, to) in [("Cursor", cursor), ("VS Code", code)] {
+        out.push_str("<a class=\"bd-option\" href=\"")
+        esc(mut out, to)
+        out.push_str("\"><span>$name</span></a>")
+    }
+    for (name, command) in [("Claude Code", "claude mcp add --transport http ${server.name} ${server.url}"), ("Codex", "codex mcp add ${server.name} --url ${server.url}")] {
+        out.push_str("<button type=\"button\" class=\"bd-option bd-copy-text bd-js\" data-copy=\"")
+        esc(mut out, command)
+        out.push_str("\" data-done=\"")
+        esc(mut out, words.copied)
+        out.push_str("\" data-failed=\"")
+        esc(mut out, words.copy_failed)
+        out.push_str("\"><span>$name</span><small aria-live=\"polite\">")
+        esc(mut out, words.copy_command)
+        out.push_str("</small></button>")
+    }
+    out.push_str("</details>")
 }
 
 /// The button beside the page's actions that leads to `Site.github`.

@@ -57,6 +57,7 @@ Download it, then run it.
 | `full` | `true` gives the page the whole width, without that list |
 | `draft` | `true` leaves the page out of the site |
 | `index` | `false` keeps it out of search, the sitemap, feeds, `llms.txt` and search engines. `noindex: true` is the same |
+| `llms` | `false` leaves it out of `llms.txt`, the [list for language models](../language-models.md). `optional` puts it at the end there, with what can be skipped |
 
 The settings are the plain part of YAML: text with or without quotes, `true` and `false`, a list as `[a, b]` or
 one `- item` per line, and `|` or `>` for text over several lines. Put quotes around text that has `: ` in it.

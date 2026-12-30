@@ -136,6 +136,51 @@ pub fn Library.new(move passages: Vec<Passage>) -> Library {
     }
 }
 
+/// The library of `texts` as JSON, for the function that `Site.hosting_function` writes: a host gives it
+/// little time, too little to count the words of every page. It holds the addresses of the pages, how many
+/// passages each has and each of the `texts`, how many words each passage has, and the words with where
+/// they are: how far on from the use before, and twice what it counts there.
+pub fn library_file(texts: Vec<str>) -> str {
+    let l = Library.new(read_passages(texts))
+    let out = std.bytes.Bytes.with_capacity(65536)
+    let counts = std.bytes.Bytes.new()
+    let n: u64 = 0
+    out.push_str("{\"pages\":[")
+    for i in 0..l.passages.len() {
+        if i == 0 || l.passages[i].url != l.passages[i - 1].url {
+            if i > 0 {
+                push_number(mut counts, n)
+                out.push_byte(',')
+            }
+            bloody.html.push_json(mut out, l.passages[i].url)
+            n = 0
+        }
+        n += 1
+    }
+    if n > 0 { push_number(mut counts, n) }
+    out.push_str("],\"counts\":\"")
+    out.push_bytes(counts.view_of())
+    out.push_str("\",\"texts\":\"")
+    for text in texts { push_number(mut out, read_passages([text.clone()]).len()) }
+    out.push_str("\",\"sizes\":\"")
+    for size in l.sizes { push_number(mut out, size.to_u64()) }
+    out.push_str("\",\"words\":")
+    bloody.html.push_json(mut out, std.text.join(l.words, " "))
+    out.push_str(",\"uses\":\"")
+    for k in 0..l.uses.len() {
+        if k > 0 { out.push_byte(' ') }
+        let last: u64 = 0
+        for one in l.uses[k] {
+            if one.count == 0.0 { continue }
+            push_number(mut out, one.at - last)
+            push_number(mut out, (one.count * 2.0).to_u64())
+            last = one.at
+        }
+    }
+    out.push_str("\"}\n")
+    out.into_str() ?? "{}"
+}
+
 /// The passages that answer `question`, the best first, `most` of them. `wanted` says of a page's address
 /// whether it may be among them. No page has more than two, so that one that is about it all leaves
 /// room for others.

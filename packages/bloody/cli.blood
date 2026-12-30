@@ -17,7 +17,8 @@ commands:
             serve a built site in production, with search and an MCP server
   hosting HOST
             write the rules with which a host sends Markdown to who asks for
-            it, and minds redirects: vercel, cloudflare or netlify
+            it, and minds redirects: vercel, cloudflare or netlify. With --mcp,
+            write the function that is the site's MCP server and search there
   dates     write the days that pages changed to a file, for builds without Git
   help      show this text
 
@@ -31,6 +32,7 @@ options:
   --strict         with `check` and `build`: advice and notes are errors too
   --noindex        with `build`: ask search engines to leave the site out, for a
                    preview of it
+  --mcp            with `hosting`: write the function and not the rules
 
 An option's value can also follow `=`, as in --port=4000."
 
@@ -44,6 +46,7 @@ priv struct Args {
     out: str = ""
     /// What `hosting` is asked for.
     target: str = ""
+    mcp: bool = false
     json: bool = false
     strict: bool = false
     noindex: bool = false
@@ -116,11 +119,13 @@ priv fn parse_args(args: Vec<str>) -> Args {
             parsed.strict = true
         } else if arg == "--noindex" {
             parsed.noindex = true
+        } else if arg == "--mcp" {
+            parsed.mcp = true
         } else if arg == "-h" || arg == "--help" {
             parsed.command = "help"
             return parsed
         } else {
-            let meant = nearest(name, ["--port", "--host", "--out", "--json", "--strict", "--noindex", "--help"])
+            let meant = nearest(name, ["--port", "--host", "--out", "--json", "--strict", "--noindex", "--mcp", "--help"])
             parsed.bad = if meant.len() > 0 { "unknown option `$name`; did you mean `$meant`?" } else { "unknown option `$name`" }
             return parsed
         }
@@ -135,6 +140,8 @@ priv fn parse_args(args: Vec<str>) -> Args {
         parsed.bad = "`--strict` is for `check` and `build`"
     } else if parsed.noindex && parsed.command != "build" {
         parsed.bad = "`--noindex` is for `build`"
+    } else if parsed.mcp && parsed.command != "hosting" {
+        parsed.bad = "`--mcp` is for `hosting`"
     }
     parsed
 }
@@ -176,7 +183,7 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
     if args.command == "hosting" {
         // The addresses of folders and the old ones of pages are in the content.
         let sources = try { load_watched(own)? } catch { e => return report([e]) }
-        return hosting_command(own, args.target, sources)
+        return hosting_command(own, args.target, sources, args.mcp)
     }
 
     if args.command == "dates" { return dates_command(own) }
@@ -194,13 +201,23 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
     status
 }
 
-/// Prints the rules for `host`, and says on the side where they go.
-priv fn hosting_command(site: Site, host: str, sources: Vec<Source>) -> u8 needs { std.sys.Stdio } {
+/// Prints the rules for `host`, or with `mcp` the function that answers questions there, and says on the
+/// side where they go.
+priv fn hosting_command(site: Site, host: str, sources: Vec<Source>, mcp: bool) -> u8 needs { std.sys.Stdio } {
     for one in HOSTS {
         if one.0 != host { continue }
-        std.sys.Stdio.write_out(site.hosting(host, sources)) ?? ()
-        std.sys.Stdio.eprintln("bloody: keep this as ${one.1}, such as with `> ${one.1}`")
-        if host == "netlify" { std.sys.Stdio.eprintln("bloody: `hosting netlify-redirects` writes the redirects, for public/_redirects") }
+        let file = if mcp { one.2 } else { one.1 }
+        if file.len() == 0 {
+            std.sys.Stdio.eprintln("bloody: `$host` has no function: `hosting netlify --mcp` writes the one of Netlify")
+            return 1
+        }
+        // On Cloudflare one file is both, and has the redirects too.
+        let own = site.clone()
+        if mcp { own.serve.online = true }
+        std.sys.Stdio.write_out(if mcp && file != one.1 { site.hosting_function(host) } else { own.hosting(host, sources) }) ?? ()
+        std.sys.Stdio.eprintln("bloody: keep this as $file, such as with `> $file`")
+        if host == "netlify" && !mcp { std.sys.Stdio.eprintln("bloody: `hosting netlify-redirects` writes the redirects, for public/_redirects") }
+        if mcp && !site.serve.online { std.sys.Stdio.eprintln("bloody: `serve.online` is not set, so `build` does not write what this reads, and the site names no server") }
         return 0
     }
     std.sys.Stdio.eprintln(if host.len() == 0 { "bloody: say for which host: ${host_names()}" } else { "bloody: there are no rules for `$host`, only for ${host_names()}" })
@@ -349,5 +366,6 @@ test "the command line is parsed" {
     assert parse_args(["check", "--json"]).json && parse_args(["--json", "check"]).bad == "" && parse_args(["build", "--json"]).bad.contains("`check`")
     assert parse_args(["check", "--strict"]).strict && parse_args(["dev", "--strict"]).bad.contains("`build`")
     assert parse_args(["build", "--noindex"]).noindex && parse_args(["check", "--noindex"]).bad.contains("`build`")
+    assert parse_args(["hosting", "vercel", "--mcp"]).mcp && parse_args(["build", "--mcp"]).bad.contains("`hosting`")
     assert parse_args(["hosting", "vercel"]).target == "vercel" && parse_args(["hosting", "a", "b"]).bad.contains("unexpected `b`")
 }
