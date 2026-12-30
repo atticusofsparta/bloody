@@ -1,0 +1,1138 @@
+/// The blocks of an AsciiDoc page: sections, paragraphs, and what stands between two lines that are the
+/// same. What can hold blocks is read by the same functions again, with the lines it holds.
+namespace bloody.markdown
+
+/// What the blocks being read stand in.
+@derive(Copy, Eq)
+priv enum AdocWhere {
+    /// The page, or a component in it: a section can start here.
+    Page
+    /// Another block or the cell of a table.
+    Block
+    /// An item of a list.
+    Item
+}
+
+/// The line `row` of `src`.
+priv fn adoc_line(src: str, row: Row) -> view str { src[row.start..row.end] }
+
+/// Reads the blocks in the lines `from` to `to`.
+priv fn adoc_blocks(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, place: AdocWhere) {
+    if a.depth >= DEEPEST {
+        if !a.st.too_deep && from < to {
+            a.st.too_deep = true
+            report_at(mut a.st, rows[from].line, "Blocks stand more than $DEEPEST deep in each other here, so what this one holds is not shown. A line that closes a block may be missing further up.")
+        }
+        return
+    }
+    a.depth += 1
+    let i = from
+    while i < to {
+        let next = adoc_block(mut a, opts, src, rows, i, to, place)
+        i = if next > i { next } else { i + 1 }
+    }
+    a.depth -= 1
+}
+
+/// Whether `line` is brackets that say something about the block after them.
+priv fn adoc_is_list_line(line: str) -> bool {
+    let n = line.len()
+    if n < 2 || line.byte(0) != '[' || line.byte(n - 1) != ']' { return false }
+    if n == 2 { return true }
+    let c = line.byte(1)
+    if c == '[' {
+        if !line.ends_with("]]") { return false }
+        if n == 4 { return true }
+        let inner = line[2..n - 2]
+        return adoc_is_id(inner[0..bloody.html.find_or_end(inner, ",", 0)])
+    }
+    is_word(c) && !is_digit(c) || c == '_' || c == '.' || c == '#' || c == '%' || c == '{' || c == ',' || c == '"' || c == '\'' || c >= 0x80
+}
+
+/// Whether `line` is the title of the block after it.
+priv fn adoc_is_title_line(line: str) -> bool {
+    if line.len() < 2 || line.byte(0) != '.' { return false }
+    let at: u64 = if line.byte(1) == '.' { 2 } else { 1 }
+    at < line.len() && line.byte(at) != '.' && !adoc_blank(line.byte(at))
+}
+
+/// Reads the lines that say something about the block after them, and the blank ones and comments
+/// between. Answers the place of that block.
+priv fn adoc_meta(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, mut m: AdocAttrs) -> u64 {
+    let i = from
+    while i < to {
+        let row = rows[i]
+        if row.end == row.start {
+            i += 1
+            continue
+        }
+        let line: view str = src[row.start..row.end]
+        let c = line.byte(0)
+        if c == 0xEE {
+            let mark = adoc_line_mark(line, 0)
+            if mark == 0 { return i }
+            if mark == ADOC_DEEPER {
+                let now = adoc_offset(a)
+                a.offsets.push(adoc_moved(now, line[3..]))
+            } else if a.offsets.len() > 0 {
+                a.offsets.truncate(a.offsets.len() - 1)
+            }
+            i += 1
+            continue
+        }
+        if c == '/' && line.starts_with("//") {
+            if adoc_fence(line) == .Comment {
+                let end = i + 1
+                while end < to && adoc_line(src, rows[end]) != line { end += 1 }
+                if end >= to { a.st.warnings.push(Remark { line: row.line, text: "This comment is never closed, so all that follows is left out. End it with a line that holds only `$line`." }) }
+                i = end + 1
+                continue
+            }
+            if line.starts_with("///") { return i }
+            i += 1
+            continue
+        }
+        if c == ':' {
+            let after = adoc_header_line(mut a, opts, src, rows, i)
+            if after == i { return i }
+            i = std.num.min(after, to)
+            continue
+        }
+        if c == '[' && adoc_is_list_line(line) {
+            if m.line == 0 { m.line = row.line }
+            m.list_line = row.line
+            if line.starts_with("[[") {
+                let inner = line[2..line.len() - 2]
+                let comma = bloody.html.find_or_end(inner, ",", 0)
+                m.id = inner[0..comma].trim().clone()
+                if comma < inner.len() { m.reftext = inner[comma + 1..].trim().clone() }
+            } else {
+                adoc_read_list(mut m, adoc_fill(a.attrs, line[1..line.len() - 1].clone()), true)
+            }
+            i += 1
+            continue
+        }
+        if c == '.' && adoc_is_title_line(line) {
+            if m.line == 0 { m.line = row.line }
+            m.title = line[1..].clone()
+            i += 1
+            continue
+        }
+        return i
+    }
+    std.num.min(i, to)
+}
+
+/// Reads the block that starts at line `from`. Answers the line after it.
+priv fn adoc_block(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, place: AdocWhere) -> u64 {
+    let m = AdocAttrs {}
+    let i = adoc_meta(mut a, opts, src, rows, from, to, mut m)
+    if i >= to {
+        if m.line > 0 { a.st.warnings.push(Remark { line: m.line, text: "No block follows this line, so what it says is about nothing." }) }
+        return to
+    }
+    adoc_block_with(mut a, opts, src, rows, i, to, place, m)
+}
+
+/// The formats and places of AsciiDoc that `[name]` can ask for, whatever the site's components are
+/// called.
+priv const ADOC_STYLES: str = "source listing literal verse quote example sidebar open pass comment stem latexmath asciimath normal abstract partintro preface appendix glossary bibliography index colophon dedication acknowledgments discrete float horizontal qanda arabic decimal loweralpha upperalpha lowerroman upperroman lowergreek disc circle square none no-bullet unnumbered unstyled NOTE TIP IMPORTANT WARNING CAUTION"
+
+priv fn adoc_is_style(name: str) -> bool {
+    for one in ADOC_STYLES.split(" ") {
+        if one == name { return true }
+    }
+    false
+}
+
+/// The callout that AsciiDoc calls `name`, or empty.
+priv fn adoc_tone(name: str) -> str {
+    match name {
+        "NOTE" => "note"
+        "TIP" => "tip"
+        "IMPORTANT" => "important"
+        "WARNING" => "warning"
+        "CAUTION" => "caution"
+        _ => ""
+    }
+}
+
+/// Reads the block at line `i`, which `m` describes. Answers the line after it.
+priv fn adoc_block_with(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64, to: u64, place: AdocWhere, move m: AdocAttrs) -> u64 {
+    let row = rows[i]
+    let line: view str = src[row.start..row.end]
+    a.st.line = row.line
+    if m.style.len() > 0 && !adoc_is_style(m.style) {
+        let holder = a.holders.len()
+        if holder > 0 && a.holders[holder - 1].part == m.style { return adoc_part_block(mut a, opts, src, rows, i, to, m) }
+        let found = find(opts.components, m.style)
+        if found < opts.components.len() && !opts.components[found].inline { return adoc_called_block(mut a, opts, src, rows, i, to, m, found) }
+    }
+    let kind = adoc_fence(line)
+    if kind != .Nothing {
+        let end = adoc_fence_end(mut a, src, rows, i, to, kind)
+        adoc_fenced(mut a, opts, src, rows, i, end, kind, m)
+        return end + 1
+    }
+    let c = line.byte(0)
+    let indented = c == ' ' || c == '\t'
+    let discrete = m.style == "discrete" || m.style == "float"
+    if !indented {
+        let marks = adoc_section_marks(line)
+        if marks > 0 {
+            adoc_section(mut a, opts, line[marks..].trim().clone(), marks, m, place, discrete)
+            return i + 1
+        }
+        let under = adoc_under(src, rows, i, to)
+        if under > 0 {
+            let depth: u64 = match under {
+                '=' => 1
+                '-' => 2
+                '~' => 3
+                '^' => 4
+                _ => 5
+            }
+            adoc_section(mut a, opts, line.to_owned(), depth, m, place, discrete)
+            return i + 2
+        }
+        if adoc_is_break(line) {
+            a.st.out.push_str(if c == '<' { "<div style=\"break-after: page\"></div>\n" } else { "<hr>\n" })
+            return i + 1
+        }
+        if line.byte(line.len() - 1) == ']' && line.contains("::") && adoc_block_macro(mut a, opts, line, m) { return i + 1 }
+    }
+    let item = adoc_item(line)
+    if item.kind != .Nothing { return adoc_list_block(mut a, opts, src, rows, i, to, m, item) }
+    adoc_paragraph(mut a, opts, src, rows, i, to, place, m, indented)
+}
+
+/// The line that closes the block of `kind` opened at line `i`, or `to` when none does.
+priv fn adoc_fence_end(mut a: Adoc, src: str, rows: Vec<Row>, i: u64, to: u64, kind: AdocFence) -> u64 {
+    let line: view str = src[rows[i].start..rows[i].end]
+    let end = i + 1
+    while end < to && !adoc_closes(adoc_line(src, rows[end]), line, kind) { end += 1 }
+    if end >= to {
+        let close = if kind == .Ticks { "```" } else { line.to_owned() }
+        report_at(mut a.st, rows[i].line, "This block is never closed, so all that follows is part of it. End it with a line that holds only `$close`.")
+    }
+    end
+}
+
+/// How many characters of `line` mark it as the title of a section, or 0 when it is none.
+priv fn adoc_section_marks(line: str) -> u64 {
+    let c = line.byte(0)
+    if c != '=' && c != '#' { return 0 }
+    let n = leading(line, c)
+    if n > 6 || n >= line.len() || !(line.byte(n) == ' ' || line.byte(n) == '\t') || line[n..].trim().len() == 0 { return 0 }
+    n
+}
+
+/// How many characters `text` has.
+priv fn adoc_chars(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 0x80 || b >= 0xC0 { n += 1 }
+    }
+    n
+}
+
+/// The character that underlines line `i` when that is a title written on two lines, or 0.
+priv fn adoc_under(src: str, rows: Vec<Row>, i: u64, to: u64) -> u8 {
+    if i + 1 >= to { return 0 }
+    let under: view str = src[rows[i + 1].start..rows[i + 1].end]
+    if under.len() < 2 { return 0 }
+    let c = under.byte(0)
+    if !(c == '=' || c == '-' || c == '~' || c == '^' || c == '+') || leading(under, c) != under.len() { return 0 }
+    let title: view str = src[rows[i].start..rows[i].end]
+    if title.len() == 0 || title.byte(0) == '.' || adoc_blank(title.byte(0)) || title.len() > under.len() * 4 + 4 { return 0 }
+    let n = adoc_chars(title)
+    if n + 1 < under.len() || n > under.len() + 1 { return 0 }
+    for at in 0..title.len() {
+        if adoc_word_at(title, at) { return c }
+    }
+    0
+}
+
+/// Whether `line` is a rule across the page or the end of one: `'''`, `<<<`, or one of Markdown's.
+priv fn adoc_is_break(line: str) -> bool {
+    let c = line.byte(0)
+    if c == '\'' || c == '<' { return line.len() > 2 && leading(line, c) == line.len() }
+    line == "---" || line == "***" || line == "- - -" || line == "* * *" || line == "___" || line == "_ _ _"
+}
+
+/// The `id` that Asciidoctor gives a section that reads `text`.
+priv fn adoc_auto_id(text: str, prefix: str, sep: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 2)
+    out.push_str(prefix)
+    let start = out.len()
+    let low = bloody.html.lower(text)
+    let gap = false
+    let i: u64 = 0
+    while i < low.len() {
+        let b = low.byte(i)
+        let next = i + 1
+        while next < low.len() && low.byte(next) >= 0x80 && low.byte(next) < 0xC0 { next += 1 }
+        if b == ' ' || b == '-' || b == '.' {
+            gap = true
+        } else if adoc_word_at(low, i) {
+            if gap && (out.len() > start || prefix.len() > 0) && !(out.len() == start && prefix.ends_with(sep)) { out.push_str(sep) }
+            gap = false
+            out.push_str(low[i..next])
+        }
+        i = next
+    }
+    out.to_str() ?? ""
+}
+
+/// Writes the section or the heading `title`, whose line starts with `marks` characters that say how
+/// deep it is.
+priv fn adoc_section(mut a: Adoc, opts: Options, move title: str, marks: u64, move m: AdocAttrs, place: AdocWhere, move discrete: bool) {
+    let line = a.st.line
+    // `== Title [[id]]`, and the `==` that may close it.
+    if title.ends_with("]]") {
+        let open = title.rfind("[[") ?? 0
+        let inner = title[open + 2..title.len() - 2].clone()
+        let comma = bloody.html.find_or_end(inner, ",", 0)
+        if open > 0 && title.byte(open - 1) == ' ' && adoc_is_id(inner[0..comma]) {
+            m.id = inner[0..comma].clone()
+            if comma < inner.len() { m.reftext = inner[comma + 1..].trim().clone() }
+            title = title[0..open].trim().clone()
+        }
+    }
+    let end = "=".repeat(marks)
+    if title.ends_with(" $end") { title = title[0..title.len() - marks].trim().clone() }
+    let depth = marks.to_i64() - 1 + adoc_offset(a)
+    if depth < 1 && !discrete {
+        if adoc_get(a, "doctype") != "book" { report_at(mut a.st, line, "A page has one title, on its first line. Start a section with `==`, or include a page that has a title of its own with `leveloffset=+1`.") }
+        depth = 1
+    }
+    let level: u64 = if depth < 1 { 1 } else if depth > 5 { 5 } else { depth.to_u64() }
+    if place != .Page && !discrete && a.holders.len() == 0 {
+        a.st.warnings.push(Remark { line, text: "A section cannot start inside a block or a list, so this is a heading and no part of the page's contents. Write `[discrete]` above it if that is what you mean." })
+        discrete = true
+    }
+    let shown = adoc_words_of(mut a, opts, title, line)
+    let text = heading_text(adoc_with_plain_refs(mut a, opts, shown))
+    let number = if discrete { "" } else { adoc_number_of(mut a, m.style, level) }
+    if !discrete { a.books = m.style == "bibliography" }
+    let own = m.id.len() > 0
+    let base = m.id.clone()
+    if !own { base = if a.attrs.contains("idprefix") || a.attrs.contains("idseparator") { adoc_auto_id(text, adoc_lookup(a, "idprefix", "_"), adoc_lookup(a, "idseparator", "_")) } else { slug(text) } }
+    if base.len() == 0 { base = "section" }
+    let twice = own && a.st.ids.contains(base)
+    let id = free_id(mut a.st.ids, base)
+    if !discrete { adoc_remember(mut a, id, text) }
+    let label = if number.len() == 0 { "" } else if number.starts_with("*") { "${adoc_get(a, "appendix-refsig")} ${number[1..]}" } else { "${adoc_get(a, "section-refsig")} ${number}" }
+    a.refs.insert(id.clone(), AdocPlace { text: if m.reftext.len() > 0 { adoc_words_of(mut a, opts, m.reftext, line) } else { shown.clone() }, label: label.trim().clone() })
+    let most = std.num.parse_u64(adoc_get(a, "toclevels")) ?? 5
+    let flags = ""
+    if discrete || adoc_role(m, "notoc") || level > most { flags.push("h") }
+    if adoc_option(m, "notitle") { flags.push("o") }
+    if adoc_role(m, "step") || adoc_option(m, "step") { flags.push("s") }
+    if twice { flags.push("d$line") }
+    let out = "<h${level + 1} id=\"${bloody.html.escape(id)}\""
+    if flags.len() > 0 { out.push(" data-bd=\"$flags\"") }
+    let roles: Vec<str> = []
+    for r in m.roles { if r != "notoc" && r != "step" { roles.push(r.clone()) } }
+    if roles.len() > 0 { out.push(" class=\"${bloody.html.escape(std.text.join(roles, " "))}\"") }
+    out.push(">")
+    if number.len() > 0 { out.push(if number.starts_with("*") { "${adoc_get(a, "appendix-caption")} ${number[1..]}: " } else { "$number. " }) }
+    a.st.out.push_str(out)
+    a.st.out.push_str(shown)
+    a.st.out.push_str("</h${level + 1}>\n")
+}
+
+/// What the attribute `name` is, or `other` when it is not set.
+priv fn adoc_lookup(a: Adoc, name: str, other: str) -> str { a.attrs.lookup(name) ?? other.clone() }
+
+/// `html` without the marks of references, whose text is not known yet.
+priv fn adoc_with_plain_refs(mut a: Adoc, opts: Options, html: str) -> str {
+    if html.contains("\u{E005}") { adoc_with_links(mut a, opts, html.clone()) } else { html.clone() }
+}
+
+/// Notes the section `id` under the name that Asciidoctor gives it and under its title, `text`.
+priv fn adoc_remember(mut a: Adoc, id: str, text: str) {
+    let auto = adoc_auto_id(text, "_", "_")
+    let n: u64 = 2
+    let name = auto.clone()
+    while a.autos.contains(name) && n < 1000 {
+        name = "${auto}_$n"
+        n += 1
+    }
+    a.autos.insert(name, id.clone())
+    let title = bloody.html.squash(text)
+    if !a.titles.contains(title) { a.titles.insert(title, id.clone()) }
+}
+
+/// The number of the next section of `level` when they are numbered, or empty. That of an appendix
+/// starts with a star.
+priv fn adoc_number_of(mut a: Adoc, style: str, level: u64) -> str {
+    let plain = style.len() == 0 || style == "appendix"
+    let all = adoc_get(a, "sectnums") == "all"
+    let on = a.attrs.contains("sectnums") || a.attrs.contains("numbered")
+    if style == "appendix" && level == 1 {
+        if !a.appendix {
+            a.appendix = true
+            a.numbers[1] = 0
+        }
+    } else if level == 1 && a.appendix {
+        a.appendix = false
+    } else if !on || (!plain && !all) {
+        return ""
+    }
+    if !on && !(style == "appendix" && level == 1) { return "" }
+    a.numbers[level] += 1
+    for deeper in level + 1..a.numbers.len() { a.numbers[deeper] = 0 }
+    if level > (std.num.parse_u64(adoc_get(a, "sectnumlevels")) ?? 3) && !(a.appendix && level == 1) { return "" }
+    let out = ""
+    for at in 1..level + 1 {
+        if at > 1 { out.push(".") }
+        if at == 1 && a.appendix {
+            let letter = std.bytes.Bytes.new()
+            letter.push_byte('A' + (std.num.min(a.numbers[1], 26) - 1).to_u8())
+            out.push(letter.to_str() ?? "A")
+        } else {
+            out.push("${a.numbers[at]}")
+        }
+    }
+    if style == "appendix" && level == 1 { "*$out" } else { out }
+}
+
+/// Lines `from` to `to` as one text. With `prose`, comments are left out, and so are the blanks a line
+/// starts with.
+priv fn adoc_text(src: str, rows: Vec<Row>, from: u64, to: u64, prose: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let first = true
+    for i in from..to {
+        let line: view str = src[rows[i].start..rows[i].end]
+        if prose && line.starts_with("//") && !line.starts_with("///") { continue }
+        if !first { out.push_byte('\n') }
+        first = false
+        if prose { out.push_str(line.trim_start()) } else { out.push_str(line) }
+    }
+    out.into_str() ?? ""
+}
+
+/// `text` without the blanks that all its lines start with, and with `indent` in their place.
+priv fn adoc_indented(text: str, indent: u64) -> str {
+    let lines = text.split("\n")
+    let least: u64 = 1000000
+    for line in lines {
+        if line.trim().len() == 0 { continue }
+        let n: u64 = 0
+        while n < line.len() && (line.byte(n) == ' ' || line.byte(n) == '\t') { n += 1 }
+        if n < least { least = n }
+    }
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let first = true
+    for line in lines {
+        if !first { out.push_byte('\n') }
+        first = false
+        if line.trim().len() == 0 { continue }
+        for _ in 0..indent { out.push_byte(' ') }
+        out.push_str(line[least..])
+    }
+    out.into_str() ?? ""
+}
+
+/// Notes what the block that `m` describes is called, for references to it, and gives the `title` it
+/// shows, as HTML. `kind` is what it is counted as, such as `figure`, or empty.
+priv fn adoc_titled(mut a: Adoc, opts: Options, m: AdocAttrs, kind: str) -> str {
+    let line = if m.line > 0 { m.line } else { a.st.line }
+    let title = if m.title.len() > 0 { adoc_words_of(mut a, opts, m.title, line) } else { "" }
+    let label = ""
+    let caption = ""
+    if title.len() > 0 && kind.len() > 0 {
+        if adoc_has(m, "caption") {
+            caption = bloody.html.escape(adoc_named(m, "caption"))
+        } else if a.attrs.contains("caption") {
+            caption = adoc_get(a, "caption")
+        } else {
+            let word = adoc_get(a, "$kind-caption")
+            if word.len() > 0 {
+                let n = adoc_count(mut a, "$kind-number", "")
+                label = "$word $n"
+                caption = "$label. "
+            }
+        }
+    }
+    if m.id.len() > 0 {
+        let text = if m.reftext.len() > 0 { adoc_words_of(mut a, opts, m.reftext, line) } else { title.clone() }
+        a.refs.insert(m.id.clone(), AdocPlace { text, label })
+    }
+    "$caption$title"
+}
+
+/// Writes `title` as the line above a block, when it has one.
+priv fn adoc_push_title(mut a: Adoc, title: str) {
+    if title.len() == 0 { return }
+    a.st.out.push_str("<p class=\"bd-block-title\">")
+    a.st.out.push_str(title)
+    a.st.out.push_str("</p>\n")
+}
+
+/// Writes a place for a reference to `id` to lead to.
+priv fn adoc_push_anchor(mut a: Adoc, id: str) {
+    if id.len() > 0 { a.st.out.push_str("<span id=\"${bloody.html.escape(id)}\"></span>\n") }
+}
+
+/// The classes of a block: `own`, then the roles that `m` gives it.
+priv fn adoc_classes(m: AdocAttrs, own: str) -> str {
+    let roles: Vec<str> = []
+    if own.len() > 0 { roles.push(own.clone()) }
+    for r in m.roles { roles.push(r.clone()) }
+    adoc_marks(m.id, roles)
+}
+
+/// Writes the block that stands between the lines `at` and `end`.
+priv fn adoc_fenced(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, at: u64, end: u64, kind: AdocFence, move m: AdocAttrs) {
+    let opener: view str = src[rows[at].start..rows[at].end]
+    let from = at + 1
+    let to = std.num.min(end, rows.len())
+    let style = m.style.clone()
+    if kind == .Table {
+        adoc_table(mut a, opts, src, rows, at, to, m)
+        return
+    }
+    if kind == .Ticks {
+        // ```` ```ruby ```` names the language, as in Markdown.
+        let info = opener[3..].trim().clone()
+        if info.len() > 0 {
+            let comma = bloody.html.find_or_end(info, ",", 0)
+            let lang = info[0..comma].trim()
+            m.pos = ["source", lang.clone()]
+            if comma < info.len() && info[comma + 1..].contains("linenums") { m.options.push("linenums") }
+        }
+        m.style = "source"
+        adoc_code(mut a, opts, m, adoc_text(src, rows, from, to, false), rows[at].line)
+        return
+    }
+    if adoc_tone(style).len() > 0 && (kind == .Example || kind == .Open) {
+        adoc_admonition(mut a, opts, src, rows, from, to, m)
+        return
+    }
+    // The style may ask for another block than the lines around it say.
+    let wanted = match style {
+        "source" | "listing" | "literal" | "verse" | "quote" | "example" | "sidebar" | "open" | "pass" | "comment" | "stem" | "latexmath" | "asciimath" | "abstract" | "partintro" => style.clone()
+        _ => ""
+    }
+    let own = match kind {
+        .Example => "example"
+        .Listing => "listing"
+        .Literal => "literal"
+        .Open => "open"
+        .Sidebar => "sidebar"
+        .Pass => "pass"
+        _ => "quote"
+    }
+    let fits = match kind {
+        .Open => true
+        .Example => wanted == "example" || wanted == "abstract"
+        .Listing => wanted == "listing" || wanted == "source" || wanted == "literal"
+        .Literal => wanted == "literal" || wanted == "source" || wanted == "listing" || wanted == "verse"
+        .Pass => wanted == "pass" || wanted == "stem" || wanted == "latexmath" || wanted == "asciimath"
+        .Quote => wanted == "quote" || wanted == "verse"
+        _ => wanted == own
+    }
+    if wanted.len() > 0 && !fits {
+        a.st.warnings.push(Remark { line: m.list_line, text: "`[$style]` does not go with a block between `$opener` lines, so it is read as `[$own]`. Between two lines of `--` it does." })
+        wanted = ""
+    } else if style.len() > 0 && wanted.len() == 0 {
+        adoc_note_style(mut a, opts, m)
+    }
+    if wanted.len() == 0 { wanted = own.clone() }
+    adoc_as(mut a, opts, src, rows, from, to, wanted, m)
+}
+
+/// Says that there is no block `[style]`.
+priv fn adoc_note_style(mut a: Adoc, opts: Options, m: AdocAttrs) {
+    let style = m.style
+    if adoc_is_style(style) {
+        a.st.warnings.push(Remark { line: m.list_line, text: "`[$style]` does not go with this block, so it does nothing." })
+        return
+    }
+    let names = ADOC_STYLES.split(" ")
+    for c in opts.components {
+        if c.inline {
+            if c.name == style {
+                a.st.warnings.push(Remark { line: m.list_line, text: "`$style` stands in a line of text: `$style:[...]`." })
+                return
+            }
+            continue
+        }
+        names.push(c.name.clone())
+        if c.part == style {
+            a.st.warnings.push(Remark { line: m.list_line, text: "`[$style]` belongs in a `[${c.name}]` block." })
+            return
+        }
+    }
+    let hint = meant(style, names)
+    a.st.warnings.push(Remark { line: m.list_line, text: "There is no kind of block and no component `$style`$hint What follows is shown without it." })
+}
+
+/// Writes the lines `from` to `to` as the block called `wanted`.
+priv fn adoc_as(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, wanted: str, move m: AdocAttrs) {
+    let line = a.st.line
+    match wanted {
+        "comment" => ()
+        "source" | "listing" => adoc_code(mut a, opts, m, adoc_text(src, rows, from, to, false), line)
+        "literal" => {
+            m.pos = []
+            m.style = "literal"
+            adoc_code(mut a, opts, m, adoc_text(src, rows, from, to, false), line)
+        }
+        "pass" => {
+            let subs = AdocSubs { chars: false }
+            adoc_block_subs(mut a, m, mut subs)
+            let first = if from < to { rows[from].line } else { line }
+            let html = adoc_inline(mut a, opts, adoc_text(src, rows, from, to, false), subs, first)
+            if a.plain { a.st.out.push_str("<!--bd:raw-->") }
+            a.st.out.push_str(html)
+            if a.plain { a.st.out.push_str("<!--bd:end-->") }
+            a.st.out.push_byte('\n')
+        }
+        "stem" | "latexmath" | "asciimath" => {
+            let title = adoc_titled(mut a, opts, m, "")
+            adoc_push_title(mut a, title)
+            adoc_push_anchor(mut a, m.id)
+            let text = adoc_text(src, rows, from, to, false)
+            // Blank lines part equations.
+            for one in text.split("\n\n") {
+                if one.trim().len() == 0 { continue }
+                let id = adoc_formula(mut a, wanted, one, true)
+                adoc_mark(mut a, 'l', id)
+            }
+        }
+        "verse" => {
+            let first = if from < to { rows[from].line } else { line }
+            let html = adoc_words_of(mut a, opts, adoc_text(src, rows, from, to, false), first)
+            adoc_open_quote(mut a, opts, m, "bd-quote bd-verse")
+            a.st.out.push_str("<p>")
+            a.st.out.push_str(html)
+            a.st.out.push_str("</p>\n")
+            adoc_close_quote(mut a, opts, m)
+        }
+        "quote" => {
+            adoc_open_quote(mut a, opts, m, "bd-quote")
+            adoc_blocks(mut a, opts, src, rows, from, to, .Block)
+            adoc_close_quote(mut a, opts, m)
+        }
+        "example" => {
+            if adoc_option(m, "collapsible") {
+                adoc_details(mut a, opts, src, rows, from, to, m)
+                return
+            }
+            let title = adoc_titled(mut a, opts, m, "example")
+            a.st.out.push_str("<div${adoc_classes(m, "bd-example")}>\n")
+            adoc_push_title(mut a, title)
+            adoc_blocks(mut a, opts, src, rows, from, to, .Block)
+            a.st.out.push_str("</div>\n")
+        }
+        "sidebar" => {
+            let title = adoc_titled(mut a, opts, m, "")
+            a.st.out.push_str("<aside${adoc_classes(m, "bd-aside")}>\n")
+            adoc_push_title(mut a, title)
+            adoc_blocks(mut a, opts, src, rows, from, to, .Block)
+            a.st.out.push_str("</aside>\n")
+        }
+        "abstract" => {
+            let title = adoc_titled(mut a, opts, m, "")
+            a.st.out.push_str("<div${adoc_classes(m, "bd-abstract")}>\n")
+            adoc_push_title(mut a, title)
+            adoc_blocks(mut a, opts, src, rows, from, to, .Block)
+            a.st.out.push_str("</div>\n")
+        }
+        _ => {
+            let title = adoc_titled(mut a, opts, m, "")
+            let marked = m.id.len() > 0 || m.roles.len() > 0
+            if marked { a.st.out.push_str("<div${adoc_classes(m, "")}>\n") }
+            adoc_push_title(mut a, title)
+            adoc_blocks(mut a, opts, src, rows, from, to, .Block)
+            if marked { a.st.out.push_str("</div>\n") }
+        }
+    }
+}
+
+/// Changes `subs` as `subs=` of the block says.
+priv fn adoc_block_subs(mut a: Adoc, m: AdocAttrs, mut subs: AdocSubs) {
+    if !adoc_has(m, "subs") { return }
+    let wrong = adoc_read_subs(adoc_named(m, "subs"), mut subs)
+    if wrong.len() > 0 { a.st.warnings.push(Remark { line: m.list_line, text: "`subs` knows no step `$wrong`. They are `attributes`, `quotes`, `macros`, `replacements`, `post_replacements`, `specialchars` and `callouts`, and the groups `normal`, `verbatim` and `none`." }) }
+}
+
+/// Writes what comes before a quotation: its title, and the element around it and who said it.
+priv fn adoc_open_quote(mut a: Adoc, opts: Options, m: AdocAttrs, class: str) {
+    let title = adoc_titled(mut a, opts, m, "")
+    a.st.out.push_str("<figure${adoc_classes(m, class)}>\n")
+    adoc_push_title(mut a, title)
+    a.st.out.push_str("<blockquote>\n")
+}
+
+/// Writes who said a quotation, and where, after it.
+priv fn adoc_close_quote(mut a: Adoc, opts: Options, m: AdocAttrs) {
+    a.st.out.push_str("</blockquote>\n")
+    let line = if m.list_line > 0 { m.list_line } else { a.st.line }
+    let who = adoc_value(m, "attribution", 1)
+    let source = adoc_value(m, "citetitle", 2)
+    if who.len() > 0 || source.len() > 0 {
+        a.st.out.push_str("<figcaption>")
+        if who.len() > 0 {
+            let html = adoc_words_of(mut a, opts, who, line)
+            a.st.out.push_str("\u{2014} ")
+            a.st.out.push_str(html)
+        }
+        if source.len() > 0 {
+            let html = adoc_words_of(mut a, opts, source, line)
+            if who.len() > 0 { a.st.out.push_str("<br>\n") }
+            a.st.out.push_str("<cite>")
+            a.st.out.push_str(html)
+            a.st.out.push_str("</cite>")
+        }
+        a.st.out.push_str("</figcaption>\n")
+    }
+    a.st.out.push_str("</figure>\n")
+}
+
+/// Whether the line at `i` ends a paragraph that started before it.
+priv fn adoc_ends_paragraph(src: str, row: Row, in_list: bool) -> bool {
+    let line: view str = src[row.start..row.end]
+    if line.len() == 0 || adoc_line_mark(line, 0) > 0 { return true }
+    if adoc_fence(line) != .Nothing || adoc_is_list_line(line) { return true }
+    in_list && adoc_item(line).kind != .Nothing
+}
+
+/// Reads the paragraph that starts at line `i`.
+priv fn adoc_paragraph(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64, to: u64, place: AdocWhere, move m: AdocAttrs, indented: bool) -> u64 {
+    let end = i + 1
+    while end < to && !adoc_ends_paragraph(src, rows[end], false) { end += 1 }
+    let line: view str = src[rows[i].start..rows[i].end]
+    let style = m.style.clone()
+    if adoc_tone(style).len() > 0 {
+        let html = adoc_words_of(mut a, opts, adoc_text(src, rows, i, end, true), rows[i].line)
+        adoc_admonition_of(mut a, opts, m, "<p>$html</p>\n")
+        return end
+    }
+    match style {
+        "source" | "listing" | "literal" | "pass" | "stem" | "latexmath" | "asciimath" | "comment" | "verse" => {
+            adoc_as(mut a, opts, src, rows, i, end, style, m)
+            return end
+        }
+        "quote" | "example" | "sidebar" | "abstract" | "open" | "partintro" => {
+            // What stands in it is text, whatever it looks like.
+            let html = adoc_words_of(mut a, opts, adoc_text(src, rows, i, end, true), rows[i].line)
+            adoc_around(mut a, opts, style, m, "<p>$html</p>\n")
+            return end
+        }
+        "" | "normal" => ()
+        _ => adoc_note_style(mut a, opts, m)
+    }
+    if indented && style != "normal" {
+        let text = adoc_indented(adoc_text(src, rows, i, end, false), 0)
+        m.style = "literal"
+        m.pos = []
+        adoc_code(mut a, opts, m, text, rows[i].line)
+        return end
+    }
+    let colon = bloody.html.find_or_end(line, ":", 0)
+    if colon + 2 < line.len() && colon < 10 && adoc_blank(line.byte(colon + 1)) && adoc_tone(line[0..colon]).len() > 0 {
+        let text = adoc_text(src, rows, i, end, true)
+        let html = adoc_words_of(mut a, opts, text[colon + 1..].trim_start().clone(), rows[i].line)
+        m.style = line[0..colon].clone()
+        adoc_admonition_of(mut a, opts, m, "<p>$html</p>\n")
+        return end
+    }
+    if line.starts_with("> ") {
+        adoc_marked_quote(mut a, opts, src, rows, i, end, m)
+        return end
+    }
+    if end > i + 1 && line.starts_with("\"") {
+        let last: view str = src[rows[end - 1].start..rows[end - 1].end]
+        let before: view str = src[rows[end - 2].start..rows[end - 2].end]
+        if last.starts_with("-- ") && before.ends_with("\"") {
+            let text = adoc_text(src, rows, i, end - 1, true)
+            let html = adoc_words_of(mut a, opts, text[1..text.len() - 1].clone(), rows[i].line)
+            adoc_credit(mut m, last[3..])
+            adoc_around(mut a, opts, "quote", m, "<p>$html</p>\n")
+            return end
+        }
+    }
+    let text = adoc_text(src, rows, i, end, true)
+    if text.len() == 0 { return end }
+    let title = adoc_titled(mut a, opts, m, "")
+    adoc_push_title(mut a, title)
+    let was = a.hard_breaks
+    a.hard_breaks = adoc_option(m, "hardbreaks") || a.attrs.contains("hardbreaks-option") || a.attrs.contains("hardbreaks")
+    let html = adoc_words_of(mut a, opts, text, rows[i].line)
+    a.hard_breaks = was
+    if html.trim().len() == 0 { return end }
+    a.st.out.push_str("<p${adoc_classes(m, "")}>")
+    a.st.out.push_str(html)
+    a.st.out.push_str("</p>\n")
+    end
+}
+
+/// Reads who said something, and where: `Ann Writer, Collected letters`.
+priv fn adoc_credit(mut m: AdocAttrs, text: str) {
+    let comma = bloody.html.find_or_end(text, ",", 0)
+    adoc_set_named(mut m, "attribution", text[0..comma].trim())
+    if comma < text.len() { adoc_set_named(mut m, "citetitle", text[comma + 1..].trim()) }
+}
+
+/// Writes `inner`, the HTML of a paragraph, as the block `style`.
+priv fn adoc_around(mut a: Adoc, opts: Options, style: str, m: AdocAttrs, inner: str) {
+    if style == "quote" {
+        adoc_open_quote(mut a, opts, m, "bd-quote")
+        a.st.out.push_str(inner)
+        adoc_close_quote(mut a, opts, m)
+        return
+    }
+    if style == "example" && adoc_option(m, "collapsible") {
+        let id = adoc_open_details(mut a, opts, m)
+        a.st.out.push_str(inner)
+        adoc_close_use(mut a, id)
+        return
+    }
+    let title = adoc_titled(mut a, opts, m, if style == "example" { "example" } else { "" })
+    let tag = if style == "sidebar" { "aside" } else { "div" }
+    let class = match style {
+        "example" => "bd-example"
+        "sidebar" => "bd-aside"
+        "abstract" => "bd-abstract"
+        _ => ""
+    }
+    a.st.out.push_str("<$tag${adoc_classes(m, class)}>\n")
+    adoc_push_title(mut a, title)
+    a.st.out.push_str(inner)
+    a.st.out.push_str("</$tag>\n")
+}
+
+/// Reads a quotation written as in Markdown: each line after a `>`.
+priv fn adoc_marked_quote(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, move m: AdocAttrs) {
+    let inner: Vec<Row> = []
+    for i in from..to {
+        let row = rows[i]
+        let line: view str = src[row.start..row.end]
+        if line.starts_with("> ") {
+            inner.push(Row { start: row.start + 2, end: row.end, line: row.line })
+        } else if line == ">" {
+            inner.push(Row { start: row.end, end: row.end, line: row.line })
+        } else {
+            inner.push(row)
+        }
+    }
+    let count = inner.len()
+    let last: view str = src[inner[count - 1].start..inner[count - 1].end]
+    if last.starts_with("-- ") {
+        adoc_credit(mut m, last[3..])
+        count -= 1
+    }
+    adoc_open_quote(mut a, opts, m, "bd-quote")
+    adoc_blocks(mut a, opts, src, inner, 0, count, .Block)
+    adoc_close_quote(mut a, opts, m)
+}
+
+/// Writes `text` as a block of code, or of plain letters when `[literal]` asks for it.
+priv fn adoc_code(mut a: Adoc, opts: Options, move m: AdocAttrs, move text: str, line: u64) {
+    let lang = ""
+    if m.style != "literal" {
+        lang = adoc_value(m, "language", 1)
+        if lang.len() == 0 && (m.style == "source" || m.style == "") { lang = adoc_unescape(adoc_get(a, "source-language")) }
+        if m.style == "listing" { lang = "" }
+    }
+    if adoc_has(m, "tabsize") || a.attrs.contains("tabsize") {
+        let width = std.num.parse_u64(if adoc_has(m, "tabsize") { adoc_named(m, "tabsize") } else { adoc_get(a, "tabsize") }) ?? 0
+        if width > 0 && width < 17 { text = text.replace("\t", " ".repeat(width)) }
+    }
+    let indent = if adoc_has(m, "indent") { adoc_named(m, "indent") } else { adoc_get(a, "source-indent") }
+    if adoc_whole(indent) is .Some(n) { text = adoc_indented(text, std.num.min(n, 40)) }
+    // Blank lines around the code are not part of it.
+    while text.starts_with("\n") { text = text[1..].clone() }
+    text = text.trim_end().clone()
+    let subs = adoc_verbatim()
+    adoc_block_subs(mut a, m, mut subs)
+    a.callouts = []
+    if subs.callouts && text.contains("<") { text = adoc_take_callouts(mut a, m, text) }
+    let html = adoc_escape(text)
+    if subs.quotes || subs.attributes || subs.macros || subs.signs || !subs.chars || subs.breaks {
+        subs.callouts = false
+        html = adoc_inline(mut a, opts, text, subs, line)
+    }
+    let title = adoc_titled(mut a, opts, m, "listing")
+    adoc_push_anchor(mut a, m.id)
+    if html.contains("<") {
+        // Text with formatting in it is no code that could be read for its colors.
+        a.st.out.push_str("<figure class=\"bd-code\">")
+        if title.len() > 0 { a.st.out.push_str("<figcaption>$title</figcaption>") }
+        a.st.out.push_str("<pre tabindex=\"0\"><code class=\"bd-formatted\">")
+        a.st.out.push_str(html)
+        a.st.out.push_str("</code></pre></figure>\n")
+        return
+    }
+    let fence = Fence { code: bloody.highlight.Code { lang: lang.clone() }, attrs: [], component: opts.components.len(), line }
+    let found = find(opts.components, lang)
+    if found < opts.components.len() && opts.components[found].fence { fence.component = found }
+    fence.code.title = adoc_plain(mut a, title)
+    if adoc_named(m, "title").len() > 0 { fence.code.title = adoc_named(m, "title") }
+    fence.code.icon = adoc_named(m, "icon")
+    fence.code.tab = adoc_named(m, "tab")
+    fence.code.group = adoc_named(m, "tab-group")
+    if fence.code.icon.len() > 0 && bloody.icon(fence.code.icon).len() == 0 { report_at(mut a.st, m.list_line, "There is no icon named `${fence.code.icon}`${meant(fence.code.icon, bloody.ICONS)}") }
+    if adoc_option(m, "nocopy") || adoc_option(m, "noCopy") { fence.code.copy = false }
+    let numbered = adoc_option(m, "linenums") || adoc_has(m, "linenums") || a.attrs.contains("source-linenums-option")
+    for at in 2..std.num.max(m.pos.len(), 2) {
+        if m.pos[at] == "linenums" { numbered = true }
+    }
+    if adoc_has(m, "start") || numbered {
+        fence.code.numbered = numbered
+        fence.code.start = std.num.parse_u64(adoc_named(m, "start")) ?? 1
+    }
+    let marked = if adoc_has(m, "highlight") { adoc_named(m, "highlight") } else { adoc_named(m, "hl_lines") }
+    if marked.len() > 0 { fence.code.marked = adoc_ranges(marked) }
+    if fence.component < opts.components.len() {
+        if fence.code.title.len() > 0 { fence.attrs.push(bloody.Attr { name: "title", value: fence.code.title.clone() }) }
+        for one in m.named {
+            if one.name != "subs" && one.name != "title" { fence.attrs.push(one.clone()) }
+        }
+    } else {
+        let was = a.st.line
+        a.st.line = if m.list_line > 0 { m.list_line } else { line }
+        check_language(mut a.st, lang)
+        a.st.line = was
+    }
+    if is_npm(fence.code) && fence.code.tab.len() > 0 { fence.code.lang = "sh" }
+    a.st.out.push_str("<pre><code class=\"language-bdcode-")
+    a.st.out.push_u64(a.st.fences.len())
+    a.st.out.push_str("\">")
+    a.st.out.push_str(html)
+    a.st.out.push_str("\n</code></pre>\n")
+    a.st.fences.push(fence)
+}
+
+/// Reads `1,3-5`, `1;3..5` and `1..10,!4` as ranges of lines.
+priv fn adoc_ranges(text: str) -> Vec<bloody.highlight.LineRange> {
+    let list = text.replace(";", ",").replace("..", "-")
+    if !list.contains("!") { return read_ranges(list) }
+    let on = ""
+    let off = ""
+    for one in list.split(",") {
+        if one.trim().starts_with("!") { off.push("${one.trim()[1..]},") } else { on.push("$one,") }
+    }
+    let out: Vec<bloody.highlight.LineRange> = []
+    let without = read_ranges(off)
+    for r in read_ranges(on) {
+        let first = r.first
+        for n in r.first..std.num.min(r.last, r.first + 10000) + 1 {
+            let hidden = false
+            for w in without { if n >= w.first && n <= w.last { hidden = true } }
+            if hidden {
+                if n > first { out.push(bloody.highlight.LineRange { first, last: n - 1 }) }
+                first = n + 1
+            }
+        }
+        if first <= r.last { out.push(bloody.highlight.LineRange { first, last: r.last }) }
+    }
+    out
+}
+
+/// `text`, the code of a block, with the marks of its callouts in place of the `<1>` at the end of its
+/// lines and of the comment that hides them.
+priv fn adoc_take_callouts(mut a: Adoc, m: AdocAttrs, text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 32)
+    let own = adoc_named(m, "line-comment")
+    let signs: Vec<str> = if own.len() > 0 { [own] } else { ["//", "#", "--", ";;"] }
+    let next: u64 = 1
+    let at: u64 = 0
+    while at <= text.len() {
+        let nl = bloody.html.find_or_end(text, "\n", at)
+        let line: view str = text[at..nl]
+        let end = line.trim_end().len()
+        // The callouts from the last to the first, as they are found.
+        let found: Vec<str> = []
+        while end > 2 && line.byte(end - 1) == '>' {
+            let open = end - 1
+            while open > 0 && line.byte(open) != '<' && end - open < 16 { open -= 1 }
+            if line.byte(open) != '<' { break }
+            let inner = line[open + 1..end - 1]
+            let quiet = inner.starts_with("!--") && inner.ends_with("--") && inner.len() > 5
+            let number = if quiet { inner[3..inner.len() - 2].clone() } else { inner.clone() }
+            if number.len() == 0 || !(number == "." || adoc_whole(number) is .Some(_)) { break }
+            if open > 0 && line.byte(open - 1) == '\\' {
+                // Written for the text itself.
+                if found.len() == 0 { found = ["\\"] }
+                end = open
+                break
+            }
+            found.push(number)
+            end = open
+            while end > 0 && line.byte(end - 1) == ' ' { end -= 1 }
+        }
+        if found.len() == 1 && found[0] == "\\" {
+            out.push_str(line[0..end - 1])
+            out.push_str(line[end..])
+        } else if found.len() == 0 {
+            out.push_str(line)
+        } else {
+            let code = line[0..end].trim_end().clone()
+            for sign in signs {
+                if code.ends_with(sign) {
+                    code = code[0..code.len() - sign.len()].trim_end().clone()
+                    break
+                }
+            }
+            out.push_str(code)
+            out.push_byte(' ')
+            let k = found.len()
+            while k > 0 {
+                k -= 1
+                let n = next
+                if found[k] == "." { next += 1 } else { n = std.num.parse_u64(found[k]) ?? 0 }
+                adoc_push_mark(mut out, ADOC_CALLOUT, n)
+                a.callouts.push(n)
+            }
+        }
+        if nl >= text.len() { break }
+        out.push_byte('\n')
+        at = nl + 1
+    }
+    out.into_str() ?? ""
+}
+
+/// Reads `line` when it is a macro that stands alone: `image::cat.png[A cat]`, `toc::[]` or one of the
+/// site's components. Answers whether it is one.
+priv fn adoc_block_macro(mut a: Adoc, opts: Options, line: str, m: AdocAttrs) -> bool {
+    let at = bloody.html.find_or_end(line, "::", 0)
+    let name = line[0..at].clone()
+    if name.len() == 0 || at + 2 >= line.len() || name_end(name, 0) != name.len() { return false }
+    let open = bloody.html.find_or_end(line, "[", at)
+    if open >= line.len() { return false }
+    let target = adoc_fill(a.attrs, line[at + 2..open].clone())
+    if target != target.trim() || target.starts_with(":") { return false }
+    let inner = adoc_inside(adoc_fill(a.attrs, line[open + 1..line.len() - 1].clone()))
+    let row = a.st.line
+    match name {
+        "image" => {
+            if target.len() == 0 { return false }
+            adoc_image_block(mut a, opts, target, inner, m)
+            return true
+        }
+        "video" | "audio" => {
+            if target.len() == 0 { return false }
+            adoc_media(mut a, opts, name, target, inner, m)
+            return true
+        }
+        _ => ()
+    }
+    let found = find(opts.components, name)
+    if found >= opts.components.len() || opts.components[found].inline {
+        if name == "toc" { return true }
+        if name == "include" {
+            report_at(mut a.st, row, "`include::$target[]` was not read: this page was rendered without its files.")
+            return true
+        }
+        let hint = if found < opts.components.len() { "; `$name` stands in a line of text, and is written with one colon: `$name:$target[...]`." } else { meant(name, block_names(opts)) }
+        a.st.warnings.push(Remark { line: row, text: "This site has no component `$name`$hint The line is shown as text." })
+        return false
+    }
+    let said = adoc_list(inner, false)
+    // Without a comma or a name in it, all of it is the label.
+    if !inner.contains(",") && !inner.contains("=") { said.pos = [inner.trim().clone()] }
+    let label = if m.title.len() > 0 { m.title.clone() } else if said.pos.len() > 0 { said.pos[0].clone() } else { "" }
+    let address = target.clone()
+    if label.len() == 0 && address.len() > 0 {
+        label = address
+        address = ""
+    }
+    let attrs = adoc_component_attrs(m, 1)
+    for one in adoc_component_attrs(said, 1) { attrs.push(one.clone()) }
+    if name == "toc" {
+        // What Asciidoctor's own takes is about other places for it.
+        let kept: Vec<bloody.Attr> = []
+        for one in attrs { if one.name == "open" || one.name == "depth" { kept.push(one.clone()) } }
+        attrs = kept
+        if adoc_named(said, "levels").len() > 0 { attrs.push(bloody.Attr { name: "depth", value: adoc_named(said, "levels") }) }
+        label = ""
+    }
+    let title = adoc_words_of(mut a, opts, label, row)
+    let id = a.st.uses.len()
+    a.st.uses.push(Use { props: Call { name, label: adoc_plain(mut a, title), title, target: address, attrs }, component: found, owner: id, line: row })
+    adoc_mark(mut a, 'l', id)
+    true
+}
+
+/// Writes `image::target[inner]`: on its own, or as a figure when it has a title.
+priv fn adoc_image_block(mut a: Adoc, opts: Options, target: str, inner: str, m: AdocAttrs) {
+    let said = adoc_list(inner, false)
+    if m.title.len() == 0 && said.title.len() > 0 { said.title = said.title.clone() } else { said.title = m.title.clone() }
+    if said.id.len() == 0 { said.id = m.id.clone() }
+    if said.reftext.len() == 0 { said.reftext = m.reftext.clone() }
+    said.line = m.line
+    for r in m.roles { said.roles.push(r.clone()) }
+    for one in m.named {
+        if !adoc_has(said, one.name) { said.named.push(one.clone()) }
+    }
+    let title = adoc_titled(mut a, opts, said, "figure")
+    let html = adoc_image_tag(mut a, target, said, "")
+    let link = adoc_named(said, "link")
+    if link == "self" { link = "" }
+    if link.len() > 0 { html = "<a href=\"${bloody.html.escape(link)}\"${adoc_window(said)}>$html</a>" }
+    let roles = said.roles.clone()
+    let align = adoc_named(said, "align")
+    if align.len() > 0 { roles.push("text-$align") }
+    let float = adoc_named(said, "float")
+    if float.len() > 0 { roles.push(float) }
+    let width = if adoc_has(said, "scaledwidth") { "" } else { adoc_value(said, "width", 1) }
+    let style = if width.ends_with("%") || width.ends_with("vw") || width.ends_with("em") { " style=\"width: ${bloody.html.escape(width.replace(";", ""))}\"" } else { "" }
+    if title.len() > 0 {
+        roles.push("bd-figure")
+        a.st.out.push_str("<figure${adoc_marks(said.id, roles)}$style>")
+        a.st.out.push_str(html)
+        a.st.out.push_str("<figcaption>")
+        a.st.out.push_str(title)
+        a.st.out.push_str("</figcaption></figure>\n")
+        return
+    }
+    let marks = "${adoc_marks(said.id, roles)}$style"
+    if marks.len() > 0 { a.st.out.push_str("<div$marks>") }
+    a.st.out.push_str("<p>")
+    a.st.out.push_str(html)
+    a.st.out.push_str("</p>")
+    if marks.len() > 0 { a.st.out.push_str("</div>") }
+    a.st.out.push_byte('\n')
+}
+
+/// Writes `video::target[inner]` or `audio::target[inner]`.
+priv fn adoc_media(mut a: Adoc, opts: Options, name: str, target: str, inner: str, m: AdocAttrs) {
+    let said = adoc_list(inner, false)
+    let title = adoc_titled(mut a, opts, AdocAttrs { id: m.id.clone(), reftext: m.reftext.clone(), title: if m.title.len() > 0 { m.title.clone() } else { said.title.clone() }, line: m.line }, if name == "video" { "figure" } else { "" })
+    let sizes = ""
+    for side in ["width", "height"] {
+        let n = std.num.parse_u64(adoc_named(said, side).replace("px", "")) ?? 0
+        if n > 0 { sizes.push(" $side=\"$n\"") }
+    }
+    let roles = m.roles.clone()
+    for r in said.roles { roles.push(r.clone()) }
+    roles.push("bd-figure")
+    a.st.out.push_str("<figure${adoc_marks(m.id, roles)}>")
+    let start = std.num.parse_u64(adoc_named(said, "start")) ?? 0
+    let end = std.num.parse_u64(adoc_named(said, "end")) ?? 0
+    let place = if said.pos.len() > 0 { said.pos[0].clone() } else { "" }
+    if name == "video" && (place == "youtube" || place == "vimeo") {
+        let film = bloody.html.escape(target[0..bloody.html.find_or_end(target, "/", 0)])
+        let from = if place == "youtube" { "https://www.youtube-nocookie.com/embed/$film?rel=0${if start > 0 { "&amp;start=$start" } else { "" }}${if end > 0 { "&amp;end=$end" } else { "" }}" } else { "https://player.vimeo.com/video/$film${if start > 0 { "#at=$start" } else { "" }}" }
+        let called = if title.len() > 0 { bloody.html.escape(adoc_plain(mut a, title)) } else { "Video" }
+        if sizes.len() == 0 { sizes = " width=\"640\" height=\"360\"" }
+        a.st.out.push_str("<iframe src=\"$from\" title=\"$called\"$sizes loading=\"lazy\" allowfullscreen></iframe>")
+    } else {
+        let src = resolve_file(adoc_image_path(a, target), opts.file, opts.base_url)
+        let part = if start > 0 || end > 0 { "#t=$start${if end > 0 { ",$end" } else { "" }}" } else { "" }
+        let more = ""
+        for flag in ["autoplay", "loop", "muted"] { if adoc_option(said, flag) { more.push(" $flag") } }
+        if !adoc_option(said, "nocontrols") { more.push(" controls") }
+        let poster = adoc_value(said, "poster", 0)
+        if name == "video" && poster.len() > 0 { more.push(" poster=\"${bloody.html.escape(resolve_file(adoc_image_path(a, poster), opts.file, opts.base_url))}\"") }
+        a.st.out.push_str("<$name src=\"${bloody.html.escape(src)}$part\"$sizes preload=\"metadata\"$more></$name>")
+    }
+    if title.len() > 0 { a.st.out.push_str("<figcaption>$title</figcaption>") }
+    a.st.out.push_str("</figure>\n")
+}

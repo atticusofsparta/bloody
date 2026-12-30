@@ -1,0 +1,34 @@
+/// What `src` becomes on a page in AsciiDoc without components.
+namespace bloody.markdown
+
+priv fn adoc_html(src: str) -> str { render(src, Options { file: "page.adoc", base_url: "/docs" }).html.trim().clone() }
+
+/// The text of the one paragraph that `src` is.
+priv fn adoc_text_html(src: str) -> str {
+    let html = adoc_html(src)
+    if html.starts_with("<p>") && html.ends_with("</p>") { html[3..html.len() - 4].clone() } else { html }
+}
+
+/// What each `src` becomes that is not the text beside it, or empty when all are.
+priv fn misses(pairs: [(str, str)]) -> str {
+    let wrong = ""
+    for (src, want) in pairs {
+        let got = adoc_text_html(src)
+        if got != want { wrong.push("\n$src\n    is   $got\n    not  $want") }
+    }
+    wrong
+}
+
+test "bold, italic and code stand around whole words, and doubled inside them" {
+    assert misses([
+        ("It has *strong* significance to me.", "It has <strong>strong</strong> significance to me."),
+        ("**C**reate, **R**ead", "<strong>C</strong>reate, <strong>R</strong>ead"),
+        ("the _quick_ fox, man__ual__ly", "the <em>quick</em> fox, man<em>ual</em>ly"),
+        ("`mono` and in``fix``ed", "<code>mono</code> and in<code>fix</code>ed"),
+        ("`*_bold italic mono_*`", "<code><strong><em>bold italic mono</em></strong></code>"),
+        ("a*b*c and 2 * 3 * 4", "a*b*c and 2 * 3 * 4"),
+        ("snake_case_name stays", "snake_case_name stays"),
+        ("*a* *b*, (*c*); *d*!", "<strong>a</strong> <strong>b</strong>, (<strong>c</strong>); <strong>d</strong>!"),
+        ("*two\nlines*", "<strong>two\nlines</strong>"),
+    ]) == ""
+}

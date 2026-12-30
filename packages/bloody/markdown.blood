@@ -82,6 +82,8 @@ pub struct Options {
     /// The address of each page that is not where its file says, such as a translation, by the
     /// address a link to its file has.
     pub pages: Map<str, str> = Map.new()
+    /// The title of each page by its address, for references in AsciiDoc that have no text of their own.
+    pub titles: Map<str, str> = Map.new()
     /// The size of the images that are at hand, by address. An image that is written with its size
     /// does not move the text under it when it arrives.
     pub sizes: Map<str, bloody.Size> = Map.new()
@@ -99,8 +101,9 @@ pub fn to_html(src: str) -> str {
     md.to_html_with(src, md_opts)
 }
 
-/// Renders the Markdown `src`.
+/// Renders `src`, which is AsciiDoc when `opts.file` says so, and else Markdown.
 pub fn render(src: str, opts: Options) -> Rendered {
+    if is_asciidoc(opts.file) { return render_adoc(src.clone(), opts) }
     let st = read(src, opts)
     let md_opts = md.Options.plain()
     md_opts.unsafe_html = true
