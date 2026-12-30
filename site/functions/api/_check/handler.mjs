@@ -92,8 +92,9 @@ export function makeHandler(options = {}) {
         };
         const begun = Date.now();
         try {
-          await TESTS[test](visit, url, say, { place: PLACES[process.env.VERCEL_REGION] ?? '' });
-          const end = { done: true, requests: visit.requests, took: Date.now() - begun, at: new Date().toISOString() };
+          const place = PLACES[process.env.VERCEL_REGION] ?? '';
+          await TESTS[test](visit, url, say);
+          const end = { done: true, place, requests: visit.requests, took: Date.now() - begun, at: new Date().toISOString() };
           say(end);
           limits.keep(key, [...latest.values(), { ...end, again: true }].map(line).join(''));
         } catch (error) {

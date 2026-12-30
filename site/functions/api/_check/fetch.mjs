@@ -35,7 +35,7 @@ export function systemResolver() {
 }
 
 const PLAIN = {
-  ENOTFOUND: ['dns', 'There is no website with this name. Is it spelled right?'],
+  ENOTFOUND: ['dns', 'No server is known for this name.'],
   ENODATA: ['dns', 'This name exists, but no website is behind it.'],
   ESERVFAIL: ['dns', 'The name servers of this site give no answer.'],
   ETIMEOUT: ['dns', 'The name servers of this site give no answer.'],

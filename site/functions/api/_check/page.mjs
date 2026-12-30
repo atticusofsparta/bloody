@@ -2,7 +2,7 @@
 import { Refused, nameOf } from './address.mjs';
 import { readPage, textOf } from './html.mjs';
 
-export const kilo = (bytes) => (bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${bytes < 1e4 ? (bytes / 1000).toFixed(1).replace('.0', '') : Math.round(bytes / 1000)} kB` : `${(bytes / 1e6).toFixed(1)} MB`);
+export const kilo = (bytes) => (bytes < 1000 ? `${bytes} B` : bytes < 1e6 ? `${bytes < 1e4 ? (bytes / 1000).toFixed(1).replace('.0', '') : Math.round(bytes / 1000)} kB` : `${bytes < 1e7 ? (bytes / 1e6).toFixed(1).replace('.0', '') : Math.round(bytes / 1e6)} MB`);
 export const time = (ms) => (ms < 995 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 export const count = (n) => Math.round(n).toLocaleString('en-US');
 export const many = (n, one, more = one + 's') => `${n <= 10 && Number.isInteger(n) ? ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'][n] : count(n)} ${n === 1 ? one : more}`;
@@ -25,11 +25,11 @@ export const isHtml = (answer) => /html/i.test(answer.headers['content-type'] ??
 /** Why a page that was answered cannot be tested, if so. */
 function closed(answer) {
   const { status, headers } = answer;
-  if (status === 401) return new Refused('login', 'This page asks for a password. Only pages that everybody can open can be tested.');
+  if (status === 401) return new Refused('login', 'It asks for a password. Only pages that everybody can open can be tested.');
   if (status === 403 || status === 429 || (status === 503 && (headers['cf-mitigated'] || headers['retry-after']))) {
     return new Refused('blocked', `The site turns our request away (${status}). Something in front of it, such as a firewall, takes the test for an unwanted program. It may treat search engines and coding agents the same way.`);
   }
-  if (status === 404 || status === 410) return new Refused('missing', `There is no page at this address: the server answers ${status}.`);
+  if (status === 404 || status === 410) return new Refused('missing', `The server answers ${status}, which says that nothing is there.`);
   if (status >= 400) return new Refused('answer', `The server answers with an error (${status}).`);
   if (!isHtml(answer)) return new Refused('kind', `This address holds no page but ${cut(headers['content-type'] || 'something without a type', 60)}. Give the address of a page that people read.`);
   return null;
