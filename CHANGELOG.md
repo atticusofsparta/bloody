@@ -7,7 +7,96 @@ its release until you move it to another one.
 
 ### Added
 
+**AsciiDoc**
+
+- **Pages in AsciiDoc.** Files that end in `.adoc` or `.asciidoc` are pages, beside Markdown ones or alone, with the
+  same sidebar, search, components, checks, translations and Markdown for agents. Pages of both kinds link to each other
+  by file. The engine reads the language itself, with tables, callouts, footnotes, conditions, formulas in AsciiMath and
+  LaTeX, and `include::` for files in the site's folder. [The guide](https://bloodydocs.com/docs/writing/asciidoc) says
+  what is read and what is not.
+- Every component can be called from AsciiDoc: `[tabs]` above a block, `[tab,Linux]` above a part of it, `badge:[New]`
+  in a line.
+- `check` names what a page in AsciiDoc has that is not known or not read here, with its line: attributes, macros,
+  styles, blocks that are never closed, and names of Antora.
+- Colors for AsciiDoc in code blocks, as `asciidoc` or `adoc`.
+- For your own UI: `bloody.ui.ASCIIDOC_STYLE`, and `bloody.markdown.render` reads AsciiDoc when `Options.file` ends in
+  `.adoc`.
+
+**Search engines and link previews**, with [a guide](https://bloodydocs.com/docs/seo)
+
+- **A picture for link previews for every page,** drawn by the build: 1200 by 630, with the page's title, its folder,
+  and the site's name, logo, colors and typeface. `cards` changes how they look or turns them off, and in a site in
+  Blood `Cards.draw` makes them. A page's own `image` wins. They need `origin`.
+- **Redirects.** `redirects` in the settings is for one address or a whole folder with `*`, and `redirectFrom` at the
+  top of a page for its old addresses. `serve`, `dev` and `preview` answer `308` or `307`, `hosting` writes rules for
+  Vercel, Cloudflare Pages and Netlify, and other hosts get a page that leads on. `check` finds loops, chains, and those
+  that lead nowhere.
+- `crawlers`: `"training": false` keeps crawlers for AI training out of the site and lets search in, `"index": false` or
+  `build --noindex` keeps a preview out of search, and rules for one crawler and lines of your own go into `robots.txt`.
+- At the top of a page: `searchTitle`, `robots` (`nofollow`, `max-snippet:120` and the rest, also for a folder in
+  `meta.json`), `canonical`, `imageAlt` and `structuredData`. For the site: `titleTemplate`, `trailingSlash`, `imageAlt`
+  and `structuredData`.
+- `check` has advice for search: titles and descriptions that are missing, repeated or too long, pages without a link,
+  pictures without words, a second `h1`, no `origin`. `--strict` makes advice and notes count as errors, in `check` and
+  `build`.
+- `bloody dates` writes the day each page changed to a file, for builds in a container or without the Git history. The
+  sitemap and "Last updated" then work there too.
+- Structured data: `BreadcrumbList` on the pages in a folder, and `WebSite` with `Organization` on the home page.
+
+**Agents**
+
+- **MCP server and search on Vercel, Cloudflare Pages and Netlify:** `bloody hosting HOST --mcp` prints one function
+  without packages that answers as `bloody serve` does. `"serve": { "online": true }` says that the site has it.
+  `llms.txt`, the skill, each Markdown page and `/.well-known` then name it.
+- "Add to your coding agent" in the menu of a page, on a site with an MCP server: links for Cursor and VS Code, and
+  commands to copy for Claude Code and Codex.
+- `/.well-known/search?q=` answers a search as Markdown, for agents without MCP.
+- `/.well-known/ai-catalog.json` lists what a site has for programs, `/.well-known/api-catalog` its APIs, and
+  `/.well-known/mcp/server-card.json` describes the MCP server. `"catalogs": false` leaves the two lists out.
+- OpenAPI: the description of an API is published as JSON at the address of its first page with `.json`.
+  `publish: false` keeps it to yourself.
+- `llms: false` at the top of a page leaves it out of `llms.txt`, and `llms: optional` lists it at the end, under
+  "Optional", with older versions of the docs.
+- Hosting rules: each page has a `Link` header that names `llms.txt`. The `<head>` of every page does too.
+
+**The program**
+
 - A program for Macs with Apple silicon and macOS 15 or newer, on the release 0.3.0 too: `install.sh` puts it there.
+
+### Changed
+
+- The address of a folder without a page of its own, such as `/docs/guides`, and of the top of a site without a home
+  page answer with a redirect in place of a page that leads on, wherever the host can.
+- A page without a `description` tells search engines the start of its first paragraph, and no longer the site's
+  description.
+- `image` in the settings is for the home page, and for pages whose picture cannot be drawn.
+- Link previews say the size of the picture and what it shows, the language, and the days of a page.
+- A sitemap with more than 50,000 addresses is split. Pages that are copies of another are not in it.
+- `llms.txt`: a page without a description has its first sentences beside its name, and APIs have a section.
+- Markdown of a page: `::type` is the type as it is declared, with its comments, and no longer only its name. The
+  Markdown of an API's operation says what its keys are for and has the examples of fields.
+- `check` looks at links that stand inside `<code>` in what a component draws, too.
+- For sites in Blood: `Site.hosting` takes the pages of the site as a second argument, for its redirects. `Theme` has
+  `card_font` and `card_colors`. A component's `markdown` function is given whole addresses, and the text that its label
+  names. Labels of your own language: `connect` and `copy_command` are new.
+- A stylesheet of your own UI that has `PROSE_STYLE` needs `ASCIIDOC_STYLE` beside it for pages in AsciiDoc. The
+  built-in themes have it.
+- `packages/bloody` depends on two more of Blood's packages, `brotli` and `svg`.
+
+### Fixed
+
+- Markdown of a page: a link whose words go over two lines kept the path of the file and led nowhere.
+- `get_doc` found no page whose address has letters other than English ones.
+- Hosting rules: `Accept: text/markdown` works at addresses that end in a version, such as `/docs/v1.2`.
+
+### Known
+
+- Write the hosting files again (`bloody hosting HOST`) to get the redirects and the new headers, and on Netlify also
+  `bloody hosting netlify-redirects > public/_redirects`. Netlify and hosts that only read `_redirects` answer `301` and
+  `302`.
+- Titles in Arabic, Hebrew and the scripts of India have the site's picture and none of their own.
+- On Cloudflare's free plan, 10 ms of computing time can be too little for the MCP function on big sites. On Cloudflare
+  Pages and Netlify the function is tested with a stand-in for the host only.
 
 ## 0.3.0 - 2026-12-29
 
