@@ -38,6 +38,7 @@ pub const TOOLS_SCRIPT: str = r#"(function () {
     names.forEach(function (n) { var cell = el(n.name ? 'th' : 'td', n.cls || '', n.name); if (n.name) cell.scope = 'col'; row.append(cell); });
     return el('thead', '', row);
   }
+  function grid(event) { var node = el('table'); node.setAttribute('aria-label', event.title); node.append.apply(node, Array.prototype.slice.call(arguments, 1)); return node; }
   function first(text) { var cell = el('th', '', text); cell.scope = 'row'; return cell; }
   function safe(url) { return /^https?:\/\//i.test(url || '') ? url : ''; }
 
@@ -87,7 +88,7 @@ pub const TOOLS_SCRIPT: str = r#"(function () {
         sum.files += r.files; sum.sent += r.sent; sum.size += r.size;
         body.append(el('tr', '', first(r.name), el('td', 'bd-t-num', r.files), room(width(r.sent / most)), el('td', 'bd-t-num', kilo(r.sent)), el('td', 'bd-t-num', kilo(r.size))));
       });
-      node.append(el('table', '', head([{ name: 'Kind' }, { name: 'Files', cls: 'bd-t-num' }, { cls: 'bd-t-room' }, { name: 'As sent', cls: 'bd-t-num' }, { name: 'Unpacked', cls: 'bd-t-num' }]), body,
+      node.append(grid(e, head([{ name: 'Kind' }, { name: 'Files', cls: 'bd-t-num' }, { cls: 'bd-t-room' }, { name: 'As sent', cls: 'bd-t-num' }, { name: 'Unpacked', cls: 'bd-t-num' }]), body,
         el('tfoot', '', el('tr', '', first('All'), el('td', 'bd-t-num', sum.files), room(''), el('td', 'bd-t-num', kilo(sum.sent)), el('td', 'bd-t-num', kilo(sum.size))))), note(e.note));
       return node;
     },
@@ -99,7 +100,7 @@ pub const TOOLS_SCRIPT: str = r#"(function () {
         from += r.ms;
         body.append(el('tr', '', first(r.name), room(bar), el('td', 'bd-t-num', r.value)));
       });
-      node.append(el('p', 'bd-t-total', e.total), el('table', '', head([{ name: 'Step' }, { cls: 'bd-t-room' }, { name: 'Time', cls: 'bd-t-num' }]), body), note(e.note));
+      node.append(el('p', 'bd-t-total', e.total), grid(e, head([{ name: 'Step' }, { cls: 'bd-t-room' }, { name: 'Time', cls: 'bd-t-num' }]), body), note(e.note));
       return node;
     },
     table: function (e) {
@@ -109,7 +110,7 @@ pub const TOOLS_SCRIPT: str = r#"(function () {
         r.slice(1).forEach(function (text, i) { var cell = el('td', '', text); cell.dataset.of = e.columns[i + 1]; row.append(cell); });
         body.append(row);
       });
-      node.append(el('table', '', head(e.columns.map(function (c) { return { name: c }; })), body), note(e.note));
+      node.append(grid(e, head(e.columns.map(function (c) { return { name: c }; })), body), note(e.note));
       return node;
     },
     result: function (e) {
@@ -124,7 +125,7 @@ pub const TOOLS_SCRIPT: str = r#"(function () {
         var img = new Image();
         img.alt = '';
         img.referrerPolicy = 'no-referrer';
-        img.onload = function () { if (!e.note) words.textContent = 'The picture has ' + img.naturalWidth + ' by ' + img.naturalHeight + ' pixels' + (img.naturalWidth === 1200 && img.naturalHeight === 630 ? ', the size that most apps are made for.' : '. Most apps are made for 1200 by 630.'); };
+        img.onload = function () { if (!e.note) words.textContent = 'The picture has ' + img.naturalWidth + ' by ' + img.naturalHeight + ' pixels' + (img.naturalWidth >= 600 && Math.abs(img.naturalWidth / img.naturalHeight - 1200 / 630) < 0.06 ? ', the shape that most apps are made for.' : '. Most apps are made for 1200 by 630 and cut off the rest.'); };
         img.onerror = function () { box.replaceChildren(el('p', '', 'Your browser could not load the picture')); };
         img.src = e.image;
         box.append(img);
