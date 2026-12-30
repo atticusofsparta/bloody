@@ -38,6 +38,7 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
             push_list(mut out, lists[k])
         }
     }
+    push_apis(mut out, site)
     push_routes(mut out, site)
     if optional is .Some(last) {
         if out.len() > 0 { out.push_byte('\n') }
@@ -233,6 +234,13 @@ priv fn thousands(n: u64) -> str {
     if k < 1000 { return "$k,000" }
     let rest = k % 1000
     "${k / 1000},${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}$rest,000"
+}
+
+/// The descriptions of the APIs that the site has pages about, for `llms.txt`.
+priv fn push_apis(mut out: std.bytes.Bytes, site: Site) {
+    if site.apis.len() == 0 { return }
+    out.push_str("\n## APIs\n\n")
+    for one in site.apis { out.push_str("- [${one.title}](${site.full_url(site.in_root(one.url))}): The whole API as OpenAPI, in JSON\n") }
 }
 
 /// The pages the program draws, for `llms.txt`. The home page is what the top of the file is about,

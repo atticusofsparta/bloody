@@ -14,13 +14,28 @@ pub struct Serve {
     /// Which other sites' pages may ask from a browser, such as `https://chat.example.com`, or `*` for
     /// all. The site's own may, and programs that are no browser.
     pub origins: Vec<str> = []
+    /// Says that the published site answers these addresses: `bloody serve` runs there, or the function
+    /// that `bloody hosting` prints. The build then names them in `llms.txt`, in the Markdown of each
+    /// page, in the skill, under `/.well-known` and in the menu of a page. Left out, only `serve` does,
+    /// while it runs.
+    pub online: bool = false
 }
 
 /// The file it is noted in, at the top of the built folder. `serve` does not hand it out.
 priv const RECORD: str = ".bloody-site.json"
 
 /// The number of its form. It grows when a program of before cannot read what is in it.
-priv const RECORD_FORM: u64 = 1
+priv const RECORD_FORM: u64 = 2
+
+/// What the function of `bloody hosting` reads of it, since a host does not hand out a file whose name
+/// starts with a dot: the same without the pages that are in no list.
+priv const SERVER_DATA: str = "assets/docs-server.json"
+
+priv fn server_data(record: SiteRecord) -> str {
+    let out = record.clone()
+    out.pages = record.pages.filter { page => page.listed }
+    "${std.json.encode<SiteRecord>(out)}\n"
+}
 
 @derive(std.Json)
 priv struct SiteRecord {
@@ -37,14 +52,20 @@ priv struct SiteRecord {
     search: str
     /// Whose pages may ask, besides the site's own.
     origins: Vec<str>
+    /// Whether the build named the server and search itself.
+    online: bool
     /// The files a build made that name no server, because it knows of none: `llms.txt` of each
     /// language, unless the site has one of its own.
     told: Vec<str>
+    /// Whether `ai-catalog.json` is the build's own.
+    catalog: bool
     /// The name of the skill that says how to read the docs, when the build made one.
     skill: str
     pages: Vec<PageRecord>
     /// Addresses with no page, such as those of folders, and where each leads.
     moves: Vec<MoveRecord>
+    /// The files with the text that search shows, for each of the languages.
+    texts: Vec<Vec<str>>
 }
 
 @derive(std.Json)
@@ -80,10 +101,13 @@ priv fn record_of(site: Site, sources: Vec<Source>, own_llms: bool, skill: str) 
         mcp: [site.in_root(one) for one in site.serve.mcp],
         search: if site.serve.search.len() > 0 { site.in_root(site.serve.search) } else { "" },
         origins: site.serve.origins.clone(),
+        online: site.serve.online,
+        catalog: false,
         told: [],
         skill: skill.clone(),
         pages: [],
         moves: [],
+        texts: [],
     }
     for src in sources {
         let here = site.in_language(src.lang)

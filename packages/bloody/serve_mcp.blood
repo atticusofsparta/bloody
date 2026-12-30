@@ -415,6 +415,44 @@ priv fn answer_search(h: Hosted, request: Request) -> Answer {
     out
 }
 
+/// Answers the same search for who reads Markdown and has nothing but a way to fetch an address. The
+/// form of the address and of the answer is that of Cloudflare's "Search for Agents".
+priv fn answer_search_text(h: Hosted, request: Request) -> Answer {
+    let origin = header_of(request, "origin")
+    if origin.len() > 0 && !may_ask(h, origin) { return found_answer(403, "Pages from this origin may not ask here.\n") }
+    let query = asked_for(request.target, "q").trim()
+    let bad = question_problem(query)
+    let limit = asked_for(request.target, "limit")
+    let out = if bad.len() > 0 { found_answer(400, "`q` $bad\n") } else {
+        match chosen_in(h, asked_for(request.target, "language"), asked_for(request.target, "version")) {
+            .Err(why) => found_answer(400, "$why\n"),
+            .Ok(chosen) => found_answer(200, found_text(h, query, if limit.len() > 0 { limit_in(limit) } else { RESULTS }, chosen)),
+        }
+    }
+    out.head.push(for_origin(request))
+    out.vary = "Origin"
+    out
+}
+
+priv fn found_answer(status: u64, body: str) -> Answer {
+    Answer { status, head: "Content-Type: $MARKDOWN\r\nCache-Control: ${if status == 200 { "public, max-age=60" } else { "no-store" }}\r\n", body: std.bytes.of_str(body) }
+}
+
+/// What search found, as a page of Markdown.
+priv fn found_text(h: Hosted, query: str, limit: u64, chosen: Chosen) -> str {
+    let out = "# Search results\n\nFor: ${bloody.html.squash(query)}\n"
+    let found = found_in(h, query, limit, chosen)
+    if found.len() == 0 { out.push("\nNothing was found. Try fewer or other words, or see all pages in ${h.record.origin}${h.record.root}/llms.txt\n") }
+    for one in found {
+        let it = h.libraries[chosen.language].passages[one.at]
+        out.push("\n## ${it.title}${if it.heading.len() > 0 { " > ${it.heading}" } else { "" }}\n\nSource: ${h.record.origin}${where_is(it)}\n")
+        if h.pages.lookup(it.url) is .Some(i) { out.push("Markdown: ${h.record.origin}${h.record.root}/${encoded(h.record.pages[i].file)}\n") }
+        let text = bloody.search.excerpt(it.text, query, 500)
+        if text.len() > 0 { out.push("\n$text\n") }
+    }
+    out
+}
+
 priv fn search_answer(status: u64, body: str) -> Answer {
     Answer { status, head: "Content-Type: $JSON\r\nCache-Control: ${if status == 200 { "public, max-age=60" } else { "no-store" }}\r\n", body: std.bytes.of_str(body) }
 }

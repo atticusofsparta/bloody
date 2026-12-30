@@ -20,14 +20,16 @@ priv fn twin_top(site: Site, page: Page) -> str {
     out
 }
 
-/// `top`, the start of a page as Markdown, with a line that says where the list of all pages is. A
-/// program that was sent to one page finds the others by it, instead of guessing at addresses.
+/// `top`, the start of a page as Markdown, with a line that says where the list of all pages is, and one
+/// for search when the published site has that. A program that was sent to one page finds the others by
+/// them, instead of guessing at addresses.
 priv fn with_index(site: Site, top: str) -> str {
     let at = bloody.html.find_or_end(top, "\n\n", 0)
     let mark = "\n\nSource: "
     if top[at..].starts_with(mark) { at = bloody.html.find_or_end(top, "\n\n", at + mark.len()) }
     let gap = if at < top.len() && top.contains(mark) { "\n" } else { "\n\n" }
-    "${top[0..at]}${gap}All pages: ${site.full_url(site.route_url("/llms.txt"))}${top[at..]}"
+    let search = if site.serve.online && site.serve.search.len() > 0 { "\nSearch: ${site.full_url(site.in_root(SEARCH_AT))}?q=words" } else { "" }
+    "${top[0..at]}${gap}All pages: ${site.full_url(site.route_url("/llms.txt"))}$search${top[at..]}"
 }
 
 /// The text of `page` as Markdown. `opts` are the same for every page of its source.
@@ -140,6 +142,8 @@ priv const FIRST_WORDS: u64 = 160
 priv fn opening_words(body: str) -> str {
     let text = ""
     let fence = ""
+    // How many boxes and other components the line is in: what they hold is no paragraph of the page.
+    let inside: u64 = 0
     for line in body.split("\n") {
         let it = line.trim()
         let mark = fence_of(line)
@@ -152,6 +156,12 @@ priv fn opening_words(body: str) -> str {
             fence = mark
             continue
         }
+        if it.starts_with(":::") {
+            if text.len() > 0 { break }
+            if it.replace(":", "").len() > 0 { inside += 1 } else if inside > 0 { inside -= 1 }
+            continue
+        }
+        if inside > 0 { continue }
         if it.len() == 0 {
             if text.len() > 0 { break }
             continue
@@ -161,7 +171,7 @@ priv fn opening_words(body: str) -> str {
         if text.len() == 0 {
             let c = it.byte(0)
             let number = c >= '0' && c <= '9' && (it.contains(". ") || it.contains(") "))
-            if "#>|-+:!<&=".contains(it[0..it.floor_char_boundary(1)]) && c < 0x80 || it.starts_with("* ") || number { continue }
+            if "#>|-+:!<&={".contains(it[0..it.floor_char_boundary(1)]) && c < 0x80 || it.starts_with("* ") || number { continue }
         }
         if text.len() > 0 { text.push(" ") }
         text.push(it)
