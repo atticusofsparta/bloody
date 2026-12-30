@@ -76,3 +76,16 @@ test "a component in one another, and what stands outside of its component" {
     let lone = bloody.markdown.render("a\n\n[tab]\nx\n\n[nothing]\n====\ny\n====\n", bloody.markdown.Options { file: "a.adoc", components: components() })
     assert lone.warnings.len() == 2 && lone.warnings[0].line == 3 && lone.warnings[0].text.contains("`[tabs]`") && lone.warnings[1].line == 6 && lone.warnings[1].text.contains("`nothing`")
 }
+
+test "what components say about their use is worded for AsciiDoc" {
+    for (src, want) in [
+        ("[tabs]\n====\nx\n====", "problem: `[tabs]` has no tabs. Start each one with a `[tab,Label]` line."),
+        ("a badge:[b,tone=no] c", "problem: `badge:[]` has no tone `no`. The tones are `note`, `tip`, `important`, `warning` and `danger`."),
+        (":::tip[A]{icon=x}\nx\n:::", "warning: `:::` starts a component in Markdown, so this is shown as text. In AsciiDoc, write `[tip,A,icon=x]` above a block."),
+    ] {
+        let said = adoc_drawn(src, "a.adoc")
+        assert said[bloody.html.find_or_end(said, "\n", 0) + 1..] == want
+    }
+    // The page shows it too, and what follows it is there.
+    assert adoc_drawn("[tabs]\n====\nx\n====\n\nEnd.", "a.adoc").contains("<code> [tab,Label] </code> line. </div> <p> End. </p>")
+}

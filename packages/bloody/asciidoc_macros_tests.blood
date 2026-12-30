@@ -95,3 +95,23 @@ test "a macro that is not known is said and shown" {
     // Text with a colon and brackets is common, and no macro.
     assert render("Note: [x] and a:[b], 10:30[am]\n", Options { file: "a.adoc" }).warnings.len() == 0
 }
+
+priv fn adoc_nothing(p: bloody.Props) -> str { "" }
+
+test "the forms of Markdown in AsciiDoc" {
+    let opts = Options { components: [bloody.Component { name: "tabs", render: adoc_nothing, part: "tab" }] }
+    for (said, want) in [
+        (":::tabs", "[tabs]"),
+        (":::accordion{single}", "[accordion%single]"),
+        (":::card[Install](./a.md){icon=\"a b\" cols=2}", "[card,Install,link=./a.md,icon=\"a b\",cols=2]"),
+        ("::tab[Linux]", "[tab,Linux]"),
+        ("::github[owner/name]", "github::[owner/name]"),
+        ("::files{from=\"src\"}", "files::[from=\"src\"]"),
+        (":kbd[Ctrl+K]", "kbd:[Ctrl+K]"),
+        (":badge", "badge:[]"),
+        (":::", ":::"),
+        (":: x", ":: x"),
+        (":::a[b", ":::a[b"),
+        ("tone", "tone"),
+    ] { assert adoc_form(said, opts) == want }
+}

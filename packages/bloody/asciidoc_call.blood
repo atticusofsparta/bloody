@@ -210,3 +210,88 @@ priv fn adoc_details(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from:
     a.st.uses[id].props.source = "${adoc_text(src, rows, from, to, false)}\n"
     adoc_close_use(mut a, id)
 }
+
+/// `code`, such as `::tab[Linux]{icon=tux}`, the way a page in AsciiDoc writes it: `[tab,Linux,icon=tux]`.
+/// Anything else is left as it is.
+priv fn adoc_form(code: str, opts: Options) -> str {
+    let colons: u64 = 0
+    while colons < code.len() && code.byte(colons) == ':' { colons += 1 }
+    let end = colons
+    while end < code.len() && (is_word(code.byte(end)) || code.byte(end) == '-') { end += 1 }
+    if colons == 0 || colons > 3 || end == colons { return code.clone() }
+    let name = code[colons..end]
+    let label = ""
+    let target = ""
+    let attrs = ""
+    let i = end
+    while i < code.len() {
+        let shut: str = match code.byte(i) { '[' => "]", '(' => ")", '{' => "}", _ => "" }
+        let close = if shut.len() > 0 { bloody.html.find_or_end(code, shut, i) } else { code.len() }
+        if close >= code.len() { return code.clone() }
+        let inner = code[i + 1..close]
+        match code.byte(i) {
+            '[' => { label = inner.clone() }
+            '(' => { target = inner.clone() }
+            _ => {
+                let quoted = false
+                attrs = ","
+                for k in 0..inner.len() {
+                    if inner.byte(k) == '"' { quoted = !quoted }
+                    attrs.push(if inner.byte(k) == ' ' && !quoted { "," } else { inner[k..k + 1] })
+                }
+            }
+        }
+        i = close + 1
+    }
+    // What only stands there, such as `single`, is an option.
+    let options = ""
+    let values = ""
+    for one in attrs.split(",") {
+        if one.len() == 0 { continue }
+        if one.contains("=") || one.contains("\"") { values.push(",$one") } else { options.push("%$one") }
+    }
+    let part = false
+    for c in opts.components { if c.part == name { part = true } }
+    if colons == 3 || (colons == 2 && part) {
+        return "[$name$options${if label.len() > 0 { ",$label" } else { "" }}${if target.len() > 0 { ",link=$target" } else { "" }}$values]"
+    }
+    let inner = "$label$values"
+    "$name${":".repeat(colons)}$target[${if inner.starts_with(",") { inner[1..].clone() } else { inner }}]"
+}
+
+/// `text`, what a component says about its use, with each form in it as AsciiDoc writes it.
+priv fn adoc_reworded(text: str, opts: Options) -> str {
+    let out = ""
+    let pieces = text.split("`")
+    for i in 0..pieces.len() {
+        if i > 0 { out.push("`") }
+        if i % 2 == 1 && i + 1 < pieces.len() { out.push(adoc_form(pieces[i], opts)) } else { out.push(pieces[i]) }
+    }
+    out
+}
+
+/// Words what the page's problems and warnings say for pages in AsciiDoc.
+priv fn adoc_reword(mut page: Rendered, opts: Options) {
+    for i in 0..page.warnings.len() {
+        if page.warnings[i].text.contains("`:") { page.warnings[i].text = adoc_reworded(page.warnings[i].text, opts) }
+    }
+    let changed = false
+    for i in 0..page.problems.len() {
+        if !page.problems[i].contains("`:") { continue }
+        page.problems[i] = adoc_reworded(page.problems[i], opts)
+        changed = true
+    }
+    if !changed { return }
+    // The boxes stand in the page in the order of its problems.
+    let out = std.bytes.Bytes.with_capacity(page.html.len())
+    let at: u64 = 0
+    for one in page.problems {
+        let from = bloody.html.find_or_end(page.html, PROBLEM, at)
+        if from >= page.html.len() { break }
+        out.push_str(page.html[at..from])
+        out.push_str(bloody.problem(one).trim_end())
+        at = std.num.min(bloody.html.find_or_end(page.html, "</div>", from) + 6, page.html.len())
+    }
+    out.push_str(page.html[at..])
+    page.html = out.into_str() ?? ""
+}

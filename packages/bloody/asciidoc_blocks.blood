@@ -738,6 +738,10 @@ priv fn adoc_paragraph(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: 
         adoc_code(mut a, opts, m, text, rows[i].line)
         return end
     }
+    if line.starts_with(":::") && line.len() > 3 && is_word(line.byte(3)) {
+        let form = adoc_form(line.to_owned(), opts)
+        a.st.warnings.push(Remark { line: rows[i].line, text: "`:::` starts a component in Markdown, so this is shown as text. In AsciiDoc, write ${if form == line { "its name in brackets" } else { "`$form`" }} above a block." })
+    }
     let colon = bloody.html.find_or_end(line, ":", 0)
     if colon + 2 < line.len() && colon < 10 && adoc_blank(line.byte(colon + 1)) && adoc_tone(line[0..colon]).len() > 0 {
         let text = adoc_text(src, rows, i, end, true)
