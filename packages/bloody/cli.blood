@@ -115,7 +115,7 @@ priv fn parse_args(args: Vec<str>) -> Args {
             parsed.command = "help"
             return parsed
         } else {
-            let meant = nearest(name, ["--port", "--host", "--out", "--json", "--help"])
+            let meant = nearest(name, ["--port", "--host", "--out", "--json", "--mcp", "--help"])
             parsed.bad = if meant.len() > 0 { "unknown option `$name`; did you mean `$meant`?" } else { "unknown option `$name`" }
             return parsed
         }
@@ -126,6 +126,8 @@ priv fn parse_args(args: Vec<str>) -> Args {
         parsed.bad = if meant.len() > 0 { "unknown command `$command`; did you mean `$meant`?" } else { "unknown command `$command`" }
     } else if parsed.json && parsed.command != "check" {
         parsed.bad = "`--json` is for `check`"
+    } else if parsed.mcp && parsed.command != "hosting" {
+        parsed.bad = "`--mcp` is for `hosting`"
     }
     parsed
 }
@@ -321,5 +323,6 @@ test "the command line is parsed" {
     assert parse_args(["build", "--help"]).command == "help"
     assert parse_args([]).command == ""
     assert parse_args(["check", "--json"]).json && parse_args(["--json", "check"]).bad == "" && parse_args(["build", "--json"]).bad.contains("`check`")
+    assert parse_args(["hosting", "vercel", "--mcp"]).mcp && parse_args(["build", "--mcp"]).bad.contains("`hosting`")
     assert parse_args(["hosting", "vercel"]).target == "vercel" && parse_args(["hosting", "a", "b"]).bad.contains("unexpected `b`")
 }
