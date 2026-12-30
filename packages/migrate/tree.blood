@@ -274,7 +274,9 @@ priv fn plain_tags(text: str) -> str {
     if !text.contains(" !") { return text.clone() }
     let out = std.bytes.Bytes.with_capacity(text.len())
     let first = true
-    for line in text.split_views("\n") {
+    let rows: Vec<str> = text.split("\n")
+    for i in 0..rows.len() {
+        let line = rows[i].clone()
         if !first { out.push_byte('\n') }
         first = false
         let at = bloody.html.find_or_end(line, " !", 0)
@@ -287,8 +289,13 @@ priv fn plain_tags(text: str) -> str {
         }
         let end = bloody.html.find_or_end(line, " ", at + 1)
         out.push_str(line[0..at])
+        let next = i + 1
+        while next < rows.len() && rows[next].trim().len() == 0 { next += 1 }
         if end < line.len() {
             out.push_str(line[end..])
+        } else if next < rows.len() && indent_of(rows[next]) > indent_of(line) {
+            // What it is made with comes in the lines after it.
+            continue
         } else {
             out.push_str(" \"")
             out.push_str(line[at + 1..])

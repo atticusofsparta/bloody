@@ -112,3 +112,22 @@ test "tags are read with what is in them" {
     assert read_tag("< b", 0) is .None
     assert element_to("<a><b/>x {'</a>'}</a> y", 0) == 21
 }
+
+test "yaml with tags of Python keeps what stands around them" {
+    let t = new_tree()
+    let wrong = ""
+    let at = read_yaml(mut t, "mkdocs.yml", r##"site_name: Kit
+markdown_extensions:
+  - toc:
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+nav:
+  - Home: index.md
+"##, mut wrong)
+    assert wrong == ""
+    assert text_at(t, at, "site_name") == "Kit"
+    assert list_at(t, at, "nav").len() == 1
+}
