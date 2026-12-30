@@ -192,6 +192,7 @@ Writes a site to a folder that is new or empty: `bloody.json`, three pages, a `R
 | Option | What it does |
 |---|---|
 | `--title TEXT` | The site's title. Without it, one is made of the folder's name |
+| `--template NAME` | Starts with the pages of an example in place of those three: `library`, `api` for an HTTP API, `handbook` for a team, or `languages` for a site in more than one. [What they look like](/templates) |
 | `--blood` | Writes a program in Blood in place of `bloody.json`, as [`new.blood`](#newblood) does. It takes the options `--repository` and `--from` of that one |
 
 ## migrate

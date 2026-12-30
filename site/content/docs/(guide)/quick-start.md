@@ -42,7 +42,8 @@ bloody: wrote a site to my-docs. To see it:
 Its pages are in my-docs/content/docs, and its settings in my-docs/bloody.json.
 ```
 
-It writes nowhere else, and never to a folder that has something in it.
+It writes nowhere else, and never to a folder that has something in it. With `--template`, it starts from [an example that is like
+yours](/templates). When you have docs already, [move them](./migrate.md) instead.
 
 ### Run it
 
