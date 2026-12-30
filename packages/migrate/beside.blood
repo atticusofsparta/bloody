@@ -1,0 +1,130 @@
+/// What stands in a new site beside its pages and settings: the files that `bloody new` writes too.
+namespace bloody.migrate
+
+/// The `README.md` of a site, with `@TITLE@` for its title.
+pub const README: str = r#"# @TITLE@ docs
+
+A site made with [Bloody](https://bloodydocs.com).
+
+```console
+$ bloody dev
+```
+
+`bloody check` looks for broken links, `bloody build` writes the site to `out`, and `bloody preview`
+serves what `build` wrote. The pages are in `content/docs`, and the site's settings in `bloody.json`.
+"#
+
+/// What agents are told about a site. The starter in `packages/cli/new.blood` has the same text, since that
+/// file also runs by itself, and a test there compares them.
+pub const AGENTS: str = r#"# The docs of @TITLE@
+
+A site made with Bloody: Markdown in `content/docs`, and settings in `bloody.json`. This is for agents that work on it.
+
+## Before you say that it is done
+
+Run `bloody check --json`. It prints each problem with its file, its line and what is wrong. Fix all of them.
+
+`bloody build` writes the site to `out`, which nobody edits. `bloody dev` serves it on port 3000 until it is stopped, so start it in the
+background.
+
+## Pages
+
+- `content/docs/guides/first.md` is at `/docs/guides/first`. It starts with a `title` and a `description` between two `---` lines. Headings
+  in the text start at `##`.
+- Link to pages by file, such as `[text](../writing.md#code)`.
+- `pages` in the `meta.json` of a folder is the order of the sidebar. `"..."` stands for all that it does not name, and
+  `"---Label---"` puts a label over the entries after it.
+- Pages are Markdown and not MDX. Components are called with colons, and each `:::name` has a line `:::` of its own at the end:
+
+```md
+:::tip[A title]
+Or `note`, `important`, `warning`, `danger`.
+:::
+
+:::tabs
+::tab[macOS]
+One version.
+::tab[Linux]
+Another one.
+:::
+
+:::cards
+::card[Writing pages](./writing.md){icon=pencil}
+A sentence about the page.
+:::
+
+:::steps
+### Write a page
+### Look at it
+:::
+
+:::details[What most can skip]
+It opens with a click.
+:::
+
+:::fields[tidy sort]
+/// What it does.
+--by: string = "kind"
+:::
+
+:::files
+my-docs/
+  bloody.json   What it is for
+:::
+```
+
+- A code block takes a title, line numbers and marked lines after its language: `js title="a.js" lineNumbers {2,4-5}`. A block of `mermaid` is
+  drawn as a diagram: a flowchart, a sequence, states, classes or entities.
+- Icons have names, such as `book`, `rocket`, `download`, `terminal`, `code`, `list` and `globe`.
+- With `locales` in the settings, `index.de.md` beside `index.md` is its German page, and `meta.de.json` stands in for the whole `meta.json`.
+
+## Settings
+
+`bloody schema` prints all settings of `bloody.json` and what they do. `bloody help` lists the commands.
+
+## More
+
+How to write each component, page and setting: https://bloodydocs.com/skill.md. All pages of the docs: https://bloodydocs.com/llms.txt.
+"#
+
+/// `README.md`, `AGENTS.md` and `.gitignore` for the new site.
+pub fn Made.beside(made: Made) -> Vec<bloody.File> {
+    let content = content_folder(made)
+    [
+        bloody.File { path: ".gitignore", text: "/out/\n" },
+        bloody.File { path: "README.md", text: README.replace("@TITLE@", made.title).replace("content/docs", content) },
+        bloody.File { path: "AGENTS.md", text: agents_text(made, content) },
+    ]
+}
+
+/// The folder of the pages of `made`.
+priv fn content_folder(made: Made) -> str {
+    for one in made.files {
+        if one.path.starts_with("content/docs/") && one.path.ends_with(".md") { return if one_base(made) { "content/docs" } else { "content" } }
+    }
+    "content"
+}
+
+/// Whether the settings of `made` keep the usual folder of the content.
+priv fn one_base(made: Made) -> bool {
+    for one in made.files {
+        if one.path == "bloody.json" { return !one.text.contains("\n  \"content\": ") }
+    }
+    true
+}
+
+/// What agents are told about a site, with a page that this one has.
+priv fn agents_text(made: Made, content: str) -> str {
+    let page = ""
+    for one in made.files {
+        if !one.path.starts_with("$content/") || !one.path.ends_with(".md") || one.path.contains("/_") || one.path.contains("(") || one.path.ends_with("/index.md") { continue }
+        let near = one.path[content.len() + 1..].clone()
+        // One in a folder says more.
+        if page.len() == 0 || (near.contains("/") && !page.contains("/")) { page = near }
+    }
+    if page.len() == 0 { page = "guides/first.md" }
+    let base = if content == "content/docs" { "/docs" } else { "" }
+    AGENTS.replace("@TITLE@", made.title)
+        .replace("`content/docs/guides/first.md` is at `/docs/guides/first`", "`$content/$page` is at `$base/${page[0..page.len() - 3]}`")
+        .replace("content/docs", content)
+}

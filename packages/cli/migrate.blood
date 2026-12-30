@@ -177,43 +177,8 @@ priv fn move_site(args: Move) -> bloody.migrate.Made needs { std.sys.Fs } fails 
     }
     for one in made.files { bloody.cli.starter.write(args.to, one.path, one.text)? }
     for one in made.copies { copy("$folder/${one.from}", args.to, one.to)? }
-    let content = content_folder(made)
-    bloody.cli.starter.write(args.to, ".gitignore", "/out/\n")?
-    bloody.cli.starter.write(args.to, "README.md", README.replace("@TITLE@", made.title).replace("content/docs", content))?
-    bloody.cli.starter.write(args.to, "AGENTS.md", agents_text(made, content))?
+    for one in made.beside() { bloody.cli.starter.write(args.to, one.path, one.text)? }
     made
-}
-
-/// The folder of the pages of `made`.
-priv fn content_folder(made: bloody.migrate.Made) -> str {
-    for one in made.files {
-        if one.path.starts_with("content/docs/") && one.path.ends_with(".md") { return if one_base(made) { "content/docs" } else { "content" } }
-    }
-    "content"
-}
-
-/// Whether the settings of `made` keep the usual folder of the content.
-priv fn one_base(made: bloody.migrate.Made) -> bool {
-    for one in made.files {
-        if one.path == bloody.settings.FILE { return !one.text.contains("\n  \"content\": ") }
-    }
-    true
-}
-
-/// What agents are told about a site, with a page that this one has.
-priv fn agents_text(made: bloody.migrate.Made, content: str) -> str {
-    let page = ""
-    for one in made.files {
-        if !one.path.starts_with("$content/") || !one.path.ends_with(".md") || one.path.contains("/_") || one.path.contains("(") || one.path.ends_with("/index.md") { continue }
-        let near = one.path[content.len() + 1..].clone()
-        // One in a folder says more.
-        if page.len() == 0 || (near.contains("/") && !page.contains("/")) { page = near }
-    }
-    if page.len() == 0 { page = "guides/first.md" }
-    let base = if content == "content/docs" { "/docs" } else { "" }
-    bloody.cli.starter.AGENTS.replace("@TITLE@", made.title)
-        .replace("`content/docs/guides/first.md` is at `/docs/guides/first`", "`$content/$page` is at `$base/${page[0..page.len() - 3]}`")
-        .replace("content/docs", content)
 }
 
 /// Adds the files in `folder` of the project at `top`: texts with what they say, others by name.
