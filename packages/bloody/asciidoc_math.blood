@@ -1,4 +1,349 @@
-/// Formulas in AsciiMath, as LaTeX.
+/// Formulas in AsciiMath, as LaTeX: the notation of `stem:[...]` where a page does not ask for another.
+/// It is read by the grammar on asciimath.org, with its names and those of LaTeX that it lists.
 namespace bloody.markdown
 
-priv fn ascii_math(text: str) -> str { text.clone() }
+/// What each name and sign of AsciiMath is in LaTeX, by turns. The letter before the LaTeX says what
+/// follows it: `c` nothing, `f` what a function is applied to, `u` one argument, `b` two, `o` a name that
+/// is set upright, `l` and `r` are brackets, and `w` puts brackets around its argument.
+priv const ADOC_MATH: str =
+    "* c\\cdot ** c\\ast *** c\\star // c/ \\\\ c\\backslash setminus c\\setminus xx c\\times times c\\times -: c\\div div c\\div |>< c\\ltimes ltimes c\\ltimes ><| c\\rtimes rtimes c\\rtimes |><| c\\bowtie bowtie c\\bowtie @ c\\circ circ c\\circ o+ c\\oplus oplus c\\oplus ox c\\otimes otimes c\\otimes o. c\\odot odot c\\odot sum c\\sum prod c\\prod ^^ c\\wedge wedge c\\wedge ^^^ c\\bigwedge bigwedge c\\bigwedge vv c\\vee vee c\\vee vvv c\\bigvee bigvee c\\bigvee nn c\\cap cap c\\cap nnn c\\bigcap bigcap c\\bigcap uu c\\cup cup c\\cup uuu c\\bigcup bigcup c\\bigcup cdot c\\cdot ast c\\ast star c\\star"
+
+/// Signs and arrows.
+priv const ADOC_MATH_SIGNS: str =
+    "int c\\int oint c\\oint del c\\partial partial c\\partial grad c\\nabla nabla c\\nabla +- c\\pm pm c\\pm -+ c\\mp mp c\\mp O/ c\\emptyset emptyset c\\emptyset oo c\\infty infty c\\infty aleph c\\aleph ... c\\ldots ldots c\\ldots cdots c\\cdots vdots c\\vdots ddots c\\ddots :. c\\therefore therefore c\\therefore :' c\\because because c\\because /_ c\\angle angle c\\angle /_\\ c\\triangle triangle c\\triangle frown c\\frown diamond c\\diamond square c\\square quad c\\quad qquad c\\qquad CC c\\mathbb{C} NN c\\mathbb{N} QQ c\\mathbb{Q} RR c\\mathbb{R} ZZ c\\mathbb{Z} = c= != c\\ne ne c\\ne < c< lt c< > c> gt c> <= c\\le le c\\le lt= c\\le >= c\\ge ge c\\ge gt= c\\ge mlt c\\ll ll c\\ll mgt c\\gg gg c\\gg -< c\\prec prec c\\prec -<= c\\preceq preceq c\\preceq >- c\\succ succ c\\succ >-= c\\succeq succeq c\\succeq in c\\in !in c\\notin notin c\\notin sub c\\subset subset c\\subset sup c\\supset supset c\\supset sube c\\subseteq subseteq c\\subseteq supe c\\supseteq supseteq c\\supseteq -= c\\equiv equiv c\\equiv ~= c\\cong cong c\\cong ~~ c\\approx approx c\\approx ~ c\\sim prop c\\propto propto c\\propto := c:= "
+
+/// Logic, arrows, letters and functions.
+priv const ADOC_MATH_WORDS: str =
+    "and c\\text{\u{A0}and\u{A0}} or c\\text{\u{A0}or\u{A0}} not c\\neg neg c\\neg => c\\implies implies c\\implies if c\\text{\u{A0}if\u{A0}} <=> c\\iff iff c\\iff AA c\\forall forall c\\forall EE c\\exists exists c\\exists _|_ c\\bot bot c\\bot TT c\\top top c\\top |-- c\\vdash vdash c\\vdash |== c\\models models c\\models uarr c\\uparrow uparrow c\\uparrow darr c\\downarrow downarrow c\\downarrow rarr c\\rightarrow rightarrow c\\rightarrow -> c\\to to c\\to >-> c\\rightarrowtail rightarrowtail c\\rightarrowtail ->> c\\twoheadrightarrow twoheadrightarrow c\\twoheadrightarrow |-> c\\mapsto mapsto c\\mapsto larr c\\leftarrow leftarrow c\\leftarrow harr c\\leftrightarrow leftrightarrow c\\leftrightarrow rArr c\\Rightarrow Rightarrow c\\Rightarrow lArr c\\Leftarrow Leftarrow c\\Leftarrow hArr c\\Leftrightarrow Leftrightarrow c\\Leftrightarrow alpha c\\alpha beta c\\beta gamma c\\gamma Gamma c\\Gamma delta c\\delta Delta c\\Delta epsilon c\\epsilon varepsilon c\\varepsilon epsi c\\varepsilon zeta c\\zeta eta c\\eta theta c\\theta Theta c\\Theta vartheta c\\vartheta iota c\\iota kappa c\\kappa lambda c\\lambda Lambda c\\Lambda mu c\\mu nu c\\nu xi c\\xi Xi c\\Xi pi c\\pi Pi c\\Pi rho c\\rho sigma c\\sigma Sigma c\\Sigma tau c\\tau upsilon c\\upsilon phi c\\phi Phi c\\Phi varphi c\\varphi chi c\\chi psi c\\psi Psi c\\Psi omega c\\omega Omega c\\Omega"
+
+/// Functions, brackets and what takes arguments.
+priv const ADOC_MATH_FORMS: str =
+    "sin f\\sin cos f\\cos tan f\\tan sec f\\sec csc f\\csc cot f\\cot arcsin f\\arcsin arccos f\\arccos arctan f\\arctan sinh f\\sinh cosh f\\cosh tanh f\\tanh sech osech csch ocsch coth f\\coth exp f\\exp log f\\log ln f\\ln det f\\det dim c\\dim mod omod gcd f\\gcd lcm olcm lub olub glb oglb min c\\min max c\\max lim c\\lim Lim oLim f ff g fg dx c{dx} dy c{dy} dz c{dz} dt c{dt} sqrt u\\sqrt hat u\\hat bar u\\overline overline u\\overline ul u\\underline underline u\\underline vec u\\vec tilde u\\tilde dot u\\dot ddot u\\ddot ubrace u\\underbrace underbrace u\\underbrace obrace u\\overbrace overbrace u\\overbrace overarc u\\overset{\\frown} overparen u\\overset{\\frown} cancel u\\cancel bb u\\mathbf mathbf u\\mathbf bbb u\\mathbb mathbb u\\mathbb cc u\\mathcal mathcal u\\mathcal tt u\\mathtt mathtt u\\mathtt fr u\\mathfrak mathfrak u\\mathfrak sf u\\mathsf mathsf u\\mathsf abs w|| floor w\\lfloor\\rfloor ceil w\\lceil\\rceil norm w\\Vert\\Vert frac b\\frac stackrel b\\overset overset b\\overset underset b\\underset root b\\root color b\\color ( l( [ l[ { l\\{ (: l\\langle langle l\\langle << l\\langle {: l. |__ l\\lfloor lfloor l\\lfloor |~ l\\lceil lceiling l\\lceil ) r) ] r] } r\\} :) r\\rangle rangle r\\rangle >> r\\rangle :} r. __| r\\rfloor rfloor r\\rfloor ~| r\\rceil rceiling r\\rceil"
+
+/// A formula being read.
+priv struct AdocMath {
+    src: str
+    at: u64 = 0
+    depth: u64 = 0
+}
+
+/// A sign or a name of a formula.
+priv struct AdocMathSign {
+    /// How long it is as it is written, or 0 when there is none.
+    size: u64 = 0
+    kind: u8 = 0
+    tex: str = ""
+}
+
+/// What stands for itself: all of it, and what is left without the brackets around it.
+priv struct AdocMathTerm {
+    tex: str = ""
+    inner: str = ""
+}
+
+/// The longest formula that is read, in bytes.
+priv const ADOC_MATH_LONGEST: u64 = 20000
+
+/// `text`, in AsciiMath, as LaTeX.
+priv fn ascii_math(text: str) -> str {
+    if text.len() > ADOC_MATH_LONGEST { return text.clone() }
+    let r = AdocMath { src: text.replace("\n", " ") }
+    let out = ""
+    while r.at < r.src.len() {
+        adoc_math_add(mut out, adoc_math_row(mut r, 0))
+        // What closes nothing stands for itself.
+        if r.at < r.src.len() {
+            let sign = adoc_math_sign(r)
+            adoc_math_add(mut out, if sign.tex == "." { "" } else { sign.tex.clone() })
+            r.at += std.num.max(sign.size, 1)
+        }
+    }
+    out
+}
+
+/// Appends `tex` to `out`, after a space when a name would run into it.
+priv fn adoc_math_add(mut out: str, tex: str) {
+    if tex.len() == 0 { return }
+    if out.len() > 0 { out.push(" ") }
+    out.push(tex)
+}
+
+priv fn adoc_math_skip(mut r: AdocMath) {
+    while r.at < r.src.len() && (r.src.byte(r.at) == ' ' || r.src.byte(r.at) == '\t') { r.at += 1 }
+}
+
+/// The longest sign or name that stands at the reader.
+priv fn adoc_math_sign(r: AdocMath) -> AdocMathSign {
+    let found = AdocMathSign {}
+    // A name of LaTeX may keep its backslash.
+    let from = if r.src.byte(r.at) == '\\' && r.at + 1 < r.src.len() && is_word(r.src.byte(r.at + 1)) && !is_digit(r.src.byte(r.at + 1)) { r.at + 1 } else { r.at }
+    for table in [ADOC_MATH, ADOC_MATH_SIGNS, ADOC_MATH_WORDS, ADOC_MATH_FORMS] {
+        let t: [u8] = table
+        let i: u64 = 0
+        while i < t.len() {
+            let end = i
+            while end < t.len() && t[end] != ' ' { end += 1 }
+            let stop = end + 1
+            while stop < t.len() && t[stop] != ' ' { stop += 1 }
+            if stop > t.len() { break }
+            let size = end - i
+            if size > found.size && r.src.byte(from) == t[i] && bloody.html.starts_at(r.src, from, table[i..end]) {
+                found = AdocMathSign { size, kind: t[end + 1], tex: table[end + 2..stop].clone() }
+            }
+            i = stop + 1
+        }
+    }
+    if found.size > 0 { found.size += from - r.at }
+    found
+}
+
+/// Reads up to a bracket that closes, or up to a `|` when `until` is one.
+priv fn adoc_math_row(mut r: AdocMath, until: u8) -> str {
+    let out = ""
+    while true {
+        adoc_math_skip(mut r)
+        if r.at >= r.src.len() { return out }
+        let sign = adoc_math_sign(r)
+        if sign.kind == 'r' || (until == '|' && r.src.byte(r.at) == '|' && sign.size == 0) { return out }
+        let from = r.at
+        let top = adoc_math_step(mut r, until)
+        adoc_math_skip(mut r)
+        if r.at < r.src.len() && r.src.byte(r.at) == '/' && adoc_math_sign(r).size == 0 {
+            r.at += 1
+            adoc_math_skip(mut r)
+            let under = if r.at < r.src.len() && adoc_math_sign(r).kind != 'r' { adoc_math_step(mut r, until) } else { AdocMathTerm {} }
+            adoc_math_add(mut out, "\\frac{${top.inner}}{${under.inner}}")
+        } else {
+            adoc_math_add(mut out, top.tex)
+        }
+        if r.at == from { r.at += 1 }
+    }
+    out
+}
+
+/// Reads one thing with what stands under and over it.
+priv fn adoc_math_step(mut r: AdocMath, until: u8) -> AdocMathTerm {
+    adoc_math_skip(mut r)
+    let bare = r.at < r.src.len() && (r.src.byte(r.at) == '_' || r.src.byte(r.at) == '^') && adoc_math_sign(r).size == 0
+    let base = if bare { AdocMathTerm {} } else { adoc_math_term(mut r, until) }
+    let more = ""
+    for mark in ["_", "^"] {
+        adoc_math_skip(mut r)
+        if r.at < r.src.len() && r.src.byte(r.at) == mark.byte(0) && adoc_math_sign(r).size == 0 {
+            r.at += 1
+            adoc_math_skip(mut r)
+            if r.at >= r.src.len() || adoc_math_sign(r).kind == 'r' { break }
+            let one = adoc_math_term(mut r, until)
+            more.push("$mark{${one.inner}}")
+        }
+    }
+    if more.len() == 0 { return base }
+    let tex = "${if base.tex.len() == 0 { "{}" } else { base.tex.clone() }}$more"
+    AdocMathTerm { tex: tex.clone(), inner: tex }
+}
+
+/// `text` as words in a formula.
+priv fn adoc_math_words(text: str) -> AdocMathTerm {
+    let said = "\\text{${text.replace("\\", "").replace("{", "").replace("}", "")}}"
+    AdocMathTerm { tex: said.clone(), inner: said }
+}
+
+/// Reads one thing: a number, a letter, a sign, what stands in brackets, or what a name does with what
+/// follows it.
+priv fn adoc_math_term(mut r: AdocMath, until: u8) -> AdocMathTerm {
+    adoc_math_skip(mut r)
+    if r.at >= r.src.len() { return AdocMathTerm {} }
+    let c = r.src.byte(r.at)
+    if c == '"' {
+        let close = bloody.html.find_or_end(r.src, "\"", r.at + 1)
+        let text = r.src[r.at + 1..close].clone()
+        r.at = std.num.min(close + 1, r.src.len())
+        return adoc_math_words(text)
+    }
+    if (bloody.html.starts_at(r.src, r.at, "text") || bloody.html.starts_at(r.src, r.at, "mbox")) && r.at + 4 < r.src.len() && adoc_math_closer(r.src.byte(r.at + 4)) > 0 {
+        let shut = if r.src.byte(r.at + 4) == '(' { ")" } else if r.src.byte(r.at + 4) == '[' { "]" } else { "}" }
+        let close = bloody.html.find_or_end(r.src, shut, r.at + 5)
+        let text = r.src[r.at + 5..close].clone()
+        r.at = std.num.min(close + 1, r.src.len())
+        return adoc_math_words(text)
+    }
+    if is_digit(c) || (c == '.' && r.at + 1 < r.src.len() && is_digit(r.src.byte(r.at + 1))) {
+        let end = r.at
+        while end < r.src.len() && (is_digit(r.src.byte(end)) || (r.src.byte(end) == '.' && end + 1 < r.src.len() && is_digit(r.src.byte(end + 1)))) { end += 1 }
+        let number = r.src[r.at..end].clone()
+        r.at = end
+        return AdocMathTerm { tex: number.clone(), inner: number }
+    }
+    let sign = adoc_math_sign(r)
+    if sign.size == 0 {
+        if c == '|' { return adoc_math_bars(mut r) }
+        let size: u64 = if c >= 0xF0 { 4 } else if c >= 0xE0 { 3 } else if c >= 0xC0 { 2 } else { 1 }
+        let one = r.src[r.at..std.num.min(r.at + size, r.src.len())].clone()
+        r.at += one.len()
+        if c == '\\' {
+            // A backslash before a space is a space.
+            if r.at < r.src.len() && r.src.byte(r.at) == ' ' { r.at += 1 }
+            one = "\\ "
+        } else if c == '%' || c == '&' || c == '#' || c == '$' || c == '_' {
+            one = "\\$one"
+        } else if c == '^' {
+            one = ""
+        }
+        return AdocMathTerm { tex: one.clone(), inner: one }
+    }
+    r.at += sign.size
+    if r.depth >= DEEPEST { return AdocMathTerm { tex: if sign.kind == 'c' || sign.kind == 'f' { sign.tex.clone() } else { "" } } }
+    r.depth += 1
+    let out = adoc_math_form(mut r, sign, until)
+    r.depth -= 1
+    out
+}
+
+/// What closes the bracket `b`, or 0 when it is none.
+priv fn adoc_math_closer(b: u8) -> u8 { if b == '(' { ')' } else if b == '[' { ']' } else if b == '{' { '}' } else { 0 } }
+
+/// Reads what `sign`, which is behind the reader, does with what follows it.
+priv fn adoc_math_form(mut r: AdocMath, sign: AdocMathSign, until: u8) -> AdocMathTerm {
+    let tex = sign.tex.clone()
+    match sign.kind {
+        'f' => {
+            adoc_math_skip(mut r)
+            let next: u8 = if r.at < r.src.len() { r.src.byte(r.at) } else { 0 }
+            // `sin x/y` is a fraction with `sin x` on top, and `f` alone is a letter.
+            let bare = next == 0 || next == '^' || next == '_' || next == '/' || next == '|' || next == ',' || (tex.len() == 1 && next != '(') || adoc_math_sign(r).kind == 'r'
+            if !bare { tex = "$tex ${adoc_math_term(mut r, until).tex}" }
+        }
+        'o' => { tex = "\\operatorname{$tex}" }
+        'u' => { tex = "$tex{${adoc_math_term(mut r, until).inner}}" }
+        'w' => {
+            // Both brackets, one after the other.
+            let half = if tex.starts_with("\\") { bloody.html.find_or_end(tex, "\\", 1) } else { 1 }
+            tex = "\\left${tex[0..half]} ${adoc_math_term(mut r, until).inner} \\right${tex[half..]}"
+        }
+        'b' => {
+            let first = adoc_math_term(mut r, until).inner
+            let second = adoc_math_term(mut r, until).inner
+            tex = match tex {
+                "\\root" => "\\sqrt[$first]{$second}"
+                // There are no colors in the formulas of a page.
+                "\\color" => second
+                _ => "$tex{$first}{$second}"
+            }
+        }
+        'l' => return adoc_math_group(mut r, tex)
+        _ => ()
+    }
+    AdocMathTerm { tex: tex.clone(), inner: tex }
+}
+
+/// Reads what the bracket `open`, which is behind the reader, holds, and the one that closes it.
+priv fn adoc_math_group(mut r: AdocMath, open: str) -> AdocMathTerm {
+    let table = adoc_math_table(mut r)
+    let inner = if table.len() > 0 { table.clone() } else { adoc_math_row(mut r, 0) }
+    let close = "."
+    let closed = false
+    if r.at < r.src.len() {
+        let sign = adoc_math_sign(r)
+        if sign.kind == 'r' {
+            close = sign.tex
+            r.at += sign.size
+            closed = true
+        }
+    }
+    if !closed && open != "." && table.len() == 0 { return AdocMathTerm { tex: "$open $inner", inner: "$open $inner" } }
+    let whole = "\\left$open $inner \\right$close"
+    // Brackets around what stands over, under or in something only say how far it goes.
+    let plain = table.len() == 0 && open != "." && close != "."
+    AdocMathTerm { tex: whole.clone(), inner: if plain && (open == "(" || open == "[" || open == "\\{") { inner } else { whole } }
+}
+
+/// Reads `|x|`, or a `|` that stands alone.
+priv fn adoc_math_bars(mut r: AdocMath) -> AdocMathTerm {
+    r.at += 1
+    let close = r.at
+    let depth: u64 = 0
+    while close < r.src.len() {
+        let b = r.src.byte(close)
+        if adoc_math_closer(b) > 0 { depth += 1 }
+        if b == ')' || b == ']' || b == '}' {
+            if depth == 0 { break }
+            depth -= 1
+        }
+        if b == '|' && depth == 0 { break }
+        close += 1
+    }
+    if close >= r.src.len() || r.src.byte(close) != '|' || r.src[r.at..close].trim().len() == 0 || r.depth >= DEEPEST { return AdocMathTerm { tex: "\\mid", inner: "\\mid" } }
+    r.depth += 1
+    let inner = adoc_math_row(mut r, '|')
+    r.depth -= 1
+    if r.at < r.src.len() && r.src.byte(r.at) == '|' { r.at += 1 }
+    let whole = "\\left| $inner \\right|"
+    AdocMathTerm { tex: whole.clone(), inner: whole }
+}
+
+/// Reads the rows of a matrix, `[a, b], [c, d]`, and answers it, or nothing when it is none.
+priv fn adoc_math_table(mut r: AdocMath) -> str {
+    let s: [u8] = r.src
+    let i = r.at
+    let rows: Vec<Vec<str>> = []
+    let opener: u8 = 0
+    while true {
+        while i < s.len() && s[i] == ' ' { i += 1 }
+        if i >= s.len() || (s[i] != '(' && s[i] != '[') || (opener > 0 && s[i] != opener) { return "" }
+        opener = s[i]
+        let shut = adoc_math_closer(opener)
+        let cells: Vec<str> = []
+        let from = i + 1
+        let depth: u64 = 1
+        let quoted = false
+        i += 1
+        while i < s.len() && depth > 0 {
+            if s[i] == '"' { quoted = !quoted }
+            if !quoted {
+                if adoc_math_closer(s[i]) > 0 { depth += 1 }
+                if s[i] == ')' || s[i] == ']' || s[i] == '}' { depth -= 1 }
+                if depth == 0 && s[i] != shut { return "" }
+                if (s[i] == ',' && depth == 1) || depth == 0 {
+                    cells.push(r.src[from..i].clone())
+                    from = i + 1
+                }
+            }
+            i += 1
+        }
+        if depth > 0 || (rows.len() > 0 && rows[0].len() != cells.len()) { return "" }
+        rows.push(cells)
+        while i < s.len() && s[i] == ' ' { i += 1 }
+        if i < s.len() && s[i] == ',' {
+            i += 1
+            continue
+        }
+        break
+    }
+    if i < s.len() && !(s[i] == ')' || s[i] == ']' || s[i] == '}' || s[i] == ':' || s[i] == '|') { return "" }
+    if rows.len() == 1 && rows[0].len() < 2 { return "" }
+    // A `|` in every row is a line between two columns.
+    let columns = ""
+    let ruled = false
+    let lines: Vec<bool> = []
+    for k in 0..rows[0].len() {
+        let line = rows[0][k].trim() == "|"
+        if line { ruled = true }
+        columns.push(if line { "|" } else { "c" })
+        lines.push(line)
+    }
+    let out = if ruled { "\\begin{array}{$columns}" } else { "\\begin{matrix}" }
+    for n in 0..rows.len() {
+        if n > 0 { out.push(" \\\\") }
+        let first = true
+        for k in 0..rows[n].len() {
+            if lines[k] && rows[n][k].trim() == "|" { continue }
+            out.push(if first { " " } else { " & " })
+            first = false
+            let cell = AdocMath { src: rows[n][k].clone(), depth: r.depth }
+            out.push(adoc_math_row(mut cell, 0))
+        }
+    }
+    out.push(if ruled { " \\end{array}" } else { " \\end{matrix}" })
+    r.at = i
+    out
+}
