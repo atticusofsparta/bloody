@@ -135,7 +135,7 @@ const FRAME = `(function () {
   });
 })()`
 const QUIET = '.bd-search-open,.bd-split,.bd-theme,.bd-feedback{display:none!important}'
-const ALONE = '.bd-topbar,.bd-sidebar,.bd-strip,.bd-side-toggle,.bd-pager{display:none!important}'
+const ALONE = ':root:root:root{--bd-top:0px;--bd-gap:0px;--bd-bar:0px;--bd-sidebar:0px}.bd-topbar,.bd-sidebar,.bd-edge,.bd-strip,.bd-side-toggle,.bd-pager,.bd-shell::before,.bd-shell::after,.bd-panel::before{display:none!important}.bd-shell .bd-panel{margin:0;border-radius:0}'
 
 async function show({ url, dark, hash = '', y = 0, alone }) {
   let html = ask('mover_show', url), from = url
