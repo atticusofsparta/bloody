@@ -260,8 +260,8 @@ Allow: /
 Sitemap: https://tidy.example.com/sitemap.xml
 ```
 
-The first name is no crawler. It is [a signal](https://datatracker.ietf.org/doc/draft-kelley-aipref-training-preference-signal/) that several
-companies agreed on: this site is not for training, whoever fetches it. Anthropic follows it since October 2026. Microsoft has announced
+The first name is no crawler. It is [a signal](https://datatracker.ietf.org/doc/draft-kelley-aipref-training-preference-signal/) proposed
+as a standard: this site is not for training, whoever fetches it. Anthropic follows it since October 2026. Microsoft has announced
 it for February 2027, Google for early 2027, and OpenAI for the coming months. Until all of them do, the names of the crawlers for training belong beside it.
 
 Other names do other things, and are left alone here:
@@ -297,7 +297,7 @@ Pages with the tag `reference` are listed last too, and are not in `llms-full.tx
 | The description of an API as JSON | `"publish": false` in [its settings](./openapi/index.md#settings) |
 | The MCP server, or the search for programs | `"mcp": []` or `"search": ""` in [`serve`](./reference/settings.md#serve) |
 | The links to assistants and editors | `"assistants": false` in `theme` |
-| Your `llms.txt` instead of ours | A file `public/llms.txt` |
+| The `llms.txt` that Bloody writes | A file of your own at `public/llms.txt` |
 
 The Markdown of the pages is always there: "Copy page" and the search for programs read it.
 
