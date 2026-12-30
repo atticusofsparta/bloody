@@ -1,0 +1,91 @@
+/// What stands below the migrator: what it does with the docs of each tool, and what is left to do. In Markdown.
+/// The guide in `content/docs/(guide)/migrate.md` goes into more depth.
+namespace site
+
+priv const MIGRATE_TEXT: str = r#"## What comes out
+
+A folder with a site in it: your pages in Markdown, the order of the sidebar in small `meta.json` files, and the settings in `bloody.json`. [Bloody](/docs) builds it into static files. There is no `package.json` and nothing to install but one program.
+
+Callouts, tabs, steps, cards, accordions, file trees, type tables, badges and groups of code are translated to components that are written with colons. This is a tab in Docusaurus, and what it becomes:
+
+```mdx title="Before"
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+<Tabs groupId="os">
+  <TabItem value="mac" label="macOS">Use Homebrew.</TabItem>
+  <TabItem value="linux" label="Linux">Use the script.</TabItem>
+</Tabs>
+```
+
+```md title="After"
+:::tabs{group=os}
+::tab[macOS]
+Use Homebrew.
+::tab[Linux]
+Use the script.
+:::
+```
+
+Titles of code blocks, highlighted lines, diffs, line numbers, footnotes, formulas and the ids of headings stay as well. Pages keep their addresses wherever they can, and where one has to change, the old address leads to the new one.
+
+## What is left to you
+
+Components of your own, in React, Vue or Python, cannot be translated by a program that does not know what they do. Their place in the page is marked, with the code that was there or around the text that was in them, and the list under **To do** leads to each one. The download has the same list in `MIGRATION.md`, with the file and the line, together with settings that could not be read and plugins whose work is not done here.
+
+Then look at the result:
+
+```console
+$ cd my-docs-bloody
+$ bloody check
+$ bloody dev
+```
+
+`bloody check` names every link that leads nowhere, and many projects have some that nobody noticed before. The guide [Move to Bloody](/docs/migrate) goes through all of it, from the first run to the redirects.
+
+## Moving from Docusaurus
+
+The migrator reads `docusaurus.config.js` and `sidebars.js` without running them, `_category_.json`, versions, translations in `i18n`, the blog and the redirects of the plugin for them. Admonitions keep their names and titles, tabs with a `groupId` still switch together, and comments such as `// highlight-next-line` become notes of the same meaning. Each version becomes a part of the site that readers choose at the top of the sidebar.
+
+React pages in `src/pages`, swizzled parts of the theme and code blocks that run (`live`) are left to you. [More on Docusaurus](/docs/migrate#from-docusaurus)
+
+## Moving from Mintlify
+
+`docs.json`, or `mint.json` in older projects, holds the whole navigation. Its tabs and anchors become parts of the site with a sidebar of their own, and groups become headings or folders in it. `CodeGroup`, `ParamField`, `ResponseField`, `Expandable`, `Frame` and `Card` have counterparts, and snippets are put into the pages that use them.
+
+Pages of an API that Mintlify made from an OpenAPI file are made again from that same file, by one setting. The AI chat and the web editor are services that Mintlify runs, and Bloody has neither. An MCP server for your docs you can have too. [More on Mintlify](/docs/migrate#from-mintlify)
+
+## Moving from Fumadocs
+
+Both write folders with a `meta.json` in each, so little changes there. `Callout`, `Tabs`, `Steps`, `Cards`, `Accordions`, `Files` and `TypeTable` become components with the same names in small letters, and `<include>` becomes `::include`. The options that your layouts share give the title, the links of the header and the repository.
+
+A type table that is generated from TypeScript has to be written out, and pages that are React stay React. [More on Fumadocs](/docs/migrate#from-fumadocs)
+
+## Moving from Nextra
+
+The migrator reads pages in `content`, `pages` or `app`, the names and the order in `_meta.js`, also those in one `_meta.global.js`, and the theme's settings in `theme.config` or in the layout. Separators, links and hidden pages in `_meta` are kept. Values that a page exports are put where it uses them, when they are plain values. [More on Nextra](/docs/migrate#from-nextra)
+
+## Moving from Starlight
+
+`astro.config.mjs` has the sidebar, the languages and the social links, and the migrator follows groups that are `autogenerate`d to their folders. Asides, tabs with a `syncKey`, card grids, file trees and link buttons are translated, in MDX as well as in Markdoc. Titles, marked lines and frames of Expressive Code blocks too, as far as there is something like them. Astro components of your own are marked. [More on Starlight](/docs/migrate#from-starlight)
+
+## Moving from VitePress
+
+Sidebars that depend on the address become parts of the site, named like the link in the header that leads there. Containers, code groups, `[!code]` notes, `<<<` snippets and `<!--@include-->` are translated. When your addresses end in `.html`, each of them leads to the new one without it. Vue in a page, such as `{{ version }}` or a component, is marked. [More on VitePress](/docs/migrate#from-vitepress)
+
+## Moving from MkDocs and Material
+
+`mkdocs.yml` gives the navigation, the color, the languages and the redirects. Admonitions with `!!!` and `???`, tabs with `===`, grids of cards, annotations in code, keys and snippets are read from their indents and written as blocks with a clear end. API pages by `mkdocstrings` and macros in double braces need Python, so their places are marked. [More on MkDocs](/docs/migrate#from-mkdocs-and-material)
+
+## Moving from GitBook
+
+Turn on Git Sync in GitBook, or export the space, and open that folder. `SUMMARY.md` is the order of the pages, and hints, tabs, steppers, expandable parts, cards and embedded pages have counterparts. Files that GitBook keeps in `.gitbook/assets` go along. [More on GitBook](/docs/migrate#from-gitbook)
+
+## What happens with your files
+
+They stay on your computer. The migrator is a program in WebAssembly that your browser loads when you first use it, and it runs in the page. No file and no text of yours is sent to us or anybody else, and nothing is kept: when you close the page, it is gone. When you open a folder, some browsers ask whether you want to upload it. They use the same words for every page that may read a folder.
+
+The preview shows the new pages in a closed frame. Pictures that a page takes from other sites are loaded from there, as they would be on the site itself.
+
+For a large project, or one that you do not want to open in a browser, use the program: [install it](/docs/quick-start), then run `bloody migrate my-docs`. It is the same code, and it never changes the old folder.
+"#
