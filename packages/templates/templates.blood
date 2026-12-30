@@ -1,0 +1,88 @@
+/// The sites that a new one can start from.
+namespace bloody.templates
+
+/// A site to start from.
+pub struct Template {
+    /// What it is called on the command line, such as `library`.
+    pub name: str
+    /// What it is called for people.
+    pub title: str
+    /// Who it is for and what is in it, in a sentence or two.
+    pub about: str
+    /// What its example is about, to follow "Its pages are about".
+    pub example: str
+    /// All of its files. A line `=== content/docs/index.md` starts each of them, and `@TITLE@` is the site's title.
+    text: str
+}
+
+/// All of them, in the order they are shown.
+pub fn all() -> Vec<Template> {
+    [
+        Template {
+            name: "library",
+            title: "Library",
+            about: "Docs of a package that people install and call: how to get it, guides for what they do most, a reference with every option, and a changelog.",
+            example: "a small library for durations",
+            text: LIBRARY,
+        },
+        Template {
+            name: "api",
+            title: "HTTP API",
+            about: "A quick start with a first request, pages on keys, errors and lists, and a reference with a page for each request, made from an OpenAPI file.",
+            example: "an API that shortens links",
+            text: API,
+        },
+        Template {
+            name: "handbook",
+            title: "Handbook",
+            about: "What a team knows, in order of the question: the first week, time off, how decisions are made, what to do when something breaks. Search engines are asked to leave it out.",
+            example: "a small company",
+            text: HANDBOOK,
+        },
+        Template {
+            name: "languages",
+            title: "Several languages",
+            about: "A manual in English, German and Spanish, each with its own addresses, sidebar and search. A page without a translation is shown in English.",
+            example: "an app for shopping lists",
+            text: LANGUAGES,
+        },
+    ]
+}
+
+/// The template called `name`.
+pub fn find(name: str) -> Option<Template> {
+    for one in all() { if one.name == name { return .Some(one.clone()) } }
+    .None
+}
+
+/// The names of all templates.
+pub fn names() -> Vec<str> {
+    let out: Vec<str> = []
+    for one in all() { out.push(one.name.clone()) }
+    out
+}
+
+/// The files of a site called `title`: its settings, its pages, and what they need.
+pub fn Template.files(one: Template, title: str) -> Vec<bloody.File> {
+    let out: Vec<bloody.File> = []
+    let path = ""
+    let rows: Vec<str> = []
+    for row in one.text.split("\n") {
+        if !row.starts_with("=== ") {
+            rows.push(row.clone())
+            continue
+        }
+        push_file(mut out, path, rows, title)
+        path = row[4..].clone()
+        rows = []
+    }
+    push_file(mut out, path, rows, title)
+    out
+}
+
+priv fn push_file(mut out: Vec<bloody.File>, path: str, rows: Vec<str>, title: str) {
+    if path.len() == 0 { return }
+    // In JSON and YAML a title can hold marks that end the text it is in.
+    let words = if path.ends_with(".json") || path.ends_with(".yaml") { title.replace("\\", "\\\\").replace("\"", "\\\"") } else { title.clone() }
+    out.push(bloody.File { path: path.clone(), text: "${std.text.join(rows, "\n").trim().replace("@TITLE@", words)}\n" })
+}

@@ -1,0 +1,56 @@
+namespace bloody.cli
+
+/// What `check` says about the site that the template `one` starts, notes too.
+priv fn found_in(one: bloody.templates.Template) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in template_files(one, "Kite") {
+        let folder = file.path[0..file.path.rfind("/") ?? 0].clone()
+        if folder.len() > 0 { std.sys.Fs.make_dir_all(folder)? }
+        std.sys.write_text(file.path, file.text)?
+    }
+    let out: Vec<str> = []
+    let made = bloody.settings.make(template_files(one, "Kite"))
+    for one in made.problems { out.push("${one.path}: ${one.message}") }
+    if out.len() > 0 { return out }
+    let server = bloody.Server.new(made.site)
+    let _ = server.refresh()
+    while server.check_next() {}
+    for one in server.wrong() { out.push("${one.path}: ${one.message}") }
+    for one in server.notes() {
+        // Where a new site will be is for its owner to say.
+        if !one.message.contains("`origin`") && !one.message.contains("is not set") { out.push("note: ${one.path}: ${one.message}") }
+    }
+    out
+}
+
+test "every template is a site without a mistake" {
+    for one in bloody.templates.all() {
+        provide { std.sys.MemFs } {
+            let found = found_in(one)?
+            assert "${one.name} ${std.text.join(found, "\n")}" == "${one.name} "
+        }
+    }
+}
+
+test "a template has the title of the site, and what each new site has" {
+    let one = bloody.templates.all()[1]
+    let files = template_files(one, "Ada \"A\"")
+    let names: Vec<str> = []
+    for file in files {
+        names.push(file.path.clone())
+        assert !file.text.contains("@TITLE@")
+        if file.path == "bloody.json" { assert file.text.contains("\"title\": \"Ada \\\"A\\\"\"") }
+        if file.path == "AGENTS.md" { assert file.text.contains("`content/docs/quick-start.md` is at `/docs/quick-start`") }
+    }
+    for name in ["bloody.json", "openapi.yaml", "content/docs/index.md", "README.md", "AGENTS.md", ".gitignore"] { assert names.contains(name) }
+}
+
+test "the template is taken from what follows `new`" {
+    let (name, rest) = take_template(["docs", "--template", "api", "--title", "Kite"])
+    assert name is .Some("api") && rest == ["docs", "--title", "Kite"]
+    assert take_template(["--template=library", "docs"]).0 is .Some("library")
+    assert take_template(["docs"]).0 is .None
+    assert no_template("api", false) == ""
+    assert no_template("libary", false) == "there is no template `libary`; did you mean `library`?"
+    assert no_template("", false) == "--template needs a name: library, api, handbook, languages"
+    assert no_template("api", true).contains("bloody eject")
+}
