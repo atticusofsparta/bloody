@@ -172,7 +172,7 @@ Books of mdBook, with `book.toml` and the same kind of `SUMMARY.md`, are read as
 
 Any folder of Markdown works. Pages come in the order of their names, titles from the first heading or the name of the file, and `> [!NOTE]` is a callout already.
 
-Pages in AsciiDoc are copied as they are. A program such as [Pandoc](https://pandoc.org) turns reStructuredText and others into Markdown first.
+Pages in AsciiDoc are copied as they are, since [Bloody reads them](./writing/asciidoc.md). Books made with Antora are not moved: its `nav.adoc` and names with a module stay to be written anew. A program such as [Pandoc](https://pandoc.org) turns reStructuredText and others into Markdown first.
 
 ## Put it in place of the old site
 
