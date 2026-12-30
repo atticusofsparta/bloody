@@ -13,6 +13,8 @@ priv struct PageAt {
     /// Its file here, in the content folder of its language.
     to: str = ""
     title: str = ""
+    /// What the sidebars there call it, when that is not its file.
+    name: str = ""
     /// Its name in the sidebar, when that is another than its title.
     short: str = ""
     description: str = ""
@@ -23,6 +25,8 @@ priv struct PageAt {
     order: i64 = LAST
     /// Whether it is left out of the sidebar.
     hidden: bool = false
+    /// Whether it is not translated: the page of the first language stands in for it.
+    standin: bool = false
     /// Lines of front matter to add, for what the tool says elsewhere.
     extra: Vec<(str, str)> = []
 }
@@ -62,22 +66,24 @@ priv struct World {
     /// Where a page is in `pages`, by its file and by its address with the language before it.
     by_file: Map<str, u64>
     by_url: Map<str, u64>
-    /// The files that others include, and their files here.
-    parts: Map<str, str>
     /// Folders whose files are at the root of the site, such as `static`, and the address they are at.
     statics: Vec<(str, str)>
+    /// Whether only the files in them that pages use are copied, since they hold more than that.
+    loose: bool
     /// The folder of the project that `@site` stands for, and the ones its content is in.
     root: str
     content: Vec<str>
+    /// The folder of the content here that the files of each go to, such as `blog`.
+    places: Vec<str>
     /// What stood before every address, such as `/project`, and stands there in links too.
     under: str
+    /// Where the site is, such as `https://example.com`, or empty.
+    origin: str = ""
     /// The address the docs are at here.
     base: str
     math: bool
     /// Names that stand for a value on every page.
     vars: Vec<(str, str)>
-    /// Names of the attributes of components with the file that holds them, such as the authors of a blog.
-    abbreviations: Vec<(str, str)>
 }
 
 /// What is known about the page that is being moved.
@@ -106,8 +112,14 @@ priv struct Sheet {
     /// What was left out of what was moved, such as `cta` of a card: said once for the site.
     dropped: Vec<str>
     math: bool
+    /// What is good to know about it.
+    said: Vec<str> = []
+    /// Files whose text went into it.
+    used: Vec<str> = []
     /// The links that led nowhere.
     lost: Vec<(str, u64)>
+    /// The file that its relative links are seen from, when that is not its own.
+    seen: str = ""
     /// The parts it was put together from, which end the walk through one that holds itself.
     within: Vec<str>
 }
@@ -122,8 +134,8 @@ priv fn new_sheet(file: str, url: str, to: str) -> Sheet {
 /// A world with nothing in it but the files.
 priv fn new_world(move given: Given, tool: Tool) -> World {
     World {
-        given, tool, pages: [], by_file: Map.new(), by_url: Map.new(), parts: Map.new(), statics: [], root: "", content: [], under: "", base: "/docs", math: false,
-        vars: [], abbreviations: [],
+        given, tool, pages: [], by_file: Map.new(), by_url: Map.new(), statics: [], loose: false, root: "", content: [], places: [], under: "", base: "/docs", math: false,
+        vars: [],
     }
 }
 
@@ -139,6 +151,11 @@ priv fn leave(mut st: Sheet, line: u64, what: str) -> str {
     out.push_u64(st.left.len())
     out.push_byte(MARK)
     out.to_str() ?? ""
+}
+
+/// Notes once what is good to know.
+priv fn say(mut st: Sheet, what: str) {
+    if !st.said.contains(what) { st.said.push(what.clone()) }
 }
 
 /// Notes once that `what` has no counterpart.

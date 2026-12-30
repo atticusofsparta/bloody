@@ -96,7 +96,7 @@ priv fn target_of(w: World, st: Sheet, written: str) -> Target {
         }
         return .Lost
     }
-    let file = joined(folder_of(st.file), path)
+    let file = joined(folder_of(if st.seen.len() > 0 { st.seen.clone() } else { st.file.clone() }), path)
     if page_in(w, file) is .Some(page) { return .Page { page, rest } }
     if w.given.has(file) { return .File { file, rest } }
     // An address seen from that of the page, whether it ended with a slash or not.
@@ -112,14 +112,46 @@ priv fn seen_from(from: str, to: str) -> str {
     if near.starts_with("..") { near } else { "./$near" }
 }
 
+/// The folder here that the page is in, with that of its language.
+priv fn folder_here(st: Sheet) -> str {
+    joined(st.lang, folder_of(st.to))
+}
+
 /// The address here of the page `page`.
 priv fn new_url(w: World, page: u64) -> str {
     let one = w.pages[page]
-    let path = without_ending(one.to)
+    let path = without_groups(without_ending(one.to))
     if path == "index" { path = "" } else if path.ends_with("/index") { path = path[0..path.len() - 6].clone() }
     let url = if one.lang.len() > 0 { "/${one.lang}${w.base}" } else { w.base.clone() }
     if path.len() > 0 { url = "$url/$path" }
     if url.len() == 0 { "/" } else { url }
+}
+
+/// Where `file`, which is in one of the content folders, goes in the content folder here. Empty for one
+/// that is in none.
+priv fn place_in(w: World, file: str) -> str {
+    let found = ""
+    let longest: u64 = 0
+    for i in 0..w.content.len() {
+        let folder = w.content[i]
+        if folder.len() > 0 && !file.starts_with("$folder/") { continue }
+        if found.len() > 0 && folder.len() < longest { continue }
+        longest = folder.len()
+        let under = clean_folder(w.tool, if folder.len() == 0 { file.clone() } else { file[folder.len() + 1..].clone() })
+        let place = if i < w.places.len() { w.places[i].clone() } else { "" }
+        found = if place.len() > 0 { "$place/$under" } else { under }
+    }
+    found
+}
+
+/// `path` without the folders in brackets, which add nothing to addresses.
+priv fn without_groups(path: str) -> str {
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        if part.len() > 2 && part.starts_with("(") && part.ends_with(")") { continue }
+        parts.push(part.clone())
+    }
+    joined_with(parts, "/")
 }
 
 /// Where the file `file` of the old site goes: its path in the public folder with a slash before it, or
@@ -128,24 +160,24 @@ priv fn moved_file(w: World, mut st: Sheet, file: str) -> str {
     for one in w.statics {
         let under = if one.0.len() == 0 { file.clone() } else if file.starts_with("${one.0}/") { file[one.0.len() + 1..].clone() } else { continue }
         let url = if one.1 == "/" { "/$under" } else { "${one.1}/$under" }
+        // From a folder that is not copied whole, only what is used comes along.
+        if w.loose { add_copy(mut st, file, url) }
         return url
     }
-    let to = ""
-    for folder in w.content {
-        if folder.len() == 0 || file.starts_with("$folder/") {
-            to = clean_folder(w.tool, if folder.len() == 0 { file.clone() } else { file[folder.len() + 1..].clone() })
-            break
-        }
-    }
+    let to = place_in(w, file)
     if to.len() == 0 || to.starts_with("_") || to.starts_with(".") || to.contains("/_") || to.contains("/.") {
-        to = "/files/${file.replace("../", "")}"
+        to = "/files/${file_name(file)}"
     }
-    let known = false
-    for one in st.copies {
-        if one.from == file { known = true }
-    }
-    if !known { st.copies.push(Copy { from: file.clone(), to: to.clone() }) }
+    add_copy(mut st, file, to)
     to
+}
+
+/// Notes that the page needs the file `from` at `to`.
+priv fn add_copy(mut st: Sheet, from: str, to: str) {
+    for one in st.copies {
+        if one.from == from { return }
+    }
+    st.copies.push(Copy { from: from.clone(), to: to.clone() })
 }
 
 /// `path` without what Docusaurus takes away from the names of folders and files: `01-intro/` is
@@ -183,6 +215,14 @@ priv fn leading_number(name: str) -> i64 {
     order_of(name[0..n].clone())
 }
 
+/// `target`, an address on the site that is none of its pages, in full when the site says where it is.
+/// It can be a page that something else than the docs makes.
+priv fn whole_url(w: World, target: str) -> str {
+    if !target.starts_with("/") || w.origin.len() == 0 { return target.clone() }
+    if w.under.len() > 0 && !target.starts_with("${w.under}/") { return "${w.origin}${w.under}$target" }
+    "${w.origin}$target"
+}
+
 /// `written`, a link on `line` of the page, as it is written here. `html` says that it stands in a tag,
 /// where a file is not looked for from the page.
 priv fn link_to(w: World, mut st: Sheet, written: str, line: u64, html: bool) -> str {
@@ -194,6 +234,10 @@ priv fn link_to(w: World, mut st: Sheet, written: str, line: u64, html: bool) ->
         Target.Page { page, rest } => {
             if html { return "${new_url(w, page)}$rest" }
             let here = w.pages[page].to
+            let lang = w.pages[page].lang
+            if lang != st.lang { return "${new_url(w, page)}$rest" }
+            // One that is not translated is a file of the first language.
+            if w.pages[page].standin { return "${seen_from(joined(lang, folder), here).replace(" ", "%20")}$rest" }
             if here == st.to && rest.len() > 0 { return rest }
             return "${seen_from(folder, here).replace(" ", "%20")}$rest"
         }
@@ -201,7 +245,8 @@ priv fn link_to(w: World, mut st: Sheet, written: str, line: u64, html: bool) ->
             let to = moved_file(w, mut st, file).replace(" ", "%20")
             if to.starts_with("/") { return "$to$rest" }
             if html { return "${w.base}/$to$rest" }
-            return "${seen_from(folder, to)}$rest"
+            // The files of a language are in its folder.
+            return "${seen_from(folder_here(st), to)}$rest"
         }
         Target.Lost => {
             let known = false
@@ -209,7 +254,7 @@ priv fn link_to(w: World, mut st: Sheet, written: str, line: u64, html: bool) ->
                 if one.0 == target { known = true }
             }
             if !known { st.lost.push((target.clone(), line)) }
-            return target
+            return whole_url(w, target)
         }
     }
 }

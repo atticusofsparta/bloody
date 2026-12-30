@@ -1,0 +1,358 @@
+/// The sidebar as it is written here: a `meta.json` in each folder that has an order or a name of its
+/// own.
+namespace bloody.migrate
+
+/// A `meta.json` that is being put together.
+priv struct Meta {
+    /// Its folder, seen from the content folder.
+    folder: str
+    title: str = ""
+    description: str = ""
+    icon: str = ""
+    root: str = ""
+    open: bool = false
+    /// The page behind its name, when that is not `index`.
+    index: str = ""
+    entries: Vec<str> = []
+    /// The paths that its entries name, and whether they stand in the folder itself.
+    names: Vec<str> = []
+}
+
+/// The sidebar of a language on its way to the files.
+priv struct Weaver {
+    lang: str
+    metas: Vec<Meta> = []
+    /// The pages that have their place.
+    placed: Map<u64, bool>
+    /// The paths that a `meta.json` of another folder names.
+    claimed: Map<str, bool>
+    /// The pages of the language by the folder that they are in here, however deep.
+    under: Map<str, Vec<u64>>
+}
+
+/// The `meta.json` files for `items`, the sidebar of `lang`, by their paths. A page's name in the sidebar
+/// is noted with the page.
+priv fn weave(mut p: Plan, lang: str, items: Vec<Item>) -> Vec<bloody.File> {
+    let x = Weaver { lang: lang.clone(), placed: Map.new(), claimed: Map.new(), under: Map.new() }
+    for i in 0..p.pages.len() {
+        if p.pages[i].lang != lang { continue }
+        let folder = folder_of(p.pages[i].to)
+        x.under.push_entry(folder.clone(), i + 1)
+        while folder.len() > 0 {
+            folder = folder_of(folder)
+            x.under.push_entry(folder.clone(), i + 1)
+        }
+    }
+    let top = Meta { folder: "" }
+    entries_for(mut p, mut x, mut top, items)
+    x.metas.push(top)
+    leave_out(p, mut x)
+    let out: Vec<bloody.File> = []
+    for meta in x.metas {
+        if says_nothing(p, x, meta) { continue }
+        out.push(bloody.File { path: joined(meta.folder, "meta.json"), text: meta_text(meta) })
+    }
+    out
+}
+
+/// Writes the entries for `items` into `meta`.
+priv fn entries_for(mut p: Plan, mut x: Weaver, mut meta: Meta, items: Vec<Item>) {
+    for item in items {
+        match item.sort {
+            .Page => add_page_entry(mut p, mut x, mut meta, item)
+            .Link => meta.entries.push(link_entry(item))
+            .Label => meta.entries.push("---${icon_mark(item.icon)}${item.text}---")
+            .Group => {
+                if item.text.len() > 0 { meta.entries.push("---${icon_mark(item.icon)}${item.text}---") }
+                let folder = own_folder(p, x, item, meta.folder)
+                if folder.len() > 0 && item.items.len() > 1 {
+                    let inner = Meta { folder: folder.clone() }
+                    entries_for(mut p, mut x, mut inner, item.items)
+                    x.metas.push(inner)
+                    let path = std.path.relative(meta.folder, folder)
+                    meta.entries.push("...$path")
+                    name_path(mut x, mut meta, path, folder)
+                } else {
+                    entries_for(mut p, mut x, mut meta, item.items)
+                }
+            }
+            .Folder => add_folder_entry(mut p, mut x, mut meta, item)
+        }
+    }
+}
+
+priv fn icon_mark(icon: str) -> str {
+    let name = icon_for(icon)
+    if name.len() > 0 { "[$name]" } else { "" }
+}
+
+priv fn link_entry(item: Item) -> str {
+    let text = item.text.replace("[", "(").replace("]", ")")
+    "${icon_mark(item.icon)}[${if text.len() > 0 { text } else { item.url.clone() }}](${item.url})"
+}
+
+/// Notes that `meta` names `path`, which is `full` seen from the content folder.
+priv fn name_path(mut x: Weaver, mut meta: Meta, path: str, full: str) {
+    meta.names.push(full.clone())
+    if path.contains("/") { x.claimed.insert(full.clone(), true) }
+}
+
+priv fn add_page_entry(mut p: Plan, mut x: Weaver, mut meta: Meta, item: Item) {
+    if item.page == 0 { return }
+    let one = p.pages[item.page - 1].clone()
+    if x.placed.contains(item.page) {
+        // A page has one place in the sidebar, so the second one is a link to it.
+        let url = page_url(p, item.page - 1)
+        meta.entries.push(link_entry(Item { sort: .Link, text: if item.text.len() > 0 { item.text.clone() } else { one.title.clone() }, url, icon: item.icon.clone() }))
+        return
+    }
+    x.placed.insert(item.page, true)
+    let home = folder_of(one.to)
+    if leaf_of(one.to) == "index.md" && home.len() > 0 && home != meta.folder && taken_folder(x, home) {
+        // Its folder has it behind its name. In a folder in brackets it has the same address.
+        if !meta.folder.starts_with("$home/(") || meta.folder[home.len() + 1..].contains("/") {
+            meta.entries.push(link_entry(Item { sort: .Link, text: if item.text.len() > 0 { item.text.clone() } else { one.title.clone() }, url: page_url(p, item.page - 1), icon: item.icon.clone() }))
+            return
+        }
+        one.to = "${meta.folder}/index.md"
+        p.pages[item.page - 1].to = one.to.clone()
+    }
+    if item.text.len() > 0 && item.text != one.title { p.pages[item.page - 1].short = item.text.clone() }
+    if item.icon.len() > 0 && one.icon.len() == 0 { p.pages[item.page - 1].icon = item.icon.clone() }
+    let full = without_ending(one.to)
+    let path = std.path.relative(meta.folder, full)
+    meta.entries.push(path.clone())
+    name_path(mut x, mut meta, path, full)
+}
+
+/// Every page in `item`, its own among them.
+priv fn pages_in(item: Item, mut out: Vec<u64>) {
+    if item.page > 0 && !out.contains(item.page) { out.push(item.page) }
+    for one in item.items { pages_in(one, mut out) }
+}
+
+/// The folder here that holds the pages of `item` and no others of the sidebar, or empty. `from` is the
+/// folder that it stands in.
+priv fn own_folder(p: Plan, x: Weaver, item: Item, from: str) -> str {
+    let pages: Vec<u64> = []
+    pages_in(item, mut pages)
+    if pages.len() == 0 { return "" }
+    // The innermost folder that they are all in.
+    let folder = if item.place.len() > 0 { item.place.clone() } else { folder_of(p.pages[pages[0] - 1].to) }
+    for page in pages {
+        while folder.len() > 0 && !p.pages[page - 1].to.starts_with("$folder/") { folder = folder_of(folder) }
+    }
+    if folder.len() == 0 || folder == from || from.starts_with("$folder/") { return "" }
+    for meta in x.metas {
+        if meta.folder == folder { return "" }
+    }
+    let .Some(all) = x.under.lookup(folder) else { return "" }
+    for page in all {
+        if !pages.contains(page) && (x.placed.contains(page) || !p.pages[page - 1].hidden) { return "" }
+    }
+    for page in pages {
+        if x.placed.contains(page) { return "" }
+    }
+    folder
+}
+
+priv fn add_folder_entry(mut p: Plan, mut x: Weaver, mut meta: Meta, item: Item) {
+    if item.items.len() == 0 && item.page > 0 {
+        let one = item.clone()
+        one.sort = .Page
+        add_page_entry(mut p, mut x, mut meta, one)
+        return
+    }
+    if item.items.len() == 0 && item.url.len() > 0 {
+        meta.entries.push(link_entry(item))
+        return
+    }
+    if item.items.len() == 0 && item.place.len() > 0 {
+        // Its pages are made when the site is built.
+        let path = std.path.relative(meta.folder, item.place)
+        meta.entries.push(path.clone())
+        name_path(mut x, mut meta, path, item.place)
+        return
+    }
+    if item.items.len() == 0 { return }
+    let folder = own_folder(p, x, item, meta.folder)
+    if folder.len() == 0 {
+        // A folder in brackets is there for the sidebar only, and says where its pages are.
+        let name = if is_version(item.text) { item.text.clone() } else { bloody.markdown.slug(item.text) }
+        let n: u64 = 1
+        folder = joined(meta.folder, "($name)")
+        while x.under.contains(folder) || taken_folder(x, folder) {
+            n += 1
+            folder = joined(meta.folder, "($name-$n)")
+        }
+    }
+    let inner = Meta { folder: folder.clone(), title: item.text.clone(), icon: icon_for(item.icon), description: item.description.clone(), root: item.root.clone(), open: item.open }
+    // Its place is taken before what is in it looks for one.
+    let at = x.metas.len()
+    x.metas.push(inner.clone())
+    if item.page > 0 {
+        let full = without_ending(p.pages[item.page - 1].to)
+        if x.placed.contains(item.page) {
+            inner.index = "[${item.text.replace("[", "(").replace("]", ")")}](${page_url(p, item.page - 1)})"
+        } else {
+            x.placed.insert(item.page, true)
+            if full != "$folder/index" { inner.index = std.path.relative(folder, full) }
+            // The name of the folder is not that of its page.
+            inner.names.push(full)
+        }
+    } else if item.url.len() > 0 {
+        inner.index = "[${item.text.replace("[", "(").replace("]", ")")}](${item.url})"
+    } else if own_index(p, x, folder) is .Some(page) {
+        // An index that the sidebar has further down stays there, and one that it lacks is behind the name.
+        let listed: Vec<u64> = []
+        pages_in(item, mut listed)
+        if !listed.contains(page) { x.placed.insert(page, true) }
+    }
+    entries_for(mut p, mut x, mut inner, item.items)
+    x.metas[at] = inner
+    let path = std.path.relative(meta.folder, folder)
+    meta.entries.push(path.clone())
+    name_path(mut x, mut meta, path, folder)
+}
+
+/// Whether `text` is a number such as `2.0` or `v1.x`, which is a good name for a folder as it is.
+priv fn is_version(text: str) -> bool {
+    if text.len() == 0 || !text.contains(".") || text.starts_with(".") || text.ends_with(".") { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if !is_digit(b) && b != '.' && b != '-' && !(b >= 'a' && b <= 'z') { return false }
+    }
+    true
+}
+
+priv fn taken_folder(x: Weaver, folder: str) -> bool {
+    for meta in x.metas {
+        if meta.folder == folder { return true }
+    }
+    false
+}
+
+priv fn own_index(p: Plan, x: Weaver, folder: str) -> Option<u64> {
+    for page in x.under.lookup(folder) ?? [] {
+        if p.pages[page - 1].to == "$folder/index.md" { return .Some(page) }
+    }
+    .None
+}
+
+/// The address here of the page at that place.
+priv fn page_url(p: Plan, page: u64) -> str {
+    let w = new_world(Given.new([], []), p.tool)
+    w.base = base_of(p)
+    w.pages = [p.pages[page].clone()]
+    new_url(w, 0)
+}
+
+/// Says in each `meta.json` which pages beside it the sidebar did not have.
+priv fn leave_out(p: Plan, mut x: Weaver) {
+    for i in 0..x.metas.len() {
+        let folder = x.metas[i].folder.clone()
+        let seen: Vec<str> = []
+        for page in x.under.lookup(folder) ?? [] {
+            let to = without_ending(p.pages[page - 1].to)
+            let rest = if folder.len() > 0 { to[folder.len() + 1..].clone() } else { to.clone() }
+            let slash = bloody.html.find_or_end(rest, "/", 0)
+            let name = rest[0..slash].clone()
+            let full = joined(folder, name)
+            if seen.contains(name) || x.metas[i].names.contains(full) { continue }
+            if slash == rest.len() {
+                // The page behind the folder's name needs no entry.
+                if x.claimed.contains(full) || (name == "index" && folder.len() > 0 && x.placed.contains(page)) { continue }
+                seen.push(name.clone())
+                x.metas[i].entries.push("!$name")
+                x.metas[i].names.push(full)
+            } else {
+                if !has_loose(p, x, full) { continue }
+                seen.push(name.clone())
+                x.metas[i].entries.push("!$name")
+                x.metas[i].names.push(full)
+            }
+        }
+    }
+}
+
+/// Whether the folder `folder` has a page that no `meta.json` has placed.
+priv fn has_loose(p: Plan, x: Weaver, folder: str) -> bool {
+    if x.claimed.contains(folder) { return false }
+    for page in x.under.lookup(folder) ?? [] {
+        let to = without_ending(p.pages[page - 1].to)
+        let known = false
+        let at = to.clone()
+        while at.len() > folder.len() {
+            if x.claimed.contains(at) { known = true }
+            at = folder_of(at)
+        }
+        if !known { return true }
+    }
+    false
+}
+
+/// Whether `meta` says only what is so without it: the folder's own order and name.
+priv fn says_nothing(p: Plan, x: Weaver, meta: Meta) -> bool {
+    if meta.icon.len() > 0 || meta.root.len() > 0 || meta.open || meta.index.len() > 0 || meta.description.len() > 0 { return false }
+    if meta.folder.starts_with("(") || meta.folder.contains("/(") { return false }
+    if meta.title.len() > 0 {
+        let usual = bloody.html.title_case(leaf_of(meta.folder))
+        if own_index(p, x, meta.folder) is .Some(page) { usual = p.pages[page - 1].title.clone() }
+        if usual != meta.title { return false }
+    }
+    let pages: Vec<str> = []
+    let folders: Vec<str> = []
+    let first = false
+    for page in x.under.lookup(meta.folder) ?? [] {
+        let to = without_ending(p.pages[page - 1].to)
+        let rest = if meta.folder.len() > 0 { to[meta.folder.len() + 1..].clone() } else { to }
+        let slash = bloody.html.find_or_end(rest, "/", 0)
+        if slash < rest.len() {
+            let name = rest[0..slash].clone()
+            if !folders.contains(name) { folders.push(name) }
+        } else if rest == "index" {
+            first = meta.folder.len() == 0
+        } else {
+            pages.push(rest)
+        }
+    }
+    pages.sort()
+    folders.sort()
+    let usual: Vec<str> = if first { ["index"] } else { [] }
+    for one in pages { usual.push(one.clone()) }
+    for one in folders { usual.push(one.clone()) }
+    joined_with(usual, "\n") == joined_with(meta.entries, "\n")
+}
+
+/// `text` as JSON writes it.
+priv fn json_text(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 2)
+    out.push_byte('"')
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == '"' || b == '\\' { out.push_byte('\\') }
+        if b == '\n' {
+            out.push_str("\\n")
+        } else if b == '\t' {
+            out.push_str("\\t")
+        } else if b >= ' ' {
+            out.push_byte(b)
+        }
+    }
+    out.push_byte('"')
+    out.to_str() ?? "\"\""
+}
+
+priv fn meta_text(meta: Meta) -> str {
+    let rows: Vec<str> = []
+    if meta.title.len() > 0 { rows.push("  \"title\": ${json_text(meta.title)}") }
+    if meta.description.len() > 0 { rows.push("  \"description\": ${json_text(meta.description)}") }
+    if meta.icon.len() > 0 { rows.push("  \"icon\": ${json_text(meta.icon)}") }
+    if meta.root == "true" { rows.push("  \"root\": true") } else if meta.root.len() > 0 { rows.push("  \"root\": ${json_text(meta.root)}") }
+    if meta.open { rows.push("  \"defaultOpen\": true") }
+    if meta.index.len() > 0 { rows.push("  \"pagesIndex\": ${json_text(meta.index)}") }
+    let names: Vec<str> = []
+    for one in meta.entries { names.push("    ${json_text(one)}") }
+    if names.len() > 0 { rows.push("  \"pages\": [\n${joined_with(names, ",\n")}\n  ]") }
+    "{\n${joined_with(rows, ",\n")}\n}\n"
+}
