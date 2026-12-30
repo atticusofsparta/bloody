@@ -43,7 +43,7 @@ pub fn Site.head_tags(site: Site, title: str, description: str, url: str) -> str
     }
 
     let card = Card { title: if f.search_title.len() > 0 { f.search_title.clone() } else { title.clone() }, description: description.clone(), url: at.clone(), is_page }
-    push_card(mut out, site, pictured(site, f, home, card), f.languages)
+    push_card(mut out, site, pictured(site, f, home, title, card), f.languages)
     if f.date.len() > 0 { push_meta(mut out, "property", "article:published_time", f.date) }
     if f.updated.len() > 0 { push_meta(mut out, "property", "article:modified_time", f.updated) }
     if index && site.origin.len() > 0 {
@@ -95,10 +95,10 @@ priv struct Card {
 }
 
 /// `card`, the preview of what `f` is about and is shown at `home`, with its picture: the page's own, the
-/// one that was drawn for it, or the site's.
-priv fn pictured(site: Site, f: Facts, home: str, card: Card) -> Card {
+/// one that was drawn for it with `title` on it, or the site's.
+priv fn pictured(site: Site, f: Facts, home: str, title: str, card: Card) -> Card {
     if f.image.len() > 0 { return Card { image: f.image.clone(), alt: f.image_alt.clone(), ..card.clone() } }
-    if site.previews.lookup(home) is .Some(image) { return Card { image, alt: site.window_title(card.title), ..card.clone() } }
+    if site.previews.lookup(home) is .Some(image) { return Card { image, alt: site.window_title(title), ..card.clone() } }
     Card { image: site.in_root(site.image), alt: site.image_alt.clone(), ..card.clone() }
 }
 
@@ -167,7 +167,7 @@ priv fn way_on(site: Site, src: Source, url: str, place: str = "") -> str {
     let rules = robots_said(site, f.robots, f.index)
     if rules.len() > 0 { push_meta(mut out, "name", "robots", rules) }
     let card = Card { title: if page.search_title.len() > 0 { page.search_title.clone() } else { page.title.clone() }, description: about, url: at, is_page: true }
-    push_card(mut out, site, pictured(site, f, home_of(site, url), card), f.languages)
+    push_card(mut out, site, pictured(site, f, home_of(site, url), page.title, card), f.languages)
     out.push_str("</head><body><a href=\"$to\">${bloody.html.escape(page.title)}</a></body></html>\n")
     out.to_str() ?? ""
 }
