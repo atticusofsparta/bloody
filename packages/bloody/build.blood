@@ -411,6 +411,11 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
         }
     }
     let here = known.in_language(known.default_lang())
+    let moves = moves_of(here, sources)
+    for file in move_pages(here, sources, moves) { put(mut out, file.path, file.text)? }
+    // It is read at the top of a host alone.
+    if moves.len() > 0 && site.root.len() == 0 { put(mut out, "_redirects", redirects_file(moves, false))? }
+    put(mut out, MOVES, "${std.json.encode<Vec<Move>>(moves)}\n")?
     put(mut out, "assets/graph.json", graph)?
     let missing = here.theme.not_found
     drawn.push(Drawn { file: "404.html", html: missing(here, sources[0], false).clone() })

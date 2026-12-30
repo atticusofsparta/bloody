@@ -91,6 +91,8 @@ priv struct Addresses {
     urls: Vec<str>
     /// The files beside the pages.
     media: Map<str, bool>
+    /// The addresses that lead elsewhere.
+    moves: Vec<Move> = []
 }
 
 /// An address divided at its `#`, without its query.
@@ -158,6 +160,8 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.
 
     // Pictures and other files are looked for once each.
     let files: Map<str, bool> = Map.new()
+    out.append_cloned(redirect_problems(site, sources, known, mut files))
+    known.moves = moves_of(site, sources)
     let shared_checked = false
     let shared_tabs_checked = false
     for s in 0..sources.len() {
@@ -178,13 +182,13 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.
                 if wrong.len() > 0 { lost.push(Attr { name: href.clone(), value: wrong }) }
             }
             if page.image.len() > 0 { found[s][i].media.push(page.image.clone()) }
-            for shown in found[s][i].media {
-                let wrong = broken_media(here, known, page.url, shown, mut files)
-                if wrong.len() > 0 { lost.push(Attr { name: shown.clone(), value: wrong }) }
-            }
             if page.canonical.len() > 0 {
                 let wrong = broken_link(here, known, page.url, page.canonical, mut files)
                 if wrong.len() > 0 { lost.push(Attr { name: page.canonical.clone(), value: "`canonical` $wrong" }) }
+            }
+            for shown in found[s][i].media {
+                let wrong = broken_media(here, known, page.url, shown, mut files)
+                if wrong.len() > 0 { lost.push(Attr { name: shown.clone(), value: wrong }) }
             }
             if lost.len() == 0 { continue }
             let text = written_in(file, page)
@@ -204,12 +208,12 @@ pub fn Site.problems(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.
             let url = here.route_url(route.url)
             let render = route.render
             let has = links_of(render(here, src))
+            if route.canonical.len() > 0 { has.links.push(here.in_root(route.canonical)) }
+            if route.image.len() > 0 { has.media.push(here.in_root(route.image)) }
             for href in has.links {
                 let wrong = broken_link(here, known, url, href, mut files)
                 if wrong.len() > 0 { out.push(Error { path: "the route `$url`", message: wrong }) }
             }
-            if route.canonical.len() > 0 { has.links.push(here.in_root(route.canonical)) }
-            if route.image.len() > 0 { has.media.push(here.in_root(route.image)) }
             for shown in has.media {
                 let wrong = broken_media(here, known, url, shown, mut files)
                 if wrong.len() > 0 { out.push(Error { path: "the route `$url`", message: wrong }) }
@@ -293,6 +297,7 @@ pub fn Site.notes(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.mar
         }
     }
     if sources.len() > 0 { out.append_cloned(feed_notes(site, sources[0])) }
+    out.append_cloned(stale_rules(site, sources))
     for s in 0..sources.len() {
         for i in 0..sources[s].pages.len() {
             if sources[s].pages[i].fallback { continue }
@@ -382,6 +387,7 @@ priv fn broken_link(site: Site, known: Addresses, url: str, href: str, mut files
     }
     if path == "/" && site.root.len() == 0 && site.docs_url() != "/" { return "" }
     if path == site.root || is_made(site, known, path) || known.media.contains(decode_address(path)) || in_public(site, path, mut files) { return "" }
+    if move_for(known.moves, path) is .Some(_) { return "" }
     let meant = nearest_page(path, known.urls)
     let hint = if meant.len() > 0 { "; did you mean `$meant`?" } else { "" }
     "links to `$href`, but there is no page or file at `$path`$hint"

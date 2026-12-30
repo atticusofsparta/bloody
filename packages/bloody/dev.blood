@@ -417,6 +417,7 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
     }
 
     let url = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    if move_for(moves_of(s.known, s.sources), url) is .Some(gone) && !gone.folder { return moved_to(gone, target[query..].clone()) }
     if s.sources[which].find(url) is .Some(index) {
         let body = page_body(mut s, which, index)
         body.html = live_part(body.html, true)
@@ -475,6 +476,15 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
 priv fn sent_to(url: str) -> Reply {
     let reply = text_reply(302, HTML, redirect(url))
     reply.location = url.clone()
+    reply
+}
+
+/// The answer for an address that leads elsewhere by `gone`. No browser is to remember it: the next
+/// edit may take it back.
+priv fn moved_to(gone: Move, query: str) -> Reply {
+    let to = location_of(gone.to, query)
+    let reply = text_reply(gone.status, HTML, redirect(to))
+    reply.location = to
     reply
 }
 

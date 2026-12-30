@@ -159,7 +159,11 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
 
     if args.command == "serve" { return serve_command(own.out, args) }
 
-    if args.command == "hosting" { return hosting_command(own, args.target) }
+    if args.command == "hosting" {
+        // The addresses of folders and the old ones of pages are in the content.
+        let sources = try { load_watched(own)? } catch { e => return report([e]) }
+        return hosting_command(own, args.target, sources)
+    }
 
     if args.command == "dev" {
         add_history(mut own)
@@ -174,11 +178,12 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
 }
 
 /// Prints the rules for `host`, and says on the side where they go.
-priv fn hosting_command(site: Site, host: str) -> u8 needs { std.sys.Stdio } {
+priv fn hosting_command(site: Site, host: str, sources: Vec<Source>) -> u8 needs { std.sys.Stdio } {
     for one in HOSTS {
         if one.0 != host { continue }
-        std.sys.Stdio.write_out(site.hosting(host)) ?? ()
+        std.sys.Stdio.write_out(site.hosting(host, sources)) ?? ()
         std.sys.Stdio.eprintln("bloody: keep this as ${one.1}, such as with `> ${one.1}`")
+        if host == "netlify" { std.sys.Stdio.eprintln("bloody: `hosting netlify-redirects` writes the redirects, for public/_redirects") }
         return 0
     }
     std.sys.Stdio.eprintln(if host.len() == 0 { "bloody: say for which host: ${host_names()}" } else { "bloody: there are no rules for `$host`, only for ${host_names()}" })

@@ -3,10 +3,11 @@
 namespace bloody
 
 /// The hosts that `hosting` knows, and where a project keeps the rules for each.
-priv const HOSTS: [(str, str); 3] = [
+priv const HOSTS: [(str, str); 4] = [
     ("vercel", "public/vercel.json"),
     ("cloudflare", "public/_worker.js"),
     ("netlify", "netlify/edge-functions/markdown.js"),
+    ("netlify-redirects", "public/_redirects"),
 ]
 
 /// The names of the hosts, for a sentence.
@@ -22,12 +23,19 @@ priv fn host_names() -> str {
 /// The rules for the host called `host`, as the text of the file it reads them from, or empty for a host
 /// that is not known: `vercel`, `cloudflare` or `netlify`. With them, a program that asks for
 /// Markdown gets the Markdown of a page at the page's own address, and one that asks for a `.md` that is
-/// not there gets a few lines and not a whole page.
-pub fn Site.hosting(site: Site, host: str) -> str {
+/// not there gets a few lines and not a whole page. `sources` are the pages: what leads elsewhere is
+/// then in the rules too, and for `netlify` in a file of its own, `netlify-redirects`.
+pub fn Site.hosting(site: Site, host: str, sources: Vec<Source> = []) -> str {
+    rules_for(site, host, moves_of(site, sources))
+}
+
+/// `Site.hosting` with the redirects at hand.
+priv fn rules_for(site: Site, host: str, moves: Vec<Move>) -> str {
     match host {
-        "vercel" => vercel_rules(site)
-        "cloudflare" => CLOUDFLARE_WORKER.clone()
+        "vercel" => with_moves(vercel_rules(site), host, moves)
+        "cloudflare" => with_moves(CLOUDFLARE_WORKER, host, moves)
         "netlify" => NETLIFY_FUNCTION.clone()
+        "netlify-redirects" => "# Written by `bloody hosting netlify-redirects`. Keep it as public/_redirects.\n${redirects_file(moves, true)}"
         _ => ""
     }
 }

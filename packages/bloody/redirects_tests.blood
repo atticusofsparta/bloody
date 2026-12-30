@@ -1,0 +1,120 @@
+/// Addresses that lead elsewhere, from the settings to what each kind of host is given.
+namespace bloody
+
+priv fn moving() -> Vec<Redirect> {
+    [
+        Redirect { from: "/old", to: "/docs/guide/rules" },
+        Redirect { from: "/blog/*", to: "/docs/*" },
+        Redirect { from: "/blog/news/*", to: "https://news.example/*", permanent: false },
+        Redirect { from: "/chat", to: "https://chat.example/?room=1", permanent: false },
+    ]
+}
+
+priv fn moved_site() -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    let site = site_with([
+        File { path: "index.md", text: "---\ntitle: Start\n---\n\nHi.\n" },
+        File { path: "guide/rules.md", text: "---\ntitle: Rules\nredirectFrom: [/docs/laws, /docs/old%20rules.html]\n---\n\nText.\n" },
+    ])?
+    site.origin = "https://tidy.example"
+    site.redirects = moving()
+    site
+}
+
+/// Where `path` leads, with the status, or empty.
+priv fn sent(moves: Vec<Move>, path: str) -> str {
+    if move_for(moves, path) is .Some(one) { "${one.status} ${one.to}" } else { "" }
+}
+
+test "an address is looked for among the redirects" {
+    provide { std.sys.MemFs } {
+        let site = moved_site()?
+        let moves = moves_of(site, site.load_all()?)
+        assert sent(moves, "/old") == "308 /docs/guide/rules" && sent(moves, "/old/") == "308 /docs/guide/rules" && sent(moves, "/old.md") == "308 /docs/guide/rules.md"
+        assert sent(moves, "/blog") == "308 /docs" && sent(moves, "/blog/a/b") == "308 /docs/a/b" && sent(moves, "/blogs") == ""
+        // The longer of two that fit.
+        assert sent(moves, "/blog/news/1") == "307 https://news.example/1"
+        assert sent(moves, "/chat") == "307 https://chat.example/?room=1" && sent(moves, "/chat.md") == ""
+        assert sent(moves, "/docs/laws") == "308 /docs/guide/rules"
+        // A folder leads to its first page, and not for good: a page of its own may come.
+        assert sent(moves, "/docs/guide") == "307 /docs/guide/rules" && sent(moves, "/docs") == "" && sent(moves, "/") == "307 /docs"
+    }
+}
+
+test "a redirect keeps the query and can be a header" {
+    assert location_of("/a", "?x=1") == "/a?x=1" && location_of("/a?y=2#b", "?x=1") == "/a?y=2&x=1#b" && location_of("/a", "") == "/a"
+    assert location_of("/größe/%20\r\nSet-Cookie: x", "") == "/gr%C3%B6%C3%9Fe/%20%0D%0ASet-Cookie:%20x"
+}
+
+test "a root is put before both ends" {
+    let site = Site { theme: Theme.plain(), root: "/x", redirects: moving() }
+    let moves = moves_of(site, [])
+    assert sent(moves, "/x/old") == "308 /x/docs/guide/rules" && sent(moves, "/old") == "" && sent(moves, "/x/blog/a") == "308 /x/docs/a"
+}
+
+test "a build has pages and a file for its redirects" {
+    provide { std.sys.MemFs } {
+        let site = moved_site()?
+        let _ = build(site)?
+        let old = std.sys.Fs.read_text("/work/out/old/index.html")?
+        assert old.contains("0; url=/docs/guide/rules") && old.contains("<link rel=\"canonical\" href=\"https://tidy.example/docs/guide/rules\">")
+        assert std.sys.Fs.read_text("/work/out/docs/old rules.html")?.contains("url=/docs/guide/rules")
+        assert std.sys.Fs.read_text("/work/out/chat/index.html")?.contains("https://chat.example/?room=1")
+        let lines = std.sys.Fs.read_text("/work/out/_redirects")?
+        assert lines.contains("/old /docs/guide/rules 301\n/old/ /docs/guide/rules 301\n/old.md /docs/guide/rules.md 301\n")
+        assert lines.contains("/blog /docs 301\n") && lines.contains("/blog/* /docs/:splat 301\n") && lines.contains("/blog/news/* https://news.example/:splat 302\n")
+        assert lines.contains("/docs/guide /docs/guide/rules 302\n") && lines.contains("/docs/old%20rules.html /docs/guide/rules 301\n") && !lines.contains("rules.html.md")
+        assert !std.sys.Fs.read_text("/work/out/sitemap.xml")?.contains("laws")
+
+        // The built site answers as a server does.
+        let gone = respond_built("/work/out", "", "/blog/a?b=1")
+        assert gone.status == 308 && gone.location == "/docs/a?b=1"
+        assert respond_built("/work/out", "", "/docs/guide").status == 307 && respond_built("/work/out", "", "/docs/guide/rules").status == 200
+        let h = open_hosted("/work/out")?
+        let (status, head, _) = had(mut h, "/old?x=1")
+        assert status == 308 && head.contains("Location: /docs/guide/rules?x=1\r\n")
+        assert had(mut h, "/docs/laws.md").1.contains("Location: /docs/guide/rules.md\r\n") && had(mut h, "/docs/guide").0 == 307
+        assert had(mut h, "/blog/news/a%20b").1.contains("Location: https://news.example/a%20b\r\n")
+    }
+}
+
+test "the rules for hosts have the redirects" {
+    provide { std.sys.MemFs } {
+        let site = moved_site()?
+        let sources = site.load_all()?
+        let routes = std.json.Doc.parse(site.hosting("vercel", sources))?.root().get("routes").get()?
+        let first = routes.at(0).get()?
+        assert argument(first, "src") == "^/old(\\.md)?/?$$" && argument(first.get("headers").get()?, "Location") == "/docs/guide/rules$$1"
+        assert argument(routes.at(4).get()?, "src") == "^/blog/news/?$$" && argument(routes.at(5).get()?, "src") == "^/blog/news/(.+)$$"
+        let worker = site.hosting("cloudflare", sources)
+        assert worker.contains("const moved = movedTo(url") && worker.contains("[\"/blog\", true, \"/docs/*\", 308],") && worker.contains("[\"/docs/guide\", false, \"/docs/guide/rules\", 307, \"folder\"],")
+        assert site.hosting("netlify-redirects", sources).contains("/old /docs/guide/rules 301!\n")
+        site.redirects = []
+        assert !site.hosting("cloudflare").contains("movedTo")
+    }
+}
+
+/// What the checks say of `redirects`.
+priv fn said_of_moves(redirects: Vec<Redirect>) -> str needs { std.sys.Fs } {
+    let site = moved_site() ?? return "?"
+    site.redirects = redirects.clone()
+    build_error(site)
+}
+
+test "redirects that cannot work are found" {
+    provide { std.sys.MemFs } {
+        assert said_of_moves(moving()) == ""
+        assert said_of_moves([Redirect { from: "/docs/guide/rules", to: "/docs" }]).contains("leads away from a page of the site")
+        assert said_of_moves([Redirect { from: "/docs/guide/*", to: "/x" }]).contains("leads away from `/docs/guide/rules`, which is a page")
+        assert said_of_moves([Redirect { from: "/a", to: "/docs/gone" }]).contains("`/a` leads nowhere")
+        assert said_of_moves([Redirect { from: "/a", to: "/b" }, Redirect { from: "/b", to: "/a" }]).contains("goes round in a circle")
+        assert said_of_moves([Redirect { from: "/a/*", to: "/a/b/*" }]).contains("goes round in a circle")
+        assert said_of_moves([Redirect { from: "/a", to: "/b" }, Redirect { from: "/b", to: "/docs" }]).contains("`/a` leads to `/b`, which leads on to `/docs`")
+        assert said_of_moves([Redirect { from: "/a", to: "/docs" }, Redirect { from: "/a", to: "/docs" }]).contains("redirected twice")
+        assert said_of_moves([Redirect { from: "/docs/laws", to: "/docs" }]).contains("redirected twice")
+        assert said_of_moves([Redirect { from: "a", to: "/docs" }]).contains("write `/a`") && said_of_moves([Redirect { from: "/a*", to: "/docs" }]).contains("at its end after a slash")
+        assert said_of_moves([Redirect { from: "/a", to: "/docs/*" }]).contains("write `/a/*`") && said_of_moves([Redirect { from: "/a/*", to: "/none/*" }]).contains("nothing under `/none/`")
+        // A link of the site may go through one.
+        std.sys.write_text("/work/content/docs/index.md", "See [the rules](/old).\n")?
+        assert said_of_moves(moving()) == ""
+    }
+}
