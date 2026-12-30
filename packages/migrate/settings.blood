@@ -1,0 +1,178 @@
+/// `bloody.json`, and the addresses that changed.
+namespace bloody.migrate
+
+/// The settings of the new site. `files` gets the texts that they name.
+priv fn settings_text(mut p: Plan, w: World, given: Given, options: Options, mut files: Vec<bloody.File>, mut copies: Vec<Copy>) -> str {
+    let rows: Vec<str> = ["  \"$$schema\": \"https://bloodydocs.com/bloody.schema.json\""]
+    let title = if options.title.len() > 0 { options.title.clone() } else { p.title.clone() }
+    push_row(mut rows, "title", if title.len() > 0 { title } else { "Docs" })
+    push_row(mut rows, "description", bloody.html.squash(p.description))
+    push_row(mut rows, "origin", p.origin)
+    push_row(mut rows, "root", p.under)
+    if content_of(p) != "content/docs" { push_row(mut rows, "content", content_of(p)) }
+    if base_of(p) != "/docs" { rows.push("  \"baseUrl\": ${json_text(base_of(p))}") }
+    push_row(mut rows, "github", p.github)
+    push_logo(mut p, w, given, mut rows, mut files)
+    push_row(mut rows, "favicon", public_url(w, given, p.favicon, mut copies))
+    push_row(mut rows, "image", public_url(w, given, p.image, mut copies))
+    if p.langs.len() == 1 && p.langs[0].0 != "en" { push_row(mut rows, "lang", p.langs[0].0) }
+    if p.langs.len() > 1 {
+        let all: Vec<str> = []
+        for one in p.langs { all.push(if one.1.len() > 0 { "{ \"code\": ${json_text(one.0)}, \"name\": ${json_text(one.1)} }" } else { json_text(one.0) }) }
+        rows.push("  \"locales\": [${joined_with(all, ", ")}]")
+    }
+    if p.links.len() > 0 {
+        let all: Vec<str> = []
+        for one in with_places(mut p, w, p.links.clone()) { all.push("    ${link_text(w, one)}") }
+        if all.len() > 0 { rows.push("  \"links\": [\n${joined_with(all, ",\n")}\n  ]") }
+    }
+    if p.color.len() > 0 || p.dark.len() > 0 {
+        let light = if p.color.len() > 0 { p.color.clone() } else { p.dark.clone() }
+        let accent = if p.dark.len() > 0 && p.dark != light { "light-dark($light, ${p.dark})" } else { light }
+        rows.push("  \"theme\": { \"accent\": ${json_text(accent)} }")
+    }
+    push_row(mut rows, "banner", bloody.html.squash(p.banner))
+    push_row(mut rows, "footer", bloody.html.squash(p.footer))
+    if p.apis.len() > 0 {
+        let all: Vec<str> = []
+        for one in p.apis { all.push("    { \"file\": ${json_text(leaf_of(one.0))}, \"folder\": ${json_text(one.1)} }") }
+        rows.push("  \"openapi\": [\n${joined_with(all, ",\n")}\n  ]")
+    }
+    if p.vars.len() > 0 {
+        let all: Vec<str> = []
+        for one in p.vars { all.push("${json_text(one.0)}: ${json_text(one.1)}") }
+        rows.push("  \"vars\": { ${joined_with(all, ", ")} }")
+    }
+    if p.math { rows.push("  \"math\": true") }
+    if p.feeds.len() > 0 {
+        let all: Vec<str> = []
+        for one in p.feeds { all.push("{ \"path\": ${json_text(one.0)}, \"folder\": ${json_text(one.1)} }") }
+        rows.push("  \"feeds\": [${joined_with(all, ", ")}]")
+    }
+    push_redirects(p, w, options, mut rows, mut files)
+    "{\n${joined_with(rows, ",\n")}\n}\n"
+}
+
+priv fn push_row(mut rows: Vec<str>, name: str, value: str) {
+    if value.len() > 0 { rows.push("  ${json_text(name)}: ${json_text(value)}") }
+}
+
+/// `file`, a file of the old site or an address on it, as an address here. One that is in no folder that
+/// is copied whole goes to the public folder.
+priv fn public_url(w: World, given: Given, file: str, mut copies: Vec<Copy>) -> str {
+    if file.len() == 0 || bloody.is_external(file) { return file.clone() }
+    let path = if file.starts_with("/") { file[1..].clone() } else { file.clone() }
+    if given.has(path) {
+        for one in w.statics {
+            if one.0.len() > 0 && path.starts_with("${one.0}/") { return if one.1 == "/" { "/${path[one.0.len() + 1..]}" } else { "${one.1}/${path[one.0.len() + 1..]}" } }
+        }
+        let to = "/${leaf_of(path)}"
+        copies.push(Copy { from: path, to: "public$to" })
+        return to
+    }
+    for one in w.statics {
+        if given.has(joined(one.0, path)) { return "/$path" }
+    }
+    for folder in w.content {
+        if given.has(joined(folder, path)) {
+            let to = "/${leaf_of(path)}"
+            copies.push(Copy { from: joined(folder, path), to: "public$to" })
+            return to
+        }
+    }
+    ""
+}
+
+/// The site's mark: it is drawn from an SVG here, so another picture is only named.
+priv fn push_logo(mut p: Plan, w: World, given: Given, mut rows: Vec<str>, mut files: Vec<bloody.File>) {
+    if p.logo.len() == 0 { return }
+    let path = if p.logo.starts_with("/") { p.logo[1..].clone() } else { p.logo.clone() }
+    let found = ""
+    let places: Vec<str> = [""]
+    for one in w.statics { places.push(one.0.clone()) }
+    for one in w.content { places.push(one.clone()) }
+    for folder in places {
+        if found.len() == 0 && given.has(joined(folder, path)) { found = joined(folder, path) }
+    }
+    if found.ends_with(".svg") {
+        if given.text(found) is .Some(text) {
+            p.done.push(found.clone())
+            files.push(bloody.File { path: "logo.svg", text })
+            push_row(mut rows, "logo", "logo.svg")
+            return
+        }
+    }
+    note(mut p, "The logo is `${p.logo}`, and the setting `logo` takes an SVG: a file such as `logo.svg`, or the SVG itself")
+}
+
+/// `url`, an address there, as the settings write it here.
+priv fn url_here(w: World, url: str) -> str {
+    if is_outside(url) { return url.clone() }
+    let hash = bloody.html.find_or_end(url, "#", 0)
+    let st = new_sheet("", "/", "index.md")
+    if page_at(w, st, url[0..hash].clone()) is .Some(page) { return "${new_url(w, page)}${url[hash..]}" }
+    if url.starts_with("/") { url.clone() } else { "/$url" }
+}
+
+/// `url_here`, in full for an address that is none of the docs.
+priv fn whole_link(w: World, url: str) -> str {
+    let here = url_here(w, url)
+    let st = new_sheet("", "/", "index.md")
+    if is_outside(url) || !(target_of(w, st, if url.starts_with("/") { url.clone() } else { "/$url" }) is .Lost) { here } else { whole_url(w, here) }
+}
+
+/// Those of `links` that lead somewhere.
+priv fn with_places(mut p: Plan, w: World, links: Vec<Named>) -> Vec<Named> {
+    let out: Vec<Named> = []
+    for one in links {
+        let link = one.clone()
+        link.items = with_places(mut p, w, one.items)
+        if one.items.len() > 0 && link.items.len() == 0 && one.url.len() == 0 { continue }
+        if one.url.len() > 0 && !is_outside(one.url) {
+            let st = new_sheet("", "/", "index.md")
+            let to = if one.url.starts_with("/") { one.url.clone() } else { "/${one.url}" }
+            if target_of(w, st, to) is .Lost {
+                if w.origin.len() == 0 {
+                    note(mut p, "The link `${one.text}` of the header led to `$to`, which is no page of the docs, so it was left out")
+                    continue
+                }
+                note(mut p, "The link `${one.text}` of the header leads to `${whole_url(w, to)}`, which is no page of the docs")
+            }
+        }
+        out.push(link)
+    }
+    out
+}
+
+priv fn link_text(w: World, one: Named) -> str {
+    let out: Vec<str> = ["\"text\": ${json_text(one.text)}"]
+    if one.url.len() > 0 { out.push("\"url\": ${json_text(whole_link(w, one.url))}") }
+    let icon = icon_for(one.icon)
+    if icon.len() > 0 { out.push("\"icon\": ${json_text(icon)}") }
+    if one.button { out.push("\"button\": true") }
+    if one.items.len() > 0 {
+        let all: Vec<str> = []
+        for inner in one.items { all.push(link_text(w, inner)) }
+        out.push("\"items\": [${joined_with(all, ", ")}]")
+    }
+    "{ ${joined_with(out, ", ")} }"
+}
+
+/// Writes the addresses that changed: the one place that knows how that is said here.
+priv fn push_redirects(p: Plan, w: World, options: Options, mut rows: Vec<str>, mut files: Vec<bloody.File>) {
+    if p.moved.len() == 0 { return }
+    let all: Vec<str> = []
+    let lines: Vec<str> = []
+    for one in p.moved {
+        let to = url_here(w, one.to)
+        if to == one.from { continue }
+        all.push("    { \"from\": ${json_text(one.from)}, \"to\": ${json_text(to)}${if one.temporary { ", \"permanent\": false" } else { "" }} }")
+        lines.push("${p.under}${one.from} ${if is_outside(to) { "" } else { p.under.clone() }}${to.replace("*", ":splat")} ${if one.temporary { "302" } else { "301" }}\n")
+    }
+    if options.redirects {
+        rows.push("  \"redirects\": [\n${joined_with(all, ",\n")}\n  ]")
+    } else {
+        // For a host that reads them from a file.
+        files.push(bloody.File { path: "public/_redirects", text: joined_with(lines, "") })
+    }
+}

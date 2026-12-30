@@ -1,0 +1,243 @@
+/// A whole site: what its tool says of it, its pages, its sidebar and its settings.
+namespace bloody.migrate
+
+/// What to do otherwise than usual.
+pub struct Options {
+    /// The title of the site, in the place of its own.
+    pub title: str = ""
+    /// Whether the settings have `redirects`. Otherwise they go to `public/_redirects`, which some hosts
+    /// read.
+    pub redirects: bool = true
+}
+
+/// A site as it is here.
+pub struct Made {
+    pub tool: Tool
+    pub title: str
+    /// The files to write, by their places in the new site.
+    pub files: Vec<bloody.File>
+    /// The files to copy, from their places in the old one.
+    pub copies: Vec<Copy>
+    /// Files that were named without their text and are needed: with them, call `site` again.
+    pub wants: Vec<str>
+    pub pages: u64
+    /// What is left to do by hand.
+    pub left: Vec<Left>
+    /// Links that led nowhere there either.
+    pub lost: Vec<Left>
+    /// What the pages had that has no counterpart here.
+    pub dropped: Vec<str>
+    /// What is good to know.
+    pub notes: Vec<str>
+    /// How many addresses lead elsewhere now.
+    pub moved: u64
+    /// Files whose text went into pages.
+    used: Vec<str> = []
+    /// The page that each part was first asked for by.
+    askers: Vec<str> = []
+}
+
+/// The tool that the project `given` is made with, and the folder of its settings.
+pub fn detect(given: Given) -> Option<(Tool, str)> {
+    let found: Vec<(u64, Tool, str)> = []
+    for i in 0..given.files.len() {
+        let path = given.files[i].path
+        if tool_in(path, given.files[i].text) is .Some(tool) {
+            let folder = folder_of(path)
+            if leaf_of(folder) == ".vitepress" { folder = folder_of(folder) } else if folder.ends_with(".vitepress/config") { folder = folder_of(folder_of(folder)) }
+            if folder.contains("node_modules") { continue }
+            found.push((if folder.len() == 0 { 0 } else { folder.split("/").len() }, tool, folder))
+        }
+    }
+    if found.len() == 0 { return .None }
+    let best: u64 = 0
+    for i in 1..found.len() {
+        // A summary of GitBook can lie beside the settings of another tool.
+        let better = found[i].0 < found[best].0 || (found[i].0 == found[best].0 && found[best].1 == .GitBook && found[i].1 != .GitBook)
+        if better { best = i }
+    }
+    let folder = found[best].2.clone()
+    .Some((found[best].1, folder))
+}
+
+/// The tool whose settings are in the file `path`.
+priv fn tool_in(path: str, text: str) -> Option<Tool> {
+    let name = leaf_of(path)
+    if name.starts_with("docusaurus.config.") { return .Some(.Docusaurus) }
+    if name == "mint.json" { return .Some(.Mintlify) }
+    if name == "docs.json" && text.contains("\"navigation\"") { return .Some(.Mintlify) }
+    if name == "mkdocs.yml" || name == "mkdocs.yaml" { return .Some(.MkDocs) }
+    if path.contains(".vitepress/config") && (name.starts_with("config.") || name.starts_with("index.")) { return .Some(.VitePress) }
+    if name.starts_with("astro.config.") && text.contains("starlight") { return .Some(.Starlight) }
+    if name.starts_with("source.config.") && text.contains("fumadocs") { return .Some(.Fumadocs) }
+    if name.starts_with("next.config.") && text.contains("nextra") { return .Some(.Nextra) }
+    if name == "package.json" && text.contains("\"fumadocs-") { return .Some(.Fumadocs) }
+    if name == "package.json" && text.contains("\"nextra\"") { return .Some(.Nextra) }
+    if name == ".gitbook.yaml" || name == ".gitbook.yml" || name == "SUMMARY.md" || name == "book.toml" { return .Some(.GitBook) }
+    .None
+}
+
+/// The site `given`, made with `tool` whose settings are in `root`, as it is written here.
+pub fn site(given: Given, tool: Tool, root: str, options: Options) -> Made {
+    let p = match tool {
+        .Fumadocs => read_fumadocs(given, root)
+        .Docusaurus => read_docusaurus(given, root)
+        .Mintlify => read_mintlify(given, root)
+        .Nextra => read_nextra(given, root)
+        .Starlight => read_starlight(given, root)
+        .VitePress => read_vitepress(given, root)
+        .MkDocs => read_mkdocs(given, root)
+        .GitBook => read_gitbook(given, root)
+        .Other => read_folder(given, root)
+    }
+    place_pages(mut p)
+    let files: Vec<bloody.File> = []
+    let content = content_of(p)
+    // The sidebar comes first, since the pages say what they are called in it.
+    for nav in p.navs.clone() {
+        for one in weave(mut p, nav.lang, nav.items) { files.push(bloody.File { path: joined(joined(content, nav.lang), one.path), text: one.text.clone() }) }
+    }
+    for one in p.made { files.push(bloody.File { path: "$content/${one.path}", text: one.text.clone() }) }
+    let w = world_of(p, Given.new(given.files.clone(), given.others.clone()))
+    note_moves(mut p, w)
+
+    let made = Made { tool, title: "", files, copies: [], wants: [], pages: p.pages.len(), left: [], lost: [], dropped: [], notes: [], moved: 0 }
+    for one in p.pages {
+        if one.standin { made.pages -= 1 }
+    }
+    let known: Map<str, bool> = Map.new()
+    let parts: Vec<str> = []
+    for i in 0..w.pages.len() {
+        let page = w.pages[i].clone()
+        if page.standin { continue }
+        let st = sheet_for(w, page)
+        let text = given.text(page.file) ?? ""
+        let one = write_page(w, mut st, page, text, false)
+        take_up(mut made, mut st, one, "$content/${joined(page.lang, page.to)}", content, mut known, mut parts)
+        if st.math { p.math = true }
+    }
+    let at: u64 = 0
+    while at < parts.len() {
+        let file = parts[at].clone()
+        at += 1
+        let .Some(text) = given.text(file) else {
+            if !made.wants.contains(file) { made.wants.push(file) }
+            continue
+        }
+        let to = part_to(w, file)
+        let page = PageAt { file: file.clone(), url: "/${without_ending(to)}", to: to.clone() }
+        let st = sheet_for(w, page)
+        // MkDocs puts the text into the page and reads it there.
+        if w.tool == .MkDocs { st.seen = made.askers[at - 1].clone() }
+        let one = write_page(w, mut st, page, text, true)
+        take_up(mut made, mut st, one, "$content/$to", content, mut known, mut parts)
+    }
+
+    copy_public(mut p, given, mut made, mut known)
+    let settings = settings_text(mut p, w, given, options, mut made.files, mut made.copies)
+    made.files.push(bloody.File { path: "bloody.json", text: settings })
+    made.title = if options.title.len() > 0 { options.title.clone() } else if p.title.len() > 0 { p.title.clone() } else { "Docs" }
+    for one in p.left { made.left.push(one.clone()) }
+    for one in p.apis { made.copies.push(Copy { from: one.0.clone(), to: leaf_of(one.0) }) }
+    made.moved = p.moved.len()
+    let notes = p.notes.clone()
+    for one in made.notes { notes.push(one.clone()) }
+    made.notes = notes
+    made.files.push(bloody.File { path: "MIGRATION.md", text: report(p, w, given, made, parts, options) })
+    made
+}
+
+/// What `p` says, for the pages.
+priv fn world_of(p: Plan, move given: Given) -> World {
+    let w = new_world(given, p.tool)
+    w.pages = p.pages.clone()
+    w.root = p.root.clone()
+    w.content = p.content.clone()
+    w.places = p.places.clone()
+    w.statics = p.statics.clone()
+    w.loose = p.loose
+    w.under = p.under.clone()
+    w.origin = p.origin.clone()
+    w.base = base_of(p)
+    w.math = p.math
+    w.vars = p.vars.clone()
+    for i in 0..w.pages.len() {
+        let one = w.pages[i].clone()
+        if !one.standin || !w.by_file.contains(one.file) { w.by_file.insert(one.file.clone(), i) }
+        w.by_url.insert(if one.lang.len() > 0 { "/${one.lang}${if one.url == "/" { "" } else { one.url.clone() }}" } else { one.url.clone() }, i)
+    }
+    w
+}
+
+priv fn sheet_for(w: World, page: PageAt) -> Sheet {
+    let st = new_sheet(page.file, page.url, page.to)
+    st.lang = page.lang.clone()
+    st.folder = page.folder
+    if w.tool == .Docusaurus || w.tool == .Mintlify { st.mdx = true }
+    st
+}
+
+/// Adds what came of a page to `made`.
+priv fn take_up(mut made: Made, mut st: Sheet, one: Written, to: str, content: str, mut known: Map<str, bool>, mut parts: Vec<str>) {
+    made.files.push(bloody.File { path: to.clone(), text: one.text.clone() })
+    for item in one.left { made.left.push(Left { to: if item.to_line > 0 { to.clone() } else { "" }, mark: 0, ..item.clone() }) }
+    for item in st.lost { made.lost.push(Left { file: st.file.clone(), line: item.1, to: to.clone(), what: item.0.clone() }) }
+    for item in st.copies {
+        let path = if item.to.starts_with("/") { "public${item.to}" } else { "$content/${item.to}" }
+        if known.contains(path) { continue }
+        known.insert(path.clone(), true)
+        made.copies.push(Copy { from: item.from.clone(), to: path })
+    }
+    for want in st.wants {
+        if want.starts_with("part:") {
+            let file = want[5..].clone()
+            if !parts.contains(file) {
+                parts.push(file)
+                made.askers.push(if st.seen.len() > 0 { st.seen.clone() } else { st.file.clone() })
+            }
+        } else if !made.wants.contains(want) {
+            made.wants.push(want.clone())
+        }
+    }
+    for text in st.dropped {
+        if !made.dropped.contains(text) { made.dropped.push(text.clone()) }
+    }
+    for text in st.said {
+        if !made.notes.contains(text) { made.notes.push(text.clone()) }
+    }
+    for name in st.used { made.used.push(name.clone()) }
+}
+
+/// Copies the folders whose files are at the top of the site, and pages in AsciiDoc.
+priv fn copy_public(mut p: Plan, given: Given, mut made: Made, mut known: Map<str, bool>) {
+    let names: Vec<str> = []
+    for f in given.files { names.push(f.path.clone()) }
+    for name in given.others { names.push(name.clone()) }
+    let docs: u64 = 0
+    for name in names {
+        if name.ends_with(".adoc") || name.ends_with(".asciidoc") {
+            for i in 0..p.content.len() {
+                let folder = p.content[i].clone()
+                if folder.len() > 0 && !name.starts_with("$folder/") { continue }
+                let under = if folder.len() == 0 { name.clone() } else { name[folder.len() + 1..].clone() }
+                docs += 1
+                made.copies.push(Copy { from: name.clone(), to: joined(joined(content_of(p), p.places[i]), under) })
+                break
+            }
+            continue
+        }
+        for one in p.statics {
+            if p.loose || !name.starts_with("${one.0}/") { continue }
+            let under = name[one.0.len() + 1..].clone()
+            if leaf_of(under) == ".gitkeep" || under == ".nojekyll" { continue }
+            if one_of(under, "sitemap.xml _redirects _headers robots.txt") { note(mut p, "`$name` was copied to `public`: Bloody writes a file of this name itself, and yours takes its place") }
+            let to = joined("public${one.1}", under)
+            if !known.contains(to) {
+                known.insert(to.clone(), true)
+                made.copies.push(Copy { from: name.clone(), to })
+            }
+            break
+        }
+    }
+    if docs > 0 { note(mut p, "${count_of(docs, "page")} in AsciiDoc ${if docs == 1 { "was" } else { "were" }} copied as ${if docs == 1 { "it is" } else { "they are" }}") }
+}

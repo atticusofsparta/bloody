@@ -1,0 +1,208 @@
+namespace bloody.migrate
+
+/// Moves the project made of `files`, each a path and its text. A text of `-` is a file that was not
+/// read.
+priv fn whole(files: Vec<(str, str)>) -> Made {
+    let texts: Vec<bloody.File> = []
+    let others: Vec<str> = []
+    for one in files {
+        if one.1 == "-" { others.push(one.0.clone()) } else { texts.push(bloody.File { path: one.0.clone(), text: one.1.clone() }) }
+    }
+    let given = Given.new(texts, others)
+    let (tool, root) = detect(given) ?? (Tool.Other, "")
+    site(given, tool, root, Options {})
+}
+
+/// The text of the file `path` of `made`, or a list of the files there are.
+priv fn made_file(made: Made, path: str) -> str {
+    let names: Vec<str> = []
+    for one in made.files {
+        if one.path == path { return one.text.clone() }
+        names.push(one.path.clone())
+    }
+    "none of ${joined_with(names, " ")}"
+}
+
+priv fn copied(made: Made) -> str {
+    let out: Vec<str> = []
+    for one in made.copies { out.push("${one.from} > ${one.to}") }
+    joined_with(out, "\n")
+}
+
+/// The sidebar of the new site, one entry in a line, as its reader sees it. What does not fit together in
+/// it is said instead.
+priv fn sidebar_of(made: Made, lang: str) -> str {
+    let settings = made_file(made, "bloody.json")
+    let content = if settings.contains("\"content\": \"content\"") { "content" } else { "content/docs" }
+    let found: Vec<bloody.Found> = []
+    for one in made.files {
+        if !one.path.starts_with("$content/") { continue }
+        let file = one.path[content.len() + 1..].clone()
+        if file.starts_with("_") || file.contains("/_") { continue }
+        let other = file.starts_with("de/")
+        found.push(bloody.Found { file: file.clone(), path: if other { file[3..].clone() } else { file }, lang: if other { "de" } else { "en" }, text: one.text.clone() })
+    }
+    // The pages of an API are made when the site is built.
+    if settings.contains("\"folder\": \"api-reference\"") { found.push(bloody.Found { file: "api-reference/list.md", path: "api-reference/list.md", lang: "en", text: "---\ntitle: List files\n---\n" }) }
+    let locales: Vec<bloody.Locale> = if settings.contains("\"locales\"") { [bloody.Locale { code: "en", name: "English" }, bloody.Locale { code: "de", name: "Deutsch" }] } else { [] }
+    let new = bloody.Site { title: "x", theme: bloody.Theme.plain(), content: content.clone(), base_url: if content == "content" { "" } else { "/docs" }, locales: locales.clone(), lang: if locales.len() > 0 { lang.clone() } else { "en" } }
+    try {
+        let src = bloody.load_language(new, bloody.Content { files: found })?
+        let out: Vec<str> = []
+        for one in src.notes { out.push("! ${one.path}: ${one.message}") }
+        push_nodes(src.tree, 0, mut out)
+        for root in src.roots {
+            out.push("[${root.title}${if root.kind.len() > 0 { " ${root.kind}" } else { "" }}]")
+            push_nodes(root.nodes, 0, mut out)
+        }
+        "${joined_with(out, "\n")}\n"
+    } catch {
+        bloody.Error { path, message } => "! $path: $message"
+    }
+}
+
+priv fn push_nodes(nodes: Vec<bloody.Node>, depth: u64, mut out: Vec<str>) {
+    for node in nodes {
+        match node {
+            bloody.Node.Page { name, url, .. } => out.push("${spaces(depth * 2)}$name $url")
+            bloody.Node.Folder { name, url, children, root, .. } => {
+                if root.len() > 0 { continue }
+                out.push("${spaces(depth * 2)}$name/ $url")
+                push_nodes(children, depth + 1, mut out)
+            }
+            bloody.Node.Separator { name, .. } => out.push("${spaces(depth * 2)}-- $name")
+        }
+    }
+}
+
+test "Docusaurus: a site with a sidebar file, a blog and a page of its own" {
+    let made = whole([
+        ("docusaurus.config.js", r##"const {themes} = require('prism-react-renderer');
+/** @type {import('@docusaurus/types').Config} */
+const config = {
+  title: 'Tidy',
+  tagline: 'Files in order',
+  url: 'https://tidy.example.com',
+  baseUrl: '/',
+  organizationName: 'ada', projectName: 'tidy',
+  favicon: 'img/favicon.ico',
+  presets: [['classic', {
+    docs: { sidebarPath: './sidebars.js', editUrl: 'https://github.com/ada/tidy/tree/main/' },
+    blog: { showReadingTime: true },
+    theme: { customCss: './src/css/custom.css' },
+  }]],
+  plugins: [['@docusaurus/plugin-client-redirects', { redirects: [{ from: '/docs/old', to: '/docs/guides/configure' }] }]],
+  themeConfig: {
+    navbar: {
+      title: 'Tidy',
+      logo: { alt: 'Tidy', src: 'img/logo.svg' },
+      items: [
+        { type: 'docSidebar', sidebarId: 'main', position: 'left', label: 'Docs' },
+        { to: '/blog', label: 'Blog' },
+        { href: 'https://github.com/ada/tidy', label: 'GitHub', position: 'right' },
+        { href: 'https://chat.example.com', label: 'Chat' },
+      ],
+    },
+    footer: { copyright: `Copyright Ada` },
+  },
+};
+module.exports = config;
+"##),
+        ("sidebars.js", r##"module.exports = {
+  main: [
+    'intro',
+    { type: 'category', label: 'Guides', collapsed: false, link: { type: 'generated-index' }, items: ['guides/install', { type: 'doc', id: 'guides/configure', label: 'Settings' }] },
+    { type: 'link', label: 'Status', href: 'https://status.example.com' },
+  ],
+};
+"##),
+        ("docs/intro.md", "---\nsidebar_position: 1\nslug: /\n---\n\n# Introduction\n\nRead [how to install](./guides/01-install.md#on-linux) and see ![it](./img/a.png).\n"),
+        ("docs/guides/01-install.md", "# Install\n\n## On Linux\n\n![x](/img/b.png)\n"),
+        ("docs/guides/configure.mdx", "---\ntitle: Configure it\n---\nimport Note from '../_note.mdx';\n\n<Note />\n\nBack to [the start](/docs).\n"),
+        ("docs/_note.mdx", "Nothing is moved before you say so.\n"),
+        ("docs/hidden.md", "# Not in the sidebar\n"),
+        ("docs/img/a.png", "-"),
+        ("static/img/b.png", "-"),
+        ("static/img/favicon.ico", "-"),
+        ("static/img/logo.svg", "<svg></svg>"),
+        ("src/css/custom.css", ":root {\n  --ifm-color-primary: #2e8555;\n}\n[data-theme='dark'] {\n  --ifm-color-primary: #25c2a0;\n}\n"),
+        ("src/pages/index.js", "export default function Home() {}"),
+        ("blog/2024-05-01-first.md", "---\nauthors: ada\ntags: [news]\n---\n# The first post\n\nHello.\n\n<!-- truncate -->\n\nMore.\n"),
+        ("blog/authors.yml", "ada:\n  name: Ada Lovelace\n"),
+    ])
+    assert made_file(made, "bloody.json") == r##"{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "Tidy",
+  "description": "Files in order",
+  "origin": "https://tidy.example.com",
+  "content": "content",
+  "baseUrl": "",
+  "github": "https://github.com/ada/tidy",
+  "logo": "logo.svg",
+  "favicon": "/img/favicon.ico",
+  "links": [
+    { "text": "Chat", "url": "https://chat.example.com" }
+  ],
+  "theme": { "accent": "light-dark(#2e8555, #25c2a0)" },
+  "footer": "Copyright Ada",
+  "feeds": [{ "path": "/blog/atom", "folder": "blog" }],
+  "redirects": [
+    { "from": "/docs/old", "to": "/docs/guides/configure" },
+    { "from": "/docs/category/guides", "to": "/docs/guides/install" },
+    { "from": "/blog/rss.xml", "to": "/blog/atom.xml" }
+  ]
+}
+"##
+    assert sidebar_of(made, "en") == r##"Introduction /docs
+Guides/ 
+  Install /docs/guides/install
+  Settings /docs/guides/configure
+Status https://status.example.com
+[Blog]
+The first post /blog/2024/05/01/first
+"##
+    assert made_file(made, "content/docs/guides/configure.md").contains("::include(../_note.md)\n\nBack to [the start](../index.md).")
+    assert copied(made) == r##"docs/img/a.png > content/docs/img/a.png
+static/img/logo.svg > public/img/logo.svg
+static/img/b.png > public/img/b.png
+static/img/favicon.ico > public/img/favicon.ico"##
+    assert made_file(made, "MIGRATION.md") == r##"# Moved from Docusaurus
+
+5 pages, 4 other files and the settings were moved. 1 place needs a look: it is listed below. This file is for you, and the site does not need it.
+
+Run `bloody check` to see what is wrong, and `bloody dev` to look at the site.
+
+## What else was not moved
+
+- `src/pages/index.js`: The page `/` is a component of React. Without one of its own the site starts with its first page
+
+## Good to know
+
+- The pages that only listed the pages of a category: their addresses lead to the first page of the category
+- The blog is a part of the site with a sidebar of its own, newest posts first. It has no page that shows them one under the other, and none for tags and authors
+- The styles in `./src/css/custom.css`: its color is in `theme.accent`, and the rest was written for the pages of Docusaurus
+
+## Addresses
+
+3 addresses lead elsewhere now, by `redirects` in `bloody.json`. All other pages have the address they had.
+"##
+}
+
+/// The files that `text` holds, each after a line with `=== ` and its path.
+priv fn files_in(text: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for row in text.split("\n") {
+        // A tab of MkDocs starts with the same signs and has its name in quotes.
+        if row.starts_with("=== ") && !row.starts_with("=== \"") {
+            out.push((row[4..].clone(), ""))
+            continue
+        }
+        let last = out.len() - 1
+        out[last].1.push("$row\n")
+    }
+    for one in mut out {
+        one.1 = one.1.trim_end().clone()
+        if one.1.len() > 1 { one.1.push("\n") }
+    }
+    out
+}
