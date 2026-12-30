@@ -26,14 +26,14 @@ priv fn host_names() -> str {
 /// not there gets a few lines and not a whole page. `sources` are the pages: what leads elsewhere is
 /// then in the rules too, and for `netlify` in a file of its own, `netlify-redirects`.
 pub fn Site.hosting(site: Site, host: str, sources: Vec<Source> = []) -> str {
-    rules_for(site, host, moves_of(site, sources))
+    rules_for(site, host, moves_of(site, sources), quiet_of(site, sources))
 }
 
-/// `Site.hosting` with the redirects at hand.
-priv fn rules_for(site: Site, host: str, moves: Vec<Move>) -> str {
+/// `Site.hosting` with the redirects at hand, and what search engines are told in a header.
+priv fn rules_for(site: Site, host: str, moves: Vec<Move>, quiet: Vec<Quiet>) -> str {
     match host {
-        "vercel" => with_moves(vercel_rules(site), host, moves)
-        "cloudflare" => with_moves(CLOUDFLARE_WORKER, host, moves)
+        "vercel" => with_moves(site, vercel_rules(site), host, moves, quiet)
+        "cloudflare" => with_moves(site, CLOUDFLARE_WORKER, host, moves, quiet)
         "netlify" => NETLIFY_FUNCTION.clone()
         "netlify-redirects" => "# Written by `bloody hosting netlify-redirects`. Keep it as public/_redirects.\n${redirects_file(moves, true)}"
         _ => ""

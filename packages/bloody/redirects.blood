@@ -29,8 +29,15 @@ priv struct Move {
     folder: bool
 }
 
-/// The file in which a build notes them, for `serve` and `preview`.
-priv const MOVES: str = ".bloody-moves.json"
+/// The file in which a build notes them and what `robots_header.blood` has, for `serve` and `preview`.
+priv const ADDRESSES: str = ".bloody-addresses.json"
+
+/// What is in that file.
+@derive(std.Json)
+priv struct AddressRecord {
+    moves: Vec<Move> = []
+    quiet: Vec<Quiet> = []
+}
 
 /// How many addresses lead elsewhere in the rules for a host. Hosts take around two thousand.
 priv const MOVES_MOST: u64 = 900
@@ -125,10 +132,10 @@ priv fn location_of(to: str, query: str) -> str {
     out.to_str() ?? ""
 }
 
-/// The redirects that the build noted in the folder `dir`.
-priv fn read_moves(dir: str) -> Vec<Move> needs { std.sys.Fs } {
-    let text = read_text(join_path(dir, MOVES)) ?? "[]"
-    try { std.json.decode<Vec<Move>>(text)? } catch { std.json.Bad { .. } => [] }
+/// What the build noted in the folder `dir`.
+priv fn read_addresses(dir: str) -> AddressRecord needs { std.sys.Fs } {
+    let text = read_text(join_path(dir, ADDRESSES)) ?? return AddressRecord {}
+    try { std.json.decode<AddressRecord>(text)? } catch { std.json.Bad { .. } => AddressRecord {} }
 }
 
 /// The pages that send readers on where a host has only files: one for each single address that a file
@@ -221,26 +228,31 @@ const movedTo = (url, markdown) => {
 "
 }
 
-/// `rules`, the text of a host's file without redirects, with `moves` put in. `host` is one of `HOSTS`.
-priv fn with_moves(rules: str, host: str, moves: Vec<Move>) -> str {
+/// `rules`, the text of a host's file, with `before` in front of what is in its list `name`, and `after`
+/// behind it.
+priv fn with_entries(rules: str, name: str, before: Vec<str>, after: Vec<str>) -> str {
+    let start = "\"$name\": [\n    "
+    let from = bloody.html.find_or_end(rules, start, 0)
+    let to = bloody.html.find_or_end(rules, "\n  ]", from)
+    if to == rules.len() || before.len() + after.len() == 0 { return rules.clone() }
+    let all = before.clone()
+    all.push(rules[from + start.len()..to].clone())
+    all.append_cloned(after)
+    "${rules[0..from]}$start${std.text.join(all, ",\n    ")}${rules[to..]}"
+}
+
+/// `rules`, the text of a host's file, with `moves` put in, and what is said in headers alone. `host` is
+/// one of `HOSTS`.
+priv fn with_moves(site: Site, rules: str, host: str, moves: Vec<Move>, quiet: Vec<Quiet>) -> str {
     let own: Vec<Move> = []
     for one in moves {
         if own.len() < MOVES_MOST || !one.folder { own.push(one.clone()) }
     }
-    if own.len() == 0 { return rules.clone() }
     if host == "vercel" {
         let (before, after) = vercel_moves(own)
-        let start = "\"routes\": [\n    "
-        let end = "\n  ],\n  \"headers\""
-        let from = bloody.html.find_or_end(rules, start, 0)
-        let to = bloody.html.find_or_end(rules, end, from)
-        if to == rules.len() { return rules.clone() }
-        let routes = before
-        routes.push(rules[from + start.len()..to].clone())
-        routes.append_cloned(after)
-        return "${rules[0..from]}$start${std.text.join(routes, ",\n    ")}${rules[to..]}"
+        return with_entries(with_entries(rules, "routes", before, after), "headers", [], vercel_headers(site, quiet))
     }
-    if host == "cloudflare" {
+    if host == "cloudflare" && own.len() > 0 {
         let first = "    const url = new URL(request.url);\n"
         return "${rules.replace(first, "$first    const moved = movedTo(url, wantsMarkdown(request));\n    if (moved) return moved;\n")}${worker_moves(own)}"
     }
@@ -366,7 +378,7 @@ priv fn stale_rules(site: Site, sources: Vec<Source>) -> Vec<Error> needs { std.
         let text = read_text(host.1) ?? ""
         // A file that somebody else wrote is their own affair.
         if !is_ours(text, host.0) { continue }
-        if lines_with_moves(rules_for(site, host.0, moves_of(site, sources)), host.0) == lines_with_moves(text, host.0) { continue }
+        if lines_with_moves(rules_for(site, host.0, moves_of(site, sources), []), host.0) == lines_with_moves(text, host.0) { continue }
         out.push(Error { path: host.1.clone(), message: "has other redirects than the site has now: write it again with `hosting ${host.0} > ${host.1}`" })
     }
     out
