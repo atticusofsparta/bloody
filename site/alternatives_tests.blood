@@ -69,9 +69,13 @@ test "the page that a comparison shows in our syntax is one that Bloody takes" {
     }
 }
 
-test "the comparisons lead to the migrator once it has an address" {
+test "the comparisons lead to the migrator, and choose the tool there" {
+    for page in comparisons() {
+        let key = page.url["/alternatives/".len()..]
+        assert page.text.contains("](/tools/migrate?from=$key)") == (key != "readme")
+    }
     assert moving_line("fumadocs", "") == "" && moving_line("readme", "/tools/migrate") == ""
-    assert moving_line("fumadocs", "/tools/migrate").contains("](/tools/migrate)")
+    assert moving_line("fumadocs", "/tools/migrate").contains("](/tools/migrate?from=fumadocs)")
 }
 
 test "a page has one first heading, and a title, a description and an address of its own" {
@@ -176,7 +180,7 @@ test "no page stands alone" {
     let own = site.site()
     let from_menu: Vec<str> = []
     for link in own.links { for item in link.items { from_menu.push(item.url.clone()) } }
-    assert from_menu.contains("/alternatives") && from_menu.contains("/open-source-documentation-generators")
+    assert from_menu.contains("/tools") && from_menu.contains("/templates") && from_menu.contains("/alternatives") && from_menu.contains("/open-source-documentation-generators")
     let overview = alternatives_page()
     let list = written_html(own, no_pages(), overview)
     for page in comparisons() {
