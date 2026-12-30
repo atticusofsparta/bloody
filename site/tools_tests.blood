@@ -1,0 +1,78 @@
+namespace site
+
+priv fn no_pages() -> bloody.Source { bloody.Source { base_url: "/docs", pages: [], tree: [] } }
+
+priv fn route_of(url: str) -> bloody.Route {
+    let own = site.site()
+    for r in own.routes { if r.url == url { return r.clone() } }
+    bloody.Route { url: "", title: "", description: "", render: site.tools_page }
+}
+
+test "every tool has a page of its own, with a title and a description that fit into a search result" {
+    let seen: Vec<str> = []
+    for url in ["/tools", "/tools/docs-speed-test", "/tools/docs-seo-checker", "/tools/llms-txt-checker"] {
+        let r = route_of(url)
+        assert r.url == url
+        assert r.title.len() > 20 && r.title.len() <= 60
+        assert r.description.len() > 80 && r.description.len() <= 165
+        assert !seen.contains(r.title) && !seen.contains(r.description)
+        seen.push(r.title.clone())
+        seen.push(r.description.clone())
+    }
+}
+
+test "the page of a tool asks for its own test, and explains itself without a script" {
+    let own = site.site()
+    let pages = [speed_page(own, no_pages()), seo_page(own, no_pages()), agents_page(own, no_pages())]
+    let names = ["speed", "seo", "agents"]
+    for i in 0..pages.len() {
+        let html = pages[i]
+        assert html.contains("data-test=\"${names[i]}\" data-ask=\"/api/check\"")
+        assert html.contains("<noscript><p class=\"bd-t-off\">")
+        assert html.contains("<form class=\"bd-t-form bd-js\"")
+        assert html.contains("<label for=\"bd-t-url\">")
+        assert html.contains("id=\"privacy\"") && html.contains("href=\"/tools#robot\"")
+        assert html.contains("\"@type\":\"WebApplication\"")
+    }
+}
+
+test "the texts of the tools render without problems" {
+    let own = site.site()
+    for text in [SPEED_TEXT, SEO_TEXT, AGENTS_TEXT, PRIVATE_TEXT, ROBOT_TEXT] {
+        assert bloody.markdown.render(text, bloody.markdown.Options { components: own.components.clone() }).problems.len() == 0
+    }
+}
+
+test "each tool leads to the others" {
+    let own = site.site()
+    let html = speed_page(own, no_pages())
+    assert html.contains("<a data-carry href=\"/tools/docs-seo-checker\">") && html.contains("<a data-carry href=\"/tools/llms-txt-checker\">")
+    assert !html.contains("<a data-carry href=\"/tools/docs-speed-test\">")
+}
+
+test "the overview lists the tools that have a page, also those from other files" {
+    let own = site.site()
+    own.routes = tools_routes()
+    let html = tools_page(own, no_pages())
+    assert html.contains("href=\"/tools/docs-speed-test\"") && html.contains("href=\"/tools/llms-txt-checker\"")
+    assert !html.contains("href=\"/tools/migrate\"") && !html.contains("href=\"/templates\"")
+    assert html.contains("id=\"robot\"") && html.contains("BloodyDocsTools")
+    own.routes.push(bloody.Route { url: "/tools/migrate", title: "Move your <docs>", description: "From one tool to another.", render: site.tools_page })
+    own.routes.push(bloody.Route { url: "/templates", title: "Templates", description: "Sites to begin with.", render: site.tools_page })
+    let more = tools_page(own, no_pages())
+    assert more.contains("<a href=\"/tools/migrate\"><b>Move your &lt;docs&gt;</b>") && more.contains("<a href=\"/templates\"><b>Templates</b>")
+}
+
+test "the tools follow the site's root" {
+    let own = site.site()
+    own.root = "/preview"
+    let html = "${speed_page(own, no_pages())}${tools_page(own, no_pages())}"
+    assert html.contains("data-ask=\"/preview/api/check\"") && html.contains("href=\"/preview/tools#robot\"")
+    assert !html.contains("href=\"/tools") && !html.contains("href=\"/docs")
+}
+
+test "the script writes text and never HTML, since the words come from strangers" {
+    for bad in ["innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "localStorage", "sessionStorage", "document.cookie"] {
+        assert !TOOLS_SCRIPT.contains(bad)
+    }
+}
