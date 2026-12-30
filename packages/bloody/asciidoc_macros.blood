@@ -1,11 +1,1100 @@
-/// The macros of an AsciiDoc page, such as `link:page.adoc[text]`, and what it sets aside.
+/// Macros in a line of AsciiDoc, `name:target[text]`, and what is written without a name but is one:
+/// addresses, `<<references>>`, `((index terms))` and `[[anchors]]`. An inline component of the site is
+/// a macro too: `badge:[New,tone=tip]`.
+///
+/// Each kind is a step over the whole text, as the language has it, so that an image can stand in the
+/// text of a link. What a step makes is set aside, and later steps see its mark alone.
 namespace bloody.markdown
 
-priv fn adoc_set_aside(mut a: Adoc, opts: Options, text: str) -> str { text.clone() }
+/// A macro found in a text.
+@derive(Copy)
+priv struct AdocMacro {
+    /// Where its name starts, and its colon stands.
+    from: u64
+    colon: u64
+    /// The bracket that opens and the one that closes.
+    open: u64
+    close: u64
+}
 
-priv fn adoc_macros(mut a: Adoc, opts: Options, move text: str) -> str { text }
+/// The `]` that closes the bracket whose text starts at `from`, or the length of `s`. `\]` closes
+/// nothing.
+priv fn adoc_close(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        if s.byte(i) == ']' && (i == from || s.byte(i - 1) != '\\') { return i }
+        i += 1
+    }
+    s.len()
+}
+
+/// `text`, which stood in brackets, with its `\]` read.
+priv fn adoc_inside(text: str) -> str {
+    if text.contains("\\]") { text.replace("\\]", "]") } else { text.clone() }
+}
+
+/// Where the name that ends at `colon` starts, or `colon` when there is none.
+priv fn adoc_name_start(s: str, colon: u64, floor: u64) -> u64 {
+    let from = colon
+    while from > floor && colon - from < 48 && (is_name(s.byte(from - 1)) || s.byte(from - 1) == '_' || (s.byte(from - 1) >= 'A' && s.byte(from - 1) <= 'Z')) { from -= 1 }
+    if from < colon && is_digit(s.byte(from)) { return colon }
+    if from > floor && adoc_word_before(s, from) { return colon }
+    from
+}
+
+/// What was found for the colons before the one being read, so that a row of them is not a search to the
+/// end of the text for each.
+@derive(Copy)
+priv struct AdocSeen {
+    /// Before this place no target without blanks reaches a bracket, and none with blanks.
+    barren: u64 = 0
+    barren_spaced: u64 = 0
+    /// The bracket that a target reached last, and where it closes.
+    open: u64 = 0
+    close: u64 = 0
+    /// Whether no bracket closes any more.
+    ended: bool = false
+}
+
+/// Reads the macro whose colon is at `colon`: a target without a blank, or with `spaced` one that has
+/// blanks inside, and brackets. Answers none when the text goes on another way.
+priv fn adoc_macro_at(s: str, from: u64, colon: u64, spaced: bool, mut seen: AdocSeen) -> Option<AdocMacro> {
+    let i = colon + 1
+    if seen.ended || i >= s.len() || s.byte(i) == ':' || adoc_blank(s.byte(i)) { return .None }
+    if i < (if spaced { seen.barren_spaced } else { seen.barren }) { return .None }
+    if i > seen.open || seen.open == 0 {
+        while i < s.len() && s.byte(i) != '[' {
+            let b = s.byte(i)
+            if b == '\n' || b == '<' || (adoc_blank(b) && !spaced) { break }
+            i += 1
+        }
+        if i >= s.len() || s.byte(i) != '[' {
+            if spaced { seen.barren_spaced = i }
+            if i > seen.barren { seen.barren = i }
+            return .None
+        }
+        if spaced && adoc_blank(s.byte(i - 1)) { return .None }
+        let close = adoc_close(s, i + 1)
+        if close >= s.len() {
+            seen.ended = true
+            return .None
+        }
+        // One with blanks does not say what those without find.
+        if spaced { return .Some(AdocMacro { from, colon, open: i, close }) }
+        seen.open = i
+        seen.close = close
+    }
+    .Some(AdocMacro { from, colon, open: seen.open, close: seen.close })
+}
+
+/// The mark of use `id` of a component, as text.
+priv fn adoc_use_mark(id: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    adoc_push_mark(mut out, 0x80, id)
+    out.to_str() ?? ""
+}
+
+/// How many lines end in `s` between `from` and `to`.
+priv fn adoc_lines_between(s: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..to {
+        if s.byte(i) == '\n' { n += 1 }
+    }
+    n
+}
+
+/// `text` with what is to stay as it is set aside: `+++a+++`, `++a++`, `$$a$$`, `pass:q[a]`, `+a+` and
+/// the formulas `stem:[a]`.
+priv fn adoc_set_aside(mut a: Adoc, opts: Options, text: str) -> str {
+    let t = text.clone()
+    if t.contains("++") || t.contains("$$$$") || t.contains("pass:") { t = adoc_pass_pairs(mut a, opts, t) }
+    if t.contains("+") { t = adoc_pass_words(mut a, t) }
+    if t.contains("stem:") || t.contains("math:") { t = adoc_stems(mut a, t) }
+    t
+}
+
+/// Where `mark` is next in `s` from `from`, or the length of `s`. `missing` notes that there is none
+/// left, so that it is not looked for again.
+priv fn adoc_next(s: str, mark: str, from: u64, mut missing: bool) -> u64 {
+    if missing { return s.len() }
+    let at = bloody.html.find_or_end(s, mark, from)
+    if at >= s.len() { missing = true }
+    at
+}
+
+priv fn adoc_pass_pairs(mut a: Adoc, opts: Options, move text: str) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n + 32)
+    let copied: u64 = 0
+    let counted: u64 = 0
+    let no_three = false
+    let no_two = false
+    let no_dollar = false
+    let no_close = false
+    let brackets = AdocBrackets {}
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if c == '[' || c == ']' { adoc_note_bracket(mut brackets, c, i) }
+        if c == 'p' && bloody.html.starts_at(text, i, "pass:") && !(i > 0 && (is_word(s[i - 1]) || s[i - 1] == '_')) {
+            let open = i + 5
+            while open < n && ((s[open] >= 'a' && s[open] <= 'z') || s[open] == ',' || s[open] == '_' || s[open] == '-') { open += 1 }
+            let close = if open < n && s[open] == '[' && !no_close { adoc_close(text, open + 1) } else { n }
+            if close >= n {
+                if open < n && s[open] == '[' { no_close = true }
+                i = open
+                continue
+            }
+            a.st.line = a.text_line + counted + adoc_lines_between(text, copied, i)
+            if i > copied && s[i - 1] == '\\' {
+                out.push_bytes(s[copied..i - 1])
+                out.push_bytes(s[i..close + 1])
+            } else {
+                out.push_bytes(s[copied..i])
+                let subs = AdocSubs { chars: false }
+                let wrong = adoc_read_subs(text[i + 5..open], mut subs)
+                if wrong.len() > 0 { a.st.warnings.push(Remark { line: a.st.line, text: "`pass:` knows no step `$wrong`. They are `c`, `q`, `a`, `r`, `m` and `p`, and `n` for all of them." }) }
+                let line = a.st.line
+                let inner = adoc_inline(mut a, opts, adoc_inside(text[open + 1..close].clone()), subs, line)
+                adoc_keep(mut a, mut out, inner)
+            }
+            counted += adoc_lines_between(text, copied, close + 1)
+            copied = close + 1
+            i = copied
+            continue
+        }
+        let wide: u64 = 0
+        let close = n
+        if c == '+' && i + 1 < n && s[i + 1] == '+' {
+            if i + 2 < n && s[i + 2] == '+' {
+                close = adoc_next(text, "+++", i + 3, mut no_three)
+                wide = 3
+            }
+            if close >= n {
+                close = adoc_next(text, "++", i + 2, mut no_two)
+                wide = 2
+            }
+        } else if c == '$' && i + 1 < n && s[i + 1] == '$' {
+            close = adoc_next(text, "$$$$", i + 2, mut no_dollar)
+            wide = 2
+        }
+        if wide == 0 || close >= n {
+            i += 1
+            continue
+        }
+        let inner = text[i + wide..close].clone()
+        let end = close + wide
+        // Up to two backslashes keep it, and one of them goes.
+        if i > copied && s[i - 1] == '\\' {
+            out.push_bytes(s[copied..i - 1])
+            out.push_bytes(s[i..end])
+        } else {
+            let from = if brackets.to == i && i > 0 && brackets.from >= copied { brackets.from } else { i }
+            let escaped = from < i && from > copied && s[from - 1] == '\\'
+            let list = if from < i && !escaped && c == '+' && wide == 2 { text[from + 1..i - 1].clone() } else { "" }
+            out.push_bytes(s[copied..if escaped { from - 1 } else if list.len() > 0 { from } else { i }])
+            if escaped { out.push_bytes(s[from..i]) }
+            let html = if wide == 3 { inner } else { adoc_escape(inner) }
+            if list.len() > 0 {
+                let whole = std.bytes.Bytes.new()
+                adoc_push_span(mut a, mut whole, .Mark, list, html)
+                html = whole.to_str() ?? ""
+            }
+            adoc_keep(mut a, mut out, html)
+        }
+        counted += adoc_lines_between(text, copied, end)
+        copied = end
+        i = end
+        brackets = AdocBrackets {}
+    }
+    a.st.line = a.text_line
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// `+a+`, which stands around whole words.
+priv fn adoc_pass_words(mut a: Adoc, move text: str) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n + 32)
+    let copied: u64 = 0
+    let brackets = AdocBrackets {}
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if c == '[' || c == ']' { adoc_note_bracket(mut brackets, c, i) }
+        if c != '+' || i + 2 >= n || adoc_blank(s[i + 1]) {
+            i += 1
+            continue
+        }
+        let escaped = i > copied && s[i - 1] == '\\'
+        let mark = if escaped { i - 1 } else { i }
+        let from = if brackets.to == mark && mark > 0 && brackets.from >= copied { brackets.from } else { mark }
+        let before: u8 = if from > 0 { s[from - 1] } else { 0 }
+        let opens = from == 0 || before == '\n' || (from > copied && before != ';' && before != ':' && before != '\\' && !adoc_word_before(text, from))
+        if !opens && !escaped {
+            i += 1
+            continue
+        }
+        let end = i + 2
+        while end < n && !(s[end] == '+' && !adoc_blank(s[end - 1]) && !adoc_word_at(text, end + 1)) { end += 1 }
+        if end >= n { break }
+        if escaped {
+            out.push_bytes(s[copied..i - 1])
+            out.push_bytes(s[i..end + 1])
+        } else {
+            out.push_bytes(s[copied..from])
+            let html = adoc_escape(text[i + 1..end])
+            if from < i {
+                let whole = std.bytes.Bytes.new()
+                adoc_push_span(mut a, mut whole, .Mark, text[from + 1..i - 1], html)
+                html = whole.to_str() ?? ""
+            }
+            adoc_keep(mut a, mut out, html)
+        }
+        copied = end + 1
+        i = copied
+        brackets = AdocBrackets {}
+    }
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// Notes the formula `text` and answers its mark. One in AsciiMath is written as LaTeX first.
+priv fn adoc_formula(mut a: Adoc, notation: str, text: str, alone: bool) -> u64 {
+    let name = notation.clone()
+    if name == "stem" {
+        let set = adoc_get(a, "stem")
+        name = if set == "latexmath" || set == "tex" || set == "latex" { "latexmath" } else { "asciimath" }
+    }
+    let tex = text.trim().clone()
+    if name == "latexmath" {
+        // Some write the marks of LaTeX inside the macro too.
+        if tex.len() > 2 && tex.starts_with("$") && tex.ends_with("$") { tex = tex[1..tex.len() - 1].clone() }
+        if tex.starts_with("\\[") && tex.ends_with("\\]") { tex = tex[2..tex.len() - 2].clone() }
+    } else {
+        tex = ascii_math(tex)
+    }
+    add_formula(mut a.st, if alone { .Equation } else { .Formula }, tex)
+}
+
+/// `stem:[a]`, `latexmath:[a]` and `asciimath:[a]`.
+priv fn adoc_stems(mut a: Adoc, move text: str) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n + 32)
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let open = bloody.html.find_or_end(text, ":[", i)
+        if open >= n { break }
+        let from = adoc_name_start(text, open, copied)
+        let name = text[from..open]
+        i = open + 2
+        if name != "stem" && name != "latexmath" && name != "asciimath" { continue }
+        let close = adoc_close(text, open + 2)
+        if close >= n { break }
+        if from > copied && s[from - 1] == '\\' {
+            out.push_bytes(s[copied..from - 1])
+            out.push_bytes(s[from..close + 1])
+        } else {
+            out.push_bytes(s[copied..from])
+            a.st.line += adoc_lines_between(text, copied, from)
+            let id = adoc_formula(mut a, name, adoc_inside(text[open + 2..close].clone()), false)
+            adoc_keep(mut a, mut out, adoc_use_mark(id))
+            a.st.line += adoc_lines_between(text, from, close)
+        }
+        copied = close + 1
+        i = copied
+    }
+    a.st.line = a.text_line
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// The macros in `text`, step by step.
+priv fn adoc_macros(mut a: Adoc, opts: Options, move text: str) -> str {
+    if text.contains(":[") || text.contains("menu:") { text = adoc_named_macros(mut a, opts, text, .Keys) }
+    if text.contains("&gt;") && text.contains("\"") { text = adoc_menus(mut a, text) }
+    if text.contains(":") && text.contains("[") { text = adoc_named_macros(mut a, opts, text, .Things) }
+    if text.contains("((") { text = adoc_terms(text) }
+    if text.contains("://") { text = adoc_addresses(mut a, opts, text) }
+    if text.contains("link:") || text.contains("mailto:") { text = adoc_named_macros(mut a, opts, text, .Links) }
+    if text.contains("@") { text = adoc_mails(mut a, text) }
+    if text.contains("[[") { text = adoc_anchors(mut a, text) }
+    if text.contains("anchor:") { text = adoc_named_macros(mut a, opts, text, .Anchors) }
+    if text.contains("&lt;&lt;") { text = adoc_short_refs(mut a, text) }
+    if text.contains("xref:") { text = adoc_named_macros(mut a, opts, text, .Refs) }
+    if text.contains("footnote") { text = adoc_named_macros(mut a, opts, text, .Notes) }
+    text
+}
+
+@derive(Copy, Eq)
+priv enum AdocStep {
+    Keys
+    Things
+    Links
+    Anchors
+    Refs
+    Notes
+}
+
+/// Whether the macro `name` is read in `step`, and whether its target may hold blanks.
+priv fn adoc_step_of(opts: Options, name: str) -> Option<AdocStep> {
+    match name {
+        "kbd" | "btn" | "menu" => .Some(.Keys)
+        "image" | "icon" | "indexterm" | "indexterm2" => .Some(.Things)
+        "link" | "mailto" => .Some(.Links)
+        "anchor" => .Some(.Anchors)
+        "xref" => .Some(.Refs)
+        "footnote" | "footnoteref" => .Some(.Notes)
+        _ => {
+            let found = find(opts.components, name)
+            if found < opts.components.len() && opts.components[found].inline { .Some(.Things) } else { .None }
+        }
+    }
+}
+
+priv fn adoc_named_macros(mut a: Adoc, opts: Options, move text: str, step: AdocStep) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n + 64)
+    let copied: u64 = 0
+    let line = a.text_line
+    let in_code = false
+    let seen = AdocSeen {}
+    let i: u64 = 0
+    while i < n {
+        let c = s[i]
+        if c == '\n' { line += 1 }
+        if c == '<' {
+            if bloody.html.starts_at(text, i, "<code") { in_code = true } else if bloody.html.starts_at(text, i, "</code") { in_code = false }
+            i = adoc_tag_end(text, i)
+            continue
+        }
+        if c != ':' {
+            i += 1
+            continue
+        }
+        let from = adoc_name_start(text, i, copied)
+        let name = text[from..i]
+        if from == i {
+            i += 1
+            continue
+        }
+        let wanted = adoc_step_of(opts, name)
+        let ours = if wanted is .Some(other) { other == step } else { step == .Things && !in_code }
+        if !ours {
+            i += 1
+            continue
+        }
+        let .Some(m) = adoc_macro_at(text, from, i, name == "image" || name == "xref" || name == "menu", mut seen) else {
+            i += 1
+            continue
+        }
+        a.st.line = line
+        if wanted is .None {
+            adoc_note_macro(mut a, opts, name.clone(), m.open > m.colon + 1)
+            i += 1
+            continue
+        }
+        if from > copied && s[from - 1] == '\\' {
+            out.push_bytes(s[copied..from - 1])
+            copied = from
+            line += adoc_lines_between(text, i, m.close + 1)
+            i = m.close + 1
+            continue
+        }
+        out.push_bytes(s[copied..from])
+        let target = text[m.colon + 1..m.open].clone()
+        let inner = adoc_inside(text[m.open + 1..m.close].clone())
+        let html = adoc_macro_html(mut a, opts, name.clone(), target, inner)
+        if name == "indexterm" { out.push_str(html) } else if html.len() > 0 { adoc_keep(mut a, mut out, html) }
+        copied = m.close + 1
+        line += adoc_lines_between(text, i, copied)
+        i = copied
+    }
+    a.st.line = a.text_line
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// Says that `name:` is no macro here, when it looks like one was meant.
+priv fn adoc_note_macro(mut a: Adoc, opts: Options, name: str, has_target: bool) {
+    // One that starts in upper case is a word of the text.
+    if name.len() < 3 || name.byte(0) < 'a' || a.missing.contains(name) { return }
+    for c in opts.components {
+        if c.name == name && !c.inline {
+            a.missing.insert(name.clone())
+            report(mut a.st, "`$name` is a block, and stands on a line of its own: `$name::[]`, or `[$name]` above what it holds.")
+            return
+        }
+    }
+    if name == "http" || name == "https" || name == "ftp" || name == "irc" || name == "file" || name == "pass" || name == "stem" || name == "latexmath" || name == "asciimath" || name == "tel" { return }
+    let names = "kbd btn menu image icon link mailto xref footnote anchor".split(" ")
+    for c in opts.components {
+        if c.inline { names.push(c.name.clone()) }
+    }
+    let best = bloody.nearest(name, names)
+    if best.len() == 0 && !has_target { return }
+    a.missing.insert(name.clone())
+    let hint = if best.len() > 0 { "; did you mean `$best`?" } else { "." }
+    a.st.warnings.push(Remark { line: a.st.line, text: "There is no macro `$name:`$hint It is shown as text. Write `\\$name:` if it is meant as text." })
+}
+
+/// What the macro `name:target[inner]` is as HTML.
+priv fn adoc_macro_html(mut a: Adoc, opts: Options, name: str, target: str, inner: str) -> str {
+    match name {
+        "kbd" => adoc_keys(mut a, opts, inner)
+        "btn" => "<strong class=\"bd-button\">${inner.trim()}</strong>"
+        "menu" => adoc_menu(target, inner)
+        "image" => adoc_image(mut a, target, inner)
+        "indexterm" => ""
+        "indexterm2" => inner.clone()
+        "link" => adoc_link_macro(mut a, target, inner)
+        "mailto" => adoc_mail_macro(mut a, target, inner)
+        "anchor" => adoc_anchor(mut a, target, inner)
+        "xref" => adoc_ref(mut a, target, inner, true)
+        "footnote" => adoc_footnote(mut a, target, inner)
+        "footnoteref" => {
+            let comma = bloody.html.find_or_end(inner, ",", 0)
+            adoc_footnote(mut a, inner[0..comma].trim().clone(), if comma < inner.len() { inner[comma + 1..].trim().clone() } else { "" })
+        }
+        _ => adoc_component(mut a, opts, name, target, inner)
+    }
+}
+
+/// The attributes that `m` gives a component: what has a name, and each `%option` and further value as
+/// a flag.
+priv fn adoc_component_attrs(m: AdocAttrs, first: u64) -> Vec<bloody.Attr> {
+    let attrs: Vec<bloody.Attr> = []
+    if m.id.len() > 0 { attrs.push(bloody.Attr { name: "id", value: m.id.clone() }) }
+    for r in m.roles { add_class(mut attrs, r.clone()) }
+    for one in m.named { attrs.push(one.clone()) }
+    for o in m.options { attrs.push(bloody.Attr { name: o.clone() }) }
+    for i in first..m.pos.len() {
+        if m.pos[i].len() > 0 { attrs.push(bloody.Attr { name: m.pos[i].clone() }) }
+    }
+    attrs
+}
+
+/// The inline component `name`, as its mark.
+priv fn adoc_component(mut a: Adoc, opts: Options, name: str, target: str, inner: str) -> str {
+    let found = find(opts.components, name)
+    let m = adoc_list(inner, false)
+    // Without a comma or a name in it, all of it is the label.
+    if !inner.contains(",") && !inner.contains("=") { m.pos = [inner.trim().clone()] }
+    let label = if m.pos.len() > 0 { m.pos[0].clone() } else { "" }
+    let address = target.clone()
+    if label.len() == 0 {
+        label = address
+        address = ""
+    }
+    if found >= opts.components.len() { return label }
+    let attrs = adoc_component_attrs(m, 1)
+    for i in 0..attrs.len() { attrs[i].value = adoc_plain(mut a, attrs[i].value) }
+    let id = a.st.uses.len()
+    let title = adoc_restore(mut a, label)
+    let text = adoc_plain(mut a, title)
+    a.st.uses.push(Use { props: Call { name: name.clone(), label: text, title, target: adoc_plain(mut a, address), attrs }, component: found, owner: id, line: a.st.line })
+    adoc_use_mark(id)
+}
+
+/// `kbd:[Ctrl+T]`: the site's component, or keys as HTML has them.
+priv fn adoc_keys(mut a: Adoc, opts: Options, inner: str) -> str {
+    let text = adoc_plain(mut a, inner.trim())
+    if text == "\\ " || text == "\\" { text = "\\" }
+    // Keys may be parted by commas too.
+    if !text.contains("+") && text.contains(",") && text.len() > 1 { text = text.replace(",", "+") }
+    let found = find(opts.components, "kbd")
+    if found < opts.components.len() && opts.components[found].inline {
+        let id = a.st.uses.len()
+        a.st.uses.push(Use { props: Call { name: "kbd", label: text.clone(), title: bloody.html.escape(text) }, component: found, owner: id, line: a.st.line })
+        return adoc_use_mark(id)
+    }
+    let out = ""
+    let first = true
+    let plus = text == "+" || text.ends_with("++") || text.ends_with("+ +")
+    for key in text.split("+") {
+        if key.trim().len() == 0 { continue }
+        if !first { out.push("+") }
+        first = false
+        out.push("<kbd>${bloody.html.escape(key.trim())}</kbd>")
+    }
+    if plus { out.push(if first { "<kbd>+</kbd>" } else { "+<kbd>+</kbd>" }) }
+    out
+}
+
+/// `menu:File[Save As > PDF]`: a way through a menu.
+priv fn adoc_menu(target: str, inner: str) -> str {
+    let steps: Vec<str> = [target.trim().clone()]
+    let parted = if inner.contains("&gt;") { inner.split("&gt;") } else { inner.split(",") }
+    for one in parted {
+        if one.trim().len() > 0 { steps.push(one.trim().clone()) }
+    }
+    adoc_menu_html(steps)
+}
+
+priv fn adoc_menu_html(steps: Vec<str>) -> str {
+    let out = "<span class=\"bd-menu\">"
+    for i in 0..steps.len() {
+        if i > 0 { out.push(" \u{203A} ") }
+        out.push("<strong>${steps[i]}</strong>")
+    }
+    out.push("</span>")
+    out
+}
+
+/// `"File > Save"`: a menu written short.
+priv fn adoc_menus(mut a: Adoc, move text: str) -> str {
+    if !adoc_is_set(a.attrs, "experimental") { return text }
+    let out = std.bytes.Bytes.with_capacity(text.len() + 32)
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '<' {
+            i = adoc_tag_end(text, i)
+            continue
+        }
+        if text.byte(i) != '"' {
+            i += 1
+            continue
+        }
+        let end = i + 1
+        while end < text.len() && text.byte(end) != '"' && text.byte(end) != '<' { end += 1 }
+        if end >= text.len() { break }
+        let inner = text[i + 1..end].clone()
+        let first: u8 = if inner.len() > 0 { inner.byte(0) } else { ' ' }
+        if text.byte(end) != '"' || !inner.contains(" &gt; ") || !(adoc_word_at(inner, 0) || first == '&') {
+            i = end
+            if text.byte(end) == '"' && inner.contains("\n") { i = end }
+            continue
+        }
+        if i > copied && text.byte(i - 1) == '\\' {
+            out.push_str(text[copied..i - 1])
+            out.push_str(text[i..end + 1])
+        } else {
+            out.push_str(text[copied..i])
+            let steps: Vec<str> = []
+            for one in inner.split(" &gt; ") { steps.push(one.trim().clone()) }
+            adoc_keep(mut a, mut out, adoc_menu_html(steps))
+        }
+        copied = end + 1
+        i = copied
+    }
+    if copied == 0 { return text }
+    out.push_str(text[copied..])
+    out.into_str() ?? ""
+}
+
+/// `target` in the folder that `:imagesdir:` names, unless it says where it is itself.
+priv fn adoc_image_path(a: Adoc, target: str) -> str {
+    let dir = adoc_unescape(adoc_get(a, "imagesdir"))
+    if dir.len() == 0 || dir == "." || target.starts_with("/") || has_scheme(target) { return target.clone() }
+    if dir.ends_with("/") { "$dir$target" } else { "$dir/$target" }
+}
+
+/// What an image is called when nothing says so: its file's name in words.
+priv fn adoc_image_name(target: str) -> str {
+    let slash = target.rfind("/") ?? 0
+    let leaf = if target.contains("/") { target[slash + 1..].clone() } else { target.clone() }
+    let dot = leaf.rfind(".") ?? leaf.len()
+    leaf[0..dot].clone().replace("_", " ").replace("-", " ")
+}
+
+/// `<img>` for the image `target` that `m` describes, whose first value is what stands for it. A size
+/// follows in braces, as the writer of the page reads it.
+priv fn adoc_image_tag(mut a: Adoc, target: str, m: AdocAttrs, title: str) -> str {
+    let alt = if adoc_has(m, "alt") { adoc_named(m, "alt") } else if m.pos.len() > 0 { m.pos[0].clone() } else { "" }
+    let path = adoc_image_path(a, adoc_plain(mut a, target))
+    let said = if alt.len() > 0 { adoc_plain(mut a, alt) } else { adoc_image_name(target) }
+    let out = "<img src=\"${bloody.html.escape(path)}\" alt=\"${bloody.html.escape(said)}\""
+    if title.len() > 0 { out.push(" title=\"${bloody.html.escape(title)}\"") }
+    out.push(">")
+    let more = ""
+    let width = adoc_value(m, "width", 1).replace("px", "")
+    let height = adoc_value(m, "height", 2).replace("px", "")
+    if adoc_whole(width) is .Some(_) { more.push(" width=$width") }
+    if adoc_whole(height) is .Some(_) { more.push(" height=$height") }
+    if adoc_named(m, "zoom").len() > 0 { more.push(" zoom=${adoc_named(m, "zoom")}") }
+    if more.len() > 0 { out.push("{${more.trim()}}") }
+    out
+}
+
+/// `image:file.png[Alt,300]` in a line.
+priv fn adoc_image(mut a: Adoc, target: str, inner: str) -> str {
+    let m = adoc_list(inner, false)
+    let title = if m.title.len() > 0 { adoc_plain(mut a, m.title) } else { "" }
+    let out = adoc_image_tag(mut a, target, m, title)
+    let link = adoc_named(m, "link")
+    if link.len() > 0 { out = "<a href=\"${bloody.html.escape(adoc_plain(mut a, link))}\"${adoc_window(m)}>$out</a>" }
+    let width = adoc_value(m, "width", 1)
+    let roles = m.roles.clone()
+    for side in ["float", "align"] {
+        if adoc_named(m, side).len() > 0 { roles.push(adoc_named(m, side)) }
+    }
+    if roles.len() == 0 && m.id.len() == 0 && !width.ends_with("%") { return out }
+    let style = if width.ends_with("%") { " style=\"display: inline-block; width: ${bloody.html.escape(width)}\"" } else { "" }
+    "<span${adoc_marks(m.id, roles)}$style>$out</span>"
+}
+
+/// The attributes that say in which window the link that `m` describes opens.
+priv fn adoc_window(m: AdocAttrs) -> str {
+    let window = adoc_named(m, "window")
+    let follow = !adoc_option(m, "nofollow")
+    if window.len() == 0 && follow { return "" }
+    let rel = if follow { "noreferrer noopener" } else { "nofollow noreferrer noopener" }
+    if window.len() == 0 { return " rel=\"$rel\"" }
+    " target=\"${bloody.html.escape(window)}\" rel=\"$rel\""
+}
+
+/// A link to `href` that reads `text`, with the attributes in `m`.
+priv fn adoc_link(mut a: Adoc, href: str, text: str, m: AdocAttrs) -> str {
+    let title = if m.title.len() > 0 { " title=\"${bloody.html.escape(adoc_plain(mut a, m.title))}\"" } else { "" }
+    "<a href=\"${bloody.html.escape(href)}\"${adoc_marks(m.id, m.roles)}$title${adoc_window(m)}>$text</a>"
+}
+
+/// Reads what stands in the brackets of a link: its text, or with a `=` in it a list whose first value
+/// is the text. A `^` at the end opens a window.
+priv fn adoc_link_text(inner: str) -> (str, AdocAttrs) {
+    let m = AdocAttrs {}
+    let text = inner.clone()
+    if has_equals(inner) {
+        let read = adoc_list(inner, false)
+        let known = read.id.len() > 0 || read.roles.len() > 0 || read.options.len() > 0 || read.title.len() > 0 || read.pos.len() > 0
+        for name in ["window", "rel", "xrefstyle", "subject", "body", "cc", "bcc"] {
+            if adoc_has(read, name) { known = true }
+        }
+        // `[a = b]` is a text and no list.
+        if known {
+            text = if read.pos.len() > 0 { read.pos[0].clone() } else { "" }
+            m = read
+        }
+    }
+    text = text.trim().clone()
+    if text.ends_with("^") {
+        text = text[0..text.len() - 1].clone()
+        adoc_set_named(mut m, "window", "_blank")
+    }
+    (text, m)
+}
+
+/// Whether `text` holds a `=` outside of the tags in it.
+priv fn has_equals(text: str) -> bool {
+    let i: u64 = 0
+    while i < text.len() {
+        if text.byte(i) == '=' { return true }
+        i = if text.byte(i) == '<' { adoc_tag_end(text, i) } else { i + 1 }
+    }
+    false
+}
+
+/// `href` as a link shows it that has no text.
+priv fn adoc_shown(a: Adoc, href: str) -> str {
+    if adoc_is_set(a.attrs, "hide-uri-scheme") {
+        let at = bloody.html.find_or_end(href, "://", 0)
+        if at < href.len() { return href[at + 3..].clone() }
+    }
+    href.clone()
+}
+
+/// `link:file[Text]`.
+priv fn adoc_link_macro(mut a: Adoc, target: str, inner: str) -> str {
+    let (text, m) = adoc_link_text(inner)
+    let href = adoc_plain(mut a, target)
+    if text.len() == 0 { text = adoc_shown(a, adoc_restore(mut a, target.clone())) }
+    adoc_link(mut a, href, text, m)
+}
+
+/// `text` as it stands in an address.
+priv fn adoc_encode(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 16)
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if is_word(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '@' {
+            out.push_byte(c)
+        } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, std.enc.Case.Upper)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// `mailto:a@b.c[Text,Subject,Body]`.
+priv fn adoc_mail_macro(mut a: Adoc, target: str, inner: str) -> str {
+    let m = AdocAttrs {}
+    let text = inner.trim().clone()
+    if inner.contains(",") || has_equals(inner) {
+        m = adoc_list(inner, false)
+        text = if m.pos.len() > 0 { m.pos[0].clone() } else { "" }
+    }
+    if text.ends_with("^") { text = text[0..text.len() - 1].clone() }
+    let address = adoc_plain(mut a, target)
+    let href = "mailto:$address"
+    let subject = adoc_plain(mut a, adoc_value(m, "subject", 1))
+    let body = adoc_plain(mut a, adoc_value(m, "body", 2))
+    if subject.len() > 0 { href.push("?subject=${adoc_encode(subject)}") }
+    if body.len() > 0 { href.push("${if subject.len() > 0 { "&" } else { "?" }}body=${adoc_encode(body)}") }
+    if text.len() == 0 { text = bloody.html.escape(address) }
+    adoc_link(mut a, href, text, m)
+}
+
+/// Whether an address may start at `at`: after a blank, a bracket, a quote, or a `<`.
+priv fn adoc_opens_address(s: str, at: u64) -> bool {
+    if at == 0 { return true }
+    let b = s.byte(at - 1)
+    if adoc_blank(b) || b == '>' || b == '(' || b == ')' || b == '[' || b == ']' || b == ';' || b == '"' || b == '\'' || b == '|' { return true }
+    // A dash or a sign made of several bytes parts words too.
+    b >= 0x80 && !adoc_word_before(s, at)
+}
+
+/// Addresses in the text: bare, as `https://x.dev[Text]`, or as `<https://x.dev>`.
+priv fn adoc_addresses(mut a: Adoc, opts: Options, move text: str) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n + 64)
+    let copied: u64 = 0
+    let no_close = false
+    let i: u64 = 0
+    while i < n {
+        if s[i] == '<' {
+            i = adoc_tag_end(text, i)
+            continue
+        }
+        if s[i] != ':' || !bloody.html.starts_at(text, i, "://") {
+            i += 1
+            continue
+        }
+        let from = i
+        while from > copied && i - from < 6 && s[from - 1] >= 'a' && s[from - 1] <= 'z' { from -= 1 }
+        let scheme = text[from..i]
+        let good = scheme == "https" || scheme == "http" || scheme == "ftp" || scheme == "irc" || scheme == "file" || scheme == "ircs" || scheme == "ftps"
+        let escaped = from > copied && s[from - 1] == '\\'
+        let start = if escaped { from - 1 } else { from }
+        let linked = start >= copied + 5 && bloody.html.starts_at(text, start - 5, "link:")
+        if !good || !(linked || adoc_opens_address(text, start)) {
+            i += 3
+            continue
+        }
+        // Up to a blank or a bracket.
+        let end = i + 3
+        while end < n && !adoc_blank(s[end]) && s[end] != '[' && s[end] != ']' && s[end] != '<' { end += 1 }
+        if end == i + 3 {
+            i = end
+            continue
+        }
+        if escaped {
+            out.push_bytes(s[copied..start])
+            copied = from
+            i = end
+            continue
+        }
+        if end < n && s[end] == '[' && !no_close {
+            let close = adoc_close(text, end + 1)
+            if close < n {
+                out.push_bytes(s[copied..if linked { start - 5 } else { start }])
+                let html = adoc_link_macro(mut a, text[from..end].clone(), adoc_inside(text[end + 1..close].clone()))
+                adoc_keep(mut a, mut out, html)
+                copied = close + 1
+                i = copied
+                continue
+            }
+            no_close = true
+        }
+        if linked {
+            i = end
+            continue
+        }
+        let stop = end
+        let after = end
+        let angle = bloody.html.find_or_end(text[from..end], "&gt;", 0)
+        if from >= copied + 4 && bloody.html.starts_at(text, from - 4, "&lt;") && from + angle < end {
+            // `<address>`: the brackets go.
+            start = from - 4
+            stop = from + angle
+            after = stop + 4
+        } else {
+            if from + angle < end { stop = from + angle }
+            let paired = text[from..stop].contains("(")
+            let entity = text[from..stop].contains("&")
+            while stop > i + 3 {
+                let b = s[stop - 1]
+                let lone = b == ')' && !paired
+                if b == '.' || b == ',' || b == '?' || b == '!' || b == ':' || b == '\'' || b == '"' || b == '*' || lone || (b == ';' && !entity) { stop -= 1 } else { break }
+            }
+            after = stop
+        }
+        if stop <= i + 3 {
+            i = end
+            continue
+        }
+        out.push_bytes(s[copied..start])
+        let href = adoc_plain(mut a, text[from..stop])
+        let shown = adoc_shown(a, text[from..stop].clone())
+        let html = adoc_link(mut a, href, shown, AdocAttrs {})
+        adoc_keep(mut a, mut out, html)
+        copied = after
+        i = after
+    }
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// Mail addresses in the text.
+priv fn adoc_mails(mut a: Adoc, move text: str) -> str {
+    let s: [u8] = text
+    let n = s.len()
+    let out = std.bytes.Bytes.with_capacity(n + 32)
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        if s[i] == '<' {
+            i = adoc_tag_end(text, i)
+            continue
+        }
+        if s[i] != '@' {
+            i += 1
+            continue
+        }
+        let from = i
+        while from > copied && i - from < 256 && (is_word(s[from - 1]) || s[from - 1] == '.' || s[from - 1] == '-' || s[from - 1] == '_' || s[from - 1] == '%' || s[from - 1] == '+') { from -= 1 }
+        while from < i && !is_word(s[from]) { from += 1 }
+        let end = i + 1
+        while end < n && (is_word(s[end]) || s[end] == '.' || s[end] == '-') { end += 1 }
+        while end > i + 1 && !is_word(s[end - 1]) { end -= 1 }
+        let before: u8 = if from > 0 { s[from - 1] } else { ' ' }
+        let host = text[i + 1..end]
+        let dot = host.rfind(".") ?? host.len()
+        if from == i || dot + 2 >= host.len() || before == '>' || before == ':' || before == '/' || adoc_word_before(text, from) {
+            i = if end > i { end } else { i + 1 }
+            continue
+        }
+        if before == '\\' && from > copied {
+            out.push_bytes(s[copied..from - 1])
+            copied = from
+        } else {
+            out.push_bytes(s[copied..from])
+            let address = text[from..end].clone()
+            adoc_keep(mut a, mut out, "<a href=\"mailto:$address\">$address</a>")
+            copied = end
+        }
+        i = end
+    }
+    if copied == 0 { return text }
+    out.push_bytes(s[copied..])
+    out.into_str() ?? ""
+}
+
+/// `text` with its index terms: `((word))` is the word, and `(((a, b)))` is not shown.
+priv fn adoc_terms(move text: str) -> str {
+    let n = text.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let open = bloody.html.find_or_end(text, "((", i)
+        if open >= n { break }
+        let close = bloody.html.find_or_end(text, "))", open + 2)
+        if close >= n { break }
+        while close + 2 < n && text.byte(close + 2) == ')' { close += 1 }
+        let inner = text[open + 2..close]
+        i = close + 2
+        if inner.trim().len() == 0 { continue }
+        if open > copied && text.byte(open - 1) == '\\' {
+            out.push_str(text[copied..open - 1])
+            // The brackets inside `\(((a)))` are a term of their own.
+            if inner.starts_with("(") && inner.ends_with(")") {
+                out.push_str("(")
+                out.push_str(inner[1..inner.len() - 1])
+                out.push_str(")")
+            } else {
+                out.push_str(text[open..close + 2])
+            }
+            copied = close + 2
+            continue
+        }
+        out.push_str(text[copied..open])
+        copied = close + 2
+        if inner.starts_with("(") && inner.ends_with(")") {
+            // A term on a line of its own takes the line with it.
+            let alone = (open == 0 || text.byte(open - 1) == '\n') && (copied >= n || text.byte(copied) == '\n')
+            if alone && copied < n { copied += 1 }
+            i = copied
+            continue
+        }
+        // A `(` or `)` at one side alone belongs to the text around it.
+        out.push_str(inner)
+    }
+    if copied == 0 { return text }
+    out.push_str(text[copied..])
+    out.into_str() ?? ""
+}
 
 /// Notes that `id` is a place whose reference reads `text`.
 priv fn adoc_name_ref(mut a: Adoc, id: str, text: str) {
     if !a.refs.contains(id) { a.refs.insert(id.clone(), AdocPlace { text: text.clone() }) }
+}
+
+priv fn adoc_anchor(mut a: Adoc, id: str, text: str) -> str {
+    let shown = adoc_restore(mut a, text.clone())
+    adoc_name_ref(mut a, id, shown)
+    "<span id=\"${bloody.html.escape(id)}\"></span>"
+}
+
+/// `[[id]]` and `[[id,text of references]]`.
+priv fn adoc_anchors(mut a: Adoc, move text: str) -> str {
+    let n = text.len()
+    let out = std.bytes.Bytes.with_capacity(n)
+    let copied: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let open = bloody.html.find_or_end(text, "[[", i)
+        if open >= n { break }
+        let end = open + 2
+        while end < n && text.byte(end) != ',' && text.byte(end) != ']' && !adoc_blank(text.byte(end)) && text.byte(end) != '[' { end += 1 }
+        let id = text[open + 2..end]
+        if !adoc_is_id(id) || end >= n || (text.byte(end) != ',' && text.byte(end) != ']') {
+            i = open + 2
+            continue
+        }
+        let close = bloody.html.find_or_end(text, "]]", end)
+        if close >= n { break }
+        if text.byte(end) == ']' && close != end {
+            i = end
+            continue
+        }
+        let inner = text[open + 2..close]
+        let comma = end - open - 2
+        i = close + 2
+        if open > copied && text.byte(open - 1) == '\\' {
+            out.push_str(text[copied..open - 1])
+            copied = open
+            continue
+        }
+        out.push_str(text[copied..open])
+        let html = adoc_anchor(mut a, id.clone(), if comma < inner.len() { inner[comma + 1..].trim().clone() } else { "" })
+        adoc_keep(mut a, mut out, html)
+        copied = close + 2
+    }
+    if copied == 0 { return text }
+    out.push_str(text[copied..])
+    out.into_str() ?? ""
+}
+
+/// Whether `text` can name a place: a letter, `_` or `:`, and then letters, digits, `-`, `:` and `.`.
+priv fn adoc_is_id(text: str) -> bool {
+    if text.len() == 0 { return false }
+    let first = text.byte(0)
+    if is_digit(first) || first == '-' || first == '.' { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b < 0x80 && !is_word(b) && b != '_' && b != ':' && b != '-' && b != '.' { return false }
+    }
+    true
+}
+
+/// `<<id>>`, `<<id,text>>` and `<<page.adoc#id,text>>`.
+priv fn adoc_short_refs(mut a: Adoc, move text: str) -> str {
+    let n = text.len()
+    let out = std.bytes.Bytes.with_capacity(n + 32)
+    let copied: u64 = 0
+    let close: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let open = bloody.html.find_or_end(text, "&lt;&lt;", i)
+        if open >= n { break }
+        if close < open + 8 { close = bloody.html.find_or_end(text, "&gt;&gt;", open + 8) }
+        if close >= n { break }
+        let first: u8 = text.byte(open + 8)
+        if close == open + 8 || !(adoc_word_at(text, open + 8) || first == '#' || first == '/' || first == '.' || first == ':' || first == '{') {
+            i = open + 4
+            continue
+        }
+        let inner = text[open + 8..close]
+        i = close + 8
+        if open > copied && text.byte(open - 1) == '\\' {
+            out.push_str(text[copied..open - 1])
+            copied = open
+            continue
+        }
+        out.push_str(text[copied..open])
+        a.st.line += adoc_lines_between(text, copied, open)
+        let comma = bloody.html.find_or_end(inner, ",", 0)
+        let target = inner[0..comma].trim().clone()
+        let html = adoc_ref(mut a, target, if comma < inner.len() { inner[comma + 1..].trim().clone() } else { "" }, false)
+        adoc_keep(mut a, mut out, html)
+        a.st.line += adoc_lines_between(text, open, close)
+        copied = close + 8
+    }
+    a.st.line = a.text_line
+    if copied == 0 { return text }
+    out.push_str(text[copied..])
+    out.into_str() ?? ""
+}
+
+/// A reference to a place in this page or another. Its mark is answered, because the text of what it
+/// points at may come later. `macro_` when it is written `xref:`.
+priv fn adoc_ref(mut a: Adoc, target: str, inner: str, macro_: bool) -> str {
+    let to = adoc_plain(mut a, target).trim().clone()
+    let (text, m) = if macro_ { adoc_link_text(inner) } else { (inner.clone(), AdocAttrs {}) }
+    let hash = bloody.html.find_or_end(to, "#", 0)
+    let path = ""
+    let id = ""
+    if hash < to.len() {
+        path = to[0..hash].clone()
+        id = to[hash + 1..].clone()
+        // `<<install#id>>` leaves the ending out.
+        let slash = path.rfind("/") ?? 0
+        if path.len() > 0 && !path.ends_with("/") && !path[slash..].contains(".") { path.push(".adoc") }
+    } else if page_ending(to) > 0 || (macro_ && adoc_is_file(to)) {
+        path = to.clone()
+    } else {
+        id = to.clone()
+    }
+    let n = a.links.len()
+    let style = if adoc_named(m, "xrefstyle").len() > 0 { adoc_named(m, "xrefstyle") } else { adoc_get(a, "xrefstyle") }
+    a.links.push(AdocLink { path, id, text: adoc_restore(mut a, text), style, more: "${adoc_marks(m.id, m.roles)}${adoc_window(m)}", line: a.st.line })
+    let out = std.bytes.Bytes.new()
+    adoc_push_mark(mut out, ADOC_REF, n)
+    out.to_str() ?? ""
+}
+
+/// Whether `target` reads like the name of a file: it has an ending and no blanks.
+priv fn adoc_is_file(target: str) -> bool {
+    let slash = target.rfind("/") ?? 0
+    let dot = target.rfind(".") ?? 0
+    dot > slash && dot + 1 < target.len() && target.len() - dot < 10 && !target.contains(" ")
+}
+
+/// `footnote:[text]`, `footnote:id[text]`, and `footnote:id[]` for one that is there already.
+priv fn adoc_footnote(mut a: Adoc, name: str, inner: str) -> str {
+    let text = adoc_restore(mut a, inner.trim().clone())
+    // Notes without a name have one that nobody can write.
+    let key = if name.len() > 0 { name.clone() } else { " ${a.st.notes.len()}" }
+    let at = note_called(mut a.st, key)
+    if text.len() > 0 {
+        if a.st.notes[at].line == 0 {
+            a.st.notes[at].line = a.st.line
+            a.st.notes[at].lines = [text]
+        } else if a.st.notes[at].lines.len() > 0 && a.st.notes[at].lines[0] != text {
+            report(mut a.st, "The footnote `$name` is written twice. Give one of them another name.")
+        }
+    }
+    a.st.notes[at].refs += 1
+    let nth = a.st.notes[at].refs
+    if nth == 1 {
+        a.st.numbered.push(at)
+        a.st.notes[at].number = a.st.numbered.len()
+        a.st.notes[at].ref_line = a.st.line
+    }
+    let id = a.st.uses.len()
+    a.st.uses.push(Use { kind: .Reference, props: Call {}, component: 0, owner: at, nth, line: a.st.line })
+    adoc_use_mark(id)
 }
