@@ -26,8 +26,8 @@ home screen takes the `.png` with `apple` in its name.
 
 ### Link previews and social images [#link-previews]
 
-`image` is the picture that chats and social networks show beside a link to the site: 1200 by 630 pixels, from `public`. A page can have
-one of its own, from `public` or from beside the page:
+`image` is the picture that chats and social networks show beside a link to the home page: 1200 by 630 pixels, from `public`. For the other
+pages a build [draws one](./seo.md#pictures) with the title of the page. A page can have one of its own, from `public` or from beside the page:
 
 ```md
 ---
@@ -39,7 +39,7 @@ image: ./sorting.png
 ### Sitemap and robots.txt
 
 With an `origin`, a build writes `sitemap.xml` with the address of every page and the day it changed, and `robots.txt` names it for search engines.
-A page with `index: false` is left out.
+A page with `index: false` is left out. [SEO and link previews](./seo.md) has the rest: titles, redirects, crawlers and structured data.
 
 ### Analytics and other tags
 
@@ -85,7 +85,8 @@ bloody: 4 pages, and nothing wrong with them, in 1 ms
 Links to other sites are not tried.
 
 It also notes what may be meant and may be a mistake: a `.mdx` file, which is not read, a page that `meta.json` leaves out, and a key in
-`meta.json` that does nothing. A note does not stop a build.
+`meta.json` that does nothing. The same goes for what would help the site in search, such as [two pages with one title](./seo.md#check). A note
+does not stop a build, unless you ask for it with `--strict`.
 
 ## Build it
 
@@ -105,11 +106,12 @@ out/
       index.html          The page at /docs/install
     install.md            The same page as Markdown
   docs.md                 The pages of the docs as a list, and so for every folder
-  assets/                 Stylesheet, script and search index
+  assets/                 Stylesheet, script, search index and the pictures for link previews
   404.html
   404.md                  The same for a program that asked for Markdown
   sitemap.xml
   robots.txt
+  _redirects              Addresses that lead elsewhere, for the hosts that read it
   llms.txt                From here on, see Pages for language models
   llms-full.txt
   index.md
@@ -195,10 +197,11 @@ Some coding agents ask for a page with `Accept: text/markdown`. They can read it
 |---|---|---|
 | Vercel | `bloody hosting vercel > public/vercel.json` | Build, and publish the folder `out` as it is, with `vercel deploy out` |
 | Cloudflare Pages | `bloody hosting cloudflare > public/_worker.js` | Build and publish |
-| Netlify | `bloody hosting netlify > netlify/edge-functions/markdown.js`, in a folder that you make first | Publish from the folder of the project |
+| Netlify | `bloody hosting netlify > netlify/edge-functions/markdown.js`, in a folder that you make first, and `bloody hosting netlify-redirects > public/_redirects` | Publish from the folder of the project |
 
-With a site in Blood it is `blood run -- hosting vercel`. The rules are yours from then on: add your own to them. Those for Vercel hold
-addresses of your site, so write them again after a change of `root`, `base_url`, the languages or the routes.
+With a site in Blood it is `blood run -- hosting vercel`. The rules are yours from then on: add your own to them. They hold addresses of your
+site, and where [redirects](./seo.md#redirects) and folders lead. So write them again after a change of `root`, `base_url`, the languages or the routes, and when you move
+a page.
 
 An address of Markdown that leads nowhere gets a few lines that name the list of all pages, and not a whole page of HTML. The rules also send
 each page with a `Link` header that names the list. Neither works on Netlify.

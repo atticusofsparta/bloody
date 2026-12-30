@@ -10,9 +10,9 @@ A `Site` needs a `theme`. Everything else has a default.
 let site = bloody.Site { title: "Tidy", theme: bloody.ui.theme() }
 ```
 
-::type[bloody.Site]{skip="history, facts, versions, shared, described"}
+::type[bloody.Site]{skip="history, facts, versions, shared, described, picture_sizes, previews"}
 
-`history`, `facts`, `versions` and `shared` are filled in by `run` and `build`, for the theme. `described` is for a site that is made of a
+`history`, `facts`, `versions`, `shared`, `picture_sizes` and `previews` are filled in by `run` and `build`, for the theme. `described` is for a site that is made of a
 settings file and not of code.
 
 ## Links [#link]
@@ -42,6 +42,32 @@ settings file and not of code.
 [What it is for](../deploy.md#serve-it-yourself).
 
 ::type[bloody.Serve]
+
+## Publisher [#publisher]
+
+::type[bloody.Publisher]
+
+## Crawlers [#crawlers]
+
+[What they are for](../seo.md#crawlers).
+
+::type[bloody.Crawlers]
+
+::type[bloody.CrawlerRule]
+
+## Redirects [#redirects]
+
+[Who answers with them](../seo.md#redirects).
+
+::type[bloody.Redirect]
+
+## Pictures in link previews [#cards]
+
+[What is on them](../seo.md#pictures), and how to draw your own.
+
+::type[bloody.Cards]
+
+::type[bloody.CardText]
 
 ## Feedback [#feedback]
 
