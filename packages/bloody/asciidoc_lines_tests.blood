@@ -1,0 +1,46 @@
+/// The conditions of a page in AsciiDoc.
+namespace bloody.markdown
+
+/// The words of `src` in one line, as a site with the variable `site` shows them.
+priv fn adoc_seen(src: str) -> str {
+    bloody.html.squash(bloody.html.strip_tags(render(src, Options { file: "a.adoc", vars: [bloody.Attr { name: "site", value: "yes" }] }).html))
+}
+
+test "ifdef and ifndef" {
+    assert adoc_seen("ifdef::site[]\na\nendif::[]\nb") == "a b"
+    assert adoc_seen("ifdef::other[]\na\n\nendif::other[]\nb") == "b"
+    assert adoc_seen("ifndef::other[]\na\nendif::[]\nb") == "a b"
+    assert adoc_seen("ifdef::site[one line, *a*]\nifdef::other[no]\nb") == "one line, a b"
+    assert adoc_seen("ifndef::site[no]\nb") == "b"
+    assert adoc_seen("ifdef::other,site[a]\nifdef::other+site[no]\nifndef::other,more[b]\nifndef::other+site[c]") == "a b c"
+    assert adoc_seen("ifndef::other,site[no]\nb") == "b"
+    assert adoc_seen(":x:\n\nifdef::x[a]\n\n:!x:\n\nifdef::x[no]\nifndef::x[b]") == "a b"
+    assert adoc_seen("ifdef::other[]\nifdef::site[]\nno\nendif::[]\nno\nendif::[]\nb") == "b"
+    assert adoc_seen("ifdef::site[]\nifdef::other[]\nno\nendif::other[]\na\nendif::site[]") == "a"
+    assert adoc_seen("\\ifdef::site[]") == "ifdef::site[]"
+    // They are read in code too, and in the header.
+    assert adoc_seen("----\na\nifdef::other[]\nno\nendif::[]\nb\n----") == "a b"
+    assert adoc_seen("= T\nifdef::site[:y: set]\nifdef::other[:z: set]\n\n{y} {z}").starts_with("set {z}")
+}
+
+test "ifeval" {
+    assert adoc_seen(":v: 2.0\n\nifeval::[{v} > 1]\na\nendif::[]\nifeval::[{v} < 1]\nno\nendif::[]") == "a"
+    assert adoc_seen("ifeval::[\"{site}\" == \"yes\"]\na\nendif::[]\nifeval::[\"{site}\" != \"yes\"]\nno\nendif::[]") == "a"
+    assert adoc_seen("ifeval::[2 >= 2]\na\nendif::[]\nifeval::[2 <= 1]\nno\nendif::[]") == "a"
+    assert adoc_seen("ifeval::[\"{other}\" == \"\"]\nno\nendif::[]\na").ends_with("a")
+}
+
+test "conditions that are not whole are said with their line" {
+    let opts = Options { file: "a.adoc" }
+    let open = render("a\n\nifdef::x[]\nb\n", opts)
+    assert open.warnings.len() == 1 && open.warnings[0].line == 3 && open.warnings[0].text.contains("endif::x[]")
+    assert render("a\n\nendif::x[]\n", opts).warnings[0].line == 3
+    assert render("ifdef::x[]\nendif::y[]\n", opts).warnings.len() == 2
+    assert render("ifeval::[1 +]\na\nendif::[]\n", opts).warnings.len() == 1
+    assert render("ifdef::[]\na\nendif::[]\n", opts).warnings.len() > 0
+}
+
+test "the lines of problems count those a condition leaves out" {
+    let page = render("ifdef::x[]\na\n\nb\nendif::[]\n\n{nope}\n", Options { file: "a.adoc" })
+    assert page.warnings.len() == 1 && page.warnings[0].line == 7
+}
