@@ -210,13 +210,18 @@ const MOVES = [
 ${std.text.join(lines, "\n")}
 ];
 
+// An address that is no text stays as it is.
+const read = (path) => {
+  try { return decodeURI(path); } catch { return path; }
+};
+
 const movedTo = (url, markdown) => {
-  const path = decodeURI(url.pathname).replace(/(.)\\/+$$/, \"$$1\");
+  const path = read(url.pathname).replace(/(.)\\/+$$/, \"$$1\");
   for (const [from, under, to, status, kind] of MOVES) {
     if (kind === \"folder\" && markdown) continue;
     let target;
     const start = from === \"/\" ? \"/\" : from + \"/\";
-    if (path === from) target = under ? to.replace(\"*\", \"\") : to;
+    if (path === from) target = under ? to.replace(\"*\", \"\").replace(/(.)\\/$$/, \"$$1\") : to;
     else if (under && path.startsWith(start)) target = to.replace(\"*\", encodeURI(path.slice(start.length)));
     else if (kind === \"page\" && path === from + \".md\") target = to + \".md\";
     if (!target) continue;
