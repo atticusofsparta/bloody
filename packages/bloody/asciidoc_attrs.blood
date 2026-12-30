@@ -367,12 +367,23 @@ priv fn adoc_entry(line: str) -> Option<AdocEntry> {
     .Some(AdocEntry { name, unset, value: line[i..].trim().clone() })
 }
 
+/// How many bytes the references in one value fill in: attributes that hold each other would double with
+/// each line.
+priv const ADOC_FILLED: u64 = 16384
+
 /// `text` with the references in it replaced by what the attributes are, as plain text: for what is no
 /// part of the page's text, such as an address or the brackets above a block. One that is not set is
-/// left as it is.
+/// left as it is, and so is one that would make it too long.
 priv fn adoc_fill(attrs: Map<str, str>, text: str) -> str {
+    let full = false
+    adoc_fill_to(attrs, text, mut full)
+}
+
+/// `text` as `adoc_fill` gives it, and whether it would be too long with all of them.
+priv fn adoc_fill_to(attrs: Map<str, str>, text: str, mut full: bool) -> str {
     if !text.contains("{") { return text.clone() }
     let out = std.bytes.Bytes.with_capacity(text.len() + 32)
+    let filled: u64 = 0
     let i: u64 = 0
     while i < text.len() {
         let open = bloody.html.find_or_end(text, "{", i)
@@ -385,7 +396,10 @@ priv fn adoc_fill(attrs: Map<str, str>, text: str) -> str {
             i = open + 1
             continue
         }
-        if adoc_attribute(attrs, bloody.html.lower(text[open + 1..end])) is .Some(value) {
+        let found = adoc_attribute(attrs, bloody.html.lower(text[open + 1..end]))
+        if found is .Some(value) { filled += value.len() }
+        if filled > ADOC_FILLED { full = true }
+        if found is .Some(value) && !full {
             out.push_str(adoc_unescape(value))
         } else {
             out.push_str(text[open..end + 1])

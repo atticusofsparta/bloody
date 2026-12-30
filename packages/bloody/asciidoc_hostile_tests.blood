@@ -1,0 +1,58 @@
+/// Pages in AsciiDoc that are broken, or made to take long: each of them ends, soon.
+namespace bloody.markdown
+
+test "every sign and every unfinished construct, over and over" {
+    let parts: Vec<str> = [
+        "*", "_", "`", "#", "^", "~", "+", "[", "]", "{", "}", "<", ">", "(", ")", ":", "|", "=", "-", ".", "\"", "'", "\\", "/", "&", ";", ",", "$$",
+        "* ", "_ ", "a*", "a_", "a`", " a+\n", "**a", "__a", "##a", "``a", "*_`#", "_a *b ", "\"`", "'`", "[.r]#", "`+", "+++", "++", "pass:[", "$$$$a",
+        "|===\n", "|===\n|a\n", "|a\n", ",===\n", "!===\n", ".9999+|a\n", "[cols=99*]\n", "====\n----\n", "--\n====\n", "****\n____\n", "////\n", "```\n", "++++\n", "\"\"\na\n",
+        ". x\n.. y\n... z\n", "a::\n", "a:: b\n", "a:: b\nc::: d\n", "* a\n+\n", "* a\n+\n--\n", "<1> a\n", "<.> a\n", "- a\n* b\n. c\n1. d\n",
+        "[tabs]\n", "[tab]\na\n", "[tabs]\n====\n[tab]\n", "[steps]\n. a\n", "[a]\n", ".a\n", "[NOTE]\n====\n", "[a,b=c,%d]\nx\n\n", "[quote,a,b]\n",
+        "ifdef::a[]\n", "ifndef::a[]\n", "endif::a[]\n", "ifeval::[", "ifeval::[\"a\" == \"a\"]\n", ":a: {a}{a}\n", ":a{counter:x}: b\n", "{counter:a} ", "{set:a:b}", "{a}", "{lt}",
+        "footnote:[a] ", "footnote:[a[b] ", "footnote:a[] ", "image:", "image:a[] ", "image::a[]\n\n", "xref:", "xref:a[", "<<", "<<a>> ", "<<a,", "[[", "[[a]] ", "link:", "link:a[", "http://", "http://a.b ", "http://a.b[", "a@", "a@b.c ",
+        "stem:[", "stem:[(] ", "kbd:[", "kbd:[a+b] ", "menu:a[b > c] ", "\"a > b\" ", "((", "(((", "((a)) ", "badge:[a] ", "unknown:[a] ", "unknown::a[b]\n\n", "toc::[]\n\n",
+        "== a\n\n", "= a\n", "a\n\n", "a +\n", "\\*a* ", "&#8203;", "<b>", "</b>", "<!--", "<!--bd:o:0-->", "\u{E000}\u{E010}", "\u{E003}", "\u{E005}\u{E010}\u{E006}", "\u{1F600}", "\t", "\r\n", "\u{0}",
+    ]
+    let opts = Options { file: "a.adoc" }
+    for part in parts {
+        let src = part.repeat(8000 / part.len())
+        let page = render(src, opts)
+        assert "$part ${page.html.len() < 4_000_000}" == "$part true"
+        assert "$part ${to_markdown(src, opts).len() < 1_000_000}" == "$part true"
+    }
+}
+
+test "attributes that hold each other do not fill the memory" {
+    let src = ":a: xxxxxxxxxxxxxxxx\n${":a: {a}{a}\n".repeat(60)}\n{a}\n"
+    let page = render(src, Options { file: "a.adoc" })
+    assert page.html.len() < 60_000
+    assert page.problems.len() > 0 && page.problems[0].contains("longer than 16 KB")
+    let long = render(":a: ${"x".repeat(100_000)}\n\n${"{a}\n".repeat(200)}", Options { file: "a.adoc" })
+    assert long.html.len() < 9_000_000 && long.html.contains("{a}")
+    assert long.problems.len() == 1 && long.problem_lines[0] == 86
+}
+
+test "cells that reach further down than their table has rows" {
+    assert adoc_shape("[%autowidth,cols=2*]\n|===\n.900+|a .901+|b\n|c |d\n|===") == "<div class=\"bd-table\"><table style=\"width: auto\"><tbody><tr><td>a</td><td rowspan=\"2\">b</td></tr><tr><td>c</td></tr><tr><td>d</td></tr></tbody></table></div>"
+}
+
+test "lines of code that are marked many times" {
+    let ranges = ""
+    for r in adoc_ranges("1-99999999999,3..5;!4,!9-10,20", 2, 9) { ranges.push("${r.first}-${r.last};") }
+    assert ranges == "1-1;3-6;9-9;"
+}
+
+test "sections of one name can each be meant" {
+    let html = adoc_html("${"== Same\n\n".repeat(1200)}<<_same_1101>>\n")
+    assert html.contains("href=\"#same-1100\"")
+}
+
+test "blocks that hold each other without end are said, and what follows them is there" {
+    let open = ""
+    for i in 0..400 { open.push("${"=".repeat(4 + i)}\n") }
+    let page = render("$open\nEnd.\n", Options { file: "a.adoc" })
+    assert page.problems.len() > 0
+    let items = ""
+    for i in 1..400 { items.push("${"*".repeat(i)} a\n") }
+    assert render("$items\n\nEnd.\n", Options { file: "a.adoc" }).html.contains("End.")
+}

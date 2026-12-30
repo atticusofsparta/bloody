@@ -354,12 +354,9 @@ priv fn adoc_with_plain_refs(mut a: Adoc, opts: Options, html: str) -> str {
 /// Notes the section `id` under the name that Asciidoctor gives it and under its title, `text`.
 priv fn adoc_remember(mut a: Adoc, id: str, text: str) {
     let auto = adoc_auto_id(text, "_", "_")
-    let n: u64 = 2
-    let name = auto.clone()
-    while a.autos.contains(name) && n < 1000 {
-        name = "${auto}_$n"
-        n += 1
-    }
+    let n = a.repeats.lookup(auto) ?? 1
+    let name = if n == 1 { auto.clone() } else { "${auto}_$n" }
+    a.repeats.insert(auto, n + 1)
     a.autos.insert(name, id.clone())
     let title = bloody.html.squash(text)
     if !a.titles.contains(title) { a.titles.insert(title, id.clone()) }
@@ -898,10 +895,7 @@ priv fn adoc_code(mut a: Adoc, opts: Options, move m: AdocAttrs, move text: str,
     if marked.len() > 0 {
         // Lines are counted as they are shown, from `start` on.
         let above = if fence.code.start > 1 { fence.code.start - 1 } else { 0 }
-        let count = count_lines(text) + 1
-        for r in adoc_ranges(marked) {
-            if r.last > above && r.first <= above + count { fence.code.marked.push(bloody.highlight.LineRange { first: if r.first > above { r.first - above } else { 1 }, last: std.num.min(r.last - above, count) }) }
-        }
+        fence.code.marked = adoc_ranges(marked, above, count_lines(text) + 1)
     }
     if fence.component < opts.components.len() {
         if fence.code.title.len() > 0 { fence.attrs.push(bloody.Attr { name: "title", value: fence.code.title.clone() }) }
@@ -923,28 +917,43 @@ priv fn adoc_code(mut a: Adoc, opts: Options, move m: AdocAttrs, move text: str,
     a.st.fences.push(fence)
 }
 
-/// Reads `1,3-5`, `1;3..5` and `1..10,!4` as ranges of lines.
-priv fn adoc_ranges(text: str) -> Vec<bloody.highlight.LineRange> {
-    let list = text.replace(";", ",").replace("..", "-")
-    if !list.contains("!") { return read_ranges(list) }
-    let on = ""
-    let off = ""
-    for one in list.split(",") {
-        if one.trim().starts_with("!") { off.push("${one.trim()[1..]},") } else { on.push("$one,") }
+/// Reads `1,3-5`, `1;3..5` and `1..10,!4` as ranges of the `count` lines that follow the first `above`.
+priv fn adoc_ranges(text: str, above: u64, count: u64) -> Vec<bloody.highlight.LineRange> {
+    // How many more ranges hold a line than the one before it, and how many more leave it out.
+    let on: Vec<i64> = []
+    let off: Vec<i64> = []
+    for _ in 0..count + 2 {
+        on.push(0)
+        off.push(0)
     }
-    let out: Vec<bloody.highlight.LineRange> = []
-    let without = read_ranges(off)
-    for r in read_ranges(on) {
-        let first = r.first
-        for n in r.first..std.num.min(r.last, r.first + 10000) + 1 {
-            let hidden = false
-            for w in without { if n >= w.first && n <= w.last { hidden = true } }
-            if hidden {
-                if n > first { out.push(bloody.highlight.LineRange { first, last: n - 1 }) }
-                first = n + 1
+    for part in text.replace(";", ",").replace("..", "-").split(",") {
+        let without = part.trim().starts_with("!")
+        for r in read_ranges(if without { part.trim()[1..].clone() } else { part.clone() }) {
+            if r.last <= above || r.first > above + count { continue }
+            let first = if r.first > above { r.first - above } else { 1 }
+            let after = std.num.min(r.last - above, count) + 1
+            if without {
+                off[first] += 1
+                off[after] -= 1
+            } else {
+                on[first] += 1
+                on[after] -= 1
             }
         }
-        if first <= r.last { out.push(bloody.highlight.LineRange { first, last: r.last }) }
+    }
+    let out: Vec<bloody.highlight.LineRange> = []
+    let held: i64 = 0
+    let hidden: i64 = 0
+    let first: u64 = 0
+    for n in 1..count + 2 {
+        held += on[n]
+        hidden += off[n]
+        let shown = held > 0 && hidden <= 0
+        if shown && first == 0 { first = n }
+        if !shown && first > 0 {
+            out.push(bloody.highlight.LineRange { first, last: n - 1 })
+            first = 0
+        }
     }
     out
 }

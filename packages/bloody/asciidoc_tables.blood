@@ -245,7 +245,12 @@ priv fn adoc_grid(move cells: Vec<AdocCell>, columns: u64, mut short: bool, mut 
     let out: Vec<AdocRow> = []
     // How many rows more a cell from above goes on in each column.
     let held: Vec<u64> = []
-    for _ in 0..columns { held.push(0) }
+    // Which row and cell of it the one that stands in each column is.
+    let from: Vec<(u64, u64)> = []
+    for _ in 0..columns {
+        held.push(0)
+        from.push((0, 0))
+    }
     let row = AdocRow { cells: [], at: [] }
     let at: u64 = 0
     while at < columns && held[at] > 0 { at += 1 }
@@ -257,14 +262,29 @@ priv fn adoc_grid(move cells: Vec<AdocCell>, columns: u64, mut short: bool, mut 
             wide = true
             one.wide = std.num.max(room, 1)
         }
-        for k in at..std.num.min(at + one.wide, columns) { held[k] = one.high }
+        for k in at..std.num.min(at + one.wide, columns) {
+            held[k] = one.high
+            from[k] = (out.len(), row.cells.len())
+        }
         row.at.push(at)
         at += one.wide
         row.cells.push(one)
         while at < columns && held[at] > 0 { at += 1 }
         while at >= columns {
             out.push(std.mem.replace(mut row, AdocRow { cells: [], at: [] }))
-            for k in 0..columns { if held[k] > 0 { held[k] -= 1 } }
+            let least: u64 = 0
+            for k in 0..columns {
+                if held[k] > 0 { held[k] -= 1 }
+                if k == 0 || held[k] < least { least = held[k] }
+            }
+            // Rows in which every column goes on from above hold nothing, so they are no rows.
+            if least > 0 {
+                for k in 0..columns {
+                    let (r, c) = from[k]
+                    if k == 0 || from[k - 1] != from[k] { out[r].cells[c].high -= least }
+                    held[k] -= least
+                }
+            }
             at = 0
             while at < columns && held[at] > 0 { at += 1 }
         }

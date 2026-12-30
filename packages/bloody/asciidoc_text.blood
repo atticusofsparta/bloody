@@ -680,6 +680,9 @@ priv fn adoc_next_letter(text: str) -> str {
     }
 }
 
+/// How many bytes the attributes of a page can add to its text.
+priv const ADOC_ADDED: u64 = 8388608
+
 /// `text` with each `{name}` as what the attribute is, and the counters counted.
 priv fn adoc_references(mut a: Adoc, move text: str) -> str {
     if !text.contains("{") { return text }
@@ -771,9 +774,15 @@ priv fn adoc_references(mut a: Adoc, move text: str) -> str {
         }
         let name = bloody.html.lower(word)
         if adoc_attribute(a.attrs, name) is .Some(value) {
-            out.push_bytes(s[copied..i])
-            out.push_str(value)
-            copied = end + 1
+            if a.added + value.len() > ADOC_ADDED {
+                if !a.missing.contains("{}") { report_at(mut a.st, a.st.line, "The attributes add more than ${ADOC_ADDED / 1048576} MB to the text of this page. From here on they are shown as they are written.") }
+                a.missing.insert("{}")
+            } else {
+                a.added += value.len()
+                out.push_bytes(s[copied..i])
+                out.push_str(value)
+                copied = end + 1
+            }
         } else if missing == "drop" {
             out.push_bytes(s[copied..i])
             copied = end + 1

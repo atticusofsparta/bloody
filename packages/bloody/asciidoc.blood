@@ -74,10 +74,14 @@ priv struct Adoc {
     refs: Map<str, AdocPlace>
     /// The sections by the `id` that Asciidoctor gives them, and by their titles.
     autos: Map<str, str>
+    /// The number that the next section with the same title gets.
+    repeats: Map<str, u64>
     titles: Map<str, str>
     links: Vec<AdocLink> = []
     /// The attributes and macros that have been reported as missing.
     missing: Set<str>
+    /// How many bytes attributes have added to the text.
+    added: u64 = 0
     /// The line that the text being read starts on.
     text_line: u64 = 0
     hard_breaks: bool = false
@@ -152,6 +156,7 @@ priv fn new_adoc(opts: Options) -> Adoc {
         attrs: adoc_built_in(opts),
         refs: Map.new(),
         autos: Map.new(),
+        repeats: Map.new(),
         titles: Map.new(),
         missing: Set.new(),
         numbers: [0, 0, 0, 0, 0, 0, 0],
@@ -362,7 +367,12 @@ priv fn adoc_set(mut a: Adoc, opts: Options, entry: AdocEntry, line: u64) {
             return
         }
     }
+    let full = false
+    if value.contains("{") { let _ = adoc_fill_to(a.attrs, value, mut full) }
     adoc_apply(mut a.attrs, entry)
+    if full {
+        report_at(mut a.st, line, "With the attributes in it, `:${entry.name}:` is longer than ${ADOC_FILLED / 1024} KB, so some of them are left in it as they are written.")
+    }
 }
 
 /// By how much the sections being read are deeper than they say.
