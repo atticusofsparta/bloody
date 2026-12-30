@@ -1,5 +1,6 @@
 ---
 title: Bloody
+searchTitle: Bloody documentation, the docs framework built on Blood
 description: The docs framework built on Blood. Write Markdown, state what your site is in a few settings, and publish a folder of static files.
 ---
 

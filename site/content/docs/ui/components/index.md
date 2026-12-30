@@ -1,5 +1,6 @@
 ---
 title: Components
+searchTitle: UI components for docs pages - Bloody
 description: Every component of the package, drawn as a page draws it. Each leads to its own page.
 icon: grid
 ---
