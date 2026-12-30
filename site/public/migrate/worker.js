@@ -7,9 +7,10 @@ let engine, handle
 let files = new Map(), done = null
 const enc = new TextEncoder(), dec = new TextDecoder()
 
-// The same as in packages/cli/migrate.blood: what is no source of docs, and what is read as text
+// The same as in packages/cli/migrate.blood: what is no source of docs, and what is read as text. Pages in AsciiDoc
+// are only copied there, and are read here to be shown.
 const SKIP = new Set('node_modules .git .hg .svn .next .nuxt .docusaurus .astro .source .turbo .vercel .netlify .cache .venv venv __pycache__ .idea .vscode .blood .bloody coverage __MACOSX'.split(' '))
-const TEXT = new Set('md mdx mdoc markdown json yml yaml js jsx ts tsx mjs mts cjs cts css svg toml'.split(' '))
+const TEXT = new Set('md mdx mdoc markdown json yml yaml js jsx ts tsx mjs mts cjs cts css svg toml adoc asciidoc'.split(' '))
 const MOST_TEXT = 2e6, MOST_FILES = 60000
 
 // Calls. A text goes in as its place and length, and comes out with `mover_read`.
@@ -178,7 +179,7 @@ async function pack() {
   const add = async (path, bytes) => {
     const name = enc.encode(path), sum = crc(bytes)
     let body = bytes, how = 0
-    if (/\.(?:md|json|svg|css|js|txt|html|ya?ml|adoc)$/.test(path)) {
+    if (/\.(?:md|json|svg|css|js|txt|html|ya?ml|adoc|asciidoc)$/.test(path)) {
       const small = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer())
       if (small.length < bytes.length) { body = small; how = 8 }
     }

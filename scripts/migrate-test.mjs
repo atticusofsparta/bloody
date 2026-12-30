@@ -70,6 +70,7 @@ const project = [
   ['kit-main/mkdocs.yml', 'site_name: Kit\nnav:\n  - index.md\n  - Use: use.md\n'],
   ['kit-main/docs/index.md', '# Kit\n\n![Plan](img/plan.png) and [how](use.md).\n'],
   ['kit-main/docs/use.md', '# Use\n\n!!! note\n    Text\n\n--8<-- "LICENSE"\n'],
+  ['kit-main/docs/old.adoc', '= Old\n\nNOTE: Go to xref:use.md[the new one].\n'],
   ['kit-main/docs/img/plan.png', PNG],
   ['kit-main/LICENSE', 'Free for all.\n'],
   ['kit-main/node_modules/x/README.md', '# X\n']
@@ -78,9 +79,11 @@ const made = await ask('open', { zip: zipped(project), tool: '' })
 say(made.tool === 'mkdocs' && made.pages === 2 && made.title === 'Kit' && !made.left.length, 'a project in a zip is moved', JSON.stringify(made))
 say((await ask('file', { path: 'content/use.md' })).includes('Free for all.'), 'a file that only a page names is read too', await ask('file', { path: 'content/use.md' }))
 const pages = await ask('pages')
-say(JSON.stringify(pages.map((p) => [p.url, p.title, p.file])) === '[["/","Kit","content/index.md"],["/use","Use","content/use.md"]]', 'its pages are listed', JSON.stringify(pages))
+say(JSON.stringify(pages.map((p) => [p.url, p.title, p.file])) === '[["/","Kit","content/index.md"],["/old","Old","content/old.adoc"],["/use","Use","content/use.md"]]', 'its pages are listed', JSON.stringify(pages))
 const first = await ask('show', { url: '/' })
 say(first.html.includes('data:image/png;base64,' + btoa(PNG)), 'its pictures are in the page', first.html.slice(0, 300))
+const old = await ask('show', { url: '/old' })
+say(/<h1[^>]*>Old/.test(old.html) && old.html.includes('href="/use"') && (await ask('file', { path: 'content/old.adoc' })).startsWith('= Old'), 'a page in AsciiDoc is shown', old.html.slice(-1500))
 const found = await ask('check')
 say(!found.problems.length, 'its check finds nothing', JSON.stringify(found))
 const zip = await ask('pack'), again = await ask('open', { zip, tool: 'markdown' })
