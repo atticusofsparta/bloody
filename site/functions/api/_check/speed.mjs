@@ -199,7 +199,8 @@ function cacheNote(headers) {
 
 function madeOf({ page, faces, files, left }) {
   const out = [];
-  if (page.images.some((i) => i.lazy)) out.push(`${start(many(page.images.filter((i) => i.lazy).length, 'more picture'))} load when the reader comes near them, and are not counted.`);
+  const later = page.images.filter((i) => i.lazy).length;
+  if (later) out.push(`${start(many(later, 'more picture'))} ${later === 1 ? 'loads when the reader comes near it, and is' : 'load when the reader comes near them, and are'} not counted.`);
   if (faces.length) out.push('Which typefaces a browser takes depends on every element, so their number is an estimate from the stylesheets.');
   if (files.some((f) => /\/\/fonts\.gstatic\.com\//.test(f.url))) out.push('Google Fonts sends browsers other files than us, so their size is a rough one.');
   if (files.some((f) => f.kind === 'js')) out.push('Files that a script loads later, such as a search index, cannot be seen from here.');
