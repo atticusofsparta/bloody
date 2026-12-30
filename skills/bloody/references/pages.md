@@ -31,6 +31,7 @@ Tidy sorts by type unless you say otherwise.
 | `description` | One sentence, under the title, for search engines and in `llms.txt` |
 | `summary` | Another sentence for search engines, when `description` does not suit them |
 | `icon` | An icon before the name. `check` names close ones when it does not know one |
+| `short` | A shorter name for the sidebar than the title |
 | `badge` | A word beside the name in the sidebar, such as `New` |
 | `keywords` | Words that readers search for and the page does not use |
 | `tags` | The same, with less weight. `reference` marks pages that are looked up and not read, such as an API |

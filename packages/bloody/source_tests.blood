@@ -422,6 +422,29 @@ test "files of the program join those in the folder" {
     }
 }
 
+test "a page can have a shorter name in the sidebar" {
+    provide { std.sys.MemFs } {
+        let site = made_of([
+            meta_file("index.md", "---\ntitle: Start\n---\n"),
+            meta_file("deploy.md", "---\ntitle: Put the site on a host of your own\nshort: Deploy\n---\n"),
+            meta_file("api/index.md", "---\ntitle: Everything that the API answers\nshort: API\n---\n"),
+            meta_file("api/keys.md", "---\ntitle: Keys\n---\n"),
+        ])
+        let src = site.load()?
+        let names: Vec<str> = []
+        for node in src.tree {
+            match node {
+                Node.Page { name, .. } => names.push(name.clone())
+                Node.Folder { name, .. } => names.push(name.clone())
+                _ => ()
+            }
+        }
+        assert std.text.join(names, ", ") == "Start, Deploy, API"
+        let .Some(at) = src.find("/docs/deploy") else { fail std.NotFound {} }
+        assert src.pages[at].title == "Put the site on a host of your own"
+    }
+}
+
 test "variables work in titles and descriptions" {
     provide { std.sys.MemFs } {
         let site = made_of([
