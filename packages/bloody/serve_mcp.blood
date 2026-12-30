@@ -546,6 +546,12 @@ priv fn doc_text(h: Hosted, path: str) -> Result<str, str> needs { std.sys.Fs } 
             let part = text[headings[k].at..end].trim()
             return .Ok("From \"${page.title}\", ${h.record.origin}${page.url}#$anchor\n\n${cut_short(h, page, part, headings)}\n")
         }
+        // Search also finds what is no heading, such as a function in a reference. The page has it.
+        for library in h.libraries {
+            for one in library.passages {
+                if one.url == page.url && one.anchor == anchor { return .Ok(cut_short(h, page, text, headings)) }
+            }
+        }
         return .Err("`${page.url}` has no section `#${anchor[0..anchor.floor_char_boundary(std.num.min(anchor.len(), 100))]}`.${sections_text(page, headings)}")
     }
     .Ok(cut_short(h, page, text, headings))

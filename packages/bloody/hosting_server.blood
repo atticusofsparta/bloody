@@ -535,13 +535,18 @@ const pageMeant = async (site, read, path) => {
   return undefined;
 };
 
-// The headings of a page, with the anchors that search notes, in the same order.
-const headingsOf = async (site, read, page, text) => {
+// What search finds of a page.
+const passagesOf = async (site, read, page) => {
   const language = Math.max(site.record.languages.indexOf(page.lang), 0);
   const { pages, pageOf } = await libraryIn(site, read, language);
   const place = pages.indexOf(page.url);
   const all = place < 0 ? [] : [...pageOf.keys()].slice(pageOf.indexOf(place), pageOf.lastIndexOf(place) + 1);
-  const known = (await passagesAt(site, read, language, all)).filter((one) => one.heading).map((one) => [wordsOf(one.heading).join(" "), one.anchor]);
+  return passagesAt(site, read, language, all);
+};
+
+// The headings of a page, with the anchors that search notes, in the same order.
+const headingsOf = async (site, read, page, text) => {
+  const known = (await passagesOf(site, read, page)).filter((one) => one.heading).map((one) => [wordsOf(one.heading).join(" "), one.anchor]);
   const out = [];
   let fence = "";
   let next = 0;
@@ -597,6 +602,8 @@ const docText = async (site, read, path) => {
   };
   if (!anchor) return short(text);
   const k = headings.findIndex((one) => one.anchor === anchor);
+  // Search also finds what is no heading, such as a function in a reference. The page has it.
+  if (k < 0 && (await passagesOf(site, read, page)).some((one) => one.anchor === anchor)) return short(text);
   if (k < 0) throw new Refusal(`\`${page.url}\` has no section \`#${cut(anchor, 100)}\`.${sectionsText(page, headings)}`);
   const end = headings.slice(k + 1).find((one) => one.depth <= headings[k].depth)?.at ?? text.length;
   return `From "${page.title}", ${origin}${page.url}#${anchor}\n\n${short(trim(text.slice(headings[k].at, end)))}\n`;

@@ -244,8 +244,8 @@ pub fn Site.draw_route(site: Site, src: Source, index: u64, dev: bool) -> str {
 }
 
 /// The files that search in `src`, whose pages are rendered in `bodies`, needs. The first is the one
-/// that says what is in the others.
-priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>) -> Vec<File> {
+/// that says what is in the others. And how many sections search holds.
+priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Rendered>) -> (Vec<File>, u64) {
     let ix = bloody.search.Index.new()
     for root in src.roots { ix.add_tag(root.tag, root.title, root.parent) }
     for i in 0..src.pages.len() {
@@ -255,22 +255,10 @@ priv fn search_files(site: Site, src: Source, bodies: Vec<bloody.markdown.Render
     for page in route_pages(site, src) {
         if page.index { ix.add(page, bloody.markdown.render(page.body, opts)) }
     }
+    let sections = ix.len()
     let files = ix.files()
     files[0].path = asset_file(site, files[0].path)
-    files
-}
-
-/// How many sections of the pages search holds.
-priv fn count_records(src: Source, bodies: Vec<bloody.markdown.Rendered>) -> u64 {
-    let count: u64 = 0
-    for i in 0..src.pages.len() {
-        if !src.pages[i].index { continue }
-        count += 1
-        for section in bodies[i].sections {
-            if section.heading.len() > 0 { count += 1 }
-        }
-    }
-    count
+    (files, sections)
 }
 
 /// The files beside the pages of `src` that its pages, rendered in `bodies`, show or link to: each by
@@ -341,8 +329,8 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     let indexing = Watch.began("search")
     for s in 0..sources.len() {
         let here = known.in_language(sources[s].lang)
-        records += count_records(sources[s], rendered[s])
-        let files = search_files(here, sources[s], rendered[s])
+        let (files, sections) = search_files(here, sources[s], rendered[s])
+        records += sections
         known.versions.push(Attr { name: files[0].path.clone(), value: content_hash(files[0].text) })
         texts.push([])
         let shown: Vec<str> = []

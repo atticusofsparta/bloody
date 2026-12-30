@@ -74,6 +74,8 @@ bloody.Route {
 `llms.txt` leads there, and [the MCP server](../language-models.md) can read it. A heading in the Markdown leads to the `id` that these words have
 as a heading of a page, such as `#for-teams` for "For teams".
 
+In search such a page comes after those of the docs, since that is where a reader searches.
+
 `updated` is the day for the sitemap. When both functions should say the same, write the text once and draw it with `bloody.markdown.render`.
 
 ## Pages from data
