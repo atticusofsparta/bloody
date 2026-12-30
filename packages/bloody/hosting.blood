@@ -2,11 +2,12 @@
 /// that a program that asks for Markdown gets the file beside it. Each host is told in its own way.
 namespace bloody
 
-/// The hosts that `hosting` knows, and where a project keeps the rules for each.
-priv const HOSTS: [(str, str); 3] = [
-    ("vercel", "public/vercel.json"),
-    ("cloudflare", "public/_worker.js"),
-    ("netlify", "netlify/edge-functions/markdown.js"),
+/// The hosts that `hosting` knows, and where a project keeps the rules for each, and the function that
+/// answers questions there.
+priv const HOSTS: [(str, str, str); 3] = [
+    ("vercel", "public/vercel.json", "public/api/mcp.mjs"),
+    ("cloudflare", "public/_worker.js", "public/_worker.js"),
+    ("netlify", "netlify/edge-functions/markdown.js", "netlify/functions/mcp.mjs"),
 ]
 
 /// The names of the hosts, for a sentence.
@@ -26,8 +27,23 @@ priv fn host_names() -> str {
 pub fn Site.hosting(site: Site, host: str) -> str {
     match host {
         "vercel" => vercel_rules(site)
-        "cloudflare" => CLOUDFLARE_WORKER.clone()
+        "cloudflare" => cloudflare_worker(site)
         "netlify" => NETLIFY_FUNCTION.clone()
+        _ => ""
+    }
+}
+
+/// The MCP server and search of `Site.serve` as one function for the host called `host`, or empty for a
+/// host that is not known: `vercel`, `cloudflare` or `netlify`. It is plain JavaScript, needs no package,
+/// and reads the files of a site built with `Site.serve.online`. On Cloudflare it is part of the rules.
+pub fn Site.hosting_function(site: Site, host: str) -> str {
+    match host {
+        "vercel" | "netlify" => server_function(site, host)
+        "cloudflare" => {
+            let own = site.clone()
+            own.serve.online = true
+            cloudflare_worker(own)
+        }
         _ => ""
     }
 }
@@ -84,16 +100,47 @@ priv fn vercel_rules(site: Site) -> str {
     bloody.html.push_json(mut quoted, "^/${page_pattern(site)}$$")
     routes.push("{ \"src\": ${quoted.to_str() ?? ""}, $asks, \"dest\": \"/$$1.md\", $varies }")
     let kept = "\"headers\": [{ \"key\": \"Cache-Control\", \"value\": \"public, max-age=31536000, immutable\" }]"
-    let headers = [
+    let server = has_server(site)
+    let headers: Vec<str> = [
         "{ \"source\": \"/(.*)\\\\.md\", \"headers\": [{ \"key\": \"Content-Type\", \"value\": \"text/markdown; charset=utf-8\" }] }",
-        "{ \"source\": \"/((?!assets/).*)\", \"headers\": [{ \"key\": \"Vary\", \"value\": \"Accept\" }] }",
-        "{ \"source\": \"/assets/search/(.*)\", $kept }",
-        "{ \"source\": \"/assets/(.*)\", \"has\": [{ \"type\": \"query\", \"key\": \"v\" }], $kept }",
+        "{ \"source\": \"/((?!assets/${if server { "|api/" } else { "" }}).*)\", \"headers\": [{ \"key\": \"Vary\", \"value\": \"Accept\" }] }",
+        "{ \"source\": \"/((?!assets/${if server { "|api/" } else { "" }}|\\\\.well-known/)[^.]*)\", \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text(LISTED_IN)} }] }",
     ]
+    let more = home_links("", names_catalog(site), site.catalogs && site.apis.len() > 0)
+    if more.len() > 0 { headers.push("{ \"source\": \"/\", \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text("$LISTED_IN$more")} }] }") }
+    // A program in a page of another site may read these.
+    headers.push("{ \"source\": \"/.well-known/((?!search$$).*)\", \"headers\": [{ \"key\": \"Access-Control-Allow-Origin\", \"value\": \"*\" }] }")
+    let typed: Vec<str> = []
+    if names_catalog(site) {
+        typed.push(CATALOG_FILE.clone())
+        if site.apis.len() > 0 { typed.push(APIS_FILE.clone()) }
+    }
+    if server && site.serve.mcp.len() > 0 {
+        typed.push(CARD_FILE.clone())
+        typed.push("${site.serve.mcp[0]}$CARD_AFTER")
+    }
+    for file in typed {
+        let type = well_known_type(if file.ends_with(CARD_AFTER) { CARD_FILE } else { file })
+        headers.push("{ \"source\": ${json_text(file)}, \"headers\": [{ \"key\": \"Content-Type\", \"value\": ${json_text(type)} }] }")
+    }
+    headers.push("{ \"source\": \"/assets/search/(.*)\", $kept }")
+    headers.push("{ \"source\": \"/assets/(.*)\", \"has\": [{ \"type\": \"query\", \"key\": \"v\" }], $kept }")
+    let rewrites: Vec<str> = ["{ \"source\": \"/(.*)\\\\.md\", \"destination\": \"/404.md\", \"statusCode\": 404 }"]
+    if server {
+        // The function has one address, and is told which of the others was asked for.
+        for one in site.serve.mcp {
+            if one != "/api/mcp" { rewrites.push("{ \"source\": ${json_text(one)}, \"destination\": \"/api/mcp\" }") }
+        }
+        if site.serve.mcp.len() > 0 { rewrites.push("{ \"source\": ${json_text("${site.serve.mcp[0]}$CARD_AFTER")}, \"destination\": ${json_text(CARD_FILE)} }") }
+        if site.serve.search.len() > 0 {
+            rewrites.push("{ \"source\": ${json_text(site.serve.search)}, \"destination\": \"/api/mcp?at=search\" }")
+            rewrites.push("{ \"source\": ${json_text(SEARCH_AT)}, \"destination\": \"/api/mcp?at=words\" }")
+        }
+    }
     let lines = "{\n  \"$$schema\": \"https://openapi.vercel.sh/vercel.json\",\n  \"framework\": null,\n  \"buildCommand\": null,\n  \"installCommand\": null,\n  \"outputDirectory\": \".\",\n  \"trailingSlash\": false,\n"
     lines.push("  \"routes\": [\n    ${std.text.join(routes, ",\n    ")}\n  ],\n")
-    lines.push("  \"headers\": [\n    ${std.text.join(headers.to_vec(), ",\n    ")}\n  ],\n")
-    lines.push("  \"rewrites\": [\n    { \"source\": \"/(.*)\\\\.md\", \"destination\": \"/404.md\", \"statusCode\": 404 }\n  ]\n}\n")
+    lines.push("  \"headers\": [\n    ${std.text.join(headers, ",\n    ")}\n  ],\n")
+    lines.push("  \"rewrites\": [\n    ${std.text.join(rewrites, ",\n    ")}\n  ]\n}\n")
     lines
 }
 
@@ -107,34 +154,64 @@ const markdownOf = (pathname) =>
   /\\.[^/]*$$/.test(pathname) ? undefined : (pathname.replace(/\\/$$/, \"\") || \"/index\") + \".md\";
 "
 
-/// A Worker of Cloudflare Pages.
-priv const CLOUDFLARE_WORKER: str = "// Written by `bloody hosting cloudflare`. Keep it as public/_worker.js.
-$ASKS_FOR_MARKDOWN
+/// A Worker of Cloudflare Pages. It holds the server too, since a project with a Worker of this kind has no
+/// functions besides.
+priv fn cloudflare_worker(site: Site) -> str {
+    let types: Vec<str> = []
+    for file in [CARD_FILE, CATALOG_FILE, APIS_FILE] { types.push("  ${json_text(file)}: ${json_text(well_known_type(file))},") }
+    let links = "// What each page says of the site in its headers, and what the home page says besides.\nconst LINKS = ${json_text(LISTED_IN)};\nconst HOME_LINKS = ${json_text(home_links("", names_catalog(site), site.catalogs && site.apis.len() > 0))};\nconst TYPES = {\n${std.text.join(types, "\n")}\n};\n"
+    let start = "// Written by `bloody hosting cloudflare`. Keep it as public/_worker.js.\n$ASKS_FOR_MARKDOWN\n$links"
+    if !has_server(site) { return "$start${WORKER.replace(WORKER_ASKS, "")}" }
+    let card = if site.serve.mcp.len() > 0 { "\n    if (url.pathname === ${json_text("${site.serve.mcp[0]}$CARD_AFTER")}) url.pathname = ${json_text(CARD_FILE)};" } else { "" }
+    "$start${WORKER.replace(WORKER_ASKS, "$WORKER_ASKS$card")}\n${server_function(site, "cloudflare")}"
+}
+
+/// Whether the build writes `ai-catalog.json`, which needs to know where the site is.
+priv fn names_catalog(site: Site) -> bool { site.catalogs && site.origin.len() > 0 }
+
+/// The value of the `Link` header of every page.
+priv const LISTED_IN: str = "</llms.txt>; rel=\"describedby\"; type=\"text/markdown\""
+
+priv const WORKER_ASKS: str = r#"
+    if ([...AT.mcp, AT.search, AT.words].includes(url.pathname)) return answer(request, (path) => env.ASSETS.fetch(new URL(path, url)));"#
+
+priv const WORKER: str = r#"
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const file = (path) => env.ASSETS.fetch(new Request(new URL(path, url), { method: request.method, headers: request.headers }));
+    if ([...AT.mcp, AT.search, AT.words].includes(url.pathname)) return answer(request, (path) => env.ASSETS.fetch(new URL(path, url)));
     const markdown = markdownOf(url.pathname);
     if (markdown && wantsMarkdown(request)) {
       const found = await file(markdown);
       if (found.ok || found.status === 304) return varying(found);
     }
-    const answer = await env.ASSETS.fetch(request);
-    if (answer.status === 404 && (url.pathname.endsWith(\".md\") || (markdown && wantsMarkdown(request)))) {
-      const lost = await file(\"/404.md\");
+    const found = await env.ASSETS.fetch(new Request(url, { method: request.method, headers: request.headers }));
+    if (found.status === 404 && (url.pathname.endsWith(".md") || (markdown && wantsMarkdown(request)))) {
+      const lost = await file("/404.md");
       return varying(new Response(lost.body, { status: 404, headers: lost.headers }));
     }
-    return markdown ? varying(answer) : answer;
+    if (url.pathname.startsWith("/.well-known/")) return told(found, url.pathname);
+    return markdown ? varying(found, url.pathname === "/" ? LINKS + HOME_LINKS : LINKS) : found;
   },
 };
 
 // What depends on `Accept` says so, for whoever keeps a copy.
-const varying = (answer) => {
-  const out = new Response(answer.body, answer);
-  out.headers.append(\"Vary\", \"Accept\");
+const varying = (response, links) => {
+  const out = new Response(response.body, response);
+  out.headers.append("Vary", "Accept");
+  if (links) out.headers.set("Link", links);
   return out;
 };
-"
+
+// A program in a page of another site may read these files.
+const told = (response, path) => {
+  const out = new Response(response.body, response);
+  out.headers.set("Access-Control-Allow-Origin", "*");
+  if (out.ok && TYPES[path]) out.headers.set("Content-Type", TYPES[path]);
+  return out;
+};
+"#
 
 /// An edge function of Netlify, which runs only for who asks for Markdown.
 priv const NETLIFY_FUNCTION: str = "// Written by `bloody hosting netlify`. Keep it as netlify/edge-functions/markdown.js.

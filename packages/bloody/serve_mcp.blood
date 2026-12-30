@@ -504,10 +504,10 @@ priv fn page_meant(h: Hosted, path: str) -> Option<u64> {
         if it.len() > ending.len() && it.ends_with(ending) { it = it[0..it.len() - ending.len()].clone() }
     }
     if it == "/index" { it = "/" }
-    for url in [it.clone(), "${h.record.root}$it", "${h.record.docs}$it", top_of(h, "${h.record.root}/")] {
-        if h.pages.lookup(url) is .Some(i) {
-            if url != h.record.root || it == "/" || it == url { return .Some(i) }
-        }
+    // The top of the site means the docs, where a page that is drawn is at it.
+    let meant: Vec<str> = if it == "/" { [top_of(h, "${h.record.root}/"), h.record.docs.clone()] } else { [it.clone(), "${h.record.root}$it", "${h.record.docs}$it"] }
+    for url in meant {
+        if h.pages.lookup(url) is .Some(i) { return .Some(i) }
     }
     if h.moves.lookup(it) is .Some(to) { return h.pages.lookup(to) }
     if h.moves.lookup("${h.record.docs}$it") is .Some(to) { return h.pages.lookup(to) }

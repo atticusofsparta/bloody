@@ -17,7 +17,8 @@ commands:
             serve a built site in production, with search and an MCP server
   hosting HOST
             write the rules with which a host sends Markdown to who asks for
-            it: vercel, cloudflare or netlify
+            it: vercel, cloudflare or netlify. With --mcp, write the function
+            that is the site's MCP server and search there
   help      show this text
 
 options:
@@ -27,6 +28,7 @@ options:
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
   --json           with `check`: print what it found as JSON, for programs
+  --mcp            with `hosting`: write the function and not the rules
 
 An option's value can also follow `=`, as in --port=4000."
 
@@ -40,6 +42,7 @@ priv struct Args {
     out: str = ""
     /// What `hosting` is asked for.
     target: str = ""
+    mcp: bool = false
     json: bool = false
     bad: str = ""
 }
@@ -106,6 +109,8 @@ priv fn parse_args(args: Vec<str>) -> Args {
             parsed.host = if value.len() == 0 { "0.0.0.0" } else if value == "localhost" { "127.0.0.1" } else { value }
         } else if arg == "--json" {
             parsed.json = true
+        } else if arg == "--mcp" {
+            parsed.mcp = true
         } else if arg == "-h" || arg == "--help" {
             parsed.command = "help"
             return parsed
@@ -159,7 +164,7 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
 
     if args.command == "serve" { return serve_command(own.out, args) }
 
-    if args.command == "hosting" { return hosting_command(own, args.target) }
+    if args.command == "hosting" { return hosting_command(own, args.target, args.mcp) }
 
     if args.command == "dev" {
         add_history(mut own)
@@ -173,12 +178,15 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
     status
 }
 
-/// Prints the rules for `host`, and says on the side where they go.
-priv fn hosting_command(site: Site, host: str) -> u8 needs { std.sys.Stdio } {
+/// Prints the rules for `host`, or with `mcp` the function that answers questions there, and says on the
+/// side where they go.
+priv fn hosting_command(site: Site, host: str, mcp: bool) -> u8 needs { std.sys.Stdio } {
     for one in HOSTS {
         if one.0 != host { continue }
-        std.sys.Stdio.write_out(site.hosting(host)) ?? ()
-        std.sys.Stdio.eprintln("bloody: keep this as ${one.1}, such as with `> ${one.1}`")
+        let file = if mcp { one.2 } else { one.1 }
+        std.sys.Stdio.write_out(if mcp { site.hosting_function(host) } else { site.hosting(host) }) ?? ()
+        std.sys.Stdio.eprintln("bloody: keep this as $file, such as with `> $file`")
+        if mcp && !site.serve.online { std.sys.Stdio.eprintln("bloody: `serve.online` is not set, so `build` does not write what this reads, and the site names no server") }
         return 0
     }
     std.sys.Stdio.eprintln(if host.len() == 0 { "bloody: say for which host: ${host_names()}" } else { "bloody: there are no rules for `$host`, only for ${host_names()}" })
