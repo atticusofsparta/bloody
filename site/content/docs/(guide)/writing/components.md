@@ -14,7 +14,7 @@ Press :kbd[/] and search for a word on this page.
 :::
 
 [The UI section](../../ui/index.md) shows all of them, with a page for each. You can also
-[write your own](../customize/components.md).
+[write your own](../customize/components.md). Pages in AsciiDoc call the same ones [in their way](./asciidoc.md#components).
 
 ## Call a component
 
@@ -35,7 +35,7 @@ After the name a component takes up to three things, in this order:
 | Part | Holds |
 |---|---|
 | `[Label]` | The component's text, such as a title. It can have Markdown in it: `[Mind the **gap**]` |
-| `(address)` | Where it links to. A link to a `.md` file becomes that page's address |
+| `(address)` | Where it links to. A link to the file of a page becomes that page's address |
 | `{key=value flag}` | Settings. Quote a value that has spaces: `{title="Two words"}` |
 | `{#id}` | A name that links can point to: `[see this](#id)` |
 

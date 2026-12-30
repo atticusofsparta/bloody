@@ -16,6 +16,8 @@ keywords: [snippet, partial]
 The file is found from the folder of the page that includes it. Its frontmatter is left out, and its own links and
 includes work as if you had opened it where it is. A folder that starts with `_` holds parts that are not pages.
 
+Pages in AsciiDoc have [their own `include::`](./asciidoc.md#includes).
+
 Take one part of a file by the address of its heading. You get what is under that heading:
 
 ```md

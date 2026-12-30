@@ -1,12 +1,13 @@
 ---
 title: Pages
-description: A page is a Markdown file. Its place in the content folder is its address, and the lines at its top name it.
+description: A page is a file in Markdown or AsciiDoc. Its place in the content folder is its address, and the lines at its top name it.
 icon: file-text
 ---
 
 ## Files and addresses
 
-Every `.md` file under `content/docs` is a page.
+Every `.md` file under `content/docs` is a page, and so is every `.adoc` file: [AsciiDoc](./asciidoc.md) can be used for all pages or for
+some of them.
 
 | File | Address |
 |---|---|
@@ -15,6 +16,7 @@ Every `.md` file under `content/docs` is a page.
 | `content/docs/guides/index.md` | `/docs/guides` |
 | `content/docs/guides/first.md` | `/docs/guides/first` |
 | `content/docs/(start)/install.md` | `/docs/install` |
+| `content/docs/install.adoc` | `/docs/install` |
 
 A folder in parentheses groups files, and is in no address. Two files that would have the same address
 stop the build.
@@ -29,7 +31,7 @@ Files and folders whose names start with `_` or `.` are left out: use them for n
 
 ## The lines at the top
 
-A page opens with settings between two `---` lines, its frontmatter.
+A page opens with settings between two `---` lines, its frontmatter. In AsciiDoc, [its header](./asciidoc.md#the-lines-at-the-top) can set them.
 
 ```md title="content/docs/install.md"
 ---
