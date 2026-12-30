@@ -1,0 +1,302 @@
+/// The site's components in an AsciiDoc page. `[tabs]` above a block calls the component with that block
+/// as its content, and `.A title` above it is its label. The parts of one are blocks of their own, such
+/// as `[tab]`, or the entries of a description list. What AsciiDoc has a way of its own to write, such as
+/// `NOTE:` and `[%collapsible]`, calls the component that is the same thing here.
+namespace bloody.markdown
+
+/// The attributes that `m` gives a component written as a block, and the address among them.
+priv fn adoc_call_attrs(m: AdocAttrs, first: u64) -> (Vec<bloody.Attr>, str) {
+    let attrs: Vec<bloody.Attr> = []
+    let target = ""
+    for one in adoc_component_attrs(m, first) {
+        if one.name == "link" || one.name == "target" { target = one.value.clone() } else { attrs.push(one.clone()) }
+    }
+    (attrs, target)
+}
+
+/// Notes a use of the component at `found` that `m` describes, whose values without a name count from
+/// `first`. Its `label` is as the page writes it.
+priv fn adoc_use(mut a: Adoc, opts: Options, name: str, found: u64, m: AdocAttrs, first: u64, label: str) -> u64 {
+    let line = a.st.line
+    let (attrs, target) = adoc_call_attrs(m, first)
+    let title = adoc_words_of(mut a, opts, label, if m.line > 0 { m.line } else { line })
+    let text = adoc_plain(mut a, title)
+    let id = a.st.uses.len()
+    a.st.uses.push(Use { props: Call { name: name.clone(), label: text, title, target, attrs }, component: found, owner: id, line })
+    id
+}
+
+/// Notes what a reference to the component that `m` describes reads, and writes the place it leads to:
+/// a component may have no use for an `id`.
+priv fn adoc_name_call(mut a: Adoc, m: AdocAttrs, id: u64, keeps: bool) {
+    if m.id.len() == 0 { return }
+    let text = if m.reftext.len() > 0 { bloody.html.escape(m.reftext) } else { a.st.uses[id].props.title.clone() }
+    a.refs.insert(m.id.clone(), AdocPlace { text })
+    if !keeps { adoc_push_anchor(mut a, m.id) }
+}
+
+priv fn adoc_close_use(mut a: Adoc, id: u64) { adoc_mark(mut a, 'c', id) }
+
+/// Whether a block of `kind` only says where what it holds starts and ends.
+priv fn adoc_is_holder(kind: AdocFence) -> bool { kind == .Example || kind == .Open || kind == .Sidebar || kind == .Quote }
+
+/// Reads the content of a component or a part, which starts at line `i`: what stands between two lines,
+/// or the one block that follows. `holder` is what it stands in. Answers the line after it.
+priv fn adoc_content(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64, to: u64, use_id: u64, move holder: AdocHolder) -> u64 {
+    let kind = adoc_fence(adoc_line(src, rows[i]))
+    let next = i
+    let from = i
+    let last = i
+    holder.depth = a.depth
+    if adoc_is_holder(kind) {
+        holder.depth += 1
+        last = adoc_fence_end(mut a, src, rows, i, to, kind)
+        next = last + 1
+        from = i + 1
+        a.holders.push(holder)
+        adoc_blocks(mut a, opts, src, rows, from, last, .Page)
+    } else {
+        a.holders.push(holder)
+        // One that calls itself in the brackets above each block goes as deep as blocks do.
+        a.depth += 1
+        a.holders[a.holders.len() - 1].depth += 1
+        if a.depth < DEEPEST { next = adoc_block_with(mut a, opts, src, rows, i, to, .Page, AdocAttrs {}) } else { next = i + 1 }
+        a.depth -= 1
+        last = std.num.min(next, to)
+    }
+    a.holders.truncate(a.holders.len() - 1)
+    a.st.uses[use_id].props.source = "${adoc_text(src, rows, from, last, false)}\n"
+    std.num.min(next, to)
+}
+
+/// Reads the block at line `i` as the content of the component at `found`.
+priv fn adoc_called_block(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64, to: u64, move m: AdocAttrs, found: u64) -> u64 {
+    let name = m.style.clone()
+    // What stands after the name of a diagram is about a file that Asciidoctor writes, and nothing here.
+    if opts.components[found].fence {
+        m.pos.truncate(1)
+        let kept: Vec<bloody.Attr> = []
+        for one in m.named { if !"target format width height scale scaledwidth pdfwidth align".split(" ").contains(one.name) { kept.push(one.clone()) } }
+        m.named = kept
+    }
+    let labelled = m.title.len() == 0 && m.pos.len() > 1
+    let label = if labelled { m.pos[1].clone() } else { m.title.clone() }
+    let id = adoc_use(mut a, opts, name, found, m, if labelled { 2 } else { 1 }, label)
+    adoc_name_call(mut a, m, id, name == "details")
+    if opts.components[found].raw {
+        let kind = adoc_fence(adoc_line(src, rows[i]))
+        let from = i
+        let end = i
+        let next = i
+        if kind != .Nothing && kind != .Table {
+            end = adoc_fence_end(mut a, src, rows, i, to, kind)
+            from = i + 1
+            next = end + 1
+        } else {
+            while end < to && rows[end].end > rows[end].start { end += 1 }
+            next = end
+        }
+        a.st.uses[id].props.source = "${adoc_text(src, rows, from, end, false)}\n"
+        adoc_mark(mut a, 'l', id)
+        return next
+    }
+    adoc_mark(mut a, 'o', id)
+    let holder = AdocHolder { id, part: opts.components[found].part.clone(), steps: name == "steps", depth: 0 }
+    let next = adoc_content(mut a, opts, src, rows, i, to, id, holder)
+    adoc_close_use(mut a, id)
+    next
+}
+
+/// Starts a part of the component being read.
+priv fn adoc_open_part(mut a: Adoc, opts: Options, m: AdocAttrs, first: u64, label: str) -> u64 {
+    let holder = a.holders[a.holders.len() - 1]
+    let owner = holder.id
+    let part = holder.part.clone()
+    let id = adoc_use(mut a, opts, part, opts.components.len(), m, first, label)
+    a.st.uses[id].kind = .Part
+    a.st.uses[id].owner = owner
+    // `link:install.adoc[Install]` as the whole label is where the part leads to.
+    let title = a.st.uses[id].props.title.clone()
+    if title.starts_with("<a href=\"") && title.ends_with("</a>") {
+        let gt = bloody.html.find_or_end(title, ">", 0)
+        let inner = title[gt + 1..title.len() - 4]
+        if !inner.contains("<a ") {
+            a.st.uses[id].props.target = bloody.html.unescape(title[9..bloody.html.find_or_end(title, "\"", 9)])
+            a.st.uses[id].props.title = inner.clone()
+        }
+    } else if title.starts_with("\u{E005}") {
+        let (n, end) = adoc_mark_at(title, 0, ADOC_REF)
+        if end == title.len() && n < a.links.len() {
+            let link = a.links[n].clone()
+            let (href, shown) = adoc_target(mut a, opts, link)
+            a.st.uses[id].props.target = href
+            a.st.uses[id].props.label = adoc_plain(mut a, shown)
+            a.st.uses[id].props.title = shown
+        }
+    }
+    adoc_mark(mut a, 'o', id)
+    id
+}
+
+/// Reads the block at line `i`, whose brackets name a part of the component around it.
+priv fn adoc_part_block(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64, to: u64, move m: AdocAttrs) -> u64 {
+    let labelled = m.title.len() == 0 && m.pos.len() > 1
+    let label = if labelled { m.pos[1].clone() } else { m.title.clone() }
+    let id = adoc_open_part(mut a, opts, m, if labelled { 2 } else { 1 }, label)
+    adoc_name_call(mut a, m, id, true)
+    let next = adoc_content(mut a, opts, src, rows, i, to, id, AdocHolder { id, part: "", steps: false, depth: 0 })
+    adoc_close_use(mut a, id)
+    next
+}
+
+/// Starts the callout that `m` asks for, or its likeness on a site that has none.
+priv fn adoc_open_admonition(mut a: Adoc, opts: Options, m: AdocAttrs) -> u64 {
+    let tone = adoc_tone(m.style)
+    let found = find(opts.components, tone)
+    let labelled = m.title.len() == 0 && m.pos.len() > 1
+    let own = if labelled { m.pos[1].clone() } else { m.title.clone() }
+    let without: Vec<bloody.Attr> = []
+    let known = AdocAttrs { id: m.id.clone(), roles: m.roles.clone(), options: m.options.clone(), pos: m.pos.clone(), reftext: m.reftext.clone(), title: own.clone(), line: m.line, list_line: m.list_line }
+    for one in m.named {
+        if one.name == "caption" { if own.len() == 0 { own = one.value.clone() } } else { without.push(one.clone()) }
+    }
+    known.named = without
+    if found >= opts.components.len() {
+        let title = if own.len() > 0 { adoc_words_of(mut a, opts, own, a.st.line) } else { "${std.text.upper(tone[0..1])}${tone[1..]}" }
+        a.st.out.push_str("<div${adoc_classes(m, "bd-example")}>\n<p><strong>$title</strong></p>\n")
+        return a.st.uses.len()
+    }
+    let id = adoc_use(mut a, opts, tone, found, known, if labelled { 2 } else { 1 }, own)
+    adoc_name_call(mut a, m, id, false)
+    adoc_mark(mut a, 'o', id)
+    id
+}
+
+priv fn adoc_close_admonition(mut a: Adoc, id: u64, own: bool) {
+    if own { adoc_close_use(mut a, id) } else { a.st.out.push_str("</div>\n") }
+}
+
+/// Reads the lines `from` to `to` as a callout.
+priv fn adoc_admonition(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, m: AdocAttrs) {
+    let count = a.st.uses.len()
+    let id = adoc_open_admonition(mut a, opts, m)
+    let own = a.st.uses.len() > count
+    a.holders.push(AdocHolder { id, part: "", steps: false, depth: 0 })
+    adoc_blocks(mut a, opts, src, rows, from, to, .Block)
+    a.holders.truncate(a.holders.len() - 1)
+    if own { a.st.uses[id].props.source = "${adoc_text(src, rows, from, to, false)}\n" }
+    adoc_close_admonition(mut a, id, own)
+}
+
+/// Writes `inner`, the HTML of a paragraph, as a callout.
+priv fn adoc_admonition_of(mut a: Adoc, opts: Options, m: AdocAttrs, inner: str) {
+    let count = a.st.uses.len()
+    let id = adoc_open_admonition(mut a, opts, m)
+    let own = a.st.uses.len() > count
+    a.st.out.push_str(inner)
+    adoc_close_admonition(mut a, id, own)
+}
+
+/// Starts the row that opens which `[%collapsible]` asks for.
+priv fn adoc_open_details(mut a: Adoc, opts: Options, m: AdocAttrs) -> u64 {
+    let known = AdocAttrs { id: m.id.clone(), roles: m.roles.clone(), named: m.named.clone(), line: m.line, list_line: m.list_line }
+    if adoc_option(m, "open") { known.options.push("open") }
+    let id = adoc_use(mut a, opts, "details", find(opts.components, "details"), known, 0, m.title)
+    adoc_name_call(mut a, m, id, true)
+    adoc_mark(mut a, 'o', id)
+    id
+}
+
+priv fn adoc_details(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u64, to: u64, m: AdocAttrs) {
+    let id = adoc_open_details(mut a, opts, m)
+    a.holders.push(AdocHolder { id, part: "", steps: false, depth: 0 })
+    adoc_blocks(mut a, opts, src, rows, from, to, .Block)
+    a.holders.truncate(a.holders.len() - 1)
+    a.st.uses[id].props.source = "${adoc_text(src, rows, from, to, false)}\n"
+    adoc_close_use(mut a, id)
+}
+
+/// `code`, such as `::tab[Linux]{icon=tux}`, the way a page in AsciiDoc writes it: `[tab,Linux,icon=tux]`.
+/// Anything else is left as it is.
+priv fn adoc_form(code: str, opts: Options) -> str {
+    let colons: u64 = 0
+    while colons < code.len() && code.byte(colons) == ':' { colons += 1 }
+    let end = colons
+    while end < code.len() && (is_word(code.byte(end)) || code.byte(end) == '-') { end += 1 }
+    if colons == 0 || colons > 3 || end == colons { return code.clone() }
+    let name = code[colons..end]
+    let label = ""
+    let target = ""
+    let attrs = ""
+    let i = end
+    while i < code.len() {
+        let shut: str = match code.byte(i) { '[' => "]", '(' => ")", '{' => "}", _ => "" }
+        let close = if shut.len() > 0 { bloody.html.find_or_end(code, shut, i) } else { code.len() }
+        if close >= code.len() { return code.clone() }
+        let inner = code[i + 1..close]
+        match code.byte(i) {
+            '[' => { label = inner.clone() }
+            '(' => { target = inner.clone() }
+            _ => {
+                let quoted = false
+                attrs = ","
+                for k in 0..inner.len() {
+                    if inner.byte(k) == '"' { quoted = !quoted }
+                    attrs.push(if inner.byte(k) == ' ' && !quoted { "," } else { inner[k..k + 1] })
+                }
+            }
+        }
+        i = close + 1
+    }
+    // What only stands there, such as `single`, is an option.
+    let options = ""
+    let values = ""
+    for one in attrs.split(",") {
+        if one.len() == 0 { continue }
+        if one.contains("=") || one.contains("\"") { values.push(",$one") } else { options.push("%$one") }
+    }
+    let part = false
+    for c in opts.components { if c.part == name { part = true } }
+    if colons == 3 || (colons == 2 && part) {
+        return "[$name$options${if label.len() > 0 { ",$label" } else { "" }}${if target.len() > 0 { ",link=$target" } else { "" }}$values]"
+    }
+    let inner = "$label$values"
+    "$name${":".repeat(colons)}$target[${if inner.starts_with(",") { inner[1..].clone() } else { inner }}]"
+}
+
+/// `text`, what a component says about its use, with each form in it as AsciiDoc writes it.
+priv fn adoc_reworded(text: str, opts: Options) -> str {
+    let out = ""
+    let pieces = text.split("`")
+    for i in 0..pieces.len() {
+        if i > 0 { out.push("`") }
+        if i % 2 == 1 && i + 1 < pieces.len() { out.push(adoc_form(pieces[i], opts)) } else { out.push(pieces[i]) }
+    }
+    out
+}
+
+/// Words what the page's problems and warnings say for pages in AsciiDoc.
+priv fn adoc_reword(mut page: Rendered, opts: Options) {
+    for i in 0..page.warnings.len() {
+        if page.warnings[i].text.contains("`:") { page.warnings[i].text = adoc_reworded(page.warnings[i].text, opts) }
+    }
+    let changed = false
+    for i in 0..page.problems.len() {
+        if !page.problems[i].contains("`:") { continue }
+        page.problems[i] = adoc_reworded(page.problems[i], opts)
+        changed = true
+    }
+    if !changed { return }
+    // The boxes stand in the page in the order of its problems.
+    let out = std.bytes.Bytes.with_capacity(page.html.len())
+    let at: u64 = 0
+    for one in page.problems {
+        let from = bloody.html.find_or_end(page.html, PROBLEM, at)
+        if from >= page.html.len() { break }
+        out.push_str(page.html[at..from])
+        out.push_str(bloody.problem(one).trim_end())
+        at = std.num.min(bloody.html.find_or_end(page.html, "</div>", from) + 6, page.html.len())
+    }
+    out.push_str(page.html[at..])
+    page.html = out.into_str() ?? ""
+}

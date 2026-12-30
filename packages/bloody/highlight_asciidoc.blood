@@ -1,0 +1,206 @@
+/// AsciiDoc as it is highlighted in blocks of code.
+namespace bloody.highlight
+
+/// Inside a comment between `////`.
+priv const AD_COMMENT: u64 = 1
+/// Inside a block that is shown as it is written. How long its line is stands above these, times 8.
+priv const AD_LISTING: u64 = 2
+priv const AD_LITERAL: u64 = 3
+priv const AD_PASS: u64 = 4
+priv const AD_TICKS: u64 = 5
+
+/// Text in a line of AsciiDoc: code, attributes, references, macros and components in a line.
+priv fn lex_adoc_text(line: str, from: u64, mut out: Vec<syntax.Span>) {
+    let s: [u8] = line
+    let i = from
+    // Where what could be the name of a macro starts.
+    let word = from
+    while i < s.len() {
+        let b = s[i]
+        if b == '\\' {
+            i += 2
+            word = i
+        } else if b == '`' || (b == '+' && i + 1 < s.len() && s[i + 1] == '+') {
+            let run = repeats(s, i, b)
+            let end = bloody.html.find_or_end(line, line[i..i + run], i + run)
+            if end < s.len() && end > i + run {
+                put(mut out, i, end + run, .StringLit)
+                i = end + run
+            } else {
+                i += run
+            }
+            word = i
+        } else if b == '{' {
+            let close = i + 1
+            while close < s.len() && (is_letter(s[close]) || is_digit(s[close]) || s[close] == '-' || s[close] == ':') { close += 1 }
+            if close < s.len() && s[close] == '}' && close > i + 1 {
+                put(mut out, i, close + 1, .Constant)
+                i = close + 1
+            } else {
+                i += 1
+            }
+            word = i
+        } else if b == '<' && bloody.html.starts_at(line, i, "<<") {
+            let close = bloody.html.find_or_end(line, ">>", i)
+            if close < s.len() {
+                put(mut out, i, i + 2, .Punctuation)
+                put(mut out, i + 2, close, .Property)
+                put(mut out, close, close + 2, .Punctuation)
+                i = close + 2
+            } else {
+                i += 2
+            }
+            word = i
+        } else if b == '<' && i + 2 < s.len() && (is_digit(s[i + 1]) || s[i + 1] == '.') && s[i + 2] == '>' {
+            put(mut out, i, i + 3, .Number)
+            i += 3
+            word = i
+        } else if b == ':' && i > word {
+            // `name:target[text]` and `https://address[text]`. A note follows the word that it belongs to.
+            for own in ["footnote", "indexterm", "indexterm2"] {
+                if i > word + own.len() && bloody.html.starts_at(line, i - own.len(), own) { word = i - own.len() }
+            }
+            let stop = i + 1
+            while stop < s.len() && s[stop] != '[' && s[stop] != ' ' && s[stop] != '\t' && s[stop] != ',' { stop += 1 }
+            let address = bloody.html.starts_at(line, i, "://")
+            if (stop < s.len() && s[stop] == '[') || address {
+                if address {
+                    put(mut out, word, stop, .Property)
+                } else {
+                    put(mut out, word, i + 1, .Keyword)
+                    put(mut out, i + 1, stop, .Property)
+                }
+                if stop < s.len() && s[stop] == '[' {
+                    put(mut out, stop, stop + 1, .Punctuation)
+                    stop += 1
+                }
+                i = stop
+            } else {
+                i += 1
+            }
+            word = i
+        } else if b == '[' || b == ']' || b == '|' {
+            put(mut out, i, i + 1, .Punctuation)
+            i += 1
+            word = i
+        } else {
+            i += 1
+            if !(is_letter(b) || is_digit(b) || b == '-' || b == '_') { word = i }
+        }
+    }
+}
+
+/// The list in brackets that `line` is, from `at` on: `[source,ruby,title="A"]`.
+priv fn lex_adoc_list(line: str, at: u64, mut out: Vec<syntax.Span>) {
+    let s: [u8] = line
+    let close = line.trim_end().len() - 1
+    put(mut out, at, at + 1, .Punctuation)
+    let end = at + 1
+    while end < close && s[end] != ',' && s[end] != '=' { end += 1 }
+    if end < close && s[end] == '=' { end = at + 1 }
+    put(mut out, at + 1, end, .Keyword)
+    lex_values(line[0..close], end, mut out)
+    put(mut out, close, close + 1, .Punctuation)
+}
+
+/// Longer lines than this are left without colors: nobody reads them, and they would take long.
+priv const AD_LONGEST: u64 = 4000
+
+priv fn lex_asciidoc(line: str, state: u64, mut out: Vec<syntax.Span>) -> u64 {
+    if line.len() > AD_LONGEST { return state }
+    let s: [u8] = line
+    let n = line.trim_end().len()
+    let first: u8 = if n > 0 { s[0] } else { 0 }
+    let run = repeats(s, 0, first)
+    let whole = run == n
+    if state > 0 {
+        let kind = state % 8
+        let mark: u8 = match kind { AD_COMMENT => '/', AD_LISTING => '-', AD_LITERAL => '.', AD_PASS => '+', _ => '`' }
+        if first == mark && whole && run == state / 8 {
+            put(mut out, 0, n, if kind == AD_COMMENT { .Comment } else { .Punctuation })
+            return 0
+        }
+        if kind == AD_COMMENT { put(mut out, 0, n, .Comment) }
+        return state
+    }
+    if n == 0 { return 0 }
+    if whole && run >= 4 {
+        let kind: u64 = match first { '/' => AD_COMMENT, '-' => AD_LISTING, '.' => AD_LITERAL, '+' => AD_PASS, _ => 0 }
+        if kind > 0 {
+            put(mut out, 0, n, if kind == AD_COMMENT { .Comment } else { .Punctuation })
+            return kind + run * 8
+        }
+        if first == '=' || first == '*' || first == '_' {
+            put(mut out, 0, n, .Punctuation)
+            return 0
+        }
+    }
+    if bloody.html.starts_at(line, 0, "//") {
+        put(mut out, 0, n, .Comment)
+        return 0
+    }
+    if first == '`' && run >= 3 && !line[run..].contains("`") {
+        put(mut out, 0, run, .Punctuation)
+        put(mut out, run, n, .Keyword)
+        return AD_TICKS + run * 8
+    }
+    if line == "--" || line == "+" || line == "'''" || line == "<<<" || (n >= 4 && s[1] == '=' && whole_table(line, n)) {
+        put(mut out, 0, n, .Punctuation)
+        return 0
+    }
+    if (first == '=' || first == '#') && run <= 6 && run < n && s[run] == ' ' {
+        put(mut out, 0, run, .Keyword)
+        lex_adoc_text(line, run, mut out)
+        return 0
+    }
+    if first == ':' && n > 2 && s[1] != ' ' && s[1] != ':' {
+        let end = bloody.html.find_or_end(line, ":", 1)
+        if end < n && !line[0..end].contains(" ") {
+            put(mut out, 0, end + 1, .Property)
+            lex_adoc_text(line, end + 1, mut out)
+            return 0
+        }
+    }
+    if first == '[' && s[n - 1] == ']' {
+        lex_adoc_list(line, 0, mut out)
+        return 0
+    }
+    if first == '.' && n > 1 && s[1] != ' ' && s[1] != '.' {
+        put(mut out, 0, 1, .Punctuation)
+        put(mut out, 1, n, .Type)
+        return 0
+    }
+    // `name::target[...]`, alone on its line.
+    let end = word_end(s, 0)
+    if end > 0 && bloody.html.starts_at(line, end, "::") && s[n - 1] == ']' {
+        let open = bloody.html.find_or_end(line, "[", end)
+        if open < n && !line[end..open].contains(" ") {
+            put(mut out, 0, end + 2, .Keyword)
+            put(mut out, end + 2, open, .Property)
+            lex_adoc_list(line, open, mut out)
+            return 0
+        }
+    }
+    let at = skip_spaces(s, 0)
+    if at < n {
+        let marks = repeats(s, at, s[at])
+        if (s[at] == '*' || s[at] == '.' || s[at] == '-') && at + marks < n && s[at + marks] == ' ' {
+            put(mut out, at, at + marks, .Punctuation)
+            at += marks
+        }
+        for name in ["NOTE: ", "TIP: ", "IMPORTANT: ", "WARNING: ", "CAUTION: "] {
+            if at == 0 && bloody.html.starts_at(line, 0, name) {
+                put(mut out, 0, name.len() - 1, .Keyword)
+                at = name.len()
+            }
+        }
+    }
+    lex_adoc_text(line, at, mut out)
+    0
+}
+
+/// Whether the first `n` bytes of `line` open or close a table: `|===`, `,===`, `:===` or `!===`.
+priv fn whole_table(line: str, n: u64) -> bool {
+    let first = line.byte(0)
+    (first == '|' || first == ',' || first == ':' || first == '!') && repeats(line, 1, '=') == n - 1
+}

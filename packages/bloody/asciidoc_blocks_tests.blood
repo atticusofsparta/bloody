@@ -1,0 +1,146 @@
+/// The header, the sections and the blocks of a page in AsciiDoc.
+namespace bloody.markdown
+
+/// The HTML of `src` without the anchors of its headings, the line ends between its elements and the
+/// class of tables without a head.
+priv fn adoc_shape(src: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let html = adoc_html(src).replace(" class=\"bd-bare\"", "").replace(" bd-bare\"", "\"")
+    let at: u64 = 0
+    while at < html.len() {
+        let next = bloody.html.find_or_end(html, "<a class=\"bd-anchor\"", at)
+        out.push_str(html[at..next])
+        at = if next < html.len() { bloody.html.find_or_end(html, "</a>", next) + 4 } else { next }
+    }
+    (out.to_str() ?? "").replace(">\n\n", ">").replace(">\n", ">").replace("\n\n<", "<").replace("\n<", "<")
+}
+
+/// What each `src` becomes that is not the elements beside it, or empty when all are.
+priv fn unlike(pairs: [(str, str)]) -> str {
+    let wrong = ""
+    for (src, want) in pairs {
+        let got = adoc_shape(src)
+        if got != want { wrong.push("\n$src\n    is   $got\n    not  $want") }
+    }
+    wrong
+}
+
+test "the header sets attributes and is not shown" {
+    let head = "= Document Title: And More\nKismet R. Lee <kismet@asciidoctor.org>; B. Steppenwolf; Pax Draeke <pax@asciidoctor.org>\nv1.0, October 2, 2013: First incarnation\n:description: About.\n// a comment\n:x: y\n\n"
+    assert adoc_text_html("${head}{author}|{firstname}|{middlename}|{lastname}|{authorinitials}|{author_2}|{authorcount}|{revnumber}|{revdate}|{revremark}|{doctitle}|{x}") == "Kismet R. Lee|Kismet|R.|Lee|KRL|B. Steppenwolf|3|1.0|October 2, 2013|First incarnation|Document Title: And More|y"
+    assert adoc_text_html("= T\nMary_Sue Brontë\n2020-01-02\n\n{lastname}, {firstname}, {revdate}") == "Brontë, Mary Sue, 2020-01-02"
+    assert adoc_text_html("= T\nA B\nv7.5, remark-less\n\n{revnumber}/{revdate}") == "7.5/remark-less"
+    // Without a title the first lines are text.
+    assert adoc_html("Kismet Lee\n\nText\n") == "<p>Kismet Lee</p>\n<p>Text</p>"
+    assert adoc_html(":a: b\n\n{a}\n") == "<p>b</p>"
+}
+
+test "sections, their names and their numbers" {
+    assert unlike([
+        ("== One\n\n=== Two\n\n==== Three\n\n===== Four\n\n====== Five", "<h2 id=\"one\">One</h2><h3 id=\"two\">Two</h3><h4 id=\"three\">Three</h4><h5 id=\"four\">Four</h5><h6 id=\"five\">Five</h6>"),
+        ("## Two\n\n### Three", "<h2 id=\"two\">Two</h2><h3 id=\"three\">Three</h3>"),
+        ("[#install]\n== Set up\n\n[[a]]\n== B\n\n[id=c]\n== D\n\n== E [[f]]", "<h2 id=\"install\">Set up</h2><h2 id=\"a\">B</h2><h2 id=\"c\">D</h2><h2 id=\"f\">E</h2>"),
+        ("== Same\n\n== Same", "<h2 id=\"same\">Same</h2><h2 id=\"same-1\">Same</h2>"),
+        (":idprefix: x_\n:idseparator: _\n\n== Hello Wide World", "<h2 id=\"x_hello_wide_world\">Hello Wide World</h2>"),
+        (":sectnums:\n\n== One\n\n=== Sub\n\n== Two\n\n:!sectnums:\n\n== Last", "<h2 id=\"one\">1. One</h2><h3 id=\"sub\">1.1. Sub</h3><h2 id=\"two\">2. Two</h2><h2 id=\"last\">Last</h2>"),
+        ("== One\n\n[appendix]\n== Extra\n\n=== More", "<h2 id=\"one\">One</h2><h2 id=\"extra\">Appendix A: Extra</h2><h3 id=\"more\">More</h3>"),
+        ("== A `code` & *b*", "<h2 id=\"a-code-b\">A <code>code</code> &amp; <strong>b</strong></h2>"),
+        ("[discrete]\n=== Loose", "<h3 id=\"loose\">Loose</h3>"),
+        ("==Not one", "<p>==Not one</p>"),
+        (":leveloffset: 1\n\n= One\n\n:leveloffset!:\n\n== Two", "<h2 id=\"one\">One</h2><h2 id=\"two\">Two</h2>"),
+    ]) == ""
+    let page = render("== One\n\n=== Sub `x`\n\n[discrete]\n== Loose\n", Options { file: "a.adoc" })
+    let toc = ""
+    for h in page.toc { toc.push("${h.depth}${h.id}:${h.text};") }
+    assert toc.starts_with("2one:One;3sub-x:Sub ")
+}
+
+test "paragraphs" {
+    assert unlike([
+        ("One\ntwo.\n\n\nThree.", "<p>One\ntwo.</p><p>Three.</p>"),
+        ("[.lead]\nLead.", "<p class=\"lead bd-as-lead\">Lead.</p>"),
+        (".Title\nText.", "<p class=\"bd-block-title\">Title</p><p>Text.</p>"),
+        ("Text\n// a comment\nmore.", "<p>Text\nmore.</p>"),
+        ("[abstract]\nShort.", "<div class=\"bd-abstract\"><p>Short.</p></div>"),
+        ("[.text-center#x]\nMiddle.", "<p id=\"x\" class=\"text-center bd-as-text-center\">Middle.</p>"),
+        ("[subs=-quotes]\nA *b*.", "<p>A *b*.</p>"),
+        ("a\n\n'''\n\nb\n\n---\n\nc\n\n***\n\nd", "<p>a</p><hr><p>b</p><hr><p>c</p><hr><p>d</p>"),
+        ("a\n\n<<<\n\nb", "<p>a</p><div style=\"break-after: page\"></div><p>b</p>"),
+    ]) == ""
+}
+
+test "what stands between lines" {
+    assert unlike([
+        ("====\nAn *example*.\n====", "<div class=\"bd-example\"><p>An <strong>example</strong>.</p></div>"),
+        (".Title\n====\nx\n====\n\n.Next\n====\ny\n====", "<div class=\"bd-example\"><p class=\"bd-block-title\">Example 1. Title</p><p>x</p></div><div class=\"bd-example\"><p class=\"bd-block-title\">Example 2. Next</p><p>y</p></div>"),
+        (":!example-caption:\n\n.Title\n====\nx\n====", "<div class=\"bd-example\"><p class=\"bd-block-title\">Title</p><p>x</p></div>"),
+        ("****\nAside.\n****", "<aside class=\"bd-aside\"><p>Aside.</p></aside>"),
+        ("[sidebar]\nAside.", "<aside class=\"bd-aside\"><p>Aside.</p></aside>"),
+        ("--\nopen\n--", "<p>open</p>"),
+        ("[#y.x]\n--\nopen\n--", "<div id=\"y\" class=\"x\"><p>open</p></div>"),
+        ("====\na\n\n=====\nb\n=====\n====", "<div class=\"bd-example\"><p>a</p><div class=\"bd-example\"><p>b</p></div></div>"),
+        ("++++\n<b>x</b> & *y*\n++++", "<b>x</b> & *y*"),
+        ("[pass]\n<b>x</b>", "<b>x</b>"),
+        ("[subs=quotes]\n++++\n<u>*a*</u>\n++++", "<u><strong>a</strong></u>"),
+        ("a\n\n////\nb\n\nc\n////\n\nd", "<p>a</p><p>d</p>"),
+        ("a\n\n[comment]\nb\n\nd", "<p>a</p><p>d</p>"),
+        ("[comment]\n--\nb\n\nc\n--\n\nd", "<p>d</p>"),
+    ]) == ""
+}
+
+test "quotations and verses" {
+    assert unlike([
+        ("[quote,Captain James T. Kirk,Star Trek IV: The Voyage Home]\nEverybody remember where we parked.", "<figure class=\"bd-quote\"><blockquote><p>Everybody remember where we parked.</p></blockquote><figcaption>\u{2014} Captain James T. Kirk<br><cite>Star Trek IV: The Voyage Home</cite></figcaption></figure>"),
+        ("[quote,Monty Python]\n____\nOne.\n\nTwo.\n____", "<figure class=\"bd-quote\"><blockquote><p>One.</p><p>Two.</p></blockquote><figcaption>\u{2014} Monty Python</figcaption></figure>"),
+        ("\"Little rebellion.\"\n-- Thomas Jefferson, Papers", "<figure class=\"bd-quote\"><blockquote><p>Little rebellion.</p></blockquote><figcaption>\u{2014} Thomas Jefferson<br><cite>Papers</cite></figcaption></figure>"),
+        ("> Markdown\n> style\n> -- Me", "<figure class=\"bd-quote\"><blockquote><p>Markdown\nstyle</p></blockquote><figcaption>\u{2014} Me</figcaption></figure>"),
+        ("> a\n>\n> * b", "<figure class=\"bd-quote\"><blockquote><p>a</p><ul><li>b</li></ul></blockquote></figure>"),
+        ("[verse,Carl Sandburg]\nThe fog comes\non _little_ cat feet.", "<figure class=\"bd-quote bd-verse\"><blockquote><p>The fog comes\non <em>little</em> cat feet.</p></blockquote><figcaption>\u{2014} Carl Sandburg</figcaption></figure>"),
+        ("[verse]\n____\na\n\nb\n____", "<figure class=\"bd-quote bd-verse\"><blockquote><p>a\n\nb</p></blockquote></figure>"),
+    ]) == ""
+}
+
+test "code, and what is shown letter by letter" {
+    assert unlike([
+        ("----\na *b* <c>\n----", "<figure class=\"bd-code\" data-lang=\"\"><pre tabindex=\"0\"><code><span class=\"bd-line\">a *b* &lt;c&gt;</span></code></pre></figure>"),
+        (" indented\n   more", "<figure class=\"bd-code\" data-lang=\"\"><pre tabindex=\"0\"><code><span class=\"bd-line\">indented</span><span class=\"bd-line\">  more</span></code></pre></figure>"),
+        ("....\nx\n....", "<figure class=\"bd-code\" data-lang=\"\"><pre tabindex=\"0\"><code><span class=\"bd-line\">x</span></code></pre></figure>"),
+        ("[literal]\nx *y*", "<figure class=\"bd-code\" data-lang=\"\"><pre tabindex=\"0\"><code><span class=\"bd-line\">x *y*</span></code></pre></figure>"),
+        ("[source,json]\n----\n1\n----", "<figure class=\"bd-code\" data-lang=\"json\"><pre tabindex=\"0\"><code><span class=\"bd-line\"><span class=\"tk-n\">1</span></span></code></pre></figure>"),
+        (":source-language: json\n\n[source]\n1", "<figure class=\"bd-code\" data-lang=\"json\"><pre tabindex=\"0\"><code><span class=\"bd-line\"><span class=\"tk-n\">1</span></span></code></pre></figure>"),
+        ("```json\n1\n```", "<figure class=\"bd-code\" data-lang=\"json\"><pre tabindex=\"0\"><code><span class=\"bd-line\"><span class=\"tk-n\">1</span></span></code></pre></figure>"),
+        ("[subs=\"+quotes\"]\n----\na *b* <c>\n----", "<figure class=\"bd-code\"><pre tabindex=\"0\"><code class=\"bd-formatted\">a <strong>b</strong> &lt;c&gt;</code></pre></figure>"),
+        (":v: 2\n\n[source,text,subs=attributes+]\n----\nx {v}\n----", "<figure class=\"bd-code\" data-lang=\"text\"><pre tabindex=\"0\"><code><span class=\"bd-line\">x 2</span></code></pre></figure>"),
+        ("[source,text,indent=0]\n----\n    a\n      b\n----", "<figure class=\"bd-code\" data-lang=\"text\"><pre tabindex=\"0\"><code><span class=\"bd-line\">a</span><span class=\"bd-line\">  b</span></code></pre></figure>"),
+        ("[source,text,indent=2]\n----\n    a\n      b\n----", "<figure class=\"bd-code\" data-lang=\"text\"><pre tabindex=\"0\"><code><span class=\"bd-line\">  a</span><span class=\"bd-line\">    b</span></code></pre></figure>"),
+    ]) == ""
+    let shown = adoc_html("[source,ruby,linenums,start=5,highlight=6..7]\n----\na\nb\nc\n----\n")
+    assert shown.contains("data-numbered") && shown.contains("<span class=\"bd-line\">a</span>\n<span class=\"bd-line bd-hl\">b</span>\n<span class=\"bd-line bd-hl\">c</span>")
+    assert adoc_html("[source,ruby,highlight=1..99999999999]\n----\na\n----\n").contains("bd-line bd-hl")
+    assert adoc_html(".app.rb\n[source,ruby]\n----\na\n----\n").contains("<figcaption class=\"bd-code-title\">")
+}
+
+test "callouts in code" {
+    let html = adoc_shape("[source,text]\n----\nrequire 'sinatra' // <1>\nget '/hi' do <2> <3>\n<title/> <!--4-->\nx \\<5>\n---- <6>\n----\n<1> Library *import*\n<2> URL\n+\nmore\n")
+    assert html.contains("require 'sinatra' <i class=\"bd-conum\" data-value=\"1\"></i>") && html.contains("get '/hi' do <i class=\"bd-conum\" data-value=\"2\"></i><i class=\"bd-conum\" data-value=\"3\"></i>")
+    assert html.contains("&lt;title/&gt; <i class=\"bd-conum\" data-value=\"4\"></i>") && html.contains("x &lt;5&gt;") && html.contains("---- <i class=\"bd-conum\" data-value=\"6\"></i>")
+    assert html.contains("<ol class=\"bd-callouts\"><li value=\"1\">Library <strong>import</strong></li><li value=\"2\"><p>URL</p><p>more</p></li></ol>")
+    // Numbers that count themselves, and a note that belongs to none.
+    assert adoc_html("----\na <.>\nb <.>\n----\n<.> x\n<.> y\n").contains("<li value=\"2\">y</li>")
+    let page = render("----\na <1>\n----\n<1> x\n<2> y\n", Options { file: "a.adoc" })
+    assert page.warnings.len() == 1 && page.warnings[0].line == 5
+}
+
+test "sound and film" {
+    assert unlike([
+        ("video::video.mp4[width=300,start=60,opts=autoplay]", "<figure class=\"bd-figure\"><video src=\"/docs/video.mp4#t=60\" width=\"300\" preload=\"metadata\" autoplay controls></video></figure>"),
+        ("audio::ocean.wav[]", "<figure class=\"bd-figure\"><audio src=\"/docs/ocean.wav\" preload=\"metadata\" controls></audio></figure>"),
+    ]) == ""
+    assert adoc_html("video::RvRhUHTV_8k[youtube]").contains("src=\"https://www.youtube-nocookie.com/embed/RvRhUHTV_8k") && adoc_html("video::67480300[vimeo]").contains("src=\"https://player.vimeo.com/video/67480300\"")
+}
+
+test "blocks that are not closed end with what holds them, and the page says so" {
+    let page = render("a\n\n====\nb\n\n----\nc\n\nd\n", Options { file: "a.adoc" })
+    assert page.problem_lines == [3, 6] && page.problems[1].contains("`----`")
+    assert page.html.contains("<p>b</p>") && page.html.contains(">d</span>")
+}

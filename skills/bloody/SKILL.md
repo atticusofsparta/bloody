@@ -5,7 +5,7 @@ description: Write, restyle, check and publish documentation sites made with Blo
 
 # Docs with Bloody
 
-A site is a folder with `bloody.json`, which says what the site is, and Markdown files in `content/docs`. The program `bloody` turns it into
+A site is a folder with `bloody.json`, which says what the site is, and Markdown or AsciiDoc files in `content/docs`. The program `bloody` turns it into
 static files. There is no JavaScript project and nothing to install in the folder.
 
 ```text
@@ -69,11 +69,13 @@ Put it in a folder of your `PATH`.
 - Link to pages by their file, `./writing.md#code`. Links, pictures and headings are checked.
 - A new page is in the sidebar when the `meta.json` beside it names it, or has `"..."` for the rest.
 - Pages are Markdown and not MDX: no `import`, no `<Component>`, no `{expression}`. Components are called with colons.
+- Pages can be AsciiDoc too, in files that end in `.adoc`. Write a page in the language that the pages beside it are in.
 
 ## Read more when you need it
 
 - [references/pages.md](references/pages.md): all settings at the top of a page, `meta.json`, links, includes. For a new page or the sidebar.
-- [references/components.md](references/components.md): every component with an example. Before you use one you do not know.
+- [references/components.md](references/components.md): every component with an example, and how a page in
+  AsciiDoc calls it. Before you use one you do not know.
 - [references/settings.md](references/settings.md): `bloody.json`: title, links, colors, layout, languages, publishing. For how the site looks
   or where it will be, for redirects, crawlers and link previews.
 

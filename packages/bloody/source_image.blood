@@ -96,6 +96,7 @@ priv fn svg_length(tag: str, name: str) -> u64 {
 /// The targets of the images in the Markdown `body`.
 priv fn image_targets(body: str) -> Vec<str> {
     let out: Vec<str> = []
+    if !body.contains("![") { return out }
     let at: u64 = 0
     while true {
         let start = bloody.html.find_or_end(body, "![", at)
@@ -134,8 +135,7 @@ priv fn read_sizes(site: Site, src: Source) -> Map<str, Size> needs { std.sys.Fs
         if size_at(site, src, url) is .Some(size) { out.insert(url.clone(), size) }
     }
     for page in src.pages {
-        if !page.body.contains("![") { continue }
-        for target in image_targets(page.body) {
+        for target in pictures_of(site, page) {
             let url = bloody.markdown.resolve_file(target, page.file, src.base_url)
             if is_external(url) || seen.contains(url) { continue }
             seen.insert(url.clone(), true)

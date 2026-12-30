@@ -1,0 +1,118 @@
+/// `include::` in AsciiDoc: what is put in, what is refused, and where each line was written.
+namespace bloody.markdown
+
+/// The files these tests include.
+priv fn adoc_files() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/s/docs/parts")?
+    std.sys.Fs.make_dir_all("/s/src")?
+    std.sys.Fs.make_dir_all("/s/more")?
+    std.sys.write_text("/s/docs/parts/one.adoc", "= Part\n:x: 1\n\n== One\n\nText.\n")?
+    std.sys.write_text("/s/docs/parts/outer.adoc", "before\n\ninclude::one.adoc[lines=4..]\n\nafter\n")?
+    std.sys.write_text("/s/docs/parts/self.adoc", "a\ninclude::self.adoc[]\n")?
+    std.sys.write_text("/s/docs/parts/note.md", "# Hi\n")?
+    std.sys.write_text("/s/src/a.rb", "# tag::timings[]\nif timings\n  timings.record :read\nend\n# end::timings[]\n# tag::parse[]\n  doc = 1\n  # tag::inner[]\n  inner\n  # end::inner[]\n  doc\n# end::parse[]\nlast\n")?
+    std.sys.write_text("/s/src/b.adoc", "text a\n\ntag::snippet-b[]\nsnippet b\nend::snippet-b[]\n\ntext c\n")?
+    std.sys.write_text("/s/secret.txt", "secret\n")?
+    std.sys.write_text("/secret.txt", "secret\n")?
+}
+
+priv fn adoc_put_into(text: str) -> str needs { std.sys.Fs } {
+    let read: Vec<str> = []
+    expand_page(text, "/s/docs/page.adoc", Including { folders: ["/s"], vars: [bloody.Attr { name: "src", value: "../src" }] }, mut read)
+}
+
+test "a file is put in, and files that it includes are found from where it is" {
+    provide { std.sys.MemFs } {
+        adoc_files()?
+        assert adoc_put_into("a\n\ninclude::parts/one.adoc[]\n\nb\n") == "a\n\n= Part\n:x: 1\n\n== One\n\nText.\n\nb\n"
+        assert adoc_put_into("include::parts/outer.adoc[]\n") == "before\n\n== One\n\nText.\n\nafter\n"
+        assert adoc_put_into("----\ninclude::{src}/a.rb[lines=2..4]\n----\n") == "----\nif timings\n  timings.record :read\nend\n----\n"
+        assert adoc_put_into(":dir: parts\n\ninclude::{dir}/one.adoc[lines=\"4,6\"]\n") == ":dir: parts\n\n== One\nText.\n"
+        assert adoc_put_into("include::parts/one.adoc[lines=4..-1]\n") == "== One\n\nText.\n"
+        assert adoc_put_into("\\include::parts/one.adoc[]\n") == "\\include::parts/one.adoc[]\n"
+        assert adoc_put_into("////\ninclude::parts/one.adoc[]\n////\n") == "////\ninclude::parts/one.adoc[]\n////\n"
+        assert adoc_put_into("ifdef::nope[]\ninclude::parts/one.adoc[]\nendif::[]\n") == "ifdef::nope[]\ninclude::parts/one.adoc[]\nendif::[]\n"
+        assert adoc_put_into("plain") == "plain"
+    }
+}
+
+test "regions between tags" {
+    provide { std.sys.MemFs } {
+        adoc_files()?
+        let cases = [
+            ("a.rb", "tag=timings", "if timings\n  timings.record :read\nend\n"),
+            ("a.rb", "tags=timings;inner", "if timings\n  timings.record :read\nend\n  inner\n"),
+            ("a.rb", "tag=parse", "  doc = 1\n  inner\n  doc\n"),
+            ("a.rb", "tags=parse;!inner", "  doc = 1\n  doc\n"),
+            ("a.rb", "tags=parse;!*", "  doc = 1\n  doc\n"),
+            ("a.rb", "tags=!*", "last\n"),
+            ("a.rb", "tags=*;!parse", "if timings\n  timings.record :read\nend\n"),
+            ("a.rb", "tags=!*;parse", "  doc = 1\n  doc\nlast\n"),
+            ("a.rb", "tags=!parse", "if timings\n  timings.record :read\nend\nlast\n"),
+            ("a.rb", "tags=**;!parse;!timings", "last\n"),
+            ("a.rb", "tag=parse,indent=0", "doc = 1\ninner\ndoc\n"),
+            ("a.rb", "tag=inner,indent=4", "    inner\n"),
+            ("b.adoc", "tag=snippet-b", "snippet b\n"),
+            ("b.adoc", "tag=**", "text a\n\nsnippet b\n\ntext c\n"),
+        ]
+        for (file, said, want) in cases {
+            let got = adoc_put_into("----\ninclude::../src/$file[$said]\n----\n")
+            assert "$said:\n$got" == "$said:\n----\n$want----\n"
+        }
+    }
+}
+
+test "leveloffset moves the sections of what is put in, and only those" {
+    provide { std.sys.MemFs } {
+        adoc_files()?
+        let html = adoc_shape(adoc_put_into("== Start\n\ninclude::parts/one.adoc[leveloffset=+1]\n\n== End\n"))
+        assert html == "<h2 id=\"start\">Start</h2><h2 id=\"part\">Part</h2><h3 id=\"one\">One</h3><p>Text.</p><h2 id=\"end\">End</h2>"
+    }
+}
+
+test "what may not be read is said in the page, on its line" {
+    provide { std.sys.MemFs } {
+        adoc_files()?
+        for (target, why) in [
+            ("https://example.org/a.adoc[]", "nothing from another address"),
+            ("/secret.txt[]", "outside of the site's folder"),
+            ("../../secret.txt[]", "outside of the site's folder"),
+            ("parts/../../../secret.txt[]", "outside of the site's folder"),
+            ("nope.adoc[]", "cannot be read"),
+            ("{nope}/x.adoc[]", "an attribute that is not set"),
+            ("parts/self.adoc[]", "includes itself"),
+            ("parts/note.md[]", "cannot take in Markdown"),
+            ("../src/a.rb[tag=nope]", "has no tag `nope`"),
+        ] {
+            let page = render(adoc_put_into("a\n\ninclude::$target\n\nb\n"), Options { file: "a.adoc" })
+            assert page.problems.len() == 1 && "$target ${page.problems[0].contains(why)}" == "$target true"
+            assert page.html.contains("<p>b</p>") && !page.html.contains("secret\n")
+        }
+        assert adoc_put_into("a\n\ninclude::nope.adoc[opts=optional]\n\nb\n") == "a\n\n\nb\n"
+        // Files that each include the next one twice end somewhere.
+        for i in 0..40 { std.sys.write_text("/s/more/$i.adoc", "x\ninclude::${i + 1}.adoc[]\ninclude::${i + 1}.adoc[]\n")? }
+        std.sys.write_text("/s/more/40.adoc", "0123456789\n".repeat(100))?
+        assert adoc_put_into("include::../more/0.adoc[]\n").len() < 40000000
+    }
+}
+
+test "each line knows the file and the line it was written on" {
+    provide { std.sys.MemFs } {
+        adoc_files()?
+        let text = "---\ntitle: T\n---\na\n\ninclude::parts/outer.adoc[]\n\nb\n\n[source]\n----\ninclude::../src/a.rb[tags=timings;inner]\n----\nend\n"
+        std.sys.write_text("/s/docs/page.adoc", text)?
+        let given = Including { folders: ["/s"] }
+        let read: Vec<str> = []
+        let body = expand_page(text, "/s/docs/page.adoc", given, mut read)[17..].clone()
+        assert read == ["/s/docs/parts/outer.adoc", "/s/docs/parts/one.adoc", "/s/src/a.rb"]
+        let lines = body.split("\n")
+        let places: Vec<(str, str, u64)> = [("a", "docs/page.adoc", 4), ("before", "docs/parts/outer.adoc", 1), ("== One", "docs/parts/one.adoc", 4), ("Text.", "docs/parts/one.adoc", 6), ("after", "docs/parts/outer.adoc", 5), ("b", "docs/page.adoc", 8), ("if timings", "src/a.rb", 2), ("  inner", "src/a.rb", 9), ("end", "src/a.rb", 4)]
+        for (word, file, line) in places {
+            let at: u64 = 0
+            while lines[at] != word { at += 1 }
+            let from = trace_page(text, "/s/docs/page.adoc", given, body, at + 1)
+            assert "$word ${from.file}:${from.line}" == "$word /s/$file:$line"
+        }
+        assert trace_page(text, "/s/docs/page.adoc", given, body, lines.len() - 1).line == 14
+    }
+}

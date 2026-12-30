@@ -1058,6 +1058,15 @@ priv fn write_inline_code(mut w: Page, html: str, lt: u64) -> u64 {
     let close = bloody.html.find_or_end(html, "</code>", lt)
     if close >= html.len() { return lt + 1 }
     let code = html[lt + 6..close]
+    if code.contains("<") {
+        // Code of AsciiDoc can hold links and formatting, which are read like those around it.
+        if lt < w.table_end && is_long(code) {
+            copy_to(mut w, html, lt)
+            w.out.push_str("<code data-long>")
+            w.copied = lt + 6
+        }
+        return lt + 6
+    }
     let end = inline_lang(code)
     if end < code.len() {
         let lang = code[end + 2..code.len() - 1]

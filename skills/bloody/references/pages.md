@@ -7,6 +7,7 @@
 | `content/docs/index.md` | `/docs` |
 | `content/docs/install.md` | `/docs/install` |
 | `content/docs/guides/index.md` | `/docs/guides` |
+| `content/docs/install.adoc` | `/docs/install`: a page can be AsciiDoc, and both kinds link to each other |
 | `content/docs/(start)/install.md` | `/docs/install`: a folder in parentheses is in no address |
 | `content/docs/_parts/note.md` | None. Names that start with `_` or `.` are left out, for parts and notes |
 
@@ -53,6 +54,17 @@ Some icons: `book`, `rocket`, `download`, `pencil`, `terminal`, `code`, `list`, 
 https://bloodydocs.com/docs/ui/components/icon.md
 
 Quote text that has `: ` in it: `title: "Tidy: the basics"`.
+
+In AsciiDoc, the header sets the same: `= Sorting files` is the title, `:description:` and `:keywords:` are these two, and every other key goes by
+`:page-` and its name:
+
+```asciidoc title="content/docs/sorting.adoc"
+= Sorting files
+:description: Choose the rule by which Tidy sorts a folder.
+:page-icon: list
+
+Tidy sorts by type unless you say otherwise. See xref:writing.md#code[how code is written].
+```
 
 ## The sidebar
 
