@@ -103,18 +103,23 @@ priv fn push_footer(mut out: std.bytes.Bytes, site: bloody.Site, f: Frame) {
         more.push(link.clone())
     }
     if site.github.len() > 0 { more.push(bloody.Link { text: "GitHub", url: site.github.clone() }) }
-    if more.len() > 0 {
-        out.push_str("<ul>")
-        for link in more {
-            out.push_str("<li><a")
-            push_href(mut out, link.url, f.url)
-            out.push_byte('>')
-            esc(mut out, link.text)
-            out.push_str("</a></li>")
-        }
-        out.push_str("</ul>")
-    }
+    push_footer_list(mut out, more, f)
+    // What a menu holds is hidden until it is opened, so it stands here too.
+    for link in f.links { push_footer_list(mut out, link.items, f) }
     out.push_str("</nav></div></footer>\n")
+}
+
+priv fn push_footer_list(mut out: std.bytes.Bytes, links: Vec<bloody.Link>, f: Frame) {
+    if links.len() == 0 { return }
+    out.push_str("<ul>")
+    for link in links {
+        out.push_str("<li><a")
+        push_href(mut out, link.url, f.url)
+        out.push_byte('>')
+        esc(mut out, link.text)
+        out.push_str("</a></li>")
+    }
+    out.push_str("</ul>")
 }
 
 /// A whole page outside the docs, with `inside` between the header and the footer, or alone when

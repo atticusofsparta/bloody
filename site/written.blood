@@ -1,0 +1,175 @@
+/// Pages outside the docs whose text is Markdown, such as `/alternatives/fumadocs`: a heading, a
+/// first paragraph, the text with the headings of it beside it, and where to go next.
+namespace site
+
+/// A page of text.
+pub struct Written {
+    /// Its address, from the top of the site.
+    url: str,
+    /// For search results and the browser's tab.
+    title: str,
+    description: str,
+    /// The page's one `h1`.
+    heading: str,
+    /// The first paragraph, in Markdown.
+    lead: str,
+    /// The page above this one: its name and its address. Empty for a page that stands alone.
+    under: str = "",
+    under_url: str = "",
+    /// A line under the first paragraph, in Markdown.
+    note: str = "",
+    /// Markdown with every component of the docs, and those in `written_components`.
+    text: str,
+}
+
+/// The components that only these pages have.
+pub fn written_components() -> Vec<bloody.Component> {
+    [
+        bloody.Component { name: "facts", render: site.facts },
+        bloody.Component { name: "tools", render: site.tools_table },
+        bloody.Component { name: "needs", render: site.needs_table },
+        bloody.Component { name: "generators", render: site.generators_table },
+        bloody.Component { name: "others", render: site.others },
+        bloody.Component { name: "entry", render: site.entry, raw: true },
+    ]
+}
+
+/// Markdown as these pages render it. Its links take part of the site's root.
+pub fn written_body(site: bloody.Site, src: bloody.Source, text: str) -> bloody.markdown.Rendered {
+    let components = site.all_components()
+    components.append_cloned(written_components())
+    bloody.markdown.render(text, bloody.markdown.Options {
+        base_url: src.base_url.clone(),
+        components,
+        views: src.views.clone(),
+        vars: site.vars.clone(),
+    })
+}
+
+/// `html` with the site's root before every address that starts at the top of the site.
+priv fn rooted(html: str, root: str) -> str {
+    if root.len() == 0 { return html.clone() }
+    html.replace("href=\"/", "href=\"$root/").replace("src=\"/", "src=\"$root/")
+}
+
+/// Whether the page has enough headings to list them.
+priv fn listed(toc: Vec<bloody.markdown.Heading>) -> bool {
+    let n: u64 = 0
+    for h in toc { if h.depth == 2 { n += 1 } }
+    n > 2
+}
+
+/// The page's HTML, for `bloody.Route.render`.
+pub fn written_html(site: bloody.Site, src: bloody.Source, page: Written) -> str {
+    let body = written_body(site, src, page.text)
+    let out = std.bytes.Bytes.with_capacity(body.html.len() + 16384)
+    out.push_str("<div class=\"bd-w\">\n<header class=\"bd-w-head\">\n")
+    if page.under.len() > 0 {
+        let above = bloody.html.escape(page.under)
+        let above_url = bloody.html.escape(page.under_url)
+        out.push_str("<nav aria-label=\"Breadcrumb\"><a href=\"$above_url\">$above</a></nav>\n")
+    }
+    out.push_str("<h1>")
+    bloody.html.push_escaped(mut out, page.heading)
+    out.push_str("</h1>\n<div class=\"bd-w-lead\">")
+    out.push_str(written_body(site, src, page.lead).html)
+    out.push_str("</div>\n")
+    if page.note.len() > 0 {
+        out.push_str("<div class=\"bd-w-note\">")
+        out.push_str(written_body(site, src, page.note).html)
+        out.push_str("</div>\n")
+    }
+    out.push_str("</header>\n<div class=\"bd-w-body\">\n")
+    if listed(body.toc) {
+        out.push_str("<nav class=\"bd-w-toc\" aria-labelledby=\"bd-w-toc\"><p id=\"bd-w-toc\">On this page</p><ul>")
+        for h in body.toc {
+            if h.depth != 2 { continue }
+            let id = bloody.html.escape(h.id)
+            let text = bloody.html.escape(h.text)
+            out.push_str("<li><a href=\"#$id\">$text</a></li>")
+        }
+        out.push_str("</ul></nav>\n")
+    }
+    out.push_str("<div class=\"bd-w-text bd-prose\">\n")
+    out.push_str(body.html)
+    out.push_str("</div>\n</div>\n</div>\n")
+    let html = rooted(out.to_str() ?? "", bloody.html.escape(site.root))
+    "<style>$WRITTEN_STYLE</style>\n$html"
+}
+
+/// The stylesheet of these pages. No other page has it.
+pub const WRITTEN_STYLE: str = r#".bd-w { max-width: 70rem; margin: 0 auto; padding: 0 clamp(1rem, 3.4vw, 2rem) 2rem; font-family: var(--bd-font-sans); font-size: 1rem; line-height: 1.6; color: var(--bd-ink); }
+.bd-w-head { padding: clamp(2rem, 6vw, 5rem) 0 clamp(1.75rem, 3.4vw, 3rem); }
+.bd-w-head nav { margin-bottom: 0.875rem; font-size: 0.9375rem; }
+.bd-w-head nav a { display: inline-block; color: var(--bd-muted); text-decoration: none; }
+.bd-w-head nav a:hover { color: var(--bd-ink); }
+.bd-w-head nav a::before { content: ""; display: inline-block; width: 0.375rem; height: 0.375rem; margin: 0 0.5rem 0.125rem 0.125rem; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
+.bd-w h1 { margin: 0; max-width: 18em; font-weight: 500; font-size: clamp(2.125rem, 5vw, 3.5rem); line-height: 1.06; letter-spacing: -0.04em; text-wrap: balance; }
+.bd-w-lead { max-width: 38rem; margin-top: 1.125rem; font-size: 1.125rem; line-height: 1.55; color: var(--bd-muted); text-wrap: pretty; }
+.bd-w-note { max-width: 38rem; margin-top: 1rem; font-size: 0.875rem; color: var(--bd-faint); }
+.bd-w-head p { margin: 0; }
+.bd-w-head :is(.bd-w-lead, .bd-w-note) a { color: var(--bd-ink); text-decoration: underline; text-decoration-color: var(--bd-faint); text-underline-offset: 3px; }
+.bd-w-head :is(.bd-w-lead, .bd-w-note) a:hover { text-decoration-color: currentColor; }
+.bd-w-body { display: grid; grid-template-columns: minmax(0, 1fr); }
+.bd-w-text { min-width: 0; }
+.bd-w-text > :is(p, ul, ol, h2, h3) { max-width: 44rem; }
+.bd-w-text > :first-child { margin-top: 0; }
+.bd-w-text :is(h2, h3) { scroll-margin-top: calc(var(--bd-top, 3.5rem) + 1rem); }
+.bd-w-toc { display: none; }
+@media (min-width: 1060px) {
+  .bd-w-body:has(> .bd-w-toc) { grid-template-columns: minmax(0, 1fr) 12.5rem; column-gap: 4rem; }
+  .bd-w-toc { display: block; order: 2; position: sticky; top: calc(var(--bd-top, 3.5rem) + 1rem); align-self: start; font-size: var(--bd-ui); line-height: 1.45; }
+  .bd-w-toc p { margin: 0 0 0.5rem; color: var(--bd-ink); font-weight: 500; }
+  .bd-w-toc ul { display: grid; gap: 0.4375rem; margin: 0; padding: 0; list-style: none; }
+  .bd-w-toc a { color: var(--bd-muted); text-decoration: none; }
+  .bd-w-toc a:hover { color: var(--bd-ink); }
+}
+
+/* Tables of facts. On a phone each row is a block of its own */
+.bd-w-facts { margin: 0 0 1.75rem; border: 1px solid var(--bd-line); border-radius: var(--bd-radius-panel); overflow: clip; font-size: 0.90625rem; line-height: 1.5; }
+.bd-w-facts .bd-table { margin: 0; border: 0; border-radius: 0; overflow: visible; }
+.bd-w-facts table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.bd-w-facts caption { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.bd-w-facts :is(th, td) { padding: 0.6875rem 0.9375rem; border-top: 1px solid var(--bd-line); vertical-align: top; text-align: start; overflow-wrap: break-word; }
+.bd-w-facts thead th { border-top: 0; font-weight: 500; white-space: normal; }
+.bd-w-facts tbody th { background: none; color: var(--bd-ink); font-size: inherit; font-weight: 400; white-space: normal; }
+.bd-w-facts td { color: var(--bd-muted); }
+.bd-w-facts td b { display: block; font-weight: 500; color: var(--bd-ink); }
+.bd-w-facts td b.bd-w-no { color: var(--bd-muted); }
+.bd-w-facts .bd-w-group th { padding-top: 1.375rem; padding-bottom: 0.5rem; font-weight: 500; }
+.bd-w-facts .bd-w-group + tr > * { border-top-color: var(--bd-line-strong); }
+.bd-w-pair col:first-child { width: 26%; }
+.bd-w-list col:first-child { width: 30%; }
+.bd-w-facts a { color: var(--bd-ink); text-decoration: underline; text-decoration-color: var(--bd-faint); text-underline-offset: 3px; }
+.bd-w-facts a:hover { text-decoration-color: currentColor; }
+.bd-w-facts tbody th a:first-child { font-weight: 500; }
+.bd-w-facts tbody th span { color: var(--bd-muted); font-weight: 400; }
+@media (max-width: 720px) {
+  .bd-w-facts table, .bd-w-facts tbody, .bd-w-facts tr, .bd-w-facts :is(th, td) { display: block; }
+  .bd-w-facts thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .bd-w-facts colgroup { display: none; }
+  .bd-w-facts tr { padding: 0.8125rem 0.9375rem; border-top: 1px solid var(--bd-line); }
+  .bd-w-facts tbody:first-of-type tr:first-child { border-top: 0; }
+  .bd-w-facts :is(th, td), .bd-w-facts .bd-w-group th { padding: 0; border: 0; }
+  .bd-w-facts tbody tr th { font-weight: 500; }
+  .bd-w-facts tr.bd-w-group { background: var(--bd-raised); padding-block: 0.5rem; }
+  .bd-w-facts td { margin-top: 0.375rem; }
+  .bd-w-facts td::before { content: attr(data-of); display: block; font-size: 0.8125rem; color: var(--bd-faint); }
+  .bd-w-pair tr:not(.bd-w-group) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1rem; }
+  .bd-w-pair tr:not(.bd-w-group) th { grid-column: 1 / -1; }
+}
+
+/* A row of the reference, alone in a page */
+.bd-w-entry { margin: 0 0 1.75rem; border-radius: var(--bd-radius-panel); overflow: clip; }
+
+/* Links to pages beside this one */
+.bd-prose .bd-w-others { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1.5rem; padding: 0; list-style: none; max-width: none; }
+.bd-prose .bd-w-others li { margin: 0; padding: 0; }
+.bd-prose .bd-w-others a { display: flex; align-items: center; min-height: 2rem; padding: 0 0.75rem; border-radius: var(--bd-radius-control); background: var(--bd-raised); color: var(--bd-ink); font-size: 0.9375rem; text-decoration: none; }
+.bd-prose .bd-w-others a:hover { background: var(--bd-active); }
+@media (pointer: coarse), (max-width: 720px) {
+  .bd-prose .bd-w-others a { min-height: 2.5rem; }
+  .bd-w-head nav { margin: -0.5rem 0 0.375rem; }
+  .bd-w-head nav a { padding-block: 0.5rem; }
+}
+"#

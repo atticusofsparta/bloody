@@ -1,0 +1,472 @@
+/// What each docs tool has: the one table that every table under `/alternatives` is drawn from, so a
+/// correction is made here and once. Each fact was read in the tool's own documentation, price page,
+/// license or repository on the day in `CHECKED`. When a fact changes, check the rest of that tool
+/// too, and move the day.
+namespace site
+
+/// The day on which the facts were last checked, as the pages say it.
+pub const CHECKED: str = "30 December 2026"
+
+/// How much of a thing a tool brings.
+@derive(Copy, Eq)
+pub enum Has {
+    /// Nothing to weigh, such as a license.
+    Plain
+    /// It comes with the tool, or with a package by the same makers.
+    Yes
+    /// Some of it, or what you finish yourself.
+    Part
+    /// A package that others keep.
+    Plugin
+    /// Only in a plan that costs money.
+    Paid
+    No
+}
+
+/// One cell of a table: how much, and the rest in a few words, with code in backticks.
+pub struct Fact {
+    has: Has,
+    say: str,
+}
+
+/// A docs tool. The compiler asks for every fact of every tool.
+pub struct Tool {
+    /// The end of its page's address.
+    key: str,
+    name: str,
+    url: str,
+    /// What it is, in half a sentence.
+    what: str,
+    needs: Fact,
+    pages: Fact,
+    components: Fact,
+    versions: Fact,
+    languages: Fact,
+    blog: Fact,
+    editor: Fact,
+    search: Fact,
+    openapi: Fact,
+    code: Fact,
+    links: Fact,
+    cards: Fact,
+    redirects: Fact,
+    llms: Fact,
+    mcp: Fact,
+    ask: Fact,
+    hosting: Fact,
+    login: Fact,
+    license: Fact,
+    price: Fact,
+}
+
+/// A row of the tables.
+@derive(Copy, Eq)
+pub enum Row {
+    Needs
+    Pages
+    Components
+    Versions
+    Languages
+    Blog
+    Editor
+    Search
+    Openapi
+    Code
+    Links
+    Cards
+    Redirects
+    Llms
+    Mcp
+    Ask
+    Hosting
+    Login
+    License
+    Price
+}
+
+/// Rows that belong together, under a name.
+pub struct Group {
+    name: str,
+    rows: Vec<Row>,
+}
+
+/// The rows of a table in their order.
+pub fn groups() -> Vec<Group> {
+    [
+        Group { name: "Writing", rows: [.Pages, .Components, .Versions, .Languages, .Blog, .Editor] },
+        Group { name: "Reading", rows: [.Search, .Openapi, .Code, .Links, .Cards, .Redirects] },
+        Group { name: "Agents and AI", rows: [.Llms, .Mcp, .Ask] },
+        Group { name: "Running it", rows: [.Needs, .Hosting, .Login, .License, .Price] },
+    ]
+}
+
+pub fn row_name(row: Row) -> str {
+    match row {
+        Row.Needs => "What you need"
+        Row.Pages => "Pages are written in"
+        Row.Components => "Components of your own"
+        Row.Versions => "Versions of the docs"
+        Row.Languages => "Several languages"
+        Row.Blog => "Blog"
+        Row.Editor => "Editor in the browser"
+        Row.Search => "Search"
+        Row.Openapi => "API pages from OpenAPI"
+        Row.Code => "API pages from code"
+        Row.Links => "Check for broken links"
+        Row.Cards => "Social picture for each page"
+        Row.Redirects => "Redirects"
+        Row.Llms => "Markdown and `llms.txt`"
+        Row.Mcp => "MCP server"
+        Row.Ask => "Answers by AI on the site"
+        Row.Hosting => "Where it runs"
+        Row.Login => "Pages behind a login"
+        Row.License => "License"
+        Row.Price => "Price"
+    }
+}
+
+pub fn Tool.fact(t: Tool, row: Row) -> Fact {
+    let found = match row {
+        Row.Needs => t.needs
+        Row.Pages => t.pages
+        Row.Components => t.components
+        Row.Versions => t.versions
+        Row.Languages => t.languages
+        Row.Blog => t.blog
+        Row.Editor => t.editor
+        Row.Search => t.search
+        Row.Openapi => t.openapi
+        Row.Code => t.code
+        Row.Links => t.links
+        Row.Cards => t.cards
+        Row.Redirects => t.redirects
+        Row.Llms => t.llms
+        Row.Mcp => t.mcp
+        Row.Ask => t.ask
+        Row.Hosting => t.hosting
+        Row.Login => t.login
+        Row.License => t.license
+        Row.Price => t.price
+    }
+    found.clone()
+}
+
+priv fn plain(say: str) -> Fact { Fact { has: .Plain, say: say.clone() } }
+priv fn yes(say: str) -> Fact { Fact { has: .Yes, say: say.clone() } }
+priv fn part(say: str) -> Fact { Fact { has: .Part, say: say.clone() } }
+priv fn plugin(say: str) -> Fact { Fact { has: .Plugin, say: say.clone() } }
+priv fn paid(say: str) -> Fact { Fact { has: .Paid, say: say.clone() } }
+priv fn no(say: str) -> Fact { Fact { has: .No, say: say.clone() } }
+
+/// Bloody itself. What a version still to come brings is marked with its number.
+pub fn bloody_tool() -> Tool {
+    Tool {
+        key: "bloody", name: "Bloody", url: "/docs", what: "A docs framework and static site generator",
+        needs: plain("One program, without Node.js. Blood only for components and routes of your own"),
+        // 0.3.1: AsciiDoc
+        pages: plain("Markdown, AsciiDoc"),
+        components: yes("Written in Blood. Many are built in"),
+        versions: yes("A folder for each"),
+        languages: yes("With a fallback for what is not translated, and right to left"),
+        blog: part("Pages with dates, and feeds. No page that lists the posts"),
+        editor: no("You edit files, and the preview follows"),
+        search: yes("Made with the site, and run in the browser"),
+        openapi: yes("OpenAPI 3.0 and 3.1, with a panel that sends requests if you want one"),
+        code: part("From Blood code only"),
+        links: yes("A link to a missing page, heading or file stops the build"),
+        // 0.3.1: social pictures
+        cards: yes("Drawn when the site is built"),
+        // 0.3.1: redirects
+        redirects: yes("From old addresses to new ones"),
+        llms: yes("In every site, with nothing to set up"),
+        // 0.3.1: the function for static hosts
+        mcp: yes("With its own server, or as a function at Vercel, Cloudflare or Netlify"),
+        ask: no("A button opens the page in Claude or ChatGPT"),
+        hosting: plain("Any host for static files, or its own server"),
+        login: no("Only what your host offers"),
+        license: plain("MIT"),
+        price: plain("Free"),
+    }
+}
+
+/// The tools that have a page under `/alternatives`, in the order in which they are listed.
+pub fn tools() -> Vec<Tool> {
+    [
+        Tool {
+            key: "fumadocs", name: "Fumadocs", url: "https://fumadocs.dev", what: "A docs framework for React",
+            needs: plain("Node.js 22, and an app in Next.js, React Router, TanStack Start, Waku or Astro"),
+            pages: plain("MDX, Markdown"),
+            components: yes("Any React component, also inside a page"),
+            versions: yes("A folder or a deployment for each"),
+            languages: yes("With routes for each language"),
+            blog: part("You build it in your app, from a second collection of pages"),
+            editor: part("Its editor opens the files on your computer, or becomes part of an app of yours"),
+            search: yes("Its own, on a server or as static files. Algolia, Orama Cloud and others can take its place"),
+            openapi: yes("With a playground. AsyncAPI and GraphQL too"),
+            code: yes("TypeScript and Python"),
+            links: part("With a package and a script that you add"),
+            cards: yes("Drawn by a route of your app"),
+            redirects: part("In the settings of the framework under it"),
+            llms: yes("A command adds the routes"),
+            mcp: yes("A command adds it. It needs a running server"),
+            ask: yes("A command adds the chat. It needs a server and a key for a model"),
+            hosting: plain("A server for your app, or static files without Ask AI and MCP"),
+            login: part("You add it to your app, and a guide shows how"),
+            license: plain("MIT"),
+            price: plain("Free"),
+        },
+        Tool {
+            key: "mintlify", name: "Mintlify", url: "https://www.mintlify.com", what: "A hosted docs platform",
+            needs: plain("An account. Node.js 22 for a preview on your computer"),
+            pages: plain("MDX, Markdown"),
+            components: yes("In React, drawn in the reader's browser"),
+            versions: yes("Stated in `docs.json`"),
+            languages: yes("Stated in `docs.json`. Translation by AI is in the paid plans"),
+            blog: part("Entries of a changelog"),
+            editor: yes("With Git behind it"),
+            search: yes("Run by Mintlify"),
+            openapi: yes("With a playground. AsyncAPI and GraphQL too"),
+            code: part("From what the doc tools of some languages write"),
+            links: yes("A command of its program"),
+            cards: yes("Drawn for you"),
+            redirects: yes("Stated in `docs.json`"),
+            llms: yes("In every site"),
+            mcp: yes("In every site"),
+            ask: paid("From Pro, and each answer takes credits"),
+            hosting: plain("At Mintlify. Hosting it yourself and static files are for Enterprise"),
+            login: yes("For your team in every plan, a password in Pro, sign-on for readers in Enterprise"),
+            license: plain("The service is closed source. Its program for your computer is under the Elastic License 2.0"),
+            price: plain("Free with five editors. Starter is $$150 and Pro $$450 a month, billed by the year. Enterprise on request"),
+        },
+        Tool {
+            key: "docusaurus", name: "Docusaurus", url: "https://docusaurus.io", what: "A static site generator for docs, on React",
+            needs: plain("Node.js 20 and a project of its own"),
+            pages: plain("MDX, Markdown"),
+            components: yes("Any React component, also inside a page"),
+            versions: yes("A command copies the docs for each release"),
+            languages: yes("A build for each language"),
+            blog: yes("With tags, authors, archives and feeds"),
+            editor: no("You edit files, and the preview follows"),
+            search: part("Set up for Algolia, a service. Search without one comes from others' plugins"),
+            openapi: plugin("Several"),
+            code: plugin("TypeDoc, for TypeScript"),
+            links: yes("A link to a missing page stops the build, a missing heading gives a warning"),
+            cards: part("One for the site, or one that you name in a page"),
+            redirects: yes("With its own plugin"),
+            llms: plugin("Several"),
+            mcp: plugin("Needs a server, or functions at your host"),
+            ask: part("Through Algolia"),
+            hosting: plain("Any host for static files"),
+            login: no("Only what your host offers"),
+            license: plain("MIT"),
+            price: plain("Free"),
+        },
+        Tool {
+            key: "starlight", name: "Starlight", url: "https://starlight.astro.build", what: "A docs theme for Astro",
+            needs: plain("Node.js 22 and an Astro project"),
+            pages: plain("Markdown, MDX, Markdoc"),
+            components: yes("From Astro, React, Vue, Svelte and others, in pages of MDX or Markdoc"),
+            versions: plugin("`starlight-versions`"),
+            languages: yes("With a fallback for what is not translated, and right to left"),
+            blog: plugin("`starlight-blog`"),
+            editor: no("You edit files, and the preview follows"),
+            search: yes("Pagefind, run in the browser. Algolia with its own plugin"),
+            openapi: plugin("`starlight-openapi`"),
+            code: plugin("TypeDoc, for TypeScript"),
+            links: plugin("`starlight-links-validator`"),
+            cards: part("You add them to the page's head"),
+            redirects: yes("In the settings of Astro"),
+            llms: plugin("`starlight-llms-txt`"),
+            mcp: plugin("Some of them with a service"),
+            ask: plugin("Some of them with a service"),
+            hosting: plain("Any host for static files, or a server with an adapter of Astro"),
+            login: part("You add it to a site that runs on a server"),
+            license: plain("MIT"),
+            price: plain("Free"),
+        },
+        Tool {
+            key: "vitepress", name: "VitePress", url: "https://vitepress.dev", what: "A static site generator on Vite and Vue",
+            needs: plain("Node.js 18 for version 1, Node.js 22 for the alpha of version 2"),
+            pages: plain("Markdown"),
+            components: yes("Any Vue component, also inside a page"),
+            versions: no("Nothing in its docs"),
+            languages: yes("A folder for each"),
+            blog: part("A loader hands you the posts, and you write the pages"),
+            editor: no("You edit files, and the preview follows"),
+            search: yes("In the browser once you turn it on, or Algolia"),
+            openapi: plugin("`vitepress-openapi`"),
+            code: plugin("TypeDoc, for TypeScript"),
+            links: yes("A link to a missing page stops the build"),
+            cards: part("You add them to the page's head"),
+            redirects: no("It can move addresses, and leaves the old ones to your host"),
+            llms: plugin("`vitepress-plugin-llms`"),
+            mcp: no("Nothing in its docs"),
+            ask: part("Through Algolia"),
+            hosting: plain("Any host for static files"),
+            login: no("Only what your host offers"),
+            license: plain("MIT"),
+            price: plain("Free"),
+        },
+        Tool {
+            key: "nextra", name: "Nextra", url: "https://nextra.site", what: "A site generator on Next.js, with a theme for docs and one for blogs",
+            needs: plain("Node.js and a Next.js project"),
+            pages: plain("MDX, Markdown"),
+            components: yes("Any React component, also inside a page"),
+            versions: no("Nothing in its docs"),
+            languages: yes("With the routes of Next.js"),
+            blog: yes("With a theme of its own"),
+            editor: no("You edit files, and the preview follows"),
+            search: yes("Pagefind, which a script of yours runs after the build"),
+            openapi: no("Nothing in its docs"),
+            code: part("Tables for types in TypeScript"),
+            links: no("Nothing in its docs"),
+            cards: part("You draw them with Next.js"),
+            redirects: part("In the settings of Next.js, when it runs on a server"),
+            llms: no("Nothing in its docs"),
+            mcp: no("Nothing in its docs"),
+            ask: part("A guide adds the chat of Inkeep, a service"),
+            hosting: plain("A server for Next.js, or static files"),
+            login: part("You add it to your Next.js app"),
+            license: plain("MIT"),
+            price: plain("Free"),
+        },
+        Tool {
+            key: "mkdocs-material", name: "Material for MkDocs", url: "https://squidfunk.github.io/mkdocs-material/", what: "A theme and tools for MkDocs, with support until 5 May 2027",
+            needs: plain("Python 3.11 and MkDocs"),
+            pages: plain("Markdown, with the extensions of Python-Markdown"),
+            components: part("Templates, macros and extensions"),
+            versions: plugin("`mike`, which the theme knows"),
+            languages: part("The interface is translated. Pages take a project for each language, or a plugin"),
+            blog: yes("With a plugin that comes with it"),
+            editor: no("You edit files, and the preview follows"),
+            search: yes("In the browser"),
+            openapi: plugin("Several"),
+            code: plugin("`mkdocstrings`, for Python and other languages"),
+            links: yes("Warnings, which `--strict` makes errors"),
+            cards: yes("With a plugin that comes with it"),
+            redirects: plugin("`mkdocs-redirects`"),
+            llms: plugin("`mkdocs-llmstxt`"),
+            mcp: no("Nothing in its docs"),
+            ask: no("Nothing in its docs"),
+            hosting: plain("Any host for static files"),
+            login: no("Only what your host offers"),
+            license: plain("MIT"),
+            price: plain("Free"),
+        },
+        Tool {
+            key: "gitbook", name: "GitBook", url: "https://www.gitbook.com", what: "A hosted docs platform with a visual editor",
+            needs: plain("An account"),
+            pages: plain("Blocks in its editor, and Markdown in Git if you connect it"),
+            components: part("Blocks of your own as integrations"),
+            versions: yes("As variants of a site"),
+            languages: yes("As variants of a site. Translation by AI takes credits"),
+            blog: part("Entries of a changelog"),
+            editor: yes("With change requests and reviews"),
+            search: yes("Run by GitBook"),
+            openapi: yes("With a playground"),
+            code: no("Nothing in its docs"),
+            links: paid("Its agent mends them in Ultimate"),
+            cards: part("One picture that you set for the site"),
+            redirects: paid("From Premium"),
+            llms: yes("In every site"),
+            mcp: yes("In every site"),
+            ask: paid("From Premium, and each answer takes credits"),
+            hosting: plain("At GitBook"),
+            login: paid("From Ultimate"),
+            license: plain("The part that shows a site is open source under GPL-3.0. The rest is a service"),
+            price: plain("Free for one user. Premium is $$125 and Ultimate $$250 a month for a site, with $$12 for each more user, billed by the year"),
+        },
+        Tool {
+            key: "readme", name: "ReadMe", url: "https://readme.com", what: "A hosted developer hub for APIs",
+            needs: plain("An account"),
+            pages: plain("Its editor, or Markdown and MDX in Git"),
+            components: paid("In React, from Pro"),
+            versions: paid("One is free, more come with Pro"),
+            languages: part("Through Localize and other services. Translation by AI is for Enterprise"),
+            blog: paid("A changelog, from Pro"),
+            editor: yes("Several people at once in Pro"),
+            search: yes("Run by ReadMe"),
+            openapi: yes("With a console that sends requests and fills in the reader's key"),
+            code: no("Nothing in its docs"),
+            links: paid("In Enterprise, and as a preview in Pro"),
+            cards: plain("Its docs don't say"),
+            redirects: paid("From Pro"),
+            llms: yes("In every plan"),
+            mcp: yes("In every plan"),
+            ask: yes("In every plan, with more control in Pro"),
+            hosting: plain("At ReadMe"),
+            login: yes("With a login of your own in every plan, a password in Pro, sign-on in Enterprise"),
+            license: plain("Closed source"),
+            price: plain("Free plan. Pro is $$250 a month, billed by the year. Enterprise on request"),
+        },
+    ]
+}
+
+/// The tool whose page ends in `key`.
+pub fn tool(key: str) -> Option<Tool> {
+    for t in tools() {
+        if t.key == key { return .Some(t.clone()) }
+    }
+    .None
+}
+
+/// What a table says before the words of a fact.
+pub fn has_name(has: Has) -> str {
+    match has {
+        Has.Plain => ""
+        Has.Yes => "Yes"
+        Has.Part => "In part"
+        Has.Plugin => "By plugin"
+        Has.Paid => "Paid plan"
+        Has.No => "No"
+    }
+}
+
+/// An open-source generator of docs, for the overview of them.
+pub struct Generator {
+    name: str,
+    url: str,
+    /// Whether its pages come from source code. The rest make a site from pages somebody writes.
+    from_code: bool,
+    /// What it reads.
+    reads: str,
+    needs: str,
+    license: str,
+    /// The end of the address of its page under `/alternatives`, when there is one.
+    compared: str = "",
+}
+
+/// Generators in the order in which the overview lists them, by name within each kind.
+pub fn generators() -> Vec<Generator> {
+    let all: Vec<Generator> = [
+        Generator { name: "Doxygen", url: "https://www.doxygen.nl", from_code: true, reads: "C++, C, Java, C#, PHP, Python, Fortran and others", needs: "Its program", license: "GPL-2.0" },
+        Generator { name: "Sphinx", url: "https://www.sphinx-doc.org", from_code: true, reads: "Python, with autodoc. C++ and others by extension. Pages are reStructuredText or Markdown", needs: "Python", license: "BSD-2-Clause" },
+        Generator { name: "TypeDoc", url: "https://typedoc.org", from_code: true, reads: "TypeScript", needs: "Node.js", license: "Apache-2.0" },
+        Generator { name: "rustdoc", url: "https://doc.rust-lang.org/rustdoc/", from_code: true, reads: "Rust", needs: "It comes with Rust", license: "MIT or Apache-2.0" },
+        Generator { name: "Bloody", url: "/blood-documentation-generator", from_code: true, reads: "Blood, for pages in the site it builds", needs: "Blood installed, to read the code", license: "MIT" },
+    ]
+    all.push(Generator { name: "Antora", url: "https://antora.org", from_code: false, reads: "AsciiDoc, from several repositories and branches", needs: "Node.js", license: "MPL-2.0" })
+    let own = bloody_tool()
+    all.push(Generator { name: own.name.clone(), url: own.url.clone(), from_code: false, reads: own.pages.say.clone(), needs: own.needs.say.clone(), license: own.license.say.clone() })
+    for key in ["docusaurus", "fumadocs"] { all.push(generator_of(key)) }
+    all.push(Generator { name: "Hugo", url: "https://gohugo.io", from_code: false, reads: "Markdown, AsciiDoc, reStructuredText and others. It makes any kind of site, and a theme makes it docs", needs: "One program, and Asciidoctor and the like for some formats", license: "Apache-2.0" })
+    all.push(generator_of("mkdocs-material"))
+    all.push(Generator { name: "mdBook", url: "https://rust-lang.github.io/mdBook/", from_code: false, reads: "Markdown, as chapters of a book", needs: "One program", license: "MPL-2.0" })
+    for key in ["nextra", "starlight", "vitepress"] { all.push(generator_of(key)) }
+    all.push(Generator { name: "Zensical", url: "https://zensical.org", from_code: false, reads: "Markdown, and the settings of a site made with MkDocs", needs: "Python 3.11", license: "MIT", compared: "mkdocs-material" })
+    all
+}
+
+/// The generator that has a page under `/alternatives`, from the facts in its table.
+priv fn generator_of(key: str) -> Generator {
+    let t = tool(key) ?? bloody_tool()
+    Generator {
+        name: t.name.clone(),
+        url: t.url.clone(),
+        from_code: false,
+        reads: t.pages.say.clone(),
+        needs: t.needs.say.clone(),
+        license: t.license.say.clone(),
+        compared: key.clone(),
+    }
+}

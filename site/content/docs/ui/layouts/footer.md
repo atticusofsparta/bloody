@@ -9,8 +9,8 @@ bloody.ui.footer(site, src, bloody.Spot { url: "/", docs: false })
 ```
 :::
 
-It lists the parts of the site and `Site.links`, without those that are buttons or menus. `Site.footer` is the line under the title. In the docs, that line
-stands alone at the end of each page.
+It lists the parts of the site, then `Site.links` without those that are buttons. The links in a menu are a list of their own.
+`Site.footer` is the line under the title. In the docs, that line stands alone at the end of each page.
 
 ## Keyboard and screen readers
 
