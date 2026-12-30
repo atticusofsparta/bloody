@@ -175,6 +175,13 @@ priv fn move_site(args: Move) -> bloody.migrate.Made needs { std.sys.Fs } fails 
     if made.pages == 0 {
         fail bloody.cli.starter.Trouble { path: folder, why: "has no pages in Markdown that ${if tool == .Other { "could be moved" } else { "${tool.name()} shows" }}; name the folder that holds the docs, and the tool with `--from`" }
     }
+    // Names come from the old project, and none of them may lead out of the new one.
+    let names: Vec<str> = []
+    for one in made.files { names.push(one.path.clone()) }
+    for one in made.copies { names.push(one.to.clone()) }
+    for path in names {
+        if climbs(path) { fail bloody.cli.starter.Trouble { path: path.clone(), why: "leads out of the new site; nothing was written" } }
+    }
     for one in made.files { bloody.cli.starter.write(args.to, one.path, one.text)? }
     for one in made.copies { copy("$folder/${one.from}", args.to, one.to)? }
     for one in made.beside() { bloody.cli.starter.write(args.to, one.path, one.text)? }
@@ -221,6 +228,9 @@ priv fn gather(top: str, folder: str, depth: u64, mut texts: Vec<bloody.File>, m
     }
 }
 
+/// Whether `path` can lead out of the folder it is seen from.
+priv fn climbs(path: str) -> bool { path.starts_with("/") || path.split("/").contains("..") }
+
 /// Copies the file `from` to `name` in the folder `to`.
 priv fn copy(from: str, to: str, name: str) needs { std.sys.Fs } fails { bloody.cli.starter.Trouble } {
     let path = "$to/$name"
@@ -256,6 +266,7 @@ priv fn is_within(inner: str, outer: str) -> bool needs { std.sys.Fs } {
     false
 }
 
+/// Which folder `path` is, also when it is a link to one.
 priv fn folder_number(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
-    try { std.sys.Fs.stat(path)?.file_id() } catch { std.sys.IoError { .. } => Option.None }
+    try { std.sys.Fs.stat("$path/.")?.file_id() } catch { std.sys.IoError { .. } => Option.None }
 }
