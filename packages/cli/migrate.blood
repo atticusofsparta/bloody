@@ -1,0 +1,296 @@
+/// `bloody migrate`: makes a site of the docs that were written for another tool.
+namespace bloody.cli
+
+priv const MIGRATE_USAGE: str = "usage: bloody migrate <folder> [<new folder>] [options]
+
+Reads the docs of another tool in <folder> and writes them as a Bloody site into <new folder>, which
+has to be new or empty (default: the name of <folder> with `-bloody` after it). It changes nothing
+in <folder>. What it could not move is marked in the pages and listed in MIGRATION.md.
+
+It knows Fumadocs, Docusaurus, Mintlify, Nextra, Starlight, VitePress, MkDocs with Material, GitBook
+and mdBook by their settings, and takes any other folder of Markdown as it is.
+
+options:
+  --from TOOL   the tool, when it is not found out: fumadocs, docusaurus, mintlify, nextra, starlight,
+                vitepress, mkdocs, gitbook or markdown
+  --title TEXT  the site's title (default: the one it has)"
+
+/// Folders that hold no docs, only what programs have written or fetched.
+priv const NOT_READ: str = "node_modules .git .hg .svn .next .nuxt .docusaurus .astro .source .turbo .vercel .netlify .cache .venv venv __pycache__ .idea .vscode .blood .bloody coverage"
+
+/// The endings of files that are read as text.
+priv const READ_ENDINGS: str = "md mdx mdoc markdown json yml yaml js jsx ts tsx mjs mts cjs cts css svg toml"
+
+/// The most bytes of a file that is read before it is asked for.
+priv const READ_MOST: u64 = 2000000
+
+/// What the command line asked for.
+priv struct Move {
+    folder: str = ""
+    to: str = ""
+    tool: Option<bloody.migrate.Tool> = .None
+    title: str = ""
+    help: bool = false
+    bad: str = ""
+}
+
+/// Reads what follows `migrate`.
+priv fn parse_move(args: Vec<str>) -> Move {
+    let out = Move {}
+    let words: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        i += 1
+        if arg == "-h" || arg == "--help" {
+            out.help = true
+            return out
+        }
+        if !arg.starts_with("-") {
+            words.push(arg)
+            continue
+        }
+        let eq = arg.find("=") ?? arg.len()
+        let name = arg[0..eq].clone()
+        if name != "--from" && name != "--title" {
+            out.bad = "unknown option `$name`"
+            return out
+        }
+        let value = if eq < arg.len() { arg[eq + 1..].clone() } else if i < args.len() { args[i].clone() } else { "" }
+        if eq == arg.len() { i += 1 }
+        if value.len() == 0 {
+            out.bad = "$name needs a value"
+            return out
+        }
+        if name == "--title" {
+            out.title = value
+            continue
+        }
+        out.tool = bloody.migrate.Tool.of(value)
+        if out.tool is .None {
+            let names: Vec<str> = []
+            for one in bloody.migrate.TOOLS { names.push(one.0.clone()) }
+            let meant = bloody.nearest(value, names)
+            out.bad = if meant.len() > 0 { "`--from $value` is no tool that it knows; did you mean `$meant`?" } else { "`--from $value` is no tool that it knows: ${std.text.join(names, ", ")}" }
+            return out
+        }
+    }
+    if words.len() == 0 {
+        out.bad = "say which folder the docs are in"
+    } else if words.len() > 2 {
+        out.bad = "unexpected `${words[2]}`"
+    } else {
+        out.folder = std.path.normalize(words[0])
+        out.to = if words.len() > 1 { std.path.normalize(words[1]) } else if out.folder == "." { "../docs-bloody" } else { "${leaf(out.folder)}-bloody" }
+    }
+    out
+}
+
+/// The name of the folder at `path`, or `docs` for one that is named by dots.
+priv fn leaf(path: str) -> str {
+    let name = path[(path.rfind("/") ?? 0)..].clone().replace("/", "")
+    if name.len() == 0 || name.starts_with(".") { "docs" } else { name }
+}
+
+/// Moves the docs that `words`, what follows `migrate`, name.
+priv fn migrate(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let args = parse_move(words)
+    if args.help {
+        std.sys.Stdio.write_out("$MIGRATE_USAGE\n") ?? ()
+        return 0
+    }
+    if args.bad.len() > 0 {
+        std.sys.Stdio.eprintln("bloody: ${args.bad}\n\n$MIGRATE_USAGE")
+        return 2
+    }
+    let made = try { move_site(args)? } catch {
+        bloody.cli.starter.Trouble { path, why } => {
+            std.sys.Stdio.eprintln("bloody: $path: $why")
+            return 1
+        }
+    }
+    std.sys.Stdio.eprintln("bloody: ${told_of(made, args.to)}")
+    0
+}
+
+/// What to say of the site that was written to `folder`.
+priv fn told_of(made: bloody.migrate.Made, folder: str) -> str {
+    let pages = if made.pages == 1 { "1 page" } else { "${made.pages} pages" }
+    let left = if made.left.len() == 0 && made.lost.len() == 0 { "Everything was moved." } else if made.left.len() == 0 { "" } else if made.left.len() == 1 { "1 place needs a look." } else { "${made.left.len()} places need a look." }
+    let lost = if made.lost.len() == 0 { "" } else if made.lost.len() == 1 { " 1 link led nowhere." } else { " ${made.lost.len()} links led nowhere." }
+    "moved $pages from ${made.tool.name()} to $folder.${if left.len() > 0 { " $left" } else { "" }}$lost MIGRATION.md there lists what is
+left to do, and what is different now. To see the site:
+
+  cd $folder
+  bloody check
+  bloody dev"
+}
+
+/// Writes the site that `args` ask for.
+priv fn move_site(args: Move) -> bloody.migrate.Made needs { std.sys.Fs } fails { bloody.cli.starter.Trouble } {
+    let folder = args.folder.clone()
+    if !bloody.cli.starter.exists(folder) { fail bloody.cli.starter.Trouble { path: folder, why: "not found" } }
+    if is_within(args.to, folder) {
+        fail bloody.cli.starter.Trouble { path: args.to.clone(), why: "is in the folder that is read; name a new folder beside it, since nothing is written there" }
+    }
+    bloody.cli.starter.needs_room(args.to)?
+    let texts: Vec<bloody.File> = []
+    let others: Vec<str> = []
+    gather(folder, "", 0, mut texts, mut others)?
+    let given = bloody.migrate.Given.new(texts, others)
+    let (tool, root) = (bloody.migrate.Tool.Other, "")
+    if bloody.migrate.detect(given) is .Some(found) {
+        tool = found.0
+        root = found.1.clone()
+    }
+    if args.tool is .Some(named) {
+        if named != tool { root = "" }
+        tool = named
+    }
+    let redirects = false
+    for one in bloody.settings.settings(.Site) {
+        if one.name == "redirects" { redirects = true }
+    }
+    let options = bloody.migrate.Options { title: args.title.clone(), redirects }
+    let made = bloody.migrate.site(given, tool, root, options)
+    // Code that pages show is asked for by name, and what it needs in turn too.
+    let round: u64 = 0
+    while made.wants.len() > 0 && round < 8 {
+        round += 1
+        let files = given.files.clone()
+        let rest: Vec<str> = []
+        for name in given.others {
+            if !made.wants.contains(name) { rest.push(name.clone()) }
+        }
+        let read: u64 = 0
+        for name in made.wants {
+            let text = try { bloody.cli.starter.read("$folder/$name")? } catch { bloody.cli.starter.Trouble { .. } => continue }
+            files.push(bloody.File { path: name.clone(), text })
+            read += 1
+        }
+        if read == 0 { break }
+        given = bloody.migrate.Given.new(files, rest)
+        made = bloody.migrate.site(given, tool, root, options)
+    }
+    if made.pages == 0 {
+        fail bloody.cli.starter.Trouble { path: folder, why: "has no pages in Markdown that ${if tool == .Other { "could be moved" } else { "${tool.name()} shows" }}; name the folder that holds the docs, and the tool with `--from`" }
+    }
+    for one in made.files { bloody.cli.starter.write(args.to, one.path, one.text)? }
+    for one in made.copies { copy("$folder/${one.from}", args.to, one.to)? }
+    let content = content_folder(made)
+    bloody.cli.starter.write(args.to, ".gitignore", "/out/\n")?
+    bloody.cli.starter.write(args.to, "README.md", README.replace("@TITLE@", made.title).replace("content/docs", content))?
+    bloody.cli.starter.write(args.to, "AGENTS.md", agents_text(made, content))?
+    made
+}
+
+/// The folder of the pages of `made`.
+priv fn content_folder(made: bloody.migrate.Made) -> str {
+    for one in made.files {
+        if one.path.starts_with("content/docs/") && one.path.ends_with(".md") { return if one_base(made) { "content/docs" } else { "content" } }
+    }
+    "content"
+}
+
+/// Whether the settings of `made` keep the usual folder of the content.
+priv fn one_base(made: bloody.migrate.Made) -> bool {
+    for one in made.files {
+        if one.path == bloody.settings.FILE { return !one.text.contains("\n  \"content\": ") }
+    }
+    true
+}
+
+/// What agents are told about a site, with a page that this one has.
+priv fn agents_text(made: bloody.migrate.Made, content: str) -> str {
+    let page = ""
+    for one in made.files {
+        if !one.path.starts_with("$content/") || !one.path.ends_with(".md") || one.path.contains("/_") || one.path.contains("(") || one.path.ends_with("/index.md") { continue }
+        let near = one.path[content.len() + 1..].clone()
+        // One in a folder says more.
+        if page.len() == 0 || (near.contains("/") && !page.contains("/")) { page = near }
+    }
+    if page.len() == 0 { page = "guides/first.md" }
+    let base = if content == "content/docs" { "/docs" } else { "" }
+    bloody.cli.starter.AGENTS.replace("@TITLE@", made.title)
+        .replace("`content/docs/guides/first.md` is at `/docs/guides/first`", "`$content/$page` is at `$base/${page[0..page.len() - 3]}`")
+        .replace("content/docs", content)
+}
+
+/// Adds the files in `folder` of the project at `top`: texts with what they say, others by name.
+priv fn gather(top: str, folder: str, depth: u64, mut texts: Vec<bloody.File>, mut others: Vec<str>) needs { std.sys.Fs } fails { bloody.cli.starter.Trouble } {
+    let here = if folder.len() > 0 { "$top/$folder" } else { top.clone() }
+    let entries = try { std.sys.Fs.list(here)? } catch {
+        std.sys.IoError { kind, path: _ } => {
+            if depth > 0 { return }
+            fail bloody.cli.starter.Trouble { path: here, why: if kind is .NotDir { "is a file; name the folder that holds the docs" } else { "could not be read" } }
+        }
+    }
+    entries.sort_by { a, b => std.text.cmp(a.name, b.name) }
+    for entry in entries {
+        let name = if folder.len() > 0 { "$folder/${entry.name}" } else { entry.name.clone() }
+        if entry.kind is .Dir {
+            // What a tool has built is not what it was built from.
+            let built = depth < 2 && (entry.name == "build" || entry.name == "dist" || entry.name == "out" || entry.name == "target") && !bloody.cli.starter.exists("$top/$name/index.md")
+            if built || depth > 30 || NOT_READ.split(" ").contains(entry.name) { continue }
+            gather(top, name, depth + 1, mut texts, mut others)?
+            continue
+        }
+        if !(entry.kind is .File) {
+            // A link leads out of the project, or round in a circle.
+            if entry.kind is .Symlink && bloody.cli.starter.exists("$top/$name/.") { continue }
+        }
+        let ending = entry.name[(entry.name.rfind(".") ?? entry.name.len())..].clone().replace(".", "")
+        let lock = entry.name == "package-lock.json" || entry.name.ends_with(".min.js") || entry.name.ends_with(".min.css") || entry.name.ends_with(".d.ts")
+        let small = try { std.sys.Fs.stat("$top/$name")?.len <= READ_MOST } catch { std.sys.IoError { .. } => false }
+        if lock || !small || !READ_ENDINGS.split(" ").contains(ending) {
+            others.push(name)
+            continue
+        }
+        let text = try { bloody.cli.starter.read("$top/$name")? } catch {
+            bloody.cli.starter.Trouble { .. } => {
+                others.push(name)
+                continue
+            }
+        }
+        texts.push(bloody.File { path: name, text })
+    }
+}
+
+/// Copies the file `from` to `name` in the folder `to`.
+priv fn copy(from: str, to: str, name: str) needs { std.sys.Fs } fails { bloody.cli.starter.Trouble } {
+    let path = "$to/$name"
+    try {
+        std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0])?
+        let bytes = std.sys.Fs.read(from)?
+        std.sys.Fs.write_atomic(path, bytes)?
+    } catch {
+        std.sys.IoError { path: _, .. } => fail bloody.cli.starter.Trouble { path: from.clone(), why: "could not be copied" },
+    }
+}
+
+/// Whether the folder `inner`, which need not be there yet, is `outer` or somewhere in it.
+priv fn is_within(inner: str, outer: str) -> bool needs { std.sys.Fs } {
+    let .Some(there) = folder_number(outer) else { return false }
+    let path = inner.clone()
+    // The folders above it: by its name while that has any, and then by dots.
+    for _ in 0..64 {
+        if folder_number(path) is .Some(id) {
+            if id == there { return true }
+            let up = "$path/.."
+            if folder_number(up) is .Some(above) {
+                if above == id { return false }
+            } else {
+                return false
+            }
+            path = up
+        } else {
+            let slash = path.rfind("/") ?? 0
+            path = if slash > 0 { path[0..slash].clone() } else if path.starts_with("/") { "/" } else { "." }
+        }
+    }
+    false
+}
+
+priv fn folder_number(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.file_id() } catch { std.sys.IoError { .. } => Option.None }
+}
