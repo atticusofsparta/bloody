@@ -1,0 +1,97 @@
+/// Links, references, images and the other macros of a page in AsciiDoc.
+namespace bloody.markdown
+
+/// What a link to another site has besides its address.
+priv const ADOC_AWAY: str = " target=\"_blank\" rel=\"noreferrer noopener\""
+
+test "addresses, and the text of a link" {
+    assert misses([
+        ("See https://asciidoctor.org for more.", "See <a href=\"https://asciidoctor.org\"$ADOC_AWAY>https://asciidoctor.org</a> for more."),
+        ("(https://example.org).", "(<a href=\"https://example.org\"$ADOC_AWAY>https://example.org</a>)."),
+        ("https://example.org, or <https://example.org/a>.", "<a href=\"https://example.org\"$ADOC_AWAY>https://example.org</a>, or <a href=\"https://example.org/a\"$ADOC_AWAY>https://example.org/a</a>."),
+        ("\\https://example.org stays", "https://example.org stays"),
+        (":hide-uri-scheme:\n\nhttps://asciidoctor.org", "<a href=\"https://asciidoctor.org\"$ADOC_AWAY>asciidoctor.org</a>"),
+        ("Chat at https://chat.asciidoc.org[*AsciiDoc Zulip*].", "Chat at <a href=\"https://chat.asciidoc.org\"$ADOC_AWAY><strong>AsciiDoc Zulip</strong></a>."),
+        ("https://example.org[Discuss,role=external,window=_blank]", "<a href=\"https://example.org\" class=\"external\"$ADOC_AWAY>Discuss</a>"),
+        ("https://example.org[Google, DuckDuckGo, Ecosia,role=teal]", "<a href=\"https://example.org\"$ADOC_AWAY class=\"teal\">Google</a>"),
+        ("https://example.org[\"Google, DuckDuckGo, Ecosia\",role=teal]", "<a href=\"https://example.org\"$ADOC_AWAY class=\"teal\">Google, DuckDuckGo, Ecosia</a>"),
+        ("https://example.org[1=2 posts]", "<a href=\"https://example.org\"$ADOC_AWAY>1=2 posts</a>"),
+        ("link:https://example.org/a%20b[a^]", "<a href=\"https://example.org/a%20b\"$ADOC_AWAY>a</a>"),
+        ("link:report.pdf[Get Report]", "<a href=\"/docs/report.pdf\">Get Report</a>"),
+        ("link:++https://example.org/now_this__link_works.html++[]", "<a href=\"https://example.org/now_this__link_works.html\"$ADOC_AWAY>https://example.org/now_this__link_works.html</a>"),
+        ("mailto:join@discuss.example.org[Subscribe]", "<a href=\"mailto:join@discuss.example.org\">Subscribe</a>"),
+        ("mailto:join@discuss.example.org[Subscribe,Subscribe me,I want to]", "<a href=\"mailto:join@discuss.example.org?subject=Subscribe%20me&amp;body=I%20want%20to\">Subscribe</a>"),
+        ("Write to help@example.org.", "Write to <a href=\"mailto:help@example.org\">help@example.org</a>."),
+        ("`https://example.org` and \\help@example.org", "<code><a href=\"https://example.org\"$ADOC_AWAY>https://example.org</a></code> and help@example.org"),
+    ]) == ""
+}
+
+test "references in the page read as what they lead to" {
+    let page = adoc_html("[#start]\n== Set it _up_\n\nSee <<start>>, <<start,here>>, xref:start[], xref:#start[there], <<_set_it_up>> and <<Set it up>>.\n")
+    assert page.contains("<a href=\"#start\">Set it <em>up</em></a>, <a href=\"#start\">here</a>, <a href=\"#start\">Set it <em>up</em></a>, <a href=\"#start\">there</a>")
+    let named = adoc_html("== Set it up\n\nSee <<_set_it_up>> and <<Set it up>>.\n\n[[box,The box]]\nA paragraph, [[spot]]here.\n\n<<box>> <<spot,x>>\n")
+    assert named.contains("See <a href=\"#set-it-up\">Set it up</a> and <a href=\"#set-it-up\">Set it up</a>.")
+    assert named.contains("<a href=\"#box\">The box</a> <a href=\"#spot\">x</a>") && named.contains("<span id=\"spot\"></span>here")
+    let counted = adoc_html(":xrefstyle: short\n\nSee <<cat>> and xref:cat[xrefstyle=full].\n\n.A cat\n[#cat]\nimage::cat.png[]\n")
+    assert counted.contains("<a href=\"#cat\">Figure 1</a> and <a href=\"#cat\">Figure 1, \u{201C}A cat\u{201D}</a>")
+}
+
+test "references to other pages have the address of the page and its title" {
+    let opts = Options { file: "guide/page.adoc", base_url: "/docs" }
+    opts.titles.insert("/docs/guide/install", "Install & run")
+    opts.titles.insert("/docs", "Welcome")
+    let html = render("xref:install.adoc[] xref:install.adoc#mac[On a Mac] <<install.adoc#mac,Mac>> xref:../index.adoc[] xref:old.md[Old] link:install.adoc[here] xref:install#_on_linux[Linux]\n", opts).html
+    assert html.contains("<a href=\"/docs/guide/install\">Install &amp; run</a> <a href=\"/docs/guide/install#mac\">On a Mac</a> <a href=\"/docs/guide/install#mac\">Mac</a> <a href=\"/docs\">Welcome</a> <a href=\"/docs/guide/old\">Old</a> <a href=\"/docs/guide/install\">here</a> <a href=\"/docs/guide/install#on-linux\">Linux</a>")
+}
+
+test "a page in Markdown links to one in AsciiDoc" {
+    let opts = Options { file: "guide/page.md", base_url: "/docs" }
+    assert render("[a](install.adoc#mac) [b](../x.asciidoc) [c](y.md)\n", opts).html.trim() == "<p><a href=\"/docs/guide/install#mac\">a</a> <a href=\"/docs/x\">b</a> <a href=\"/docs/guide/y\">c</a></p>"
+}
+
+test "images in a line and alone" {
+    assert misses([
+        ("Press image:play.png[] to start.", "Press <img src=\"/docs/play.png\" alt=\"play\" loading=\"lazy\" decoding=\"async\" data-zoom> to start."),
+        ("\\image:a.png[]", "image:a.png[]"),
+    ]) == ""
+    assert adoc_html("image:https://example.org/a.svg[Logo,32,24,role=x,title=Hi]").contains("<span class=\"x\"><img src=\"https://example.org/a.svg\" alt=\"Logo\" title=\"Hi\" width=\"32\" height=\"24\"")
+    assert adoc_html("image:a.png[link=https://example.org]").contains("<a href=\"https://example.org\"$ADOC_AWAY><img src=\"/docs/a.png\" alt=\"a\"")
+    let shown = adoc_html(":imagesdir: pictures\n\n.A mountain at sunset\n[#sunset,link=https://example.org]\nimage::sun_set-1.jpg[Sunset,300,200]\n")
+    assert shown.contains("src=\"/docs/pictures/sun_set-1.jpg\"") && shown.contains("alt=\"Sunset\"") && shown.contains("width=\"300\"") && shown.contains("Figure 1. A mountain at sunset") && shown.contains("id=\"sunset\"") && shown.contains("<a href=\"https://example.org\"")
+    assert adoc_html("image::sun_set-1.jpg[]\n").contains("alt=\"sun set 1\"")
+}
+
+test "keys, buttons, menus and icons" {
+    assert misses([
+        ("Press btn:[OK].", "Press <strong class=\"bd-btn\">OK</strong>."),
+        ("menu:File[Save]", "<span class=\"bd-menu-path\"><strong>File</strong> \u{203A} <strong>Save</strong></span>"),
+        ("menu:View[Zoom > Reset]", "<span class=\"bd-menu-path\"><strong>View</strong> \u{203A} <strong>Zoom</strong> \u{203A} <strong>Reset</strong></span>"),
+        ("\"File > Save\"", "<span class=\"bd-menu-path\"><strong>File</strong> \u{203A} <strong>Save</strong></span>"),
+        ("\\btn:[OK]", "btn:[OK]"),
+    ]) == ""
+    let keys = bloody.html.strip_tags(adoc_html("kbd:[F11] kbd:[Ctrl+Alt+N] kbd:[Ctrl,T] kbd:[Ctrl + +]"))
+    assert keys == "F11 Ctrl+Alt+N Ctrl+T Ctrl++"
+    assert adoc_text_html("icon:nothing-like-this[]") == "nothing-like-this"
+}
+
+test "footnotes" {
+    let html = adoc_html("One.footnote:[Clarification about this.] Two.footnote:disclaimer[Opinions are _my_ own.] Three.footnote:disclaimer[]\n")
+    assert html.contains("href=\"#fn-1\"") && html.contains("href=\"#fn-2\"") && html.contains("Clarification about this.") && html.contains("Opinions are <em>my</em> own.")
+    assert html.split("href=\"#fn-2\"").len() == 3 && html.split("<li id=\"fn-").len() == 3
+    let page = render("A.\n\nOne.footnote:nope[]\n", Options { file: "a.adoc" })
+    assert page.problems.len() == 1 && page.problem_lines[0] == 3 && page.problems[0].contains("There is no footnote `nope`")
+}
+
+test "index terms are shown or left out" {
+    assert misses([
+        ("The Lady of the Lake, ((Arthur)), was king. (((knight, Knight of the Round Table, Lancelot)))", "The Lady of the Lake, Arthur, was king. "),
+        ("indexterm:[knight, x]I am indexterm2:[Galahad].", "I am Galahad."),
+    ]) == ""
+}
+
+test "a macro that is not known is said and shown" {
+    let page = render("Text.\n\nSee foo:bar[baz] here.\n", Options { file: "a.adoc" })
+    assert page.html.contains("foo:bar[baz]") && page.warnings.len() == 1 && page.warnings[0].line == 3 && page.warnings[0].text.contains("There is no macro `foo:`")
+    // Text with a colon and brackets is common, and no macro.
+    assert render("Note: [x] and a:[b], 10:30[am]\n", Options { file: "a.adoc" }).warnings.len() == 0
+}
