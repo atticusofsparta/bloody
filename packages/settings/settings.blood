@@ -20,6 +20,9 @@ pub enum Group {
     Openapi
     Serve
     Publisher
+    Crawlers
+    CrawlerRule
+    Redirect
 }
 
 /// What a setting takes.
@@ -75,19 +78,25 @@ pub fn settings(group: Group) -> Vec<Setting> {
         .Openapi => openapi_settings()
         .Serve => serve_settings()
         .Publisher => publisher_settings()
+        .Crawlers => crawlers_settings()
+        .CrawlerRule => crawler_rule_settings()
+        .Redirect => redirect_settings()
     }
 }
 
 priv fn site_settings() -> Vec<Setting> {
     [
         Setting { name: "title", kind: .Text, usual: "\"Docs\"", about: "The site's name: in the header, after the name of each page in the browser's tab, and in link previews, feeds and `llms.txt`." },
+        Setting { name: "titleTemplate", kind: .Text, about: "How the title of a page reads in the browser's tab and in search results, with `%s` for its own: `%s | My project`. Without it, `%s - ` and the site's title. The home page has the site's title alone, and a page with a `searchTitle` has that." },
         Setting { name: "description", kind: .Text, about: "What the site is about, in a sentence: for search engines, feeds and `llms.txt`." },
         Setting { name: "origin", kind: .Text, about: "Where the finished site is hosted, such as `https://example.com`, without a final slash. Social cards, the sitemap and canonical addresses need it." },
         Setting { name: "root", kind: .Text, about: "The folder of its host that the site is in, such as `/my-project`. Leave it out for a site at the top of its host." },
+        Setting { name: "trailingSlash", kind: .Flag, usual: "false", about: "Whether the host serves pages at addresses with a slash at the end. Canonical addresses and the sitemap then have one too, so that they name no address that leads on to another." },
         Setting { name: "github", kind: .Text, about: "The project's repository, such as `https://github.com/owner/name`. Shown as an icon." },
         Setting { name: "logo", kind: .Content { ending: ".svg", sign: "<svg" }, about: "The site's mark, drawn beside its title: an SVG file such as `logo.svg`, or the SVG itself. Its place is seen from the settings file. It is drawn 20 pixels high, and a shape filled with `currentColor` follows light and dark." },
         Setting { name: "favicon", kind: .Texts { words: "" }, about: "The site's icon in tabs and bookmarks, from the public folder: `/favicon.svg`. With several, browsers take the one that suits them, and phones a `.png` with `apple` in its name." },
-        Setting { name: "image", kind: .Text, about: "The picture that chats and social networks show beside a link to the site, such as `/card.png` from the public folder." },
+        Setting { name: "image", kind: .Text, about: "The picture that chats and social networks show beside a link to the site, such as `/card.png` from the public folder. 1200 by 630 pixels suit all of them." },
+        Setting { name: "imageAlt", kind: .Text, about: "What that picture shows, for readers who cannot see it." },
         Setting { name: "links", kind: .Parts { group: .Link }, about: "Links in the header and the sidebar." },
         Setting { name: "tabs", kind: .Parts { group: .Tab }, about: "The sections readers switch between, for a site whose sections are not its root folders." },
         Setting { name: "theme", kind: .Part { group: .Theme }, about: "The layout, the colors, the typefaces and the parts of the pages." },
@@ -103,6 +112,9 @@ priv fn site_settings() -> Vec<Setting> {
         Setting { name: "math", kind: .Flag, usual: "false", about: "Reads `$$...$$` and `$$$$...$$$$` in pages as formulas in LaTeX." },
         Setting { name: "feeds", kind: .Parts { group: .Feed, short: "path" }, about: "Feeds of the site's newest pages, for feed readers." },
         Setting { name: "publisher", kind: .Part { group: .Publisher }, about: "Who publishes the site. Search engines read it as the author and the publisher of every page." },
+        Setting { name: "structuredData", kind: .Content { ending: ".json", sign: "{" }, about: "What else the home page tells search engines about the site in the words of schema.org, such as a `SoftwareApplication`: a file such as `site-data.json`, or the JSON-LD itself. Say only what the page shows." },
+        Setting { name: "crawlers", kind: .Part { group: .Crawlers }, about: "What search engines and the programs of others may read and show, for `robots.txt` and the robots tag of every page." },
+        Setting { name: "redirects", kind: .Parts { group: .Redirect }, about: "Addresses that lead elsewhere, for pages that moved. A page can also name its old addresses itself, with `redirectFrom`." },
         Setting { name: "docsSkill", kind: .Flag, usual: "true", about: "Gives the site a skill that tells agents where its docs are and how to read them, at `/skill.md`. It needs `origin` and `description`." },
         Setting { name: "skills", kind: .Text, about: "A folder of skills for agents, such as `skills`, that the site hands out: one folder with a `SKILL.md` for each. Everything in it is published." },
         Setting { name: "serve", kind: .Part { group: .Serve }, about: "What `bloody serve` answers besides pages and files." },
@@ -226,6 +238,32 @@ priv fn publisher_settings() -> Vec<Setting> {
     ]
 }
 
+priv fn crawlers_settings() -> Vec<Setting> {
+    [
+        Setting { name: "index", kind: .Flag, usual: "true", about: "Whether search engines may list the site. With `false`, for a preview or a site that is not public yet, every page asks them to leave it out. `bloody build --noindex` does so for one build." },
+        Setting { name: "training", kind: .Flag, usual: "true", about: "Whether crawlers that gather text to train AI models may read the site. With `false`, `robots.txt` turns away those whose makers say that this is what they do, and still lets in the ones that search or that fetch a page for a reader." },
+        Setting { name: "robots", kind: .Text, about: "Rules for every page without its own `robots`, such as `max-snippet:50, noarchive`." },
+        Setting { name: "rules", kind: .Parts { group: .CrawlerRule }, about: "What one crawler may read, or with the name `*`, all that have no rule of their own." },
+        Setting { name: "lines", kind: .Texts { words: "" }, about: "More lines for the end of `robots.txt`, as they are." },
+    ]
+}
+
+priv fn crawler_rule_settings() -> Vec<Setting> {
+    [
+        Setting { name: "name", kind: .Text, needed: true, about: "The crawler's name as it stands in `robots.txt`, such as `GPTBot`, or `*`." },
+        Setting { name: "allow", kind: .Texts { words: "" }, about: "The start of addresses that it may read all the same, such as `/docs/`." },
+        Setting { name: "disallow", kind: .Texts { words: "" }, about: "The start of addresses that it may not read: `/` for all." },
+    ]
+}
+
+priv fn redirect_settings() -> Vec<Setting> {
+    [
+        Setting { name: "from", kind: .Text, needed: true, about: "The old address, from the top of the site: `/old`. With `/*` at its end, such as `/blog/*`, also every one under it." },
+        Setting { name: "to", kind: .Text, needed: true, about: "Where it leads: an address on the site or a whole one elsewhere. In one for `/blog/*`, a `*` stands for what comes after `/blog/`." },
+        Setting { name: "permanent", kind: .Flag, usual: "true", about: "Whether it leads there for good, with the status `308`. With `false` the status is `307`, and search engines keep the old address." },
+    ]
+}
+
 priv fn serve_settings() -> Vec<Setting> {
     [
         Setting { name: "mcp", kind: .Texts { words: "" }, usual: "[\"/mcp\", \"/api/mcp\"]", about: "The addresses of the MCP server, where agents search and read the docs. Written without `root`, as every address on the site. Agents are told of the first. An empty list turns it off." },
@@ -236,7 +274,7 @@ priv fn serve_settings() -> Vec<Setting> {
 
 /// Settings that other tools have and this file does not, by their names in lower case, each with what
 /// to write here. They are looked for at the top of the file.
-priv const ELSEWHERE: [(str, str); 25] = [
+priv const ELSEWHERE: [(str, str); 29] = [
     ("name", "the site's name is `title`"),
     ("tagline", "that is `description`"),
     ("url", "where the site is hosted is `origin`"),
@@ -262,6 +300,10 @@ priv const ELSEWHERE: [(str, str); 25] = [
     ("scripts", "a script is written into `head`, as HTML"),
     ("integrations", "the script of a service is written into `head`, as HTML"),
     ("variables", "that is `vars`"),
+    ("noindex", "that belongs in `crawlers`: `\"crawlers\": { \"index\": false }`"),
+    ("robots", "that belongs in `crawlers`: `\"crawlers\": { \"robots\": \"noarchive\" }`"),
+    ("jsonld", "that is `structuredData`"),
+    ("ogimage", "that is `image`"),
 ]
 
 /// What to write in place of the setting `name` of another tool, or empty.

@@ -14,6 +14,10 @@
       "default": "Docs",
       "type": "string"
     },
+    "titleTemplate": {
+      "description": "How the title of a page reads in the browser's tab and in search results, with %s for its own: %s | My project. Without it, %s -  and the site's title. The home page has the site's title alone, and a page with a searchTitle has that.",
+      "type": "string"
+    },
     "description": {
       "description": "What the site is about, in a sentence: for search engines, feeds and llms.txt.",
       "type": "string"
@@ -25,6 +29,11 @@
     "root": {
       "description": "The folder of its host that the site is in, such as /my-project. Leave it out for a site at the top of its host.",
       "type": "string"
+    },
+    "trailingSlash": {
+      "description": "Whether the host serves pages at addresses with a slash at the end. Canonical addresses and the sitemap then have one too, so that they name no address that leads on to another.",
+      "default": false,
+      "type": "boolean"
     },
     "github": {
       "description": "The project's repository, such as https://github.com/owner/name. Shown as an icon.",
@@ -49,7 +58,11 @@
       ]
     },
     "image": {
-      "description": "The picture that chats and social networks show beside a link to the site, such as /card.png from the public folder.",
+      "description": "The picture that chats and social networks show beside a link to the site, such as /card.png from the public folder. 1200 by 630 pixels suit all of them.",
+      "type": "string"
+    },
+    "imageAlt": {
+      "description": "What that picture shows, for readers who cannot see it.",
       "type": "string"
     },
     "links": {
@@ -218,6 +231,36 @@
       "allOf": [
         {
           "$ref": "#/definitions/publisher"
+        }
+      ]
+    },
+    "structuredData": {
+      "description": "What else the home page tells search engines about the site in the words of schema.org, such as a SoftwareApplication: a file such as site-data.json, or the JSON-LD itself. Say only what the page shows.",
+      "type": "string"
+    },
+    "crawlers": {
+      "description": "What search engines and the programs of others may read and show, for robots.txt and the robots tag of every page.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/crawlers"
+        }
+      ]
+    },
+    "redirects": {
+      "description": "Addresses that lead elsewhere, for pages that moved. A page can also name its old addresses itself, with redirectFrom.",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/redirect"
+        },
+        {
+          "type": "array",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/redirect"
+              }
+            ]
+          }
         }
       ]
     },
@@ -817,6 +860,122 @@
       },
       "required": [
         "name"
+      ]
+    },
+    "crawlers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "description": "Whether search engines may list the site. With false, for a preview or a site that is not public yet, every page asks them to leave it out. bloody build --noindex does so for one build.",
+          "default": true,
+          "type": "boolean"
+        },
+        "training": {
+          "description": "Whether crawlers that gather text to train AI models may read the site. With false, robots.txt turns away those whose makers say that this is what they do, and still lets in the ones that search or that fetch a page for a reader.",
+          "default": true,
+          "type": "boolean"
+        },
+        "robots": {
+          "description": "Rules for every page without its own robots, such as max-snippet:50, noarchive.",
+          "type": "string"
+        },
+        "rules": {
+          "description": "What one crawler may read, or with the name *, all that have no rule of their own.",
+          "anyOf": [
+            {
+              "$ref": "#/definitions/crawlerRule"
+            },
+            {
+              "type": "array",
+              "items": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/crawlerRule"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "lines": {
+          "description": "More lines for the end of robots.txt, as they are.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "crawlerRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "description": "The crawler's name as it stands in robots.txt, such as GPTBot, or *.",
+          "type": "string"
+        },
+        "allow": {
+          "description": "The start of addresses that it may read all the same, such as /docs/.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        },
+        "disallow": {
+          "description": "The start of addresses that it may not read: / for all.",
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "redirect": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "description": "The old address, from the top of the site: /old. With /* at its end, such as /blog/*, also every one under it.",
+          "type": "string"
+        },
+        "to": {
+          "description": "Where it leads: an address on the site or a whole one elsewhere. In one for /blog/*, a * stands for what comes after /blog/.",
+          "type": "string"
+        },
+        "permanent": {
+          "description": "Whether it leads there for good, with the status 308. With false the status is 307, and search engines keep the old address.",
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "from",
+        "to"
       ]
     },
     "labels": {

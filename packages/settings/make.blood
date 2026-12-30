@@ -6,14 +6,17 @@ priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
     let lang = text_at(root, "lang", "en")
     let site = bloody.Site {
         title: text_at(root, "title", "Docs"),
+        title_template: text_at(root, "titleTemplate"),
         theme: bloody.ui.with(theme_of(value_at(root, "theme"))),
         description: text_at(root, "description"),
         origin: text_at(root, "origin"),
         root: text_at(root, "root"),
+        trailing_slash: flag_at(root, "trailingSlash", false),
         github: text_at(root, "github"),
         logo: content_at(root, "logo", ".svg", files),
         favicon: texts_at(root, "favicon"),
         image: text_at(root, "image"),
+        image_alt: text_at(root, "imageAlt"),
         links: links_of(root, "links"),
         tabs: tabs_of(root, "tabs"),
         banner: content_at(root, "banner", ".html", files),
@@ -23,6 +26,8 @@ priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
         lang: lang.clone(),
         labels: labels_of(bloody.Labels.of(lang), value_at(root, "labels")),
         publisher: publisher_of(value_at(root, "publisher")),
+        structured_data: content_at(root, "structuredData", ".json", files),
+        crawlers: crawlers_of(value_at(root, "crawlers")),
         docs_skill: flag_at(root, "docsSkill", true),
         skills: text_at(root, "skills"),
         serve: serve_of(value_at(root, "serve")),
@@ -38,6 +43,9 @@ priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
     }
     for one in list_at(root, "locales") { site.locales.push(locale_of(one, files)) }
     for one in list_at(root, "feeds") { site.feeds.push(feed_of(one)) }
+    for one in list_at(root, "redirects") {
+        site.redirects.push(bloody.Redirect { from: text_at(one, "from"), to: text_at(one, "to"), permanent: flag_at(one, "permanent", true) })
+    }
     for one in list_at(root, "openapi") {
         let file = short_at(one, "file")
         bloody.openapi.add_text(mut site, file, file_text(files, file), text_at(one, "folder", "api"), openapi_of(one))
@@ -174,6 +182,15 @@ priv fn feed_of(node: Node) -> bloody.Feed {
 priv fn publisher_of(given: Option<Node>) -> bloody.Publisher {
     let .Some(node) = given else { return bloody.Publisher {} }
     bloody.Publisher { name: text_at(node, "name"), url: text_at(node, "url"), logo: text_at(node, "logo") }
+}
+
+priv fn crawlers_of(given: Option<Node>) -> bloody.Crawlers {
+    let .Some(node) = given else { return bloody.Crawlers {} }
+    let out = bloody.Crawlers { index: flag_at(node, "index", true), robots: text_at(node, "robots"), training: flag_at(node, "training", true), lines: texts_at(node, "lines") }
+    for one in list_at(node, "rules") {
+        out.rules.push(bloody.CrawlerRule { name: text_at(one, "name"), allow: texts_at(one, "allow"), disallow: texts_at(one, "disallow") })
+    }
+    out
 }
 
 priv fn serve_of(given: Option<Node>) -> bloody.Serve {
