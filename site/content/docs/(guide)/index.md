@@ -1,5 +1,5 @@
 ---
-title: Bloody
+title: What is Bloody?
 description: An open-source documentation framework and static site generator, built on Blood. Write Markdown, and publish a folder of static files.
 ---
 
