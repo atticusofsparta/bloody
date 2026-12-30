@@ -1,0 +1,314 @@
+/// Reading Mintlify: `docs.json`, or `mint.json` as it was called before.
+namespace bloody.migrate
+
+priv fn read_mintlify(given: Given, root: str) -> Plan {
+    let p = new_plan(.Mintlify, root)
+    let file = first_file(given, root, "docs.json mint.json")
+    let at = read_json(mut p.tree, file, given.text(file) ?? "{}")
+    at = with_refs(mut p, given, at, 0)
+    p.done.push(file.clone())
+    p.title = text_at(p.tree, at, "name")
+    p.description = text_of_any(p.tree, at, "description seo.metatags.og:description metadata.og:description")
+    p.logo = text_of_any(p.tree, at, "logo.light logo")
+    two_logos(mut p, at)
+    p.favicon = text_of_any(p.tree, at, "favicon.light favicon")
+    p.color = text_at(p.tree, at, "colors.primary")
+    p.dark = text_at(p.tree, at, "colors.light")
+    p.banner = plain_text(text_of_any(p.tree, at, "banner.content"))
+    p.statics = [(root.clone(), "/")]
+    p.loose = true
+    let ignored: Vec<str> = []
+    for line in (given.text(joined(root, ".mintignore")) ?? "").split("\n") {
+        let row = line.trim().replace("**", "").replace("*", "")
+        while row.ends_with("/") { row = row[0..row.len() - 1].clone() }
+        if row.starts_with("/") { row = row[1..].clone() }
+        if row.len() > 0 && !row.starts_with("#") { ignored.push(row) }
+    }
+
+    // The languages, whose pages are in folders of their names.
+    let nav = child(p.tree, at, "navigation")
+    for one in list_at(p.tree, nav, "languages") {
+        let code = text_at(p.tree, one, "language")
+        if flag_at(p.tree, one, "default") && p.langs.len() > 0 { p.langs = joined_langs(code, p.langs) } else { add_lang(mut p, code, "") }
+    }
+    // Where the first language is in a folder too, that goes from its addresses.
+    let first = if p.langs.len() > 0 { p.langs[0].0.clone() } else { "" }
+    if first.len() > 0 && count_pages(given, joined(root, first)) == 0 { first = "" }
+
+    p.content = [root.clone()]
+    p.places = [""]
+    for name in files_under(given, root) {
+        let path = if root.len() > 0 { name[root.len() + 1..].clone() } else { name.clone() }
+        let skip = path.starts_with("snippets/") || !is_shown(path) || is_project_file(path) || path == "README.md"
+        for one in ignored {
+            if path == one || path.starts_with("$one/") { skip = true }
+        }
+        if skip { continue }
+        let (lang, near) = lang_of(p, path)
+        if first.len() > 0 && path.starts_with("$first/") { near = path[first.len() + 1..].clone() }
+        let front = add_page(mut p, given, name, lang, "/${url_path(near)}")
+        let last = p.pages.len() - 1
+        p.pages[last].short = text_at(p.tree, front, "sidebarTitle")
+        let tag = text_at(p.tree, front, "tag")
+        if tag.len() == 0 && flag_at(p.tree, front, "deprecated") { tag = "Deprecated" }
+        if tag.len() > 0 { p.pages[last].extra.push(("badge", tag)) }
+        if flag_at(p.tree, front, "hidden") { p.pages[last].hidden = true }
+        let operation = text_of_any(p.tree, front, "openapi api")
+        if operation.len() > 0 {
+            p.left.push(Left { file: name.clone(), line: 1, what: "The page shows `$operation` from the description of the API. The setting `openapi` makes a page for each request of it" })
+        }
+    }
+    if first.len() > 0 { add_move(mut p, "/$first/*", "/*", false) }
+
+    // An API that the settings name.
+    for path in ["api.openapi", "openapi"] {
+        for one in texts_at(p.tree, at, path) { add_api(mut p, given, one) }
+    }
+
+    if kind_of(p.tree, nav) == .List {
+        old_navigation(mut p, given, at, nav)
+    } else if p.langs.len() > 0 {
+        for one in list_at(p.tree, nav, "languages") {
+            let code = text_at(p.tree, one, "language")
+            let items = mint_items(mut p, given, one, if code == p.langs[0].0 { "" } else { code }, 0, false)
+            p.navs.push(Nav { lang: if code == p.langs[0].0 { "" } else { code }, items })
+        }
+    } else {
+        let items = mint_items(mut p, given, nav, "", 0, false)
+        p.navs = [Nav { lang: "", items }]
+    }
+
+    // Those that no part of the sidebar asked for come last.
+    let rest: Vec<Item> = []
+    list_apis(mut p, mut rest)
+    if p.navs.len() > 0 { p.navs[0].items.append_cloned(rest) }
+
+    for one in list_at(p.tree, at, "navbar.links") { add_link(mut p, text_of_any(p.tree, one, "label type"), text_of_any(p.tree, one, "href url"), text_of_any(p.tree, one, "icon type")) }
+    for one in list_at(p.tree, at, "topbarLinks") { add_link(mut p, text_at(p.tree, one, "name"), text_at(p.tree, one, "url"), "") }
+    for path in ["navbar.primary", "topbarCtaButton"] {
+        let one = find(p.tree, at, path)
+        let url = text_of_any(p.tree, one, "href url")
+        if url.len() == 0 { continue }
+        if text_at(p.tree, one, "type") == "github" { p.github = repository_of(url) } else { p.links.push(Named { text: text_of_any(p.tree, one, "label name"), url, button: true }) }
+    }
+    for path in ["footer.socials", "footerSocials"] {
+        for one in items_in(p.tree, find(p.tree, at, path)) {
+            let kind = if kind_of(p.tree, one) == .Text { p.tree.nodes[one].key.clone() } else { text_at(p.tree, one, "type") }
+            let url = if kind_of(p.tree, one) == .Text { text_of(p.tree, one) } else { text_at(p.tree, one, "url") }
+            if kind == "github" && p.github.len() == 0 { p.github = repository_of(url) } else { note(mut p, "The links to social networks in the footer: a footer here is one line of text, the setting `footer`") }
+        }
+    }
+    if list_at(p.tree, at, "footer.links").len() > 0 { note(mut p, "The links of the footer: a footer here is one line of text, the setting `footer`") }
+    for one in list_at(p.tree, at, "redirects") {
+        let temporary = off_at(p.tree, one, "permanent")
+        add_wide_move(mut p, text_at(p.tree, one, "source"), text_at(p.tree, one, "destination"), temporary, file)
+    }
+    for one in items_in(p.tree, find(p.tree, at, "variables")) { p.vars.push((p.tree.nodes[one].key.clone(), text_of(p.tree, one))) }
+    if find(p.tree, at, "integrations") > 0 || find(p.tree, at, "analytics") > 0 { note(mut p, "The services that count visits: their code goes into the setting `head`, as HTML") }
+    p
+}
+
+/// `langs` with `code` at its start.
+priv fn joined_langs(code: str, langs: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [(code.clone(), "")]
+    for one in langs {
+        if one.0 != code { out.push(one.clone()) }
+    }
+    out
+}
+
+/// The value at `at` with the files that `{ "$$ref": "./nav.json" }` names in their places.
+priv fn with_refs(mut p: Plan, given: Given, at: u64, depth: u64) -> u64 {
+    if depth > 8 { return at }
+    for item in items_in(p.tree, at) {
+        let near = text_at(p.tree, item, "$$ref")
+        if near.len() > 0 {
+            let n = p.tree.nodes[item].clone()
+            let file = joined(folder_of(p.tree.files[n.file].clone()), near)
+            if given.text(file) is .Some(text) {
+                p.done.push(file.clone())
+                let there = read_json(mut p.tree, file, text)
+                there = with_refs(mut p, given, there, depth + 1)
+                // It takes the place of the object that names it.
+                let own = p.tree.nodes[there].clone()
+                own.key = n.key.clone()
+                own.next = n.next
+                p.tree.nodes[item] = own
+            } else {
+                p.left.push(Left { file: p.tree.files[n.file].clone(), line: n.line, what: "`$near` is not there" })
+            }
+        } else if kind_of(p.tree, item) == .Object || kind_of(p.tree, item) == .List {
+            let _ = with_refs(mut p, given, item, depth + 1)
+        }
+    }
+    at
+}
+
+/// Notes the description of an API that is a file of the project.
+priv fn add_api(mut p: Plan, given: Given, named: str) {
+    if named.starts_with("http") {
+        note(mut p, "The API is described at `$named`: put that file into the site and name it in the setting `openapi`")
+        return
+    }
+    let file = joined(p.root, if named.starts_with("/") { named[1..].clone() } else { named.clone() })
+    if !given.has(file) { return }
+    for one in p.apis {
+        if one.0 == file { return }
+    }
+    let folder = if p.apis.len() == 0 { "api" } else { without_ending(leaf_of(file)) }
+    // Its own pages have that address already.
+    for page in p.pages {
+        if page.url == "/$folder" || page.url.starts_with("/$folder/") {
+            folder = "$folder-reference"
+            break
+        }
+    }
+    p.apis.push((file, folder))
+    note(mut p, "The pages of the API are made from `${leaf_of(named)}` by the setting `openapi`, and have addresses of their own")
+}
+
+/// The entries that the object `at` of the navigation holds, by whichever of its names. `within` says
+/// that it is in a group.
+priv fn mint_items(mut p: Plan, given: Given, at: u64, lang: str, depth: u64, within: bool) -> Vec<Item> {
+    let out: Vec<Item> = []
+    if depth > 20 { return out }
+    let asked = false
+    for path in ["global.anchors", "global.tabs", "global.dropdowns"] {
+        for one in list_at(p.tree, at, path) {
+            let url = text_at(p.tree, one, "href")
+            if url.len() > 0 { add_link(mut p, text_of_any(p.tree, one, "anchor tab dropdown"), url, text_of_any(p.tree, one, "icon.name icon")) }
+        }
+    }
+    for one in list_at(p.tree, at, "pages") {
+        if kind_of(p.tree, one) == .Object {
+            mint_group(mut p, given, one, lang, depth, within, mut out)
+            continue
+        }
+        let name = text_of(p.tree, one)
+        // A request of the API in place of a page: `GET /users`.
+        if name.contains(" ") {
+            note(mut p, "The sidebar listed requests of the API, such as `$name`: the setting `openapi` makes their pages and lists them")
+            asked = true
+            continue
+        }
+        let page = page_of_url(p, lang, "/${url_path("${joined("", without_page_ending(name))}.md")}")
+        if page > 0 { out.push(page_item(page, "", "")) } else { missing_page(mut p, one, name) }
+    }
+    for path in ["groups", "tabs", "anchors", "dropdowns", "versions", "products", "menu"] {
+        for one in list_at(p.tree, at, path) { mint_group(mut p, given, one, lang, depth, within, mut out) }
+    }
+    for one in texts_at(p.tree, at, "openapi") { add_api(mut p, given, one) }
+    let one = text_at(p.tree, at, "openapi.source")
+    if one.len() > 0 { add_api(mut p, given, one) }
+    if (asked || find(p.tree, at, "openapi") > 0) && lang.len() == 0 { list_apis(mut p, mut out) }
+    out
+}
+
+/// Puts the pages of the APIs that are known by now, and are in no sidebar yet, into this one.
+priv fn list_apis(mut p: Plan, mut out: Vec<Item>) {
+    for one in p.apis {
+        if p.listed.contains(one.1) { continue }
+        p.listed.push(one.1.clone())
+        out.push(Item { sort: .Folder, place: one.1.clone() })
+    }
+}
+
+/// Adds the group, tab, version or whatever the object `at` is.
+priv fn mint_group(mut p: Plan, given: Given, at: u64, lang: str, depth: u64, within: bool, mut out: Vec<Item>) {
+    let name = text_of_any(p.tree, at, "group tab anchor dropdown version product item")
+    let icon = text_of_any(p.tree, at, "icon.name icon")
+    if flag_at(p.tree, at, "hidden") { return }
+    let url = text_at(p.tree, at, "href")
+    let is_group = child(p.tree, at, "group") > 0
+    let items = mint_items(mut p, given, at, lang, depth + 1, within || is_group)
+    if items.len() == 0 {
+        if url.len() > 0 {
+            if is_group { out.push(url_item(p, lang, name, url, icon)) } else { add_link(mut p, name, url, icon) }
+        }
+        return
+    }
+    if is_group {
+        // Those at the top are labels there, and those in them open and close.
+        let first = text_at(p.tree, at, "root")
+        let item = Item { sort: if within { .Folder } else { .Group }, text: name, icon, items, open: flag_at(p.tree, at, "expanded") }
+        if first.len() > 0 { item.page = page_of_url(p, lang, "/$first") }
+        out.push(item)
+        return
+    }
+    out.push(Item { sort: .Folder, text: name, icon, items, root: if child(p.tree, at, "version") > 0 { "version" } else { "true" }, description: text_at(p.tree, at, "description") })
+}
+
+/// The navigation of `mint.json`: a list of groups, and tabs that take those under their address.
+priv fn old_navigation(mut p: Plan, given: Given, at: u64, nav: u64) {
+    // Each group with the first address in it.
+    let groups: Vec<Item> = []
+    for one in items_in(p.tree, nav) {
+        let items: Vec<Item> = []
+        mint_group(mut p, given, one, "", 0, false, mut items)
+        groups.append_cloned(items)
+    }
+    for one in list_at(p.tree, at, "anchors") {
+        let url = text_at(p.tree, one, "url")
+        if url.contains("://") { add_link(mut p, text_at(p.tree, one, "name"), url, text_at(p.tree, one, "icon")) }
+    }
+    let tabs: Vec<Item> = []
+    let starts: Vec<str> = []
+    for path in ["tabs", "anchors"] {
+        for one in list_at(p.tree, at, path) {
+            let url = text_at(p.tree, one, "url")
+            if url.contains("://") {
+                if path == "tabs" { add_link(mut p, text_at(p.tree, one, "name"), url, "") }
+                continue
+            }
+            tabs.push(Item { sort: .Folder, text: text_at(p.tree, one, "name"), icon: text_at(p.tree, one, "icon"), root: "true" })
+            starts.push(bare_url(url))
+        }
+    }
+    let rest: Vec<Item> = []
+    for group in groups {
+        let pages: Vec<u64> = []
+        pages_in(group, mut pages)
+        let found = false
+        if pages.len() > 0 {
+            let url = p.pages[pages[0] - 1].url
+            for i in 0..tabs.len() {
+                if !found && (url == starts[i] || url.starts_with("${starts[i]}/")) {
+                    tabs[i].items.push(group.clone())
+                    found = true
+                }
+            }
+        }
+        if !found { rest.push(group.clone()) }
+    }
+    let all: Vec<Item> = []
+    if tabs.len() > 0 && rest.len() > 0 {
+        let name = text_at(p.tree, at, "primaryTab.name")
+        all.push(Item { sort: .Folder, text: if name.len() > 0 { name } else { "Documentation" }, root: "true", items: rest.clone() })
+    } else {
+        all.append_cloned(rest)
+    }
+    for tab in tabs {
+        if tab.items.len() > 0 { all.push(tab.clone()) }
+    }
+    p.navs = [Nav { lang: "", items: all }]
+}
+
+/// Adds a redirect whose addresses can have names in them: `/old/:slug*` is `/old/*` here.
+priv fn add_wide_move(mut p: Plan, from: str, to: str, temporary: bool, file: str) {
+    if from.len() == 0 || to.len() == 0 { return }
+    let bare = wide_part(from)
+    let there = wide_part(to)
+    if bare.contains(":") || bare.contains("(") || (bare.contains("*") && !bare.ends_with("/*")) || (there.contains(":") && !there.contains("://")) {
+        p.left.push(Left { file: file.clone(), line: 0, what: "The redirect from `$from` to `$to`: only a `*` at the end of an address stands for others here" })
+        return
+    }
+    add_move(mut p, bare, there, temporary)
+}
+
+/// `/old/:slug*` and `/old/:path+` as `/old/*`.
+priv fn wide_part(url: str) -> str {
+    let slash = url.rfind("/") ?? 0
+    let last = url[slash..].clone()
+    if last.starts_with("/:") && (last.ends_with("*") || last.ends_with("+") || last.ends_with(")")) { return "${url[0..slash]}/*" }
+    url.clone()
+}
