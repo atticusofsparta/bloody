@@ -378,6 +378,54 @@ priv fn push_json(mut out: std.bytes.Bytes, t: Tree, at: u64, depth: u64) {
     }
 }
 
+/// Objects whose keys are names that the file gives, and not words of OpenAPI.
+priv const NAMING: str = "properties patternProperties schemas $$defs headers responses parameters examples callbacks paths webhooks pathItems links requestBodies securitySchemes encoding content variables mapping scopes dependentSchemas dependentRequired"
+
+/// Values that are the author's own from there on.
+priv const GIVEN: str = "example default value const enum"
+
+/// Settings of the file's own that the pages show too.
+priv const SHOWN: str = "x-displayName x-codeSamples x-code-samples x-enumDescriptions x-enum-descriptions"
+
+/// The whole file as JSON on one line, for others to read: without comments, which are gone by now, and
+/// without the settings that start with `x-`, which are notes for tools of its author. Those that the
+/// pages show stay.
+priv fn public_json(t: Tree) -> str {
+    let out = std.bytes.Bytes.with_capacity(t.nodes.len() * 24)
+    push_public(mut out, t, 1, true)
+    out.push_byte('\n')
+    out.to_str() ?? ""
+}
+
+/// Appends what is at `at`. With `words`, the keys of an object are those of OpenAPI.
+priv fn push_public(mut out: std.bytes.Bytes, t: Tree, at: u64, words: bool) {
+    let kind = t.nodes[at].kind
+    if kind != .List && kind != .Object {
+        push_json(mut out, t, at, 0)
+        return
+    }
+    out.push_byte(if kind == .Object { '{' } else { '[' })
+    let some = false
+    for n in items_in(t, at) {
+        let key = t.nodes[n].key.clone()
+        let own = kind == .Object && words && key.starts_with("x-")
+        if own && !SHOWN.split(" ").contains(key) { continue }
+        if some { out.push_byte(',') }
+        some = true
+        if kind == .Object {
+            bloody.html.push_json(mut out, key)
+            out.push_byte(':')
+        }
+        if own || (kind == .Object && words && GIVEN.split(" ").contains(key)) {
+            out.push_str(json_at(t, n))
+        } else {
+            // `examples` of a schema is a list of values, and elsewhere an object of named ones.
+            push_public(mut out, t, n, if kind == .Object { !(words && NAMING.split(" ").contains(key) && t.nodes[n].kind == .Object) } else { words })
+        }
+    }
+    out.push_byte(if kind == .Object { '}' } else { ']' })
+}
+
 /// The value at `at` as JSON, indented by two spaces.
 priv fn json_at(t: Tree, at: u64) -> str {
     let out = std.bytes.Bytes.new()

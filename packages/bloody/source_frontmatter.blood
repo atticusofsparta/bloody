@@ -31,6 +31,9 @@ pub struct Frontmatter {
     /// The picture social cards show for the page, in place of the site's: an address, or a file
     /// beside the page or in the public folder.
     pub image: str = ""
+    /// Whether `llms.txt` names the page: `llms: false` leaves it out, and `llms: optional` puts it at the
+    /// end, with what a reader can do without.
+    pub llms: InLlms = .Listed
     /// Every other setting, as it was written, for a theme of your own.
     pub extra: Vec<Attr> = []
 }
@@ -58,7 +61,7 @@ priv enum Setting {
     List(Vec<str>)
 }
 
-priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image date"
+priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image date llms"
 
 /// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter is all
 /// Markdown.
@@ -383,6 +386,14 @@ priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fa
         fm.index = !setting_flag(key, setting, line)?
     } else if key == "image" {
         fm.image = setting_text(key, setting, line)?
+    } else if key == "llms" {
+        let text = setting_text(key, setting, line)?
+        fm.llms = match text {
+            "true" => .Listed
+            "false" => .LeftOut
+            "optional" => .Optional
+            _ => fail BadFrontmatter { line, message: "`$key` should be `true`, `false` or `optional`, not `$text`" }
+        }
     } else if key == "tags" {
         fm.tags = setting_list(setting)
     } else if key == "keywords" {

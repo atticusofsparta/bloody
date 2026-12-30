@@ -20,7 +20,8 @@ commands:
               `bloody serve FOLDER` needs that folder and nothing else
   hosting HOST
               write the rules with which a host sends Markdown to who asks for it:
-              vercel, cloudflare or netlify
+              vercel, cloudflare or netlify. With --mcp, write the function that is
+              the site's MCP server and search there
   eject       turn bloody.json into a program in Blood, for components of your own
   schema      write the JSON Schema of bloody.json, for editors
   help        show this text
@@ -32,6 +33,7 @@ options:
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
   --json           with `check`: print what it found as JSON, for programs
+  --mcp            with `hosting`: write the function and not the rules
   --version        show which release this is
 
 `new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
@@ -56,7 +58,8 @@ commands:
             serve a built site in production, with search and an MCP server
   hosting HOST
             write the rules with which a host sends Markdown to who asks for
-            it: vercel, cloudflare or netlify
+            it: vercel, cloudflare or netlify. With --mcp, write the function
+            that is the site's MCP server and search there
   help      show this text
 
 options:
@@ -66,6 +69,7 @@ options:
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
   --json           with `check`: print what it found as JSON, for programs
+  --mcp            with `hosting`: write the function and not the rules
 
 An option's value can also follow `=`, as in --port=4000.
 ```
@@ -148,6 +152,9 @@ status 0.
 
 Prints the rules with which a host sends the Markdown of a page to a program that asks for it: `bloody hosting vercel`, `cloudflare` or
 `netlify`. It writes no file and says where the rules go. [Deploying](../deploy.md#hosting-rules) has the rest.
+
+With `--mcp` it prints the function that is the site's MCP server and its search for programs on that host, where `bloody serve` does not run.
+[Pages for language models](../language-models.md#on-a-host-for-files) says how to publish it.
 
 ## Exit status
 

@@ -111,6 +111,10 @@ For a second API, call `add` again with another file and another folder.
 The pages are like any others: they are in `llms.txt`, they can be copied as Markdown, and a page beside the folder links to one as
 `./api/list-rules.md`.
 
+The description itself is published too, as JSON, for programs that make a client from it and for agents: the one of the API at `/docs/api` is at
+`/docs/api.json`. The first page links to it, and so do `llms.txt` and `/.well-known/api-catalog`. Settings of your own in the file, whose names start with `x-`,
+are left out, but for those that the pages show. With `publish: false`, it is not published.
+
 ## Settings
 
 The last argument of `add` takes these:

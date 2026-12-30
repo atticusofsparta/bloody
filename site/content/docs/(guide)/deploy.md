@@ -116,6 +116,7 @@ out/
   skill.md
   .well-known/
     agent-skills/
+    ai-catalog.json
 :::
 
 Everything in `public` is copied to the top of `out`. A file there with the name of one above takes its place, such as your own
@@ -144,7 +145,7 @@ The addresses of the stylesheet, the script and the search index have a hash of 
 
 - A program that asks for Markdown, with `Accept: text/markdown`, gets the Markdown of a page at the page's own address.
 - [Agents search and read the docs](./language-models.md#mcp) over MCP, at `/mcp` and `/api/mcp`.
-- `/api/search?q=words` answers a search as JSON.
+- `/api/search?q=words` answers a search as JSON, and `/.well-known/search?q=words` as Markdown.
 - Addresses of folders lead on to their first page without a page in between, and an address with a slash too many to the right one.
 - An address of Markdown that leads nowhere answers a few lines with the pages that may be meant.
 
@@ -182,6 +183,9 @@ location /docs {
 
 Its MCP server is then at `/docs/mcp`. [`serve`](./reference/settings.md#serve) in `bloody.json` has it elsewhere, or not at all.
 
+Say that the site has this server with `"serve": { "online": true }`. Then its files [name the server](./language-models.md#mcp) to agents,
+and the menu of each page offers it to readers.
+
 ### Markdown at a page's own address [#hosting-rules]
 
 Some coding agents ask for a page with `Accept: text/markdown`. They can read its Markdown, which is a small part of the size of its HTML.
@@ -196,8 +200,11 @@ Some coding agents ask for a page with `Accept: text/markdown`. They can read it
 With a site in Blood it is `blood run -- hosting vercel`. The rules are yours from then on: add your own to them. Those for Vercel hold
 addresses of your site, so write them again after a change of `root`, `base_url`, the languages or the routes.
 
-An address of Markdown that leads nowhere gets a few lines that name the list of all pages, and not a whole page of HTML. That does not
-work on Netlify.
+An address of Markdown that leads nowhere gets a few lines that name the list of all pages, and not a whole page of HTML. The rules also send
+each page with a `Link` header that names the list. Neither works on Netlify.
+
+With one more file, these three hosts answer searches and are an [MCP server](./language-models.md#on-a-host-for-files) too, as
+`bloody serve` is.
 
 On Cloudflare Pages the worker is asked for every file, and a plan has a number of requests a day. To leave out those that need no rule,
 write this to `public/_routes.json`:

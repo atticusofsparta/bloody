@@ -233,6 +233,16 @@ test "a type table shows fields from the source, and says so when there are none
     assert wrong.html.contains("knows no")
 }
 
+test "a type is its declaration in a page's Markdown, without what the table leaves out" {
+    let r = shop()
+    let options = bloody.markdown.Options { components: r.components() }
+    let whole = bloody.markdown.to_markdown("::type[shop.Crate]", options)
+    assert whole.starts_with("```blood\n") && whole.contains("    /// What it costs, in cents.\n    price: ") && whole.trim_end().ends_with("}\n```")
+    let one = bloody.markdown.to_markdown("::type[shop.Crate]{only=price}", options)
+    assert one.contains("Crate<T> {\n    /// What it costs, in cents.\n    price: ") && one.len() < whole.len()
+    assert !bloody.markdown.to_markdown("::type[shop.Crate]{skip=price}", options).contains("price")
+}
+
 test "a field that shares its name with a function leaves it the anchor" {
     let sheet = Sheet {
         path: "shop/lamp",

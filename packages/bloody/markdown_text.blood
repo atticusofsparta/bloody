@@ -561,7 +561,15 @@ priv fn ask_text(found: u64, move call: Call, mut given: bloody.Props, opts: Opt
 
 /// A container or a `::` line as Markdown.
 priv fn form_of(move frame: Frame, mut given: bloody.Props, opts: Options) -> str {
-    if has_text(frame.component, opts) { return ask_text(frame.component, frame.props, mut given, opts) }
+    // One that draws from texts of its own is given the one that its label names, as for HTML.
+    if has_text(frame.component, opts) {
+        if frame.props.source.len() == 0 { let _ = lacks(mut frame.props, opts, frame.component) }
+        if frame.props.target.len() > 0 { frame.props.target = plain_target(frame.props.target, opts) }
+        for i in 0..frame.props.parts.len() {
+            if frame.props.parts[i].target.len() > 0 { frame.props.parts[i].target = plain_target(frame.props.parts[i].target, opts) }
+        }
+        return ask_text(frame.component, frame.props, mut given, opts)
+    }
     let p = frame.props
     if is_tone(p.name) {
         let title = if p.label.len() > 0 { p.label.clone() } else { tone_title(if p.name == "callout" { attr_value(p.attrs, "tone") ?? "" } else { p.name }) }
@@ -693,9 +701,9 @@ priv fn plain_target(target: str, opts: Options) -> str {
     link_target(target, opts)
 }
 
-/// Whether `plain_line` would leave `text` as it is.
+/// Whether `plain_line` would leave `text` as it is. The text of a link can start on the line before.
 priv fn is_plain(text: str, opts: Options) -> bool {
-    !opts.math && !text.contains("[") && !text.contains("{:")
+    !opts.math && !text.contains("[") && !text.contains("](") && !text.contains("{:")
 }
 
 /// A line of text with its inline components, its links and its code made plain. What components are

@@ -41,6 +41,7 @@ Tidy sorts by type unless you say otherwise.
 | `full` | `true` gives the page the whole width |
 | `draft` | `true` leaves the page out of the site |
 | `index` | `false` keeps it out of search, the sitemap and `llms.txt`. `noindex: true` is the same |
+| `llms` | `false` leaves it out of `llms.txt`; `optional` puts it last there, with what can be skipped |
 
 Some icons: `book`, `rocket`, `download`, `pencil`, `terminal`, `code`, `list`, `search`, `globe`, `folder`, `file-text`. All of them:
 https://bloodydocs.com/docs/ui/components/icon.md

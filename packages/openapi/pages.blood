@@ -460,7 +460,7 @@ priv fn summary_line(lead: str, doc: str, other: str) -> str {
 priv fn Api.operation_page(api: Api, op: Operation) -> str {
     let out = std.bytes.Bytes.with_capacity(8192)
     let (lead, rest) = split_lead(text_at(api.tree, op.node, "description"))
-    push_front(mut out, api, op.title, lead, ["full: true", "badge: ${std.text.upper(op.method)}", summary_line(lead, rest, "${op.title}: ${std.text.upper(op.method)} ${op.path}, ${api.title()}")])
+    push_front(mut out, api, op.title, lead, ["full: true", "badge: ${std.text.upper(op.method)}", summary_line(lead, rest, "${op.title}: ${std.text.upper(op.method)} ${op.path}, ${title_of(api)}")])
     push_operation(mut out, api, op, rest, Frame { level: "##", prefix: "" })
     out.to_str() ?? ""
 }
@@ -509,7 +509,7 @@ priv fn Api.front(api: Api, groups: Vec<Group>, flat: bool) -> str {
     let out = std.bytes.Bytes.with_capacity(8192)
     let (lead, rest) = split_lead(text_at(t, info, "description"))
     if lead.len() == 0 { lead = text_at(t, info, "summary") }
-    push_front(mut out, api, api.title(), lead, [summary_line(lead, rest, "")])
+    push_front(mut out, api, title_of(api), lead, [summary_line(lead, rest, "")])
     if api.problems.len() > 0 { push_block<Vec<str>>(mut out, l, "api-problems", api.problems) }
     let facts: Vec<Choice> = []
     let version = text_at(t, info, "version")
@@ -535,6 +535,7 @@ priv fn Api.front(api: Api, groups: Vec<Group>, flat: bool) -> str {
     }
     let terms = text_at(t, info, "termsOfService")
     if terms.len() > 0 { facts.push(Choice { value: l.terms.clone(), doc: "[$terms]($terms)" }) }
+    if api.published.len() > 0 { facts.push(Choice { value: l.description.clone(), doc: "[OpenAPI](${api.published})" }) }
     if facts.len() > 0 { push_block<Vec<Choice>>(mut out, l, "api-facts", facts) }
     push_text(mut out, rest)
     for group in groups {
@@ -550,7 +551,7 @@ priv fn Api.front(api: Api, groups: Vec<Group>, flat: bool) -> str {
     out.to_str() ?? ""
 }
 
-priv fn Api.title(api: Api) -> str {
+priv fn title_of(api: Api) -> str {
     if api.options.title.len() > 0 { return api.options.title.clone() }
     let title = text_at(api.tree, child(api.tree, 1, "info"), "title")
     if title.len() > 0 { title } else { "API" }
@@ -591,7 +592,7 @@ pub fn Api.files(api: Api) -> Vec<bloody.File> {
             push_meta(mut files, inside, ["\"title\": ${json_text(group.title)}"], pages)
         }
     }
-    let lines: Vec<str> = ["\"title\": ${json_text(api.title())}"]
+    let lines: Vec<str> = ["\"title\": ${json_text(title_of(api))}"]
     if api.options.icon.len() > 0 { lines.push("\"icon\": ${json_text(api.options.icon)}") }
     if api.options.root { lines.push("\"root\": true") }
     push_meta(mut files, folder, lines, names)

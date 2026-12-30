@@ -4,7 +4,7 @@ openapi: 3.1.0
 info:
   title: Files of this site
   version: "1"
-  description: Besides its pages, a site built with Bloody serves files for programs. They need no key, and a static host serves them as well.
+  description: Besides its pages, a site built with Bloody serves files for programs. They need no key. A host for files serves all but the search, which comes from `bloody serve` or a function beside the files.
 servers: [{url: "", description: This site}]
 tags: [{name: files, x-displayName: Files for programs, description: What a site built with Bloody serves besides its pages.}]
 paths:
@@ -38,3 +38,31 @@ paths:
             text/markdown:
               example: "# Quick start"
         "404": {description: There is no such page.}
+  /api/search:
+    get:
+      operationId: searchDocs
+      tags: [files]
+      summary: Search the docs
+      description: The sections that answer a question best, with an excerpt of each. `/.well-known/search?q=` answers the same as Markdown.
+      parameters:
+        - {name: q, in: query, required: true, description: "A question, or words and names to look for.", schema: {type: string, maxLength: 2000}, example: dark mode}
+        - {name: limit, in: query, description: How many sections to answer., schema: {type: integer, minimum: 1, maximum: 20, default: 10}, example: 3}
+      responses:
+        "200":
+          description: The sections, the best first.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        title: {type: string, description: The title of the page.}
+                        heading: {type: string, description: "The heading of the section, or empty for what the page starts with."}
+                        url: {type: string, description: "The address of the page, with the anchor of the section."}
+                        slug: {type: string, description: The page's address after `/docs/`.}
+                        snippet: {type: string, description: The words around what was found.}
+        "400": {description: "There is no question, or it is too long."}

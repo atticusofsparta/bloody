@@ -685,6 +685,33 @@ priv fn type_table(p: bloody.Props) -> str {
     out.to_str() ?? ""
 }
 
+/// What `::type` is in a page's Markdown: the type as it is declared, with the comments on what it holds,
+/// and without what the table leaves out.
+priv fn type_text(p: bloody.Props) -> str {
+    let given = read_given(p.source)
+    let decl = first_decl(given.code)
+    if decl.kind.len() == 0 { return "`${p.label}`" }
+    let only = name_list(p.attr("only"))
+    let skip = name_list(p.attr("skip"))
+    let code = given.code.trim().clone()
+    if only.len() + skip.len() > 0 {
+        code = "${decl.head.trim()} {\n"
+        for m in decl.members {
+            if only.len() > 0 && !only.contains(m.name) || skip.contains(m.name) { continue }
+            if m.doc.len() > 0 {
+                for line in m.doc.split("\n") { code.push(if line.len() > 0 { "    /// $line\n" } else { "    ///\n" }) }
+            }
+            let said = if m.kind == "op" { m.text.clone() } else if m.kind == "field" { "${m.name}: ${m.text}" } else if m.text.len() == 0 || m.text.starts_with("(") { "${m.name}${m.text}" } else { "${m.name} ${m.text}" }
+            if m.kind == "field" && m.default.len() > 0 { said.push(" = ${m.default}") }
+            code.push("    $said\n")
+        }
+        code.push("}")
+    }
+    let fence = fence_for(code)
+    let doc = if p.has("doc") && given.doc.len() > 0 { "${given.doc}\n\n" } else { "" }
+    "$doc${fence}blood\n$code\n$fence"
+}
+
 /// `:::api-index`: a list of links, each with what it leads to.
 priv fn api_index(p: bloody.Props) -> str {
     // `Vec: a growable array` in the page's Markdown is a name and a line of text here.

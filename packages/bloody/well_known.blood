@@ -1,0 +1,187 @@
+/// What programs look for at addresses that are the same on every site, under `/.well-known`: where the
+/// MCP server is and what it is, which APIs the site has pages about, and a list of these. Little is known
+/// to read them yet, and they are small. A site in a folder of its host has them in that folder.
+namespace bloody
+
+/// A description of an HTTP API that the site has pages about, for programs. `bloody.openapi.add` adds
+/// one, and the build publishes it beside the API's first page.
+pub struct ApiFile {
+    /// Where the build writes it, without `Site.root`: `/docs/pets.json`, when the first page is at
+    /// `/docs/pets`.
+    pub url: str
+    /// The address of the API's first page, without `Site.root` too.
+    pub page: str
+    pub title: str
+    /// The address of the API itself, when the file says so.
+    pub server: str = ""
+    /// OpenAPI, as JSON.
+    pub text: str
+}
+
+/// Where a program can look up the site's MCP server, in the form of the `mcp.json` that many keep.
+priv const MCP_FILE: str = "/.well-known/mcp.json"
+
+/// The server card, which says what the MCP server is without asking it. It is at the server's own
+/// address with this after it too.
+priv const CARD_FILE: str = "/.well-known/mcp/server-card.json"
+priv const CARD_AFTER: str = "/server-card"
+
+/// The list of what else is there: the server card, the skills, the pages and the APIs.
+priv const CATALOG_FILE: str = "/.well-known/ai-catalog.json"
+
+/// The list of APIs, as RFC 9727 has it.
+priv const APIS_FILE: str = "/.well-known/api-catalog"
+
+/// Where `?q=` searches the docs and answers Markdown, for who can fetch a page and nothing else.
+priv const SEARCH_AT: str = "/.well-known/search"
+
+/// The types of these files, where the letters after the dot do not say it.
+priv fn well_known_type(local: str) -> str {
+    match local {
+        "/.well-known/api-catalog" => "application/linkset+json; profile=\"https://www.rfc-editor.org/info/rfc9727\""
+        "/.well-known/ai-catalog.json" => "application/ai-catalog+json"
+        "/.well-known/mcp/server-card.json" => "application/mcp-server-card+json"
+        _ => ""
+    }
+}
+
+/// What the files for language models say of search and the MCP server of the site, or nothing when it
+/// has neither.
+priv fn server_said(r: SiteRecord) -> str {
+    let out = ""
+    if r.mcp.len() > 0 { out.push("To search these docs and read single pages, there is an MCP server at ${r.origin}${r.mcp[0]} (streamable HTTP, no sign-in), with the tools `search_docs`, `get_doc` and `list_docs`.") }
+    if r.search.len() > 0 {
+        if out.len() > 0 { out.push(" ") }
+        out.push("`GET ${r.origin}${r.root}$SEARCH_AT?q=words` answers a search as Markdown, and `GET ${r.origin}${r.search}?q=words` as JSON.")
+    }
+    out
+}
+
+/// The MCP server of a published site: what clients call it, and its address.
+pub struct McpServer {
+    pub name: str
+    pub url: str
+}
+
+/// The MCP server that the published site has, or nothing when `Serve.online` does not say so or the site
+/// does not know its `origin`.
+pub fn Site.mcp_server(site: Site) -> Option<McpServer> {
+    if !site.serve.online || site.serve.mcp.len() == 0 || site.origin.len() == 0 { return .None }
+    .Some(McpServer { name: docs_name(site.title, site.origin), url: site.full_url(site.in_root(site.serve.mcp[0])) })
+}
+
+/// `text` with `said` after what it starts with, before the first heading of its second level. A text
+/// without one stays as it is.
+priv fn with_server(text: str, said: str) -> str {
+    let at = bloody.html.find_or_end(text, "\n## ", 0)
+    if at == text.len() || said.len() == 0 { return text.clone() }
+    "${text[0..at]}\n$said\n${text[at..]}"
+}
+
+/// The files that say where the MCP server of the site is: `mcp.json` and the server card. None for a
+/// site without one, or that does not say where it is.
+priv fn server_files(r: SiteRecord) -> Vec<File> {
+    if r.mcp.len() == 0 || r.origin.len() == 0 { return [] }
+    let url = json_text("${r.origin}${r.mcp[0]}")
+    let name = docs_name(r.title, r.origin)
+    [
+        // The form that programs with an `mcp.json` of their own read.
+        File { path: MCP_FILE.clone(), text: "{\n  \"mcpServers\": {\n    \"$name\": {\n      \"type\": \"http\",\n      \"url\": $url,\n      \"transport\": \"streamable-http\"\n    }\n  }\n}\n" },
+        File { path: CARD_FILE.clone(), text: "{\n  \"$$schema\": \"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json\",\n  \"name\": ${json_text("${host_backwards(r.origin)}/$name")},\n  \"version\": \"$VERSION\",\n  \"title\": ${json_text(at_most(r.title, 100))},\n  \"description\": ${json_text(at_most("Search and read the documentation of ${r.title}", 100))},\n  \"websiteUrl\": ${json_text("${r.origin}${r.docs}")},\n  \"remotes\": [\n    {\n      \"type\": \"streamable-http\",\n      \"url\": $url\n    }\n  ]\n}\n" },
+    ]
+}
+
+/// `text`, or its first characters when it has more than `most`.
+priv fn at_most(text: str, most: u64) -> str {
+    if text.char_count() <= most { return text.clone() }
+    let end = text.len()
+    while text[0..text.floor_char_boundary(end)].char_count() > most { end -= 1 }
+    text[0..text.floor_char_boundary(end)].trim().clone()
+}
+
+/// The host of `origin`, without its port.
+priv fn host_of(origin: str) -> str {
+    let from = bloody.html.find_or_end(origin, "://", 0)
+    let host = if from < origin.len() { origin[from + 3..].clone() } else { origin.clone() }
+    host[0..std.num.min(bloody.html.find_or_end(host, ":", 0), bloody.html.find_or_end(host, "/", 0))].clone()
+}
+
+/// The host of `origin` as names of packages have it: `com.example.docs` for `docs.example.com`.
+priv fn host_backwards(origin: str) -> str {
+    let parts = host_of(origin).split(".")
+    let out: Vec<str> = []
+    for i in 0..parts.len() { out.push(parts[parts.len() - 1 - i].clone()) }
+    std.text.join(out, ".")
+}
+
+/// The entry of the catalog for the server card.
+priv fn card_entry(r: SiteRecord) -> str {
+    offer_text(r.origin, Offer {
+        id: "mcp:${docs_name(r.title, r.origin)}", title: "${r.title}: MCP server", type: "application/mcp-server-card+json",
+        url: "${r.origin}${r.root}$CARD_FILE", about: "Search and read the documentation of ${r.title}.",
+    })
+}
+
+/// One thing that the catalog lists.
+priv struct Offer {
+    /// What it is and its name, with a colon between them.
+    id: str
+    title: str
+    type: str
+    url: str
+    about: str
+}
+
+priv fn offer_text(origin: str, e: Offer) -> str {
+    "    {\n      \"identifier\": ${json_text("urn:air:${host_of(origin)}:${e.id}")},\n      \"displayName\": ${json_text(e.title)},\n      \"type\": \"${e.type}\",\n      \"url\": ${json_text(e.url)},\n      \"description\": ${json_text(e.about)}\n    }"
+}
+
+/// What the list of `ai-catalog.json` starts with.
+priv const ENTRIES: str = "  \"entries\": [\n"
+
+/// `ai-catalog.json`, in the form of version 0.9 of the AI Catalog, which is not final. With `online`,
+/// the server card is in it.
+priv fn catalog_text(site: Site, r: SiteRecord, skills: bool) -> str {
+    let all: Vec<str> = []
+    if r.online && r.mcp.len() > 0 { all.push(card_entry(r)) }
+    let origin = r.origin
+    let name = docs_name(r.title, origin)
+    all.push(offer_text(origin, Offer { id: "docs:$name", title: "${r.title}: all pages", type: "text/plain", url: site.full_url(site.route_url("/llms.txt")), about: "Every page of the documentation, with a line about each and the address of its Markdown." }))
+    if skills { all.push(offer_text(origin, Offer { id: "skills:$name", title: "${r.title}: skills", type: "application/json", url: site.full_url(site.in_root("/$SKILLS_AT/index.json")), about: "Skills for agents." })) }
+    for one in site.apis {
+        all.push(offer_text(origin, Offer { id: "api:${file_slug(one.page)}", title: one.title.clone(), type: "application/vnd.oai.openapi+json", url: site.full_url(site.in_root(one.url)), about: "The description of the API, as OpenAPI." }))
+    }
+    "{\n  \"specVersion\": \"0.9\",\n  \"host\": {\n    \"displayName\": ${json_text(r.title)},\n    \"identifier\": ${json_text(origin)}\n  },\n$ENTRIES${std.text.join(all, ",\n")}\n  ]\n}\n"
+}
+
+/// `api-catalog`: a set of links in the form of RFC 9264, with the description and the pages of each API.
+priv fn apis_text(site: Site) -> str {
+    let all: Vec<str> = []
+    for one in site.apis {
+        let page = site.in_root(one.page)
+        let api = if one.server.len() > 0 { one.server.clone() } else { site.full_url(page) }
+        all.push("    {\n      \"anchor\": ${json_text(api)},\n      \"service-desc\": [{ \"href\": ${json_text(site.full_url(site.in_root(one.url)))}, \"type\": \"application/json\" }],\n      \"service-doc\": [\n        { \"href\": ${json_text(site.full_url(page))}, \"type\": \"text/html\" },\n        { \"href\": ${json_text(site.full_url(site.markdown_url(page)))}, \"type\": \"text/markdown\" }\n      ]\n    }")
+    }
+    "{\n  \"linkset\": [\n${std.text.join(all, ",\n")}\n  ]\n}\n"
+}
+
+/// The files that the build writes for programs besides those for the pages, each with its address
+/// without `root`.
+priv fn well_known_files(site: Site, r: SiteRecord, skills: bool) -> Vec<File> {
+    let out: Vec<File> = []
+    for one in site.apis { out.push(File { path: one.url.clone(), text: one.text.clone() }) }
+    if r.online { out.append_cloned(server_files(r)) }
+    if !site.catalogs || r.origin.len() == 0 { return out }
+    if site.apis.len() > 0 { out.push(File { path: APIS_FILE.clone(), text: apis_text(site) }) }
+    out.push(File { path: CATALOG_FILE.clone(), text: catalog_text(site, r, skills) })
+    out
+}
+
+/// The value of the `Link` header of the home page: where the lists above are. `root` is what the
+/// addresses start with, and each of the lists is named when it is there.
+priv fn home_links(root: str, catalog: bool, apis: bool) -> str {
+    let out = ""
+    if catalog { out.push(", <$root$CATALOG_FILE>; rel=\"ai-catalog\"") }
+    if apis { out.push(", <$root$APIS_FILE>; rel=\"api-catalog\"") }
+    out
+}

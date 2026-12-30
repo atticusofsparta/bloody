@@ -131,7 +131,8 @@ Search engines read it as the author and the publisher of every page, so leave i
 
 ## Serve [#serve]
 
-What [`bloody serve`](../deploy.md#serve-it-yourself) answers besides the pages. It counts from the next build on.
+What [`bloody serve`](../deploy.md#serve-it-yourself) answers besides the pages, or the function that [`bloody hosting`](../language-models.md#on-a-host-for-files) writes for a host. It
+counts from the next build on.
 
 ::settings[serve]
 
