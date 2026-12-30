@@ -7,8 +7,9 @@ namespace bloody.markdown
 
 /// What the includes of a page may read, and what its conditions go by.
 pub struct Including {
-    /// The folder that every file has to be in: the site's, which is where the program runs.
-    pub root: str = "."
+    /// The folders that every file has to be in one of: the site's, which is where the program runs, and
+    /// that of its content.
+    pub folders: Vec<str> = ["."]
     /// What `Options.vars` will be when the page is rendered.
     pub vars: Vec<bloody.Attr> = []
 }
@@ -59,7 +60,7 @@ priv struct AdocExpand {
     /// The files being read, the page first.
     open: Vec<str>
     gate: AdocGate
-    root: str
+    folders: Vec<str> = []
     /// Whether so much has been put in that no more is.
     full: bool = false
 }
@@ -78,8 +79,8 @@ priv fn adoc_expand(text: str, path: str, given: Including) -> AdocExpand needs 
         files: [path.clone()],
         open: [std.path.normalize(path)],
         gate: new_gate(adoc_built_in(Options { file: path.clone(), vars: given.vars.clone() })),
-        root: std.path.normalize(given.root),
     }
+    for one in given.folders { x.folders.push(std.path.normalize(one)) }
     // Front matter is none of the page's lines.
     let from: u64 = 0
     if text.starts_with("---\n") || text.starts_with("---\r\n") {
@@ -144,7 +145,9 @@ priv fn adoc_include(mut x: AdocExpand, said: AdocDirective, from: u64) needs { 
         return
     }
     let file = std.path.normalize(if target.starts_with("/") { target } else { std.path.join(folder_of(x.files[from]), target) })
-    if !adoc_is_inside(file, x.root) {
+    let inside = false
+    for one in x.folders { if adoc_is_inside(file, one) { inside = true } }
+    if !inside {
         adoc_refuse(mut x, "`include::$written[]` is not read: `$file` is outside of the site's folder.")
         return
     }
@@ -153,7 +156,8 @@ priv fn adoc_include(mut x: AdocExpand, said: AdocDirective, from: u64) needs { 
         bloody.read_text(file)?
     } catch {
         bloody.Error { path: _, message } => {
-            if !optional { adoc_refuse(mut x, "`include::$written[]` cannot be read: `$file` $message.") }
+            let more = if adoc_is_antora(target) { " It names a file the way Antora does, by its module: write where the file is from this one." } else { "" }
+            if !optional { adoc_refuse(mut x, "`include::$written[]` cannot be read: `$file` $message.$more") }
             return
         }
     }

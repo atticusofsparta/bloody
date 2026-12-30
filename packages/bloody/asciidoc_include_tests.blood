@@ -18,7 +18,7 @@ priv fn adoc_files() needs { std.sys.Fs } fails { std.sys.IoError } {
 
 priv fn adoc_put_into(text: str) -> str needs { std.sys.Fs } {
     let read: Vec<str> = []
-    expand_page(text, "/s/docs/page.adoc", Including { root: "/s", vars: [bloody.Attr { name: "src", value: "../src" }] }, mut read)
+    expand_page(text, "/s/docs/page.adoc", Including { folders: ["/s"], vars: [bloody.Attr { name: "src", value: "../src" }] }, mut read)
 }
 
 test "a file is put in, and files that it includes are found from where it is" {
@@ -101,7 +101,7 @@ test "each line knows the file and the line it was written on" {
         adoc_files()?
         let text = "---\ntitle: T\n---\na\n\ninclude::parts/outer.adoc[]\n\nb\n\n[source]\n----\ninclude::../src/a.rb[tags=timings;inner]\n----\nend\n"
         std.sys.write_text("/s/docs/page.adoc", text)?
-        let given = Including { root: "/s" }
+        let given = Including { folders: ["/s"] }
         let read: Vec<str> = []
         let body = expand_page(text, "/s/docs/page.adoc", given, mut read)[17..].clone()
         assert read == ["/s/docs/parts/outer.adoc", "/s/docs/parts/one.adoc", "/s/src/a.rb"]
