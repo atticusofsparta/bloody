@@ -1,0 +1,54 @@
+namespace bloody.cli
+
+test "what follows `migrate` is read" {
+    let words = parse_move(["old/docs", "--from", "docusaurus", "--title=My kit"])
+    assert words.bad == "" && words.folder == "old/docs" && words.to == "docs-bloody" && words.title == "My kit"
+    assert words.tool is .Some(.Docusaurus)
+    assert parse_move(["."]).to == "../docs-bloody"
+    assert parse_move(["a", "b"]).to == "b"
+    assert parse_move([]).bad == "say which folder the docs are in"
+    assert parse_move(["a", "b", "c"]).bad == "unexpected `c`"
+    assert parse_move(["a", "--form", "x"]).bad == "unknown option `--form`"
+    assert parse_move(["a", "--from"]).bad == "--from needs a value"
+    assert parse_move(["a", "--from", "docusarus"]).bad == "`--from docusarus` is no tool that it knows; did you mean `docusaurus`?"
+}
+
+/// What `move_site` says for `words`, or how many pages it moved.
+priv fn moved(words: Vec<str>) -> str needs { std.sys.Fs } {
+    try {
+        "${move_site(parse_move(words))?.pages} pages"
+    } catch {
+        bloody.cli.starter.Trouble { path, why } => "$path: $why",
+    }
+}
+
+test "the docs of another tool become a folder of their own" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/work/kit/docs/img")?
+        std.sys.Fs.make_dir_all("/work/kit/node_modules/x")?
+        std.sys.write_text("/work/kit/mkdocs.yml", "site_name: Kit\nnav:\n  - index.md\n  - Use: use.md\n")?
+        std.sys.write_text("/work/kit/docs/index.md", "# Kit\n\n![Plan](img/plan.png) and [how](use.md).\n")?
+        std.sys.write_text("/work/kit/docs/use.md", "# Use\n\n!!! note\n    Text\n")?
+        std.sys.write_text("/work/kit/docs/img/plan.png", "picture")?
+        std.sys.write_text("/work/kit/node_modules/x/README.md", "# X\n")?
+
+        // Nothing is written into the old folder, nor over anything.
+        assert moved(["/work/kit", "/work/kit/new"]).contains("is in the folder that is read")
+        assert moved(["/work/kit", "/work/kit/new/deeper"]).contains("is in the folder that is read")
+        assert !std.sys.Fs.exists("/work/kit/new")?
+        std.sys.Fs.make_dir_all("/work/full")?
+        std.sys.write_text("/work/full/mine.txt", "mine")?
+        assert moved(["/work/kit", "/work/full"]).contains("not empty")
+        assert moved(["/work/none", "/work/new"]) == "/work/none: not found"
+        assert moved(["/work/full", "/work/new"]).contains("has no pages in Markdown")
+        assert !std.sys.Fs.exists("/work/new")?
+
+        assert moved(["/work/kit", "/work/new"]) == "2 pages"
+        assert std.sys.Fs.read_text("/work/new/content/use.md")? == "---\ntitle: Use\n---\n\n:::note\nText\n:::\n"
+        assert std.sys.Fs.read_text("/work/new/content/img/plan.png")? == "picture" || std.sys.Fs.read_text("/work/new/public/img/plan.png")? == "picture"
+        assert std.sys.Fs.read_text("/work/new/bloody.json")?.contains("\"title\": \"Kit\"")
+        assert std.sys.Fs.read_text("/work/new/AGENTS.md")?.contains("`content/use.md` is at `/use`")
+        assert std.sys.Fs.exists("/work/new/MIGRATION.md")?
+        assert std.sys.Fs.read_text("/work/kit/docs/use.md")? == "# Use\n\n!!! note\n    Text\n"
+    }
+}
