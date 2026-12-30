@@ -1,0 +1,294 @@
+/// What a browser calls. It hands over the files of a project one by one, has them moved, and asks for
+/// the new files and for pages of the new site as readers will see them. Texts are UTF-8, and an answer
+/// waits in the handle until `mover_read` copies it.
+namespace mover
+
+/// A project, and what came of it.
+priv struct Desk {
+    files: Vec<bloody.File> = []
+    /// Files that are there and were not read.
+    others: Vec<str> = []
+    /// The new site.
+    made: Vec<bloody.File> = []
+    /// The files that are copied to it: with their text when that is known, and else with the name of the old
+    /// file after `COPIED`, by which the page finds a picture.
+    copied: Vec<bloody.File> = []
+    out: str = ""
+}
+
+/// Before the name of a file whose content only the browser has.
+priv const COPIED: str = "copied: "
+
+@export("mover_open")
+pub fn mover_open() -> u64 { std.hot.box_new<Desk>(Desk {}) }
+
+/// Forgets the project.
+@export("mover_clear")
+pub fn mover_clear(handle: u64) {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return }
+    d = Desk {}
+    std.hot.box_put<Desk>(handle, move d)
+}
+
+/// Adds a file of the project with its text.
+@export("mover_text")
+pub fn mover_text(handle: u64, path: [u8], text: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    let name = said(path)
+    let rest: Vec<str> = []
+    for one in d.others {
+        if one != name { rest.push(one.clone()) }
+    }
+    if rest.len() < d.others.len() { d.others = rest }
+    d.files.push(bloody.File { path: name, text: said(text) })
+}
+
+/// Adds a file by its name alone, such as a picture.
+@export("mover_name")
+pub fn mover_name(handle: u64, path: [u8]) {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    d.others.push(said(path))
+}
+
+/// Moves the project, written for the tool called `tool` or for the one that it is found to be. Answers how
+/// long the account of it is, in JSON. With names in its `wants`, those files are needed with their text: add them
+/// and call this again.
+@export("mover_move")
+pub fn mover_move(handle: u64, tool: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    let given = bloody.migrate.Given.new(d.files.clone(), d.others.clone())
+    let (found, root) = bloody.migrate.detect(given) ?? (bloody.migrate.Tool.Other, "")
+    if bloody.migrate.Tool.of(said(tool)) is .Some(named) {
+        if named != found { root = "" }
+        found = named
+    }
+    let made = bloody.migrate.site(given, found, root, bloody.migrate.Options { redirects: has_redirects() })
+    d.made = made.files.clone()
+    d.made.append_cloned(made.beside())
+    d.copied = []
+    for one in made.copies { d.copied.push(bloody.File { path: one.to.clone(), text: given.text(one.from) ?? "$COPIED${one.from}" }) }
+    d.out = account(made, d.made)
+    d.out.len().to_u32()
+}
+
+/// Moves one page, called `name`. Answers how long the account of it is, in JSON.
+@export("mover_page")
+pub fn mover_page(handle: u64, name: [u8], text: [u8], tool: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    let words = said(text)
+    let from = bloody.migrate.Tool.of(said(tool)) ?? bloody.migrate.guess(said(name), words)
+    let made = bloody.migrate.page(said(name), words, from)
+    d.made = [
+        bloody.File { path: bloody.settings.FILE, text: "{ \"title\": \"Preview\", \"math\": true }" },
+        bloody.File { path: "content/docs/index.md", text: made.text.clone() },
+    ]
+    d.copied = []
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"tool\":")
+    bloody.html.push_json(mut out, from.id())
+    out.push_str(",\"name\":")
+    bloody.html.push_json(mut out, from.name())
+    out.push_str(",\"text\":")
+    bloody.html.push_json(mut out, made.text)
+    push_left(mut out, "left", made.left)
+    push_texts(mut out, "notes", made.notes)
+    out.push_byte('}')
+    d.out = out.to_str() ?? ""
+    d.out.len().to_u32()
+}
+
+/// The text of a file of the new site. Answers how long it is.
+@export("mover_file")
+pub fn mover_file(handle: u64, path: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    d.out = ""
+    let name = said(path)
+    for one in d.made {
+        if one.path == name { d.out = one.text.clone() }
+    }
+    d.out.len().to_u32()
+}
+
+/// What `bloody dev` answers for the address `url` of the new site. Answers how long it is.
+@export("mover_show")
+pub fn mover_show(handle: u64, url: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    d.out = ""
+    provide { std.sys.MemFs } {
+        write_down(d.made, d.copied)
+        let made = bloody.settings.make(described(d.made, d.copied))
+        let reply = made.site.respond(said(url))
+        // Where it sends the reader on to.
+        if reply.location.len() > 0 { d.out = "=> ${reply.location}" } else { d.out = std.text.from_utf8_lossy(reply.body) }
+    }
+    d.out.len().to_u32()
+}
+
+/// The pages of the new site in all its languages, in JSON: the address, the title and the file of each. Answers how
+/// long it is.
+@export("mover_pages")
+pub fn mover_pages(handle: u64) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    let out = std.bytes.Bytes.new()
+    out.push_byte('[')
+    provide { std.sys.MemFs } {
+        write_down(d.made, d.copied)
+        let whole = bloody.settings.make(described(d.made, d.copied)).site
+        let sources = try { whole.load_all()? } catch { bloody.Error { .. } => [] }
+        let first = true
+        for src in sources {
+            for page in src.pages {
+                // One that is not translated is the page of the first language again.
+                if page.lang != src.lang && src.lang != whole.default_lang() { continue }
+                if !first { out.push_byte(',') }
+                first = false
+                out.push_str("{\"url\":")
+                bloody.html.push_json(mut out, page.url)
+                out.push_str(",\"title\":")
+                bloody.html.push_json(mut out, page.title)
+                out.push_str(",\"file\":")
+                bloody.html.push_json(mut out, "${whole.content}/${page.file}")
+                out.push_byte('}')
+            }
+        }
+    }
+    out.push_byte(']')
+    d.out = out.to_str() ?? "[]"
+    d.out.len().to_u32()
+}
+
+/// What `bloody check` finds in the new site, in JSON. Answers how long it is.
+@export("mover_check")
+pub fn mover_check(handle: u64) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    let wrong: Vec<bloody.Error> = []
+    let notes: Vec<bloody.Error> = []
+    provide { std.sys.MemFs } {
+        write_down(d.made, d.copied)
+        let made = bloody.settings.make(described(d.made, d.copied))
+        wrong = made.problems.clone()
+        if wrong.len() == 0 {
+            let server = bloody.Server.new(made.site)
+            let _ = server.refresh()
+            while server.check_next() {}
+            wrong = server.wrong()
+            notes = server.notes()
+        }
+    }
+    d.out = bloody.found_as_json(0, wrong, notes)
+    d.out.len().to_u32()
+}
+
+/// Copies the last answer.
+@export("mover_read")
+pub fn mover_read(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(handle) else { return 0u32 }
+    defer { std.hot.box_put<Desk>(handle, move d) }
+    let from: [u8] = d.out
+    let n = if from.len() < out.len() { from.len() } else { out.len() }
+    for i in 0..n { out[i] = from[i] }
+    n.to_u32()
+}
+
+priv fn said(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// Whether the settings know addresses that lead elsewhere.
+priv fn has_redirects() -> bool {
+    for one in bloody.settings.settings(.Site) {
+        if one.name == "redirects" { return true }
+    }
+    false
+}
+
+/// The settings among `files`, with those that they may name, such as a logo.
+priv fn described(files: Vec<bloody.File>, copied: Vec<bloody.File>) -> Vec<bloody.File> {
+    let out: Vec<bloody.File> = []
+    for one in files {
+        if one.path == bloody.settings.FILE { out.push(one.clone()) }
+    }
+    for one in files {
+        if one.path != bloody.settings.FILE && !one.path.ends_with(".md") { out.push(one.clone()) }
+    }
+    for one in copied {
+        if !one.path.contains("/") && !one.text.starts_with(COPIED) { out.push(one.clone()) }
+    }
+    out
+}
+
+/// Puts the new site where the engine looks for it.
+priv fn write_down(files: Vec<bloody.File>, copied: Vec<bloody.File>) needs { std.sys.Fs } {
+    for one in files { put(one.path, one.text) }
+    for one in copied { put(one.path, one.text) }
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } {
+    std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0].clone()) ?? ()
+    std.sys.write_text(path, text) ?? ()
+}
+
+/// What came of a project, in JSON.
+priv fn account(made: bloody.migrate.Made, files: Vec<bloody.File>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"tool\":")
+    bloody.html.push_json(mut out, made.tool.id())
+    out.push_str(",\"name\":")
+    bloody.html.push_json(mut out, made.tool.name())
+    out.push_str(",\"title\":")
+    bloody.html.push_json(mut out, made.title)
+    out.push_str(",\"pages\":${made.pages},\"moved\":${made.moved}")
+    let paths: Vec<str> = []
+    for one in files { paths.push(one.path.clone()) }
+    push_texts(mut out, "files", paths)
+    push_texts(mut out, "wants", made.wants)
+    push_left(mut out, "left", made.left)
+    push_left(mut out, "lost", made.lost)
+    out.push_str(",\"copies\":[")
+    let first = true
+    for one in made.copies {
+        if !first { out.push_byte(',') }
+        first = false
+        out.push_byte('[')
+        bloody.html.push_json(mut out, one.from)
+        out.push_byte(',')
+        bloody.html.push_json(mut out, one.to)
+        out.push_byte(']')
+    }
+    out.push_str("]}")
+    out.to_str() ?? ""
+}
+
+priv fn push_texts(mut out: std.bytes.Bytes, name: str, texts: Vec<str>) {
+    out.push_str(",\"$name\":[")
+    let first = true
+    for one in texts {
+        if !first { out.push_byte(',') }
+        first = false
+        bloody.html.push_json(mut out, one)
+    }
+    out.push_byte(']')
+}
+
+priv fn push_left(mut out: std.bytes.Bytes, name: str, places: Vec<bloody.migrate.Left>) {
+    out.push_str(",\"$name\":[")
+    let first = true
+    for one in places {
+        if !first { out.push_byte(',') }
+        first = false
+        out.push_str("{\"file\":")
+        bloody.html.push_json(mut out, one.file)
+        out.push_str(",\"line\":${one.line},\"to\":")
+        bloody.html.push_json(mut out, one.to)
+        out.push_str(",\"toLine\":${one.to_line},\"what\":")
+        bloody.html.push_json(mut out, one.what)
+        out.push_byte('}')
+    }
+    out.push_byte(']')
+}
