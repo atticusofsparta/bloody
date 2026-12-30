@@ -60,7 +60,8 @@ priv fn literally(text: str) -> str {
 }
 
 /// The addresses that have Markdown beside them, as a pattern without the first slash: the docs in each
-/// language, but for what the program draws among them.
+/// language, but for what the program draws among them. The address of a page has no dot at its end but in
+/// a number, such as that of a version, `v1.2`: other dots are those of files.
 priv fn page_pattern(site: Site) -> str {
     let bases: Vec<str> = []
     let codes: Vec<str> = [one.code.clone() for one in site.locales]
@@ -79,9 +80,11 @@ priv fn page_pattern(site: Site) -> str {
         }
     }
     let not_drawn = if drawn.len() == 0 { "" } else { "(?!(?:${std.text.join(drawn, "|")})$$)" }
-    if bases.contains("") { return "$not_drawn((?:[^/]+/)*[^/.]+)" }
-    "$not_drawn((?:${std.text.join(bases, "|")})(?:/(?:[^/]+/)*[^/.]+)?)"
+    if bases.contains("") { return "$not_drawn((?:[^/]+/)*$NO_FILE+)" }
+    "$not_drawn((?:${std.text.join(bases, "|")})(?:/(?:[^/]+/)*$NO_FILE+)?)"
 }
+
+priv const NO_FILE: str = "(?:[^/.]|\\.(?=\\d))"
 
 /// `vercel.json`. The rules under `routes` come before the files, where one under `rewrites` would come
 /// too late; those under `rewrites` come after them, for what is no file.
@@ -104,7 +107,7 @@ priv fn vercel_rules(site: Site) -> str {
     let headers: Vec<str> = [
         "{ \"source\": \"/(.*)\\\\.md\", \"headers\": [{ \"key\": \"Content-Type\", \"value\": \"text/markdown; charset=utf-8\" }] }",
         "{ \"source\": \"/((?!assets/${if server { "|api/" } else { "" }}).*)\", \"headers\": [{ \"key\": \"Vary\", \"value\": \"Accept\" }] }",
-        "{ \"source\": \"/((?!assets/${if server { "|api/" } else { "" }}|\\\\.well-known/)[^.]*)\", \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text(LISTED_IN)} }] }",
+        "{ \"source\": \"/((?!assets/${if server { "|api/" } else { "" }}|\\\\.well-known/)(?:[^.]|\\\\.(?=\\\\d))*)\", \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text(LISTED_IN)} }] }",
     ]
     let more = home_links("", names_catalog(site), site.catalogs && site.apis.len() > 0)
     if more.len() > 0 { headers.push("{ \"source\": \"/\", \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text("$LISTED_IN$more")} }] }") }
@@ -151,7 +154,7 @@ const wantsMarkdown = (request) =>
 
 // Where the Markdown of a page is, or nothing for the address of a file.
 const markdownOf = (pathname) =>
-  /\\.[^/]*$$/.test(pathname) ? undefined : (pathname.replace(/\\/$$/, \"\") || \"/index\") + \".md\";
+  /\\.(?!\\d)[^/]*$$/.test(pathname) ? undefined : (pathname.replace(/\\/$$/, \"\") || \"/index\") + \".md\";
 "
 
 /// A Worker of Cloudflare Pages. It holds the server too, since a project with a Worker of this kind has no

@@ -218,6 +218,10 @@ test "the tools find, read and list pages" {
         assert gone && sections.contains("- /docs/guide/install#on-a-mac\n")
         let (missing, near) = used(mut h, "get_doc", "{\"path\":\"/docs/install\"}")
         assert missing && near.contains("- /docs/guide/install (Install)")
+        std.sys.write_text("/w/docs/guide/größe.md", "---\ntitle: Größe\n---\n\nWie groß.\n")?
+        let _ = build(tidy(""))?
+        let own = open_hosted("/w/out")?
+        for path in ["/docs/guide/größe", "guide/gr%C3%B6%C3%9Fe", "https://tidy.example/docs/guide/gr%c3%b6%c3%9fe.md"] { assert used(mut own, "get_doc", "{\"path\":\"$path\"}").1.starts_with("# Größe\n") }
         assert used(mut h, "get_doc", "{\"path\":\"../../etc/passwd\"}").0 && used(mut h, "get_doc", "{\"path\":7}").0
 
         let (_, all) = used(mut h, "list_docs", "{}")

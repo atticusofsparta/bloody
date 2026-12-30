@@ -134,7 +134,7 @@ const BROWSER = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8
 
 /** Asks for the addresses that matter, and says what is wrong. */
 async function tryHost(name, answer, origin, pages) {
-  const ask = (at, accept, method = 'GET') => answer(new Request(new URL(at, origin), { method, headers: { accept } }))
+  const ask = (at, accept, method = 'GET') => answer(new Request(origin + at, { method, headers: { accept } }))
   const isMarkdown = async (response, at) => {
     const text = await response.text()
     assert.match(response.headers.get('content-type') ?? '', /^text\/markdown/, `${name}: ${at} is ${response.headers.get('content-type')}`)
@@ -173,16 +173,19 @@ const HELLO = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { n
 const send = (answer, at, message, headers = {}) =>
   answer(new Request(at, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...headers }, body: typeof message === 'string' ? message : JSON.stringify(message) }))
 
-/** Looks for what programs look for, and follows every address that is named there. Answers what the site has. */
-async function tryAgents(name, host, origin) {
+/**
+ * Looks for what programs look for, and follows every address that is named there. Answers what the site has.
+ * `root` is what its addresses start with and the files in the built folder do not.
+ */
+async function tryAgents(name, host, origin, root = '') {
   /** What `host` answers, after the way to the slash that some put at the end. */
   const answer = async (request) => {
     const response = await host(request)
     return response.status === 308 ? host(copied(request, new URL(response.headers.get('location'), request.url))) : response
   }
-  const get = async (at, headers = {}) => answer(new Request(new URL(at, origin), { headers }))
+  const get = async (at, headers = {}) => answer(new Request(origin + at, { headers }))
   /** The same place on this copy of the site, for an address that names the published one. */
-  const here = (address) => new URL(new URL(address, origin).pathname, origin).href
+  const here = (address) => new URL(new URL(address, origin).pathname.slice(root.length), origin).href
   const has = []
   const file = async (at, type) => {
     const response = await get(at)
@@ -220,7 +223,7 @@ async function tryAgents(name, host, origin) {
   }
   const skills = await file('/.well-known/agent-skills/index.json', 'application/json')
   for (const skill of skills?.skills ?? []) {
-    const found = await get(new URL(skill.url, new URL('/.well-known/agent-skills/index.json', origin)).pathname)
+    const found = await answer(new Request(here(skill.url)))
     assert.equal(found.status, 200, `${name}: the skill ${skill.name}`)
   }
   if (name !== 'netlify') {
@@ -262,7 +265,7 @@ async function tryAgents(name, host, origin) {
   const found = await call('search_docs', { query: first[2], limit: 3 })
   const [, address] = /^ {3}(https?:\S+)$/m.exec(found)
   assert((await call('get_doc', { path: address })).length > 20, `${name}: ${address}, which search_docs found`)
-  assert.equal(await call('get_doc', { path: first[1] }), await (await get(`${first[1]}.md`)).text(), `${name}: get_doc of ${first[1]}`)
+  assert.equal(await call('get_doc', { path: first[1] }), await (await get(`${first[1].slice(root.length)}.md`)).text(), `${name}: get_doc of ${first[1]}`)
 
   const words = await get(`/.well-known/search?q=${encodeURIComponent(first[2])}`)
   if (words.status !== 404) {
@@ -286,7 +289,7 @@ async function compare(name, answer, base, record) {
   let count = 0
   const others = []
   const same = async (what, path, init, headers = ['content-type', 'cache-control', 'allow', 'access-control-allow-origin', 'access-control-allow-methods', 'access-control-allow-headers']) => {
-    const [mine, theirs] = [await answer(new Request(new URL(path, 'https://docs.test'), init)), await real(new URL(path, base), init)]
+    const [mine, theirs] = [await answer(new Request(new URL(path, 'https://docs.test'), init)), await real(new URL(record.root + path, base), init)]
     const line = async (response) => [response.status, ...headers.map((header) => response.headers.get(header)), await response.text()]
     const [own, right] = [await line(mine), await line(theirs)]
     count += 1
@@ -295,7 +298,8 @@ async function compare(name, answer, base, record) {
     const from = Math.max([...`${own[at]}`].findIndex((c, i) => c !== `${right[at]}`[i]) - 60, 0)
     others.push(`${what.slice(0, 200)}\n    ${name}: ${`${own[at]}`.slice(from, from + 160)}\n    serve: ${`${right[at]}`.slice(from, from + 160)}`)
   }
-  const mcp = record.mcp[0]
+  const mcp = record.mcp[0].slice(record.root.length)
+  const search = record.search.slice(record.root.length)
   const post = (message, headers = {}) => ({ method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof message === 'string' ? message : JSON.stringify({ jsonrpc: '2.0', id: 1, ...message }) })
   const old = async (message, headers) => same(JSON.stringify(message), mcp, post(message, headers))
   const now = async (message, headers) => {
@@ -332,21 +336,21 @@ async function compare(name, answer, base, record) {
   const lines = fs.readFileSync(fileURLToPath(new URL('search-queries.txt', import.meta.url)), 'utf8').split('\n')
   const asked = lines.filter((line) => line.includes(' | ')).map((line) => line.split(' | ')[0])
   for (const text of record.texts.flat()) {
-    for (const item of JSON.parse(fs.readFileSync(fileAt(text.slice(record.root.length)), 'utf8'))) asked.push(item[1])
+    for (const item of JSON.parse(fs.readFileSync(fileAt(text), 'utf8'))) asked.push(item[1])
   }
   asked.push('What is this for?', 'the', '?!', 'zebra xylophone', 'Größe ändern', '設定 言語', 'std.vec.push_all makeDir HTTPServer', 'a'.repeat(1999), `${'word '.repeat(200)}`, 'naïve 日本語テキスト café')
   const some = [...new Set(asked)].filter(Boolean)
   for (const [i, query] of some.entries()) {
     await old({ method: 'tools/call', params: { name: 'search_docs', arguments: { query, limit: 1 + (i % 21) } } })
-    if (i % 5 === 0) await same(`search for ${query}`, `${record.search}?q=${encodeURIComponent(query)}&limit=${1 + (i % 7)}`)
+    if (i % 5 === 0) await same(`search for ${query}`, `${search}?q=${encodeURIComponent(query)}&limit=${1 + (i % 7)}`)
     if (i % 5 === 1) await same(`search for ${query} as Markdown`, `/.well-known/search?q=${encodeURIComponent(query).replaceAll('%20', '+')}`)
   }
   for (const query of ['', '?q=', '?q=%20', `?q=${'x'.repeat(2001)}`, '?q=page&limit=0', '?q=page&limit=x', '?q=page&limit=99', '?q=page&language=xx', '?q=page&language=en-US', '?q=page&version=9', '?q=%ff%fe', '?limit=3&q=a%26b', '?q=%C3%A9t%C3%A9']) {
-    await same(`${record.search}${query}`, record.search + query)
+    await same(`${search}${query}`, search + query)
     await same(`/.well-known/search${query}`, `/.well-known/search${query}`)
   }
   for (const method of ['HEAD', 'OPTIONS']) {
-    for (const origin of ['http://localhost:3000', 'https://stranger.example']) await same(`${method} from ${origin}`, `${record.search}?q=page`, { method, headers: { origin } })
+    for (const origin of ['http://localhost:3000', 'https://stranger.example']) await same(`${method} from ${origin}`, `${search}?q=page`, { method, headers: { origin } })
   }
 
   // Pages, sections, and what is no page.
@@ -357,16 +361,17 @@ async function compare(name, answer, base, record) {
   }
   for (const text of record.texts.flat().slice(0, 12)) {
     let url = ''
-    for (const item of JSON.parse(fs.readFileSync(fileAt(text.slice(record.root.length)), 'utf8'))) {
+    for (const item of JSON.parse(fs.readFileSync(fileAt(text), 'utf8'))) {
       if (item.length === 4) url = item[0]
       else await tool('get_doc', { path: `${url}#${item[0] || item[1]}` })
     }
   }
-  const [some_page] = record.pages.filter((page) => page.url.split('/').length > 3)
+  for (const { url } of record.moves) await tool('get_doc', { path: url })
+  const [some_page] = record.pages.filter((page) => page.url.slice(record.docs.length).split('/').length > 2)
   const bare = some_page.url.slice(record.docs.length + 1)
   for (const path of [bare, `/${bare}/`, `${some_page.url}.md`, `${some_page.url}.mdx`, `${some_page.url}/index`, `${record.origin}${some_page.url}`, `https://other.example${some_page.url}?a=b`, `docs://${bare}`, '/', '/index', '', ' ', '/docs/nope', `${some_page.url}x`, `${bare.slice(0, -1)}`, '../../etc/passwd', '/docs/%2e%2e/x', '//x', 'a'.repeat(501), '/404', '/assets/docs-server', `${some_page.url.slice(0, some_page.url.lastIndexOf('/'))}`, '/docs/größe']) await tool('get_doc', { path })
-  for (const args of [{}, { directory: some_page.url.slice(0, some_page.url.lastIndexOf('/')) }, { directory: bare.split('/')[0] }, { directory: `${record.origin}${record.docs}/` }, { directory: 'nope' }, { directory: '/' }, { language: 'xx' }, { language: 'EN' }, { version: 'x' }, { limit: 3 }]) await tool('list_docs', args)
-  for (const args of [{}, { query: 3 }, { query: ' ' }, { query: 'x'.repeat(2001) }, { query: 'page', limit: '2' }, { query: 'page', limit: -1 }, { query: 'page', limit: 2.9 }, { query: 'page', limit: null }, { query: 'page', limit: 1e9 }, { query: 'page', language: 'xx' }, { query: 'page', language: 'en-GB', more: 1 }]) await tool('search_docs', args)
+  for (const args of [{}, { directory: some_page.url.slice(0, some_page.url.lastIndexOf('/')) }, { directory: bare.split('/')[0] }, { directory: `${record.origin}${record.docs}/` }, { directory: 'nope' }, { directory: '/' }, { language: 'xx' }, { language: 'EN' }, { version: 'x' }, { limit: 3 }, ...record.languages.map((language) => ({ language })), ...record.pages.map(({ version }) => ({ version }))]) await tool('list_docs', args)
+  for (const args of [{}, { query: 3 }, { query: ' ' }, { query: 'x'.repeat(2001) }, { query: 'page', limit: '2' }, { query: 'page', limit: -1 }, { query: 'page', limit: 2.9 }, { query: 'page', limit: null }, { query: 'page', limit: 1e9 }, { query: 'page', language: 'xx' }, { query: 'page', language: 'en-GB', more: 1 }, ...record.pages.slice(0, 40).map((page) => ({ query: page.title, language: page.lang, version: page.version, limit: 9 }))]) await tool('search_docs', args)
   assert(others.length === 0, `${name}: ${others.length} of ${count} answers are not those of serve:\n  ${others.slice(0, 12).join('\n  ')}`)
   console.log(`hosting-test: ${name}: ${count} answers are those of serve`)
 }
@@ -375,13 +380,14 @@ compare.fetch = globalThis.fetch
 if (live) {
   const base = out.replace(/\/$/, '')
   const map = await (await fetch(`${base}/sitemap.xml`)).text()
-  const all = [...map.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname).filter((at) => at.startsWith('/docs'))
+  const all = [...map.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => new URL(m[1]).pathname.slice(new URL(base).pathname.length - (new URL(base).pathname === '/' ? 1 : 0))).filter((at) => at.startsWith('/docs'))
   const some = all.filter((_, i) => i % Math.ceil(all.length / 8) === 0)
   const { score } = await import('./agent-score.mjs')
   await score(base)
   await tryHost('the site', (request) => fetch(request), base, ['/', ...some])
   console.log(`hosting-test: the site has ${(await tryAgents('the site', (request) => fetch(request), base)).join(', ')}`)
 } else {
+  const record = fileAt('/assets/docs-server.json') && JSON.parse(fs.readFileSync(fileAt('/assets/docs-server.json'), 'utf8'))
   const pages = ['/']
   for (const at of fs.readdirSync(out, { recursive: true })) {
     const address = `/${at.replaceAll('\\', '/')}`
@@ -392,7 +398,7 @@ if (live) {
   for (const [name, make] of Object.entries({ vercel, cloudflare, netlify })) {
     const answer = await make()
     await tryHost(name, answer, 'https://docs.test', pages)
-    console.log(`hosting-test: ${name}: has ${(await tryAgents(name, answer, 'https://docs.test')).join(', ')}`)
-    if (serve) await compare(name, answer, serve, JSON.parse(fs.readFileSync(fileAt('/assets/docs-server.json'), 'utf8')))
+    console.log(`hosting-test: ${name}: has ${(await tryAgents(name, answer, 'https://docs.test', record?.root)).join(', ')}`)
+    if (serve) await compare(name, answer, serve, record)
   }
 }

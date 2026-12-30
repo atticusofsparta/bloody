@@ -3,22 +3,48 @@ namespace bloody
 
 test "the rules know where the pages of a site are" {
     let site = Site { title: "Tidy", theme: Theme.plain() }
-    assert page_pattern(site) == "((?:docs)(?:/(?:[^/]+/)*[^/.]+)?)"
+    assert page_pattern(site) == "((?:docs)(?:/(?:[^/]+/)*(?:[^/.]|\\.(?=\\d))+)?)"
     site.base_url = "/a.b"
     site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
     site.routes = [Route { url: "/", render: empty_page }, Route { url: "/a.b/map", render: empty_page }]
     site.root = "/x"
-    assert page_pattern(site) == "(?!(?:a\\.b/map|de|de/a\\.b/map)$$)((?:a\\.b|de/a\\.b)(?:/(?:[^/]+/)*[^/.]+)?)"
+    assert page_pattern(site) == "(?!(?:a\\.b/map|de|de/a\\.b/map)$$)((?:a\\.b|de/a\\.b)(?:/(?:[^/]+/)*(?:[^/.]|\\.(?=\\d))+)?)"
     let rules = std.json.Doc.parse(site.hosting("vercel"))?.root()
     let routes = rules.get("routes").get()?
     assert routes.len() == 3 && argument(routes.at(0).get()?, "src") == "^/$$" && argument(routes.at(1).get()?, "dest") == "/de/index.md"
     site.base_url = ""
     site.locales = []
-    assert page_pattern(site) == "(?!(?:a\\.b/map)$$)((?:[^/]+/)*[^/.]+)"
+    assert page_pattern(site) == "(?!(?:a\\.b/map)$$)((?:[^/]+/)*(?:[^/.]|\\.(?=\\d))+)"
 }
 
 test "each host has its rules, and others have none" {
     let site = Site { title: "Tidy", theme: Theme.plain(), origin: "https://tidy.example" }
     for one in HOSTS { assert site.hosting(one.0).contains("markdown") && site.hosting_function(one.0).contains("search_docs") }
     assert site.hosting("ftp") == "" && site.hosting_function("ftp") == ""
+}
+
+test "a site whose server is online has rules that lead to its function" {
+    let site = Site { title: "Tidy", theme: Theme.plain(), origin: "https://tidy.example", root: "/x" }
+    assert !site.hosting("vercel").contains("/api/mcp") && !site.hosting("cloudflare").contains("search_docs")
+    // Without an origin there is no catalog to name.
+    assert site.hosting("vercel").contains("ai-catalog.json") && !Site { title: "Tidy", theme: Theme.plain() }.hosting("vercel").contains("ai-catalog")
+    site.serve = Serve { online: true, mcp: ["/ask", "/api/mcp"], search: "/find" }
+    site.apis = [ApiFile { url: "/docs/pets.json", page: "/docs/pets", title: "Pets", text: "{}" }]
+    let rules = std.json.Doc.parse(site.hosting("vercel"))?.root()
+    let rewrites = rules.get("rewrites").get()?
+    let led: Vec<(str, str)> = []
+    for i in 1..rewrites.len() { led.push((argument(rewrites.at(i).get()?, "source"), argument(rewrites.at(i).get()?, "destination"))) }
+    assert led == [("/ask", "/api/mcp"), ("/ask/server-card", "/.well-known/mcp/server-card.json"), ("/find", "/api/mcp?at=search"), ("/.well-known/search", "/api/mcp?at=words")]
+    assert site.hosting("vercel").contains("application/linkset+json; profile=\\\"https:")
+
+    // The addresses in the built folder have no root.
+    let at = "const AT = { root: \"/x\", mcp: [\"/ask\", \"/api/mcp\"], search: \"/find\", words: \"/.well-known/search\" };\nconst VERSION = \"$VERSION\";\n"
+    for host in ["vercel", "netlify", "cloudflare"] { assert site.hosting_function(host).contains(at) }
+    assert site.hosting("cloudflare") == site.hosting_function("cloudflare") && site.hosting("cloudflare").contains("url.pathname === \"/ask/server-card\"")
+
+    // A site with one of the two has that one.
+    site.serve = Serve { online: true, mcp: [], search: "/find" }
+    assert !site.hosting("vercel").contains("server-card") && site.hosting("vercel").contains("at=words")
+    site.serve = Serve { online: true, search: "" }
+    assert site.hosting("vercel").contains("\"/mcp\"") && !site.hosting("vercel").contains("at=") && site.hosting_function("vercel").contains("words: \"\"")
 }

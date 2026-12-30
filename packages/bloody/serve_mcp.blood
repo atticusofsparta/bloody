@@ -506,11 +506,13 @@ priv fn page_meant(h: Hosted, path: str) -> Option<u64> {
     if it == "/index" { it = "/" }
     // The top of the site means the docs, where a page that is drawn is at it.
     let meant: Vec<str> = if it == "/" { [top_of(h, "${h.record.root}/"), h.record.docs.clone()] } else { [it.clone(), "${h.record.root}$it", "${h.record.docs}$it"] }
+    // The address of a page has other letters than those of English encoded.
     for url in meant {
-        if h.pages.lookup(url) is .Some(i) { return .Some(i) }
+        if h.pages.lookup(encoded(url)) is .Some(i) { return .Some(i) }
     }
-    if h.moves.lookup(it) is .Some(to) { return h.pages.lookup(to) }
-    if h.moves.lookup("${h.record.docs}$it") is .Some(to) { return h.pages.lookup(to) }
+    for url in [it.clone(), "${h.record.docs}$it"] {
+        if h.moves.lookup(encoded(url)) is .Some(to) { return h.pages.lookup(to) }
+    }
     .None
 }
 
