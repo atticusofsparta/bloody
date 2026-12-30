@@ -17,6 +17,8 @@ server=packages/bloody/serve_mcp.blood
 installer=site/public/install.sh
 # An address or a dependency that names a release, up to its number.
 named='(madster456/bloody(\.git", tag: "|/|/blob/|/releases/download/|@)|git clone --branch )v'
+# The page that includes CHANGELOG.md. Git does not say when that changed what the page shows.
+history='site/content/docs/(guide)/changelog.md'
 # A sentence that says which release this is.
 stated='(Bloody is at version |^bloody )'
 # The files of a release have its number in their names.
@@ -32,6 +34,7 @@ if [[ $# -gt 0 ]]; then
     sed -i -E "s/^(    version: \")$number\"/\1$1\"/" packages/*/package.blood
     sed -i -E "s/^(priv const VERSION: str = \")$number\"/\1$1\"/" "$telemetry" "$server"
     sed -i -E "s/^version=$number\$/version=$1/; s/(--version )$number( --to)/\1$1\2/" "$installer" "site/content/docs/(guide)/quick-start.md"
+    sed -i -E "s/^updated: .*/updated: $(sed -nE "s/^## $1 - (.*)/\1/p" CHANGELOG.md)/" "$history"
     pages | while IFS= read -r page; do sed -i -E "s#($named)$number#\1$1#g; s#$files$number(-[a-z]+-(x64|arm64))#\1$1\2#g; s#$stated$number#\1$1#g" "$page"; done
 fi
 
@@ -58,5 +61,7 @@ while IFS= read -r line; do
 done < <(pages | xargs -r -d '\n' grep -HnoE "$named$number|$files$number-|$stated$number" | grep -vE "[v -]${release//./\\.}-?\$" || true)
 newest="$(sed -nE "s/^## ($number) - .*/\1/p" CHANGELOG.md | head -1)"
 [[ "$newest" == "$release" ]] || say "CHANGELOG.md: the newest release in it is ${newest:-missing}, not $release"
+day="$(sed -nE "s/^## $release - (.*)/\1/p" CHANGELOG.md)"
+grep -q "^updated: $day\$" "$history" || say "$history: \`updated\` is not $day, the day of $release"
 [[ $wrong -eq 0 ]] || exit 1
 echo "version: Bloody $release, for Blood $blood"

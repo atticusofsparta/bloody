@@ -2,6 +2,7 @@
 title: Changelog
 description: Every release of Bloody, the newest first.
 icon: clock
+updated: 2026-12-30
 keywords: [releases, versions, what is new, breaking changes]
 ---
 
