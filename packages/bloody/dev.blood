@@ -232,7 +232,7 @@ priv fn take_in(mut s: Server, found: Vec<Change>) needs { std.sys.Fs, bloody.Wa
             return
         }
     }
-    s.known = s.site.in_language(s.site.default_lang()).knowing(sources)
+    s.known = with_all_cards(s.site.in_language(s.site.default_lang()).knowing(sources), sources)
     s.known.files.clear()
     // The pages may include other files than they did.
     s.included = sources[0].included.clone()
@@ -404,6 +404,11 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
         }
     }
     if s.sources.len() == 0 { return document(mut s, 500, error_page(s.errors)) }
+
+    if path.starts_with(s.known.asset_url("cards/")) {
+        if card_at(s.known, s.sources, path) is .Some(bytes) { return Reply { status: 200, kind: "image/png", body: bytes } }
+        if s.known.image.len() > 0 { return sent_to(s.known.in_root(s.known.image)) }
+    }
 
     let which: u64 = 0
     let lang = s.known.lang_of(path)

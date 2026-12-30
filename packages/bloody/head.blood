@@ -38,9 +38,8 @@ pub fn Site.head_tags(site: Site, title: str, description: str, url: str) -> str
         out.push_str("\">\n")
     }
 
-    let card = card_of(site, f, if f.search_title.len() > 0 { f.search_title } else { title }, description, at)
-    card.is_page = is_page
-    push_card(mut out, site, card, f.languages)
+    let card = Card { title: if f.search_title.len() > 0 { f.search_title.clone() } else { title.clone() }, description: description.clone(), url: at.clone(), is_page }
+    push_card(mut out, site, pictured(site, f, home, card), f.languages)
     if f.date.len() > 0 { push_meta(mut out, "property", "article:published_time", f.date) }
     if f.updated.len() > 0 { push_meta(mut out, "property", "article:modified_time", f.updated) }
     if index && site.origin.len() > 0 {
@@ -83,21 +82,20 @@ priv fn canonical_of(site: Site, f: Facts, home: str) -> str {
 priv struct Card {
     title: str
     description: str
-    /// Whole, or empty.
+    /// Said when it is whole.
     url: str
-    image: str
+    image: str = ""
     /// What `image` shows, in words.
-    alt: str
+    alt: str = ""
     is_page: bool = false
 }
 
-/// The preview of what `f` is about.
-priv fn card_of(site: Site, f: Facts, title: str, description: str, url: str) -> Card {
-    let own = f.image.len() > 0
-    Card {
-        title: title.clone(), description: description.clone(), url: if is_external(url) { url.clone() } else { "" },
-        image: if own { f.image.clone() } else { site.in_root(site.image) }, alt: if own { f.image_alt.clone() } else { site.image_alt.clone() },
-    }
+/// `card`, the preview of what `f` is about and is shown at `home`, with its picture: the page's own, the
+/// one that was drawn for it, or the site's.
+priv fn pictured(site: Site, f: Facts, home: str, card: Card) -> Card {
+    if f.image.len() > 0 { return Card { image: f.image.clone(), alt: f.image_alt.clone(), ..card.clone() } }
+    if site.previews.lookup(home) is .Some(image) { return Card { image, alt: site.window_title(card.title), ..card.clone() } }
+    Card { image: site.in_root(site.image), alt: site.image_alt.clone(), ..card.clone() }
 }
 
 /// Appends what chats and social networks read for the preview of a link. `languages` are those that
@@ -107,7 +105,7 @@ priv fn push_card(mut out: std.bytes.Bytes, site: Site, card: Card, languages: V
     push_meta(mut out, "property", "og:title", if card.title.len() > 0 { card.title } else { site.title })
     push_meta(mut out, "property", "og:site_name", site.title)
     if card.description.len() > 0 { push_meta(mut out, "property", "og:description", card.description) }
-    if card.url.len() > 0 { push_meta(mut out, "property", "og:url", card.url) }
+    if is_external(card.url) { push_meta(mut out, "property", "og:url", card.url) }
     // Who reads the tags takes the page to be in American English when nothing is said.
     let here = og_locale(site.lang)
     if here.len() > 0 && (here != "en_US" || languages.len() > 1) {
@@ -164,9 +162,8 @@ priv fn way_on(site: Site, src: Source, url: str, place: str = "") -> str {
     if about.len() > 0 { push_meta(mut out, "name", "description", about) }
     let rules = robots_said(site, f.robots, f.index)
     if rules.len() > 0 { push_meta(mut out, "name", "robots", rules) }
-    let card = card_of(site, f, if page.search_title.len() > 0 { page.search_title } else { page.title }, about, at)
-    card.is_page = true
-    push_card(mut out, site, card, f.languages)
+    let card = Card { title: if page.search_title.len() > 0 { page.search_title.clone() } else { page.title.clone() }, description: about, url: at, is_page: true }
+    push_card(mut out, site, pictured(site, f, home_of(site, url), card), f.languages)
     out.push_str("</head><body><a href=\"$to\">${bloody.html.escape(page.title)}</a></body></html>\n")
     out.to_str() ?? ""
 }
