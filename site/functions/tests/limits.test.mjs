@@ -52,6 +52,18 @@ test('answers are kept a short time, and only so many', () => {
   assert.equal(limits.cached('c'), null);
 });
 
+test('what is over is forgotten, and not only passed over', () => {
+  let now = 0;
+  const limits = new Limits({ now: () => now });
+  limits.begin('me', 'docs.x.com'); limits.end('me'); limits.ask('docs.x.com'); limits.keep('speed https://docs.x.com/', 'answer');
+  now = 5 * 60000 + 1;
+  assert.equal(limits.forget(), 1);
+  assert.equal(limits.kept.size + limits.hosts.seen.size + limits.sites.seen.size + limits.files.seen.size, 0);
+  now = 60 * 60000 + 1;
+  assert.equal(limits.forget(), 0);
+  assert.equal(limits.visitors[1].seen.size, 0);
+});
+
 test('a visitor is remembered by a name that says nothing', () => {
   const one = new Limits(), two = new Limits();
   assert.equal(one.visitor('203.0.113.7'), one.visitor('203.0.113.7'));

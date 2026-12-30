@@ -31,6 +31,12 @@ export class Window {
     if (this.seen.size > this.most) this.seen.delete(this.seen.keys().next().value);
   }
 
+  /** Lets go of every name whose time is over. */
+  forget() {
+    for (const name of this.seen.keys()) if (!this.#recent(name).length) this.seen.delete(name);
+    return this.seen.size;
+  }
+
   #recent(name) {
     const since = this.now() - this.time;
     return (this.seen.get(name) ?? []).filter((t) => t > since);
@@ -55,6 +61,18 @@ export class Limits {
     this.secret = randomBytes(32);
   }
 
+  /** Lets go of all whose time is over. It is done once a minute, as long as something is remembered. */
+  forget() {
+    let left = 0;
+    for (const w of [...this.visitors, this.hosts, this.sites, this.files]) left += w.forget();
+    for (const key of [...this.kept.keys()]) if (this.cached(key)) left++;
+    return left;
+  }
+
+  #forgetLater() {
+    this.clock ??= setTimeout(() => { this.clock = null; if (this.forget()) this.#forgetLater(); }, MINUTE).unref();
+  }
+
   /** A name for a visitor that says nothing about them: their address mixed with a secret that ends with this
    *  copy of the function. One IPv6 network counts as one visitor. */
   visitor(ip) {
@@ -75,6 +93,7 @@ export class Limits {
     this.hosts.add(host);
     this.sites.add(siteOf(host));
     this.running.set(visitor, mine + 1);
+    this.#forgetLater();
     return { wait: 0 };
   }
 
