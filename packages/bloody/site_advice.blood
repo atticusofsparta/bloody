@@ -35,6 +35,11 @@ pub fn Site.advice(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.ma
         // The first page with each title and description.
         let titles: Map<str, str> = Map.new()
         let texts: Map<str, str> = Map.new()
+        for route in site.routes {
+            if route.canonical.len() > 0 || robots_hide(robots_said(site, route.robots, true)) { continue }
+            let title = if route.search_title.len() > 0 { route.search_title.clone() } else { here.window_title(route.title) }
+            titles.insert(title, if route.url == "/" { "the home page" } else { route.url.clone() })
+        }
         for i in 0..src.pages.len() {
             let page = src.pages[i]
             if page.fallback { continue }
@@ -48,7 +53,7 @@ pub fn Site.advice(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.ma
             if characters(title) > TITLE_SHOWN + 10 { long_titles.push(Error { path: file.clone(), message: "its title has ${characters(title)} characters, and search results show around $TITLE_SHOWN: write a shorter `searchTitle`" }) }
             let whole = if page.search_title.len() > 0 { page.search_title.clone() } else { here.window_title(page.title) }
             if titles.lookup(whole) is .Some(first) {
-                same_titles.push(Error { path: file.clone(), message: "has the same title as `$first`, `${page.title}`: write a `searchTitle` that tells them apart" })
+                same_titles.push(Error { path: file.clone(), message: "has the same title as ${if first.contains(" ") { first } else { "`$first`" }}, `${page.title}`: write a `searchTitle` that tells them apart" })
             } else {
                 titles.insert(whole, page.file.clone())
             }
