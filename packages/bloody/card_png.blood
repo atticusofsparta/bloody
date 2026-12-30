@@ -1,53 +1,112 @@
 /// Pictures as PNG files: small ones, with a table of the few colors that they have.
 namespace bloody.card
 
-/// A picture as the places of its colors in a table, a row after the other, each after the number of its
-/// filter.
-priv struct Indexed {
-    rows: Vec<u8>
-    /// Red, green and blue of each color.
+/// The colors of a picture, at most 256.
+priv struct Colors {
+    /// Red, green and blue of each.
     table: Vec<u8> = []
     /// The place of a color in the table, found by its remainder and the free places after it.
     keys: Vec<u32>
     places: Vec<u8>
+    /// The pixel that each color of the table is from: of those that count as one it is the first.
+    firsts: Vec<u64> = []
     /// The bits of a color that make it another one.
     kept: u32
 }
 
-/// The picture `pixels` with a table of its colors, or nothing when there are more than 256 of them.
-/// `lost` low bits of each part of a color do not count.
-priv fn indexed(pixels: [u8], lost: u32) -> Option<Indexed> {
-    let kept = 255u32 << lost & 255u32
-    let out = Indexed { rows: Vec.filled(HIGH * (WIDE + 1), 0u8), keys: Vec.filled(1024, 0xFFFFFFFFu32), places: Vec.filled(1024, 0u8), kept: kept | kept << 8 | kept << 16 }
-    if index_rows(mut out, pixels, 0, HIGH) { .Some(out) } else { .None }
+/// No colors yet. `lost` low bits of each part of a color do not count.
+priv fn no_colors(lost: u64) -> Colors {
+    let kept = 255u32 << lost.to_u32() & 255u32
+    Colors { keys: Vec.filled(1024, 0xFFFFFFFFu32), places: Vec.filled(1024, 0u8), kept: kept | kept << 8 | kept << 16 }
 }
 
-/// Finds the colors of the rows from `from` to `to`. Answers whether the table has room for all.
-priv fn index_rows(mut ix: Indexed, pixels: [u8], from: u64, to: u64) -> bool {
+/// The place in the table of `color`, which the pixel at `at` has. It is put there if it is new. 256 when
+/// there is no room.
+@inline
+priv fn Colors.place(mut c: Colors, color: u32, at: u64) -> u64 {
+    let key = color & c.kept
+    let spot = (key % 1021).to_u64()
+    while c.keys[spot] != key && c.keys[spot] != 0xFFFFFFFF { spot = (spot + 1) % 1024 }
+    let place = c.places[spot].to_u64()
+    if c.keys[spot] != key {
+        place = c.firsts.len()
+        if place == 256 { return 256 }
+        c.keys[spot] = key
+        c.places[spot] = place.to_u8()
+        c.firsts.push(at)
+        for shift in [0u32, 8, 16] { c.table.push((color >> shift & 255).to_u8()) }
+    } else if at < c.firsts[place] {
+        c.firsts[place] = at
+        for i in 0..3 { c.table[place * 3 + i] = (color >> (i * 8).to_u32() & 255).to_u8() }
+    }
+    place
+}
+
+/// The rows of the picture `pixels` as the places of their colors, each after the number of its filter.
+/// Nothing when there are too many colors.
+priv fn rows_of(pixels: [u8], mut colors: Colors) -> Option<Vec<u8>> {
+    let out: Vec<u8> = Vec.filled(HIGH * (WIDE + 1), 0u8)
     let last: u32 = 0xFFFFFFFF
     let place: u8 = 0
-    let at = from * WIDE * 4
-    let cell = from * (WIDE + 1)
-    for _ in from..to {
-        cell += 1
-        for _ in 0..WIDE {
+    let at: u64 = 0
+    for y in 0..HIGH {
+        for x in 1..WIDE + 1 {
             let color = std.bytes.load_u32_le(pixels, at) & 0xFFFFFF
             if color != last {
+                let found = colors.place(color, at)
+                if found > 255 { return .None }
                 last = color
-                let key = color & ix.kept
-                let spot = (key % 1021).to_u64()
-                while ix.keys[spot] != key && ix.keys[spot] != 0xFFFFFFFF { spot = (spot + 1) % 1024 }
-                if ix.keys[spot] != key {
-                    if ix.table.len() == 768 { return false }
-                    ix.keys[spot] = key
-                    ix.places[spot] = (ix.table.len() / 3).to_u8()
-                    for i in 0..3 { ix.table.push(pixels[at + i]) }
-                }
-                place = ix.places[spot]
+                place = found.to_u8()
             }
-            ix.rows[cell] = place
-            cell += 1
+            out[y * (WIDE + 1) + x] = place
             at += 4
+        }
+    }
+    .Some(out)
+}
+
+/// A part of a picture: from the pixel `left` and the row `top` to before `right` and `bottom`. Its sides
+/// are a multiple of 8.
+@derive(Copy)
+priv struct Area {
+    left: u64
+    top: u64
+    right: u64
+    bottom: u64
+}
+
+/// Puts what `pixels` has in `area` into `rows`, the first of which is the row `first` of the picture.
+/// Elsewhere, and where it is as in `empty`, they are right already. Answers whether there is room for the
+/// colors.
+priv fn change_rows(mut rows: Vec<u8>, first: u64, area: Area, empty: [u8], pixels: [u8], mut colors: Colors) -> bool {
+    let last: u32 = 0xFFFFFFFF
+    let place: u8 = 0
+    // The places of the colors just found, by the first of their parts.
+    let known: [u32; 256] = [0xFFFFFFFFu32; 256]
+    let known_places: [u8; 256] = [0u8; 256]
+    for y in area.top..area.bottom {
+        let at = (y * WIDE + area.left) * 4
+        let cell = (y - first) * (WIDE + 1) + 1 + area.left
+        for _ in 0..(area.right - area.left) / 8 {
+            if (std.simd.u32x8.load(pixels, at) != std.simd.u32x8.load(empty, at)).bitmask() != 0 {
+                for i in 0..8 {
+                    let color = std.bytes.load_u32_le(pixels, at + i * 4) & 0xFFFFFF
+                    if color != last {
+                        last = color
+                        let spot = (color & 255).to_u64()
+                        if known[spot] != color {
+                            let found = colors.place(color, at + i * 4)
+                            if found > 255 { return false }
+                            known[spot] = color
+                            known_places[spot] = found.to_u8()
+                        }
+                        place = known_places[spot]
+                    }
+                    rows[cell + i] = place
+                }
+            }
+            cell += 8
+            at += 32
         }
     }
     true
@@ -58,33 +117,69 @@ priv fn index_rows(mut ix: Indexed, pixels: [u8], from: u64, to: u64) -> bool {
 pub fn png(pixels: [u8]) -> Vec<u8> {
     // Colors that hardly differ become one when there are too many.
     for lost in 0..4 {
-        if indexed(pixels, lost.to_u32()) is .Some(ix) { return file_of(ix.rows, ix.table, 3) }
-    }
-    let rows: Vec<u8> = Vec.with_capacity_u8(HIGH * (WIDE * 3 + 1))
-    for y in 0..HIGH {
-        rows.push(0)
-        for x in 0..WIDE {
-            let at = (y * WIDE + x) * 4
-            rows.push(pixels[at])
-            rows.push(pixels[at + 1])
-            rows.push(pixels[at + 2])
+        let colors = no_colors(lost)
+        if rows_of(pixels, mut colors) is .Some(rows) {
+            let file = started(colors.table)
+            add_strip(mut file, packed(rows))
+            return finished(move file)
         }
     }
-    file_of(rows, [], 2)
+    full_png(pixels)
 }
 
-/// The file with the rows `rows`, each after the number of its filter, and the colors `table`.
-priv fn file_of(rows: Vec<u8>, table: Vec<u8>, kind: u8) -> Vec<u8> {
+/// The same with all colors as they are.
+priv fn full_png(pixels: [u8]) -> Vec<u8> {
+    let long = WIDE * 3 + 1
+    let rows: Vec<u8> = Vec.filled(HIGH * long + 1, 0u8)
+    for y in 0..HIGH {
+        for x in 0..WIDE { std.bytes.store_u32_le_slice(mut rows, y * long + 1 + x * 3, std.bytes.load_u32_le(pixels, (y * WIDE + x) * 4)) }
+        // The last pixel wrote a byte too many.
+        rows[(y + 1) * long] = 0
+    }
+    let out = head_of(2)
+    push_part(mut out, "IDAT", std.compress.deflate.deflate_zlib_level(rows[..HIGH * long], 6))
+    push_part(mut out, "IEND", [])
+    out
+}
+
+/// The start of a file whose pixels are colors, or for the kind 3 places in a table.
+priv fn head_of(kind: u8) -> Vec<u8> {
     let out: Vec<u8> = [0x89, 'P', 'N', 'G', 13, 10, 26, 10]
-    let sums = crc_table()
     let head: Vec<u8> = []
     push_u32(mut head, WIDE)
     push_u32(mut head, HIGH)
     for one in [8u8, kind, 0, 0, 0] { head.push(one) }
-    push_chunk(mut out, sums, "IHDR", head)
-    if table.len() > 0 { push_chunk(mut out, sums, "PLTE", table) }
-    push_chunk(mut out, sums, "IDAT", std.compress.deflate.deflate_zlib_level(rows, 6))
-    push_chunk(mut out, sums, "IEND", [])
+    push_part(mut out, "IHDR", head)
+    out
+}
+
+/// A file that gets its rows.
+priv struct Growing {
+    out: Vec<u8>
+    /// The Adler sum of the rows until now.
+    sum: u32 = 1
+}
+
+/// The start of a file with the colors `table`, up to how its rows are packed.
+priv fn started(table: Vec<u8>) -> Growing {
+    let out = head_of(3)
+    push_part(mut out, "PLTE", table)
+    push_part(mut out, "IDAT", [0x78, 0x01])
+    Growing { out }
+}
+
+priv fn add_strip(mut file: Growing, strip: Strip) {
+    file.out.append_copy(strip.part)
+    file.sum = joined(file.sum, strip)
+}
+
+/// The whole file: after the rows an empty last block and the sum of them all.
+priv fn finished(move file: Growing) -> Vec<u8> {
+    let end: Vec<u8> = [3, 0]
+    push_u32(mut end, file.sum.to_u64())
+    let out = file.out
+    push_part(mut out, "IDAT", end)
+    push_part(mut out, "IEND", [])
     out
 }
 
@@ -93,26 +188,12 @@ priv fn push_u32(mut out: Vec<u8>, n: u64) {
     push_u16(mut out, n % 65536)
 }
 
-priv fn push_chunk(mut out: Vec<u8>, sums: Vec<u32>, tag: str, data: [u8]) {
+priv fn push_part(mut out: Vec<u8>, tag: str, data: [u8]) {
     push_u32(mut out, data.len())
     let from = out.len()
-    let name: [u8] = tag
-    for i in 0..name.len() { out.push(name[i]) }
-    for i in 0..data.len() { out.push(data[i]) }
-    let sum: u32 = 0xFFFFFFFF
-    for i in from..out.len() { sum = sums[((sum ^ out[i].to_u32()) & 255).to_u64()] ^ sum >> 8 }
-    push_u32(mut out, (sum ^ 0xFFFFFFFF).to_u64())
-}
-
-/// What each byte does to the sum at the end of a part of the file.
-priv fn crc_table() -> Vec<u32> {
-    let out: Vec<u32> = []
-    for i in 0..256 {
-        let n = i.to_u32()
-        for _ in 0..8 { n = if n & 1 == 1 { 0xEDB88320u32 ^ n >> 1 } else { n >> 1 } }
-        out.push(n)
-    }
-    out
+    out.append_copy(std.bytes.of_str(tag))
+    out.append_copy(data.to_vec())
+    push_u32(mut out, std.hash.crc32(out[from..]).to_u64())
 }
 
 /// `file` with the note `text` in it, which nobody sees. A build finds by it that a picture is still the
@@ -124,7 +205,7 @@ pub fn noted(file: Vec<u8>, text: str) -> Vec<u8> {
     data.push_str("Comment")
     data.push_byte(0)
     data.push_str(text)
-    push_chunk(mut out, crc_table(), "tEXt", data.view_of())
+    push_part(mut out, "tEXt", data.view_of())
     out.append_copy(file[33..].to_vec())
     out
 }
