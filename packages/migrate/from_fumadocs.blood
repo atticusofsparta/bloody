@@ -1,0 +1,319 @@
+/// Reading Fumadocs: `source.config.ts`, the loader, the `meta.json` files and the layout's options.
+namespace bloody.migrate
+
+priv fn read_fumadocs(given: Given, root: str) -> Plan {
+    let p = new_plan(.Fumadocs, root)
+    p.statics = [(joined(root, "public"), "/")]
+    let config = first_file(given, root, "source.config.ts source.config.js source.config.mjs source.config.mts")
+    // The folders of its pages. A collection of posts is a second one.
+    let folder = ""
+    let second: Vec<str> = []
+    if config.len() > 0 {
+        p.done.push(config.clone())
+        for call in read_calls(mut p.tree, given, config, "defineDocs") {
+            let dir = text_of_any(p.tree, call_object(p.tree, call), "dir docs.dir")
+            if dir.len() == 0 { dir = "content/docs" }
+            if folder.len() == 0 { folder = joined(root, dir) } else { second.push(joined(root, dir)) }
+        }
+        for call in read_calls(mut p.tree, given, config, "defineCollections") {
+            let at = call_object(p.tree, call)
+            if text_at(p.tree, at, "type") == "doc" { second.push(joined(root, text_at(p.tree, at, "dir"))) }
+        }
+        let text = given.text(config) ?? ""
+        if text.contains("remark-math") || text.contains("remarkMath") { p.math = true }
+    }
+    if folder.len() == 0 || count_pages(given, folder) == 0 {
+        for name in ["content/docs", "content", "docs"] {
+            if count_pages(given, joined(root, name)) > 0 {
+                folder = joined(root, name)
+                break
+            }
+        }
+    }
+
+    // The loader says the address, and `defineI18n` the languages.
+    let base = "/docs"
+    let known = false
+    let i18n: u64 = 0
+    let i18n_file = ""
+    for file in files_under(given, root) {
+        if !(file.ends_with(".ts") || file.ends_with(".tsx") || file.ends_with(".js")) || file.contains("node_modules") { continue }
+        let text = given.text(file) ?? ""
+        if !known && text.contains("loader(") && text.contains("baseUrl") {
+            for call in read_calls(mut p.tree, given, file, "loader") {
+                for one in items_in(p.tree, call) {
+                    let url = text_at(p.tree, one, "baseUrl")
+                    if find(p.tree, one, "baseUrl") > 0 && !known {
+                        base = url
+                        known = true
+                    }
+                }
+            }
+        }
+        if i18n == 0 && (text.contains("defineI18n(") || text.contains("I18nConfig")) {
+            for call in read_calls(mut p.tree, given, file, "defineI18n") {
+                if i18n == 0 { i18n = call_object(p.tree, call) }
+            }
+            if i18n == 0 { i18n = read_named(mut p.tree, given, file, "i18n") }
+            i18n_file = file.clone()
+        }
+    }
+    base = bare_url(base)
+    if base == "/" { base = "" }
+    let usual = text_at(p.tree, i18n, "defaultLanguage")
+    if usual.len() > 0 {
+        add_lang(mut p, usual, "")
+        for code in texts_at(p.tree, i18n, "languages") { add_lang(mut p, code, "") }
+        name_langs(mut p, given, root)
+        p.done.push(i18n_file)
+    }
+    let in_folders = text_at(p.tree, i18n, "parser") == "dir"
+
+    p.content = [folder.clone()]
+    p.places = [base.clone()]
+    for file in files_under(given, folder) {
+        let path = file[folder.len() + 1..].clone()
+        if !is_page_file(path) || leaf_of(path).starts_with("_") { continue }
+        let (lang, near) = fumadocs_lang(p, path, in_folders)
+        let bare = without_ending(near)
+        let at = add_page(mut p, given, file, lang, "$base/${url_path("${without_groups(bare)}.md")}")
+        let last = p.pages.len() - 1
+        p.pages[last].to = "$bare.md"
+        if find(p.tree, at, "_openapi") > 0 {
+            note(mut p, "Pages that Fumadocs made from an OpenAPI file: the setting `openapi` makes such pages from the file itself, so they can go once it is there")
+        }
+    }
+    // A page of the base alone, when the address of the docs is not one that all sites here have.
+    let shared = base_of(p)
+    let rest = base[std.num.min(shared.len(), base.len())..].clone()
+    if rest.len() > 1 {
+        for page in mut p.pages { page.to = "${rest[1..]}/${page.to}" }
+    }
+    for dir in second {
+        for file in files_under(given, dir) {
+            if !is_shown(file[dir.len() + 1..].clone()) { continue }
+            p.left.push(Left { file: file.clone(), line: 0, what: "A page of a second collection, which was not moved: its address is made by code. Put it into a folder of the content" })
+        }
+    }
+
+    // Its `meta.json` files say the same as ours.
+    let prefix = if rest.len() > 1 { rest[1..].clone() } else { "" }
+    let metas: Vec<(str, str)> = []
+    for f in given.files {
+        if !f.path.starts_with("$folder/") { continue }
+        let path = f.path[folder.len() + 1..].clone()
+        let (lang, near) = fumadocs_lang(p, path, in_folders)
+        let name = leaf_of(near)
+        if name != "meta.json" && name != "meta.yaml" && name != "meta.yml" { continue }
+        let there = joined(folder_of(near), "meta.json")
+        if prefix.len() > 0 { there = joined(prefix, there) }
+        let text = fumadocs_meta(mut p, given, f.path, lang)
+        p.made.push(bloody.File { path: joined(lang, there), text })
+    }
+    // Without a prefix in the addresses of the first language, those with one lead to them.
+    let hide = text_at(p.tree, i18n, "hideLocale")
+    if usual.len() > 0 && hide != "always" && hide != "default-locale" { add_move(mut p, "/$usual/*", "/*", false) }
+
+    read_fumadocs_look(mut p, given, root)
+    p
+}
+
+/// The object among the arguments of the call `at`.
+priv fn call_object(t: Tree, at: u64) -> u64 {
+    for one in items_in(t, at) {
+        if kind_of(t, one) == .Object { return one }
+    }
+    0
+}
+
+/// The language of the file `path` and the path without it: `cn/index.mdx` or `index.cn.mdx`.
+priv fn fumadocs_lang(p: Plan, path: str, in_folders: bool) -> (str, str) {
+    if p.langs.len() < 2 { return ("", path.clone()) }
+    if in_folders {
+        if path.starts_with("${p.langs[0].0}/") { return ("", path[p.langs[0].0.len() + 1..].clone()) }
+        return lang_of(p, path)
+    }
+    let bare = without_ending(path)
+    let end = path[bare.len()..].clone()
+    for i in 0..p.langs.len() {
+        let code = p.langs[i].0
+        if bare.ends_with(".$code") { return (if i == 0 { "" } else { code.clone() }, "${bare[0..bare.len() - code.len() - 1]}$end") }
+    }
+    ("", path.clone())
+}
+
+/// Looks for the names of the languages, which the layout gives as `{ name: 'Deutsch', locale: 'de' }`.
+priv fn name_langs(mut p: Plan, given: Given, root: str) {
+    for file in files_under(given, root) {
+        if !(file.ends_with(".tsx") || file.ends_with(".ts") || file.ends_with(".jsx")) { continue }
+        let text = given.text(file) ?? ""
+        if !text.contains("displayName") && !text.contains("locale:") { continue }
+        for i in 0..p.langs.len() {
+            if p.langs[i].1.len() > 0 { continue }
+            let code = p.langs[i].0.clone()
+            for quote in ["'", "\""] {
+                let at = bloody.html.find_or_end(text, "locale: $quote$code$quote", 0)
+                if at < text.len() {
+                    // The name stands before it or after it, in the same braces.
+                    let open = text[0..at].rfind("{") ?? 0
+                    let part = text[open..std.num.min(bloody.html.find_or_end(text, "}", at), text.len())].clone()
+                    let name = bloody.html.find_or_end(part, "name:", 0)
+                    if name < part.len() {
+                        let from = after_gap(part, name + 5)
+                        p.langs[i].1 = unquoted(part[from..quoted_to(part, from)].clone())
+                    }
+                }
+                let key = bloody.html.find_or_end(text, "$code: {", 0)
+                let shown = bloody.html.find_or_end(text, "displayName:", key)
+                if p.langs[i].1.len() == 0 && shown < text.len() && shown < key + 200 {
+                    let from = after_gap(text, shown + 12)
+                    p.langs[i].1 = unquoted(text[from..quoted_to(text, from)].clone())
+                }
+            }
+        }
+    }
+}
+
+/// The `meta.json` in `file` as it is here: the names of icons and the addresses in it are ours.
+priv fn fumadocs_meta(mut p: Plan, given: Given, file: str, lang: str) -> str {
+    let text = given.text(file) ?? ""
+    let wrong = ""
+    let at = if file.ends_with(".json") { read_json(mut p.tree, file, text) } else { read_yaml(mut p.tree, file, text, mut wrong) }
+    let meta = Meta { folder: "", title: text_at(p.tree, at, "title"), description: text_at(p.tree, at, "description"), icon: icon_for(text_at(p.tree, at, "icon")) }
+    if text_at(p.tree, at, "icon").len() > 0 && meta.icon.len() == 0 { note(mut p, "The icon `${text_at(p.tree, at, "icon")}` of a folder") }
+    if flag_at(p.tree, at, "root") { meta.root = "true" }
+    meta.open = flag_at(p.tree, at, "defaultOpen")
+    let own = folder_of(file)
+    let index = text_at(p.tree, at, "pagesIndex")
+    if index.len() > 0 { meta.index = fumadocs_entry(mut p, given, own, index, lang) }
+    for one in told_list(mut p, at, "pages") {
+        let said = text_of(p.tree, one)
+        let entry = fumadocs_entry(mut p, given, own, said, lang)
+        if entry.len() > 0 { meta.entries.push(entry) } else { p.left.push(Left { file: file.clone(), line: p.tree.nodes[one].line, what: "`pages` lists `$said`, and there is no such page or folder" }) }
+    }
+    for item in items_in(p.tree, at) {
+        let key = p.tree.nodes[item].key.clone()
+        if !one_of(key, "title description icon root defaultOpen pages pagesIndex $$schema collapsible") { note(mut p, "`$key` in a `meta.json`") }
+    }
+    let out = meta_text(meta)
+    if off_at(p.tree, at, "collapsible") { out = out.replace("\n}\n", ",\n  \"collapsible\": false\n}\n") }
+    out
+}
+
+/// An entry of `pages` as it is here, or empty for one that leads to nothing.
+priv fn fumadocs_entry(mut p: Plan, given: Given, folder: str, said: str, lang: str) -> str {
+    if said == "..." || said == "z...a" || said.len() == 0 { return said.clone() }
+    if said.starts_with("---") {
+        let inner = said.clone()
+        while inner.starts_with("-") { inner = inner[1..].clone() }
+        while inner.ends_with("-") { inner = inner[0..inner.len() - 1].clone() }
+        let (icon, name) = icon_before(inner.trim().clone())
+        return "---${icon_mark(icon)}$name---"
+    }
+    let outside = said.starts_with("external:")
+    let text = if outside { said[9..].clone() } else { said.clone() }
+    if text.starts_with("[") {
+        let (icon, link) = if text.contains("][") { icon_before(text) } else { ("", text) }
+        let mark = icon_mark(icon)
+        return "${if outside { "external:" } else { "" }}$mark$link"
+    }
+    let sign = if said.starts_with("!") { "!" } else if said.starts_with("...") { "..." } else { "" }
+    let name = without_page_ending(said[sign.len()..].clone())
+    let path = joined(folder, name)
+    for end in [".mdx", ".md", "/meta.json", "/index.mdx", "/index.md"] {
+        if given.has("$path$end") { return "$sign$name" }
+        if lang.len() > 0 && given.has("$path.$lang$end") { return "$sign$name" }
+    }
+    if p.langs.len() > 1 {
+        for one in p.langs {
+            if given.has("$path.${one.0}.mdx") || given.has("$path.${one.0}.md") { return "$sign$name" }
+        }
+    }
+    if files_under(given, path).len() > 0 { return "$sign$name" }
+    ""
+}
+
+priv fn without_page_ending(name: str) -> str {
+    for end in [".mdx", ".md"] {
+        if name.ends_with(end) { return name[0..name.len() - end.len()].clone() }
+    }
+    name.clone()
+}
+
+/// Takes a leading `[Icon]` off `label`.
+priv fn icon_before(label: str) -> (str, str) {
+    if !label.starts_with("[") { return ("", label.clone()) }
+    let close = bloody.html.find_or_end(label, "]", 0)
+    if close >= label.len() { return ("", label.clone()) }
+    (label[1..close].clone(), label[close + 1..].trim().clone())
+}
+
+/// The options that its layouts share, and what the pages say to browsers and search engines.
+priv fn read_fumadocs_look(mut p: Plan, given: Given, root: str) {
+    for file in files_under(given, root) {
+        if !(file.ends_with(".tsx") || file.ends_with(".ts") || file.ends_with(".jsx") || file.ends_with(".js")) { continue }
+        let text = given.text(file) ?? ""
+        let name = leaf_of(without_ending(file))
+        if name.starts_with("layout") && (text.contains("BaseLayoutProps") || text.contains("baseOptions")) && (text.contains("export function baseOptions") || text.contains("export const baseOptions")) {
+            let at = read_named(mut p.tree, given, file, "baseOptions")
+            let title = words_at(mut p, at, "nav.title")
+            if title.len() > 0 { p.title = title } else if find(p.tree, at, "nav.title") > 0 { note(mut p, "The title in the header is a component: the site has the name in `title`, and `logo` takes an SVG") }
+            let repo = told(mut p, at, "githubUrl")
+            if repo.len() > 0 { p.github = repository_of(repo) }
+            for one in told_list(mut p, at, "links") {
+                let kind = text_at(p.tree, one, "type")
+                let label = text_of_any(p.tree, one, "text label")
+                let icon = component_name(p.tree, find(p.tree, one, "icon"))
+                if kind == "menu" {
+                    let menu = Named { text: label, url: text_at(p.tree, one, "url"), icon }
+                    for inner in list_at(p.tree, one, "items") {
+                        let text = text_at(p.tree, inner, "text")
+                        if text.len() > 0 { menu.items.push(Named { text, url: text_at(p.tree, inner, "url"), icon: component_name(p.tree, find(p.tree, inner, "icon")) }) }
+                    }
+                    if menu.items.len() > 0 { p.links.push(menu) }
+                    continue
+                }
+                if kind == "custom" {
+                    note(mut p, "A link of the header that is a component of your own")
+                    continue
+                }
+                add_link(mut p, label, text_at(p.tree, one, "url"), icon)
+            }
+        }
+        if name == "layout" && (text.contains("export const metadata")) {
+            let at = read_named(mut p.tree, given, file, "metadata")
+            if p.title.len() == 0 { p.title = text_of_any(p.tree, at, "title.default title") }
+            if p.description.len() == 0 { p.description = text_at(p.tree, at, "description") }
+            let base = find(p.tree, at, "metadataBase")
+            if kind_of(p.tree, base) == .Call || kind_of(p.tree, base) == .Object {
+                for one in items_in(p.tree, base) {
+                    let (origin, _) = split_origin(text_of(p.tree, one))
+                    if origin.starts_with("http") && !origin.contains("localhost") { p.origin = origin }
+                }
+            }
+        }
+        if name == "global" || name == "globals" { continue }
+    }
+    for f in given.files {
+        if !f.path.ends_with(".css") || (root.len() > 0 && !f.path.starts_with("$root/")) { continue }
+        let light = css_value(f.text, "--color-fd-primary:", 0)
+        if light.len() == 0 || p.color.len() > 0 { continue }
+        p.color = light
+        let dark = bloody.html.find_or_end(f.text, ".dark", 0)
+        if dark < f.text.len() { p.dark = css_value(f.text, "--color-fd-primary:", dark) }
+        note(mut p, "The styles in `${f.path}`: the color is in `theme.accent`, and the rest was written for Fumadocs")
+    }
+    for name in ["app/favicon.ico", "src/app/favicon.ico", "app/icon.svg", "src/app/icon.svg", "app/icon.png", "src/app/icon.png"] {
+        if p.favicon.len() == 0 && given.has(joined(root, name)) { p.favicon = joined(root, name) }
+    }
+    read_package(mut p, given)
+}
+
+/// The name of the component at `at`: `<BookIcon />` or `BookIcon`.
+priv fn component_name(t: Tree, at: u64) -> str {
+    let text = t.nodes[at].text.trim().clone()
+    if text.starts_with("<") {
+        if read_tag(text, 0) is .Some(tag) { return tag.name.clone() }
+    }
+    text
+}
