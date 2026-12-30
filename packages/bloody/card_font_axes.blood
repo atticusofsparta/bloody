@@ -1,0 +1,253 @@
+/// A variable typeface at one weight: where each point of a letter goes, by the tables `fvar`, `avar` and
+/// `gvar`.
+namespace bloody.card
+
+/// How far the typeface in `tables` is along each of its axes at the weight `weight`: -1 is one end, 0
+/// where its outlines are as they stand, and 1 the other end. Empty for one that is not variable.
+priv fn along_axes(tables: Vec<Table>, weight: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let fvar = table(tables, "fvar")
+    let avar = table(tables, "avar")
+    if table(tables, "gvar").len() == 0 { return out }
+    let size = u16_at(fvar, 10)
+    let bend: u64 = 8
+    for i in 0..u16_at(fvar, 8) {
+        let at = u16_at(fvar, 4) + i * size
+        if size < 20 || at + size > fvar.len() { return [] }
+        let tag = tag_at(fvar, at)
+        let low = f16_at(fvar, at + 4)
+        let usual = f16_at(fvar, at + 8)
+        let high = f16_at(fvar, at + 12)
+        // What is large on a picture has the shapes for large text.
+        let wish = if tag == "wght" { weight } else if tag == "opsz" { 48.0 } else { usual }
+        let value = std.num.max(low, std.num.min(high, wish))
+        let place = if value < usual && usual > low { (value - usual) / (usual - low) } else if value > usual && high > usual { (value - usual) / (high - usual) } else { 0.0 }
+        if avar.len() > 0 {
+            let count = u16_at(avar, bend)
+            place = bent(avar, bend + 2, count, place)
+            bend += 2 + count * 4
+        }
+        out.push(place)
+    }
+    if out.all(|one| one == 0.0) { return [] }
+    out
+}
+
+/// `place` by the `count` pairs of numbers at `at`, which bend an axis.
+priv fn bent(avar: [u8], at: u64, count: u64, place: f64) -> f64 {
+    for i in 1..count {
+        let to = f14_at(avar, at + i * 4)
+        if place > to { continue }
+        let from = f14_at(avar, at + i * 4 - 4)
+        let start = f14_at(avar, at + i * 4 - 2)
+        if to <= from { return start }
+        return start + (f14_at(avar, at + i * 4 + 2) - start) * (place - from) / (to - from)
+    }
+    place
+}
+
+/// How many points the letter `id` has in its outline, or parts when it is made of others.
+priv fn points_in(font: Font, id: u64) -> u64 {
+    let (from, to) = place_of(font, id)
+    if to < from + 10 { return 0 }
+    let data = font.glyf[from..to]
+    let rings = i16_at(data, 0)
+    if rings >= 0.0 { return if rings == 0.0 { 0 } else { u16_at(data, 8 + rings.to_u64() * 2) + 1 } }
+    let at: u64 = 10
+    let n: u64 = 0
+    while at + 4 <= data.len() {
+        let flags = u16_at(data, at)
+        n += 1
+        at += 4 + (if flags & 1 != 0 { 4 } else { 2 }) + (if flags & 8 != 0 { 2 } else if flags & 0x40 != 0 { 4 } else if flags & 0x80 != 0 { 8 } else { 0 })
+        if flags & 0x20 == 0 { break }
+    }
+    n
+}
+
+/// `dots`, the `n` points of the letter `id`, where they are at the weight, and how much wider the letter
+/// is there. `ends` has the last point of each ring; without rings each point stands for itself.
+priv fn moved(font: Font, id: u64, dots: Vec<Dot>, ends: Vec<u64>, n: u64) -> (Vec<Dot>, f64) {
+    let gvar = font.gvar[..]
+    let axes = font.along.len()
+    if axes != u16_at(gvar, 4) || id >= u16_at(gvar, 12) { return (dots.clone(), 0.0) }
+    let long = u16_at(gvar, 14) & 1 != 0
+    let from = change_at(gvar, id, long)
+    let to = change_at(gvar, id + 1, long)
+    if to <= from + 4 || to > gvar.len() { return (dots.clone(), 0.0) }
+    let data = gvar[from..to]
+    // Four points of no ring come after the others; the first two are where the letter starts and ends.
+    let all = n + 4
+    let xs: Vec<f64> = Vec.filled(all, 0.0)
+    let ys: Vec<f64> = Vec.filled(all, 0.0)
+    let count = u16_at(data, 0)
+    let at = u16_at(data, 2)
+    let shared: Option<Vec<u64>> = .None
+    if count & 0x8000 != 0 {
+        let read = numbers_at(data, at)
+        shared = read.0
+        at = read.1
+    }
+    let head: u64 = 4
+    for _ in 0..count & 0x0FFF {
+        let size = u16_at(data, head)
+        let index = u16_at(data, head + 2)
+        head += 4
+        let own = index & 0x8000 != 0
+        let peaks = head
+        if own { head += axes * 2 }
+        let share: f64 = 1.0
+        for a in 0..axes {
+            let peak = if own { f14_at(data, peaks + a * 2) } else { f14_at(gvar, u32_at(gvar, 8) + ((index & 0x0FFF) * axes + a) * 2) }
+            let (start, end) = if index & 0x4000 != 0 { (f14_at(data, head + a * 2), f14_at(data, head + (axes + a) * 2)) } else { (std.num.min(peak, 0.0), std.num.max(peak, 0.0)) }
+            share *= share_of(font.along[a], start, peak, end)
+        }
+        if index & 0x4000 != 0 { head += axes * 4 }
+        if share != 0.0 {
+            let who = shared.clone()
+            let spot = at
+            if index & 0x2000 != 0 {
+                let read = numbers_at(data, spot)
+                who = read.0
+                spot = read.1
+            }
+            let few = if who is .Some(some) { some.len() } else { all }
+            let (own_xs, next) = steps_at(data, spot, few)
+            let (own_ys, _) = steps_at(data, next, few)
+            if own_xs.len() == few && own_ys.len() == few { add_steps(mut xs, mut ys, own_xs, own_ys, who, share, dots, ends) }
+        }
+        at += size
+    }
+    let out = dots.clone()
+    for i in 0..out.len() {
+        if i >= n { break }
+        out[i].x += xs[i]
+        out[i].y += ys[i]
+    }
+    (out, xs[n + 1] - xs[n])
+}
+
+/// Where the changes of the letter `id` start in `gvar`.
+priv fn change_at(gvar: [u8], id: u64, long: bool) -> u64 {
+    u32_at(gvar, 16) + (if long { u32_at(gvar, 20 + id * 4) } else { u16_at(gvar, 20 + id * 2) * 2 })
+}
+
+/// How much of a change counts at `along`, which is there in full at `peak` and not at all outside of
+/// `start` and `end`.
+priv fn share_of(along: f64, start: f64, peak: f64, end: f64) -> f64 {
+    if peak == 0.0 || along == peak { return 1.0 }
+    if along <= start || along >= end { return 0.0 }
+    if along < peak { (along - start) / (peak - start) } else { (end - along) / (end - peak) }
+}
+
+/// The numbers of the points that the list at `at` is about, and what comes after it. `.None` is all.
+priv fn numbers_at(data: [u8], at: u64) -> (Option<Vec<u64>>, u64) {
+    let spot = at + 1
+    let count = u8_at(data, at)
+    if count == 0 { return (.None, spot) }
+    if count & 0x80 != 0 {
+        count = (count & 0x7F) * 256 + u8_at(data, spot)
+        spot += 1
+    }
+    let out: Vec<u64> = []
+    let last: u64 = 0
+    while out.len() < count && spot < data.len() {
+        let run = u8_at(data, spot)
+        spot += 1
+        for _ in 0..(run & 0x7F) + 1 {
+            if run & 0x80 != 0 {
+                last += u16_at(data, spot)
+                spot += 2
+            } else {
+                last += u8_at(data, spot)
+                spot += 1
+            }
+            if out.len() < count { out.push(last) }
+        }
+    }
+    (.Some(out), spot)
+}
+
+/// The `count` steps at `at`, and what comes after them.
+priv fn steps_at(data: [u8], at: u64, count: u64) -> (Vec<f64>, u64) {
+    let out: Vec<f64> = []
+    let spot = at
+    while out.len() < count && spot < data.len() {
+        let run = u8_at(data, spot)
+        spot += 1
+        for _ in 0..(run & 0x3F) + 1 {
+            let step: f64 = 0.0
+            if run & 0x80 != 0 {
+                step = 0.0
+            } else if run & 0x40 != 0 {
+                step = i16_at(data, spot)
+                spot += 2
+            } else {
+                step = small_at(data, spot)
+                spot += 1
+            }
+            if out.len() < count { out.push(step) }
+        }
+    }
+    (out, spot)
+}
+
+/// Adds `share` of the steps to `xs` and `ys`. The points of a ring that `who` leaves out go along with
+/// those before and after them.
+priv fn add_steps(mut xs: Vec<f64>, mut ys: Vec<f64>, own_xs: Vec<f64>, own_ys: Vec<f64>, who: Option<Vec<u64>>, share: f64, dots: Vec<Dot>, ends: Vec<u64>) {
+    let .Some(some) = who else {
+        for i in 0..std.num.min(xs.len(), own_xs.len()) {
+            xs[i] += own_xs[i] * share
+            ys[i] += own_ys[i] * share
+        }
+        return
+    }
+    let all = xs.len()
+    let to_x: Vec<f64> = Vec.filled(all, 0.0)
+    let to_y: Vec<f64> = Vec.filled(all, 0.0)
+    let told: Vec<bool> = Vec.filled(all, false)
+    for i in 0..some.len() {
+        if some[i] >= all { continue }
+        to_x[some[i]] = own_xs[i]
+        to_y[some[i]] = own_ys[i]
+        told[some[i]] = true
+    }
+    let start: u64 = 0
+    for end in ends {
+        if end < start || end >= dots.len() { break }
+        go_along(mut to_x, mut to_y, told, dots, start, end)
+        start = end + 1
+    }
+    for i in 0..all {
+        xs[i] += to_x[i] * share
+        ys[i] += to_y[i] * share
+    }
+}
+
+/// Moves the points of the ring from `start` to `end` that nothing was said of.
+priv fn go_along(mut to_x: Vec<f64>, mut to_y: Vec<f64>, told: Vec<bool>, dots: Vec<Dot>, start: u64, end: u64) {
+    let known: Vec<u64> = []
+    for i in start..end + 1 {
+        if told[i] { known.push(i) }
+    }
+    if known.len() == 0 { return }
+    let n = end + 1 - start
+    for k in 0..known.len() {
+        let a = known[k]
+        let b = known[(k + 1) % known.len()]
+        let i = start + (a - start + 1) % n
+        while i != b && !told[i] {
+            to_x[i] = between_steps(dots[i].x, dots[a].x, dots[b].x, to_x[a], to_x[b])
+            to_y[i] = between_steps(dots[i].y, dots[a].y, dots[b].y, to_y[a], to_y[b])
+            i = start + (i - start + 1) % n
+        }
+    }
+}
+
+/// How far a point at `at` goes when one at `a` goes `by_a` and one at `b` goes `by_b`.
+priv fn between_steps(at: f64, a: f64, b: f64, by_a: f64, by_b: f64) -> f64 {
+    if a == b { return if by_a == by_b { by_a } else { 0.0 } }
+    let (low, high, by_low, by_high) = if a < b { (a, b, by_a, by_b) } else { (b, a, by_b, by_a) }
+    if at <= low { return by_low }
+    if at >= high { return by_high }
+    by_low + (by_high - by_low) * (at - low) / (high - low)
+}
