@@ -96,6 +96,54 @@ priv struct Adoc {
     title: str = ""
     /// Whether the section being read lists books.
     books: bool = false
+    /// What the header sets, in its order.
+    said: Vec<AdocSaid> = []
+}
+
+/// An attribute that the header of a page sets, or takes away.
+priv struct AdocSaid {
+    name: str
+    unset: bool
+    line: u64
+}
+
+/// What a page in AsciiDoc says about itself before its text starts.
+pub struct Head {
+    /// The page's title without its formatting, or empty when it has none.
+    pub title: str = ""
+    /// The attributes it sets, as plain text. One that is taken away has a `!` after its name.
+    pub attributes: Vec<bloody.Attr> = []
+    /// The line each of them is on.
+    pub lines: Vec<u64> = []
+    /// How many lines there are before the page's text.
+    pub length: u64 = 0
+}
+
+/// Reads the header of `src`, the text of a page in AsciiDoc without its front matter: the title, the
+/// lines about its author and its revision, and the attributes.
+pub fn read_head(src: str, opts: Options) -> Head {
+    let a = new_adoc(opts)
+    let text = adoc_clean(src)
+    let rows = adoc_shown_rows(mut a, text)
+    let from = adoc_header(mut a, opts, text, rows)
+    let out = Head { length: if from < rows.len() { rows[from].line - 1 } else { count_lines(text) } }
+    let title = if a.title.len() > 0 { adoc_inline(mut a, opts, a.title.clone(), adoc_normal(), 1) } else { adoc_get(a, "doctitle") }
+    out.title = bloody.html.squash(adoc_plain(mut a, title))
+    // What is said last counts.
+    let last: Map<str, u64> = Map.new()
+    for i in 0..a.said.len() { last.insert(a.said[i].name.clone(), i) }
+    for i in 0..a.said.len() {
+        let name = a.said[i].name.clone()
+        if (last.lookup(name) ?? i) != i { continue }
+        out.lines.push(a.said[i].line)
+        if a.said[i].unset {
+            out.attributes.push(bloody.Attr { name: "$name!", value: "" })
+        } else {
+            let value = adoc_get(a, name)
+            out.attributes.push(bloody.Attr { name, value: adoc_plain(mut a, value) })
+        }
+    }
+    out
 }
 
 priv fn new_adoc(opts: Options) -> Adoc {
@@ -370,8 +418,18 @@ priv fn adoc_title_row(src: str, rows: Vec<Row>) -> u64 {
 /// of the first line after the header.
 priv fn adoc_header(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>) -> u64 {
     let at = adoc_title_row(src, rows)
-    if at >= rows.len() { return 0 }
     let i: u64 = 0
+    if at >= rows.len() {
+        // Attributes can stand at the top of a page without a title too.
+        while i < rows.len() {
+            let line: view str = src[rows[i].start..rows[i].end]
+            if line.len() > 0 && !line.starts_with(":") && !line.starts_with("//") { break }
+            let next = adoc_header_line(mut a, opts, src, rows, i)
+            if next == i { break }
+            i = next
+        }
+        return std.num.min(i, rows.len())
+    }
     while i < at { i = adoc_header_line(mut a, opts, src, rows, i) }
     let line: view str = src[rows[at].start..rows[at].end]
     let marked = line.starts_with("= ") || line.starts_with("# ")
@@ -393,8 +451,10 @@ priv fn adoc_header(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>) -> u64
         let text = adoc_unescape(adoc_fill(a.attrs, next.to_owned()))
         if said == 0 {
             adoc_authors(mut a, text)
+            a.said.push(AdocSaid { name: "author", unset: false, line: rows[i].line })
         } else if said == 1 {
             adoc_revision(mut a, text)
+            if a.attrs.contains("revdate") { a.said.push(AdocSaid { name: "revdate", unset: false, line: rows[i].line }) }
         } else {
             break
         }
@@ -414,6 +474,7 @@ priv fn adoc_header_line(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i
             at += 1
             entry.value = adoc_with_line(entry.value, src[rows[at].start..rows[at].end])
         }
+        a.said.push(AdocSaid { name: entry.name.clone(), unset: entry.unset, line: rows[i].line })
         adoc_set(mut a, opts, entry, rows[i].line)
         return at + 1
     }
