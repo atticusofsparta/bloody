@@ -1,0 +1,167 @@
+/// What the names that other tools use for icons, tones and pictures in text are called here.
+namespace bloody.migrate
+
+/// Whether `word` is one of `names`, which spaces divide.
+priv fn one_of(word: str, names: str) -> bool {
+    if word.len() == 0 { return false }
+    for name in names.split_views(" ") {
+        if name == word { return true }
+    }
+    false
+}
+
+/// `name` in small letters, with a dash before each capital: `BookOpen` becomes `book-open`.
+priv fn dashed(name: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(name.len() + 4)
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            let before = if i > 0 { name.byte(i - 1) } else { '-' }
+            let after = byte_at(name, i + 1)
+            if (before >= 'a' && before <= 'z') || is_digit(before) || (before >= 'A' && before <= 'Z' && after >= 'a' && after <= 'z') { out.push_byte('-') }
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(if b == '_' || b == '.' || b == ' ' { '-' } else { b })
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Other tools' icons, by the one here that says the same.
+priv const ICON_NAMES: [(str, str); 62] = [
+    ("search", "magnifying-glass magnify search-alt loupe"),
+    ("sun", "sun-medium brightness light-mode"),
+    ("moon", "moon-star dark-mode"),
+    ("check", "circle-check check-circle check-bold square-check approve-check badge-check list-check"),
+    ("x", "xmark close cancel circle-x circle-xmark"),
+    ("plus", "circle-plus add plus-circle square-plus"),
+    ("copy", "clipboard clone files copy-page"),
+    ("link", "link-simple chain links"),
+    ("external", "external-link arrow-up-right-from-square open-in-new square-arrow-out-up-right"),
+    ("arrow-right", "right-arrow circle-arrow-right move-right circle-right forward"),
+    ("arrow-left", "left-arrow back"),
+    ("refresh", "rotate rotate-cw refresh-cw arrows-rotate rotate-right sync reload repeat"),
+    ("file", "document page paper file-outline file-lines-o sticky-note note"),
+    ("file-code", "code-file file-code-2 file-json filetype"),
+    ("file-text", "file-lines file-alt newspaper scroll text-document memo receipt"),
+    ("folder", "folder-closed folder-tree folders directory"),
+    ("book", "book-open book-open-text book-open-cover open-book book-open-page-variant library books book-text notebook book-marked bookmark album"),
+    ("terminal", "square-terminal terminal-square console rectangle-terminal bash shell"),
+    ("code", "code-simple brackets code-tags code-xml brackets-curly braces code-branch-o laptop-code square-code api"),
+    ("hash", "hashtag number"),
+    ("info", "circle-info information information-outline info-circle circle-question question help help-circle circle-help"),
+    ("lightbulb", "bulb light-bulb idea lightbulb-on"),
+    ("warning", "triangle-exclamation triangle-alert alert-triangle alert exclamation-triangle exclamation circle-alert"),
+    ("danger", "octagon-x ban octagon-alert skull error"),
+    ("success", "thumbs-up party-popper trophy medal award"),
+    ("star", "stars heart"),
+    ("branch", "git-branch code-branch git source-branch git-fork code-fork git-merge code-merge git-pull-request code-pull-request git-alt"),
+    ("github", "github-logo square-github github-alt mark-github logo-github"),
+    ("globe", "earth world web language translate languages globe-alt globe-2 map earth-americas planet"),
+    ("home", "house home-alt house-chimney"),
+    ("layers", "layer-group stack layers-2 layers-3 stack-2 cubes"),
+    ("box", "cube archive boxes box-open container"),
+    ("package", "npm package-open gift packages"),
+    ("cpu", "microchip chip server processor robot bot brain"),
+    ("zap", "bolt lightning flash bolt-lightning lightning-bolt gauge gauge-high speedometer fast"),
+    ("clock", "timer hourglass stopwatch time alarm-clock"),
+    ("calendar", "calendar-days calendar-alt date"),
+    ("pencil", "pen edit pen-to-square square-pen pen-nib feather pencil-ruler signature"),
+    ("sliders", "sliders-horizontal tune filter toggle-on adjustments"),
+    ("list", "list-ul list-ol list-checks bars bars-staggered format-list-bulleted table-of-contents"),
+    ("grid", "layout-grid grid-2 border-all table table-cells apps view-grid dashboard"),
+    ("columns", "table-columns columns-2 layout layout-dashboard sidebar"),
+    ("command", "keyboard cmd"),
+    ("rocket", "rocket-launch launch paper-plane send"),
+    ("bug", "bug-slash debug"),
+    ("flask", "beaker vial test-tube flask-conical experiment microscope"),
+    ("shield", "shield-halved shield-check security shield-alt user-shield"),
+    ("database", "hard-drive table-database db storage"),
+    ("key", "key-round password"),
+    ("play", "circle-play play-circle video youtube film"),
+    ("eye", "glasses preview visibility binoculars"),
+    ("image", "picture photo images camera gallery"),
+    ("graph", "chart-line chart-bar chart diagram-project network workflow chart-simple sitemap share-nodes activity share-2"),
+    ("window", "browser app-window browsers"),
+    ("lock", "lock-open padlock lock-keyhole fingerprint"),
+    ("download", "cloud-download cloud-arrow-down file-download arrow-down-to-line"),
+    ("sparkle", "sparkles wand-magic-sparkles wand magic wand-sparkles magic-wand auto-fix"),
+    ("palette", "paintbrush paint-roller brush color-palette swatchbook"),
+    ("puzzle", "puzzle-piece extension blocks shapes toy-brick"),
+    ("plug", "plug-zap connect webhook power usb"),
+    ("life-buoy", "life-ring support headset comments comment message chat discord slack message-circle messages-square"),
+    ("settings", "gear cog gears cogs wrench screwdriver-wrench hammer tools toolbox settings-2 configuration setting"),
+]
+
+/// The icon here that stands for `name` of another tool's set, or empty.
+priv fn icon_for(name: str) -> str {
+    let bare = dashed(name.trim())
+    for start in ["fa-solid-", "fa-", "material-", "octicons-", "fontawesome-solid-", "fontawesome-brands-", "fontawesome-regular-", "simple-", "lucide-", "lucide:", "mdi:", "mdi-", "seti:", "tabler:", "heroicons:"] {
+        if bare.starts_with(start) { bare = bare[start.len()..].clone() }
+    }
+    for end in ["-icon", "-16", "-24", "-outline", "-line", "-fill", "-solid", "-duotone", "-alt"] {
+        if bare.ends_with(end) && bare.len() > end.len() { bare = bare[0..bare.len() - end.len()].clone() }
+    }
+    if bloody.icon(bare).len() > 0 { return bare }
+    for one in ICON_NAMES {
+        if one_of(bare, one.1) { return one.0.clone() }
+    }
+    match bare {
+        "windows" | "desktop" | "laptop" | "computer" | "display" => "monitor"
+        "mobile" | "phone" | "tablet" | "mobile-screen" => "smartphone"
+        "upload" | "file-import" | "arrow-right-to-bracket" | "cloud-upload" => "import"
+        "clock-rotate-left" | "undo" | "archive-restore" => "history"
+        "water" | "tint" | "color" => "droplet"
+        "macos" => "apple"
+        "md" => "markdown"
+        _ => ""
+    }
+}
+
+/// The callout here that `name` stands for, or empty.
+priv fn tone_for(name: str) -> str {
+    match bloody.html.lower(name) {
+        "note" | "default" | "abstract" | "summary" | "tldr" | "quote" | "cite" | "example" | "seealso" | "secondary" | "neutral" | "primary" => "note"
+        "info" | "information" | "todo" | "question" | "help" | "faq" | "blue" => "info"
+        "tip" | "hint" | "idea" | "check" | "green" | "lightbulb" => "tip"
+        "success" | "done" => "success"
+        "important" | "purple" => "important"
+        "warning" | "warn" | "attention" | "yellow" | "orange" => "warning"
+        "danger" | "error" | "failure" | "fail" | "missing" | "bug" | "red" | "alert" => "danger"
+        "caution" => "caution"
+        _ => ""
+    }
+}
+
+/// The tone of a badge that another tool calls `name`, or empty for a plain one.
+priv fn badge_tone(name: str) -> str {
+    match tone_for(name) {
+        "info" => "note"
+        "note" => if name == "note" { "note" } else { "" }
+        "success" | "tip" => "tip"
+        "caution" => "danger"
+        "" => ""
+        _ => tone_for(name)
+    }
+}
+
+/// Pictures that VitePress and Material for MkDocs write as words between colons.
+priv const EMOJI: [(str, str); 60] = [
+    ("tada", "🎉"), ("rocket", "🚀"), ("warning", "⚠️"), ("bulb", "💡"), ("white_check_mark", "✅"), ("heavy_check_mark", "✔️"),
+    ("x", "❌"), ("smile", "😄"), ("sparkles", "✨"), ("fire", "🔥"), ("heart", "❤️"), ("star", "⭐"), ("zap", "⚡"), ("bug", "🐛"),
+    ("memo", "📝"), ("book", "📖"), ("books", "📚"), ("eyes", "👀"), ("wave", "👋"), ("+1", "👍"), ("thumbsup", "👍"), ("-1", "👎"),
+    ("thumbsdown", "👎"), ("point_right", "👉"), ("point_left", "👈"), ("point_down", "👇"), ("point_up", "☝️"), ("wrench", "🔧"), ("hammer", "🔨"),
+    ("gear", "⚙️"), ("lock", "🔒"), ("key", "🔑"), ("package", "📦"), ("construction", "🚧"), ("boom", "💥"), ("art", "🎨"),
+    ("information_source", "ℹ️"), ("question", "❓"), ("exclamation", "❗"), ("link", "🔗"), ("mag", "🔍"), ("computer", "💻"), ("clap", "👏"),
+    ("pray", "🙏"), ("muscle", "💪"), ("100", "💯"), ("checkered_flag", "🏁"), ("stop_sign", "🛑"), ("no_entry", "⛔"), ("arrow_right", "➡️"),
+    ("arrow_left", "⬅️"), ("thinking", "🤔"), ("joy", "😂"), ("sunglasses", "😎"), ("coffee", "☕"), ("bell", "🔔"), ("calendar", "📆"),
+    ("globe_with_meridians", "🌐"), ("hourglass", "⌛"), ("dart", "🎯"),
+]
+
+/// The picture called `name`, or empty.
+priv fn emoji_for(name: str) -> str {
+    for one in EMOJI {
+        if one.0 == name { return one.1.clone() }
+    }
+    ""
+}

@@ -1,0 +1,172 @@
+/// The tags of JSX and of Vue, which look like those of HTML and can hold code.
+namespace bloody.migrate
+
+/// One attribute of a tag.
+priv struct Attr {
+    name: str
+    value: str
+    /// Whether the value is code: `{...}` in JSX, or `:name="..."` in Vue.
+    code: bool = false
+    /// Whether it has no value at all, which says yes.
+    bare: bool = false
+}
+
+/// One tag, such as `<Tab title="x">`.
+priv struct Tag {
+    name: str
+    attrs: Vec<Attr>
+    /// Whether it is `</Tab>`.
+    closing: bool = false
+    /// Whether it ends with `/>`.
+    alone: bool = false
+    /// Where it ends, after its `>`.
+    end: u64 = 0
+}
+
+priv fn is_tag_name(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || is_digit(b) || b == '.' || b == '-' || b == '_' || b == ':'
+}
+
+/// Reads the tag that starts with the `<` at `at`, over lines when it has more than one.
+priv fn read_tag(s: str, at: u64) -> Option<Tag> {
+    if byte_at(s, at) != '<' { return .None }
+    let closing = byte_at(s, at + 1) == '/'
+    let from = if closing { at + 2 } else { at + 1 }
+    let to = from
+    while to < s.len() && is_tag_name(s.byte(to)) { to += 1 }
+    let first = byte_at(s, from)
+    let letter = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
+    // `<>` holds elements together, and `<https://...>` is a link.
+    if to == from && byte_at(s, to) == '>' { return .Some(Tag { name: "", attrs: [], closing, end: to + 1 }) }
+    if to == from || !letter || (s[from..to].ends_with(":") && byte_at(s, to) == '/') || byte_at(s, to) == '@' { return .None }
+    let tag = Tag { name: s[from..to].clone(), attrs: [], closing }
+    let i = to
+    while i < s.len() {
+        i = after_gap(s, i)
+        let b = byte_at(s, i)
+        if b == '>' {
+            tag.end = i + 1
+            return .Some(tag)
+        }
+        if b == '/' && byte_at(s, i + 1) == '>' {
+            tag.alone = true
+            tag.end = i + 2
+            return .Some(tag)
+        }
+        if b == '{' {
+            // `{...rest}`.
+            let end = bracket_to(s, i)
+            tag.attrs.push(Attr { name: "...", value: s[i + 1..std.num.max(end, i + 2) - 1].trim().clone(), code: true })
+            i = end
+            continue
+        }
+        let start = i
+        while i < s.len() && !is_space(s.byte(i)) && s.byte(i) != '=' && s.byte(i) != '>' && s.byte(i) != '{' && !(s.byte(i) == '/' && byte_at(s, i + 1) == '>') {
+            if s.byte(i) == '<' || s.byte(i) == '`' { return .None }
+            i += 1
+        }
+        if i == start { return .None }
+        let name = s[start..i].clone()
+        let next = after_gap(s, i)
+        if byte_at(s, next) != '=' {
+            tag.attrs.push(Attr { name, value: "", bare: true })
+            continue
+        }
+        let value = after_gap(s, next + 1)
+        let quote = byte_at(s, value)
+        if quote == '"' || quote == '\'' {
+            // In a tag a text goes on over lines, and has no escapes.
+            let end = value + 1
+            while end < s.len() && s.byte(end) != quote { end += 1 }
+            if end >= s.len() { return .None }
+            let bound = name.starts_with(":") || name.starts_with("v-bind:")
+            let bare_name = if name.starts_with(":") { name[1..].clone() } else if bound { name[7..].clone() } else { name }
+            let text = s[value + 1..end]
+            tag.attrs.push(Attr { name: bare_name, value: if bound { text.clone() } else { bloody.html.unescape(text) }, code: bound })
+            i = end + 1
+        } else if quote == '{' {
+            let end = bracket_to(s, value)
+            tag.attrs.push(Attr { name, value: s[value + 1..std.num.max(end, value + 2) - 1].trim().clone(), code: true })
+            i = end
+        } else {
+            let end = value
+            while end < s.len() && !is_space(s.byte(end)) && s.byte(end) != '>' { end += 1 }
+            if end == value { return .None }
+            tag.attrs.push(Attr { name, value: s[value..end].clone() })
+            i = end
+        }
+    }
+    .None
+}
+
+/// Where the element that starts at `at` ends, in code: after its closing tag.
+priv fn element_to(s: str, from: u64) -> u64 {
+    let depth: u64 = 0
+    let at = from
+    while at < s.len() {
+        if s.byte(at) == '{' {
+            at = bracket_to(s, at)
+            continue
+        }
+        if read_tag(s, at) is .Some(tag) {
+            at = tag.end
+            if tag.alone {
+                if depth == 0 { return at }
+                continue
+            }
+            if tag.closing {
+                if depth <= 1 { return at }
+                depth -= 1
+            } else {
+                depth += 1
+            }
+            continue
+        }
+        at += 1
+    }
+    s.len()
+}
+
+/// The attribute `name` of `tag`, or nothing.
+priv fn attr_of(tag: Tag, name: str) -> Option<Attr> {
+    for one in tag.attrs {
+        if one.name == name { return .Some(one.clone()) }
+    }
+    .None
+}
+
+/// Whether `tag` has the attribute `name`, and it does not say no.
+priv fn attr_on(tag: Tag, name: str) -> bool {
+    let .Some(one) = attr_of(tag, name) else { return false }
+    one.value != "false" && one.value != "null" && one.value != "undefined"
+}
+
+/// What the attribute's code says when it is a text or a number written out.
+priv fn plain_value(one: Attr) -> Option<str> {
+    if !one.code { return .Some(one.value.clone()) }
+    let t = new_tree()
+    let node = value_of(mut t, one)
+    if is_leaf(t, node) || kind_of(t, node) == .Flag { return .Some(t.nodes[node].text.clone()) }
+    .None
+}
+
+/// The text of the first attribute of `tag` that is one of `names`, which spaces divide, or empty.
+priv fn attr_text(tag: Tag, names: str) -> str {
+    for name in names.split(" ") {
+        let .Some(one) = attr_of(tag, name) else { continue }
+        if plain_value(one) is .Some(text) { return bloody.html.squash(text) }
+    }
+    ""
+}
+
+/// The value of the attribute `one`, read as code.
+priv fn value_of(mut t: Tree, one: Attr) -> u64 {
+    let mods = Modules { all: [module_of("", one.value)] }
+    expression(mut t, mods, 0, 0, 0).node
+}
+
+/// The value of the attribute `name` of `tag`, or `0`.
+priv fn attr_value(mut t: Tree, tag: Tag, name: str) -> u64 {
+    let .Some(one) = attr_of(tag, name) else { return 0 }
+    if one.code { value_of(mut t, one) } else { add(mut t, .Text, one.value, 0, 0) }
+}

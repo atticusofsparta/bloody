@@ -1,0 +1,79 @@
+/// What is moved: the texts of a project, and the names of its other files.
+namespace bloody.migrate
+
+/// A project as it is given to `site`: its files, by their places in it, with `/` between folders.
+pub struct Given {
+    /// The files that are text.
+    pub files: Vec<bloody.File>
+    /// The names of those that are not, or that were not read.
+    pub others: Vec<str>
+    /// Where each file is in `files`.
+    at: Map<str, u64> = Map.new()
+    rest: Map<str, bool> = Map.new()
+}
+
+/// A project of `files`, and of others that are only named.
+pub fn Given.new(move files: Vec<bloody.File>, move others: Vec<str>) -> Given {
+    let at: Map<str, u64> = Map.new()
+    let rest: Map<str, bool> = Map.new()
+    for i in 0..files.len() { at.insert(files[i].path.clone(), i) }
+    for name in others { rest.insert(name.clone(), true) }
+    Given { files, others, at, rest }
+}
+
+/// The text of the file `path`.
+pub fn Given.text(given: Given, path: str) -> Option<str> {
+    if given.at.lookup(path) is .Some(i) { return .Some(given.files[i].text.clone()) }
+    .None
+}
+
+/// Whether there is a file `path`, read or not.
+pub fn Given.has(given: Given, path: str) -> bool {
+    given.at.contains(path) || given.rest.contains(path)
+}
+
+/// The folder that `path` is in, or empty.
+priv fn folder_of(path: str) -> str {
+    let slash = path.rfind("/") ?? 0
+    path[0..slash].clone()
+}
+
+/// The name of the file or the folder `path`.
+priv fn leaf_of(path: str) -> str {
+    let slash = path.rfind("/") ?? path.len()
+    if slash < path.len() { path[slash + 1..].clone() } else { path.clone() }
+}
+
+/// `path` without the ending of its file.
+priv fn without_ending(path: str) -> str {
+    let dot = path.rfind(".") ?? path.len()
+    let slash = path.rfind("/") ?? 0
+    if dot <= slash { path.clone() } else { path[0..dot].clone() }
+}
+
+/// `path` seen from `folder`, with its `.` and `..` taken away. One that leads out of the project keeps
+/// the `..` at its start.
+priv fn joined(folder: str, path: str) -> str {
+    let parts: Vec<str> = []
+    let whole = if folder.len() > 0 && !path.starts_with("/") { "$folder/$path" } else { path.clone() }
+    for part in whole.split("/") {
+        if part.len() == 0 || part == "." { continue }
+        let n = parts.len()
+        if part == ".." && n > 0 && parts[n - 1] != ".." {
+            parts.truncate(n - 1)
+        } else {
+            parts.push(part.clone())
+        }
+    }
+    joined_with(parts, "/")
+}
+
+/// `parts` with `between` between them.
+priv fn joined_with(parts: Vec<str>, between: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..parts.len() {
+        if i > 0 { out.push_str(between) }
+        out.push_str(parts[i])
+    }
+    out.to_str() ?? ""
+}
