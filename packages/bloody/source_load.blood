@@ -17,6 +17,8 @@ pub struct Found {
     pub generated: bool = false
     /// Whether `text` has files in it that the page includes, so that its lines are not those of `file`.
     pub joined: bool = false
+    /// The text of `file` itself, when `text` is not that.
+    pub written: str = ""
 }
 
 /// What the content folder and the site's own files hold.
@@ -171,8 +173,8 @@ priv fn read_folder(site: Site, rel: str, aside: bool, mut out: Content, mut tex
             let text = text_from(path, mut texts)?
             // Only a page has lines that include.
             let whole = if is_page_file(entry.name) { bloody.markdown.expand_page(text, path, including_of(site), mut out.included) } else { text.clone() }
-            let joined = whole.len() != text.len()
-            out.files.push(Found { file, path: "", lang: "", text: whole, joined })
+            let joined = whole != text
+            out.files.push(Found { file, path: "", lang: "", text: whole, joined, written: if joined { text } else { "" } })
         } else if unread_page(entry.name) is .Some(why) {
             if !aside { out.notes.push(Error { path: join_path(root, file), message: why }) }
         } else if !is_page_file(entry.name) {
@@ -225,7 +227,7 @@ priv fn read_again(site: Site, mut texts: Texts) -> Content needs { std.sys.Fs }
         }
         seen.insert(f.path.clone(), true)
         let text = if is_page_file(f.path) { bloody.markdown.expand_page(f.text, join_path(site.content, f.path), including_of(site), mut content.included) } else { f.text.clone() }
-        let joined = text.len() != f.text.len()
+        let joined = text != f.text
         files.push(Found { file: f.path.clone(), path: "", lang: "", text, generated: true, joined })
     }
     for f in mut files {
@@ -520,7 +522,7 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
         }
     }
     let updated = fm.updated.clone()
-    if updated.len() == 0 { updated = day_changed(site, f.file, f.text) }
+    if updated.len() == 0 { updated = day_changed(site, f.file, if f.joined { f.written } else { f.text }) }
     Parsed {
         draft: fm.draft,
         page: Page {
@@ -537,7 +539,7 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
             keywords: fm.keywords.clone(),
             image: fm.image.clone(),
             image_alt: fm.image_alt.clone(),
-            search_title: plain_title(site, fm.search_title, file, line_with(f.text, "searchTitle:"))?,
+            search_title: plain_title(site, fm.search_title, file, line_with(f.text, if asciidoc && !f.text.contains("searchTitle:") { ":page-search-title:" } else { "searchTitle:" }))?,
             robots: fm.robots.clone(),
             canonical: site.in_root(fm.canonical),
             redirect_from: fm.redirect_from.clone(),

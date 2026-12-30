@@ -130,8 +130,16 @@ priv fn folder_markdown(site: Site, src: Source, url: str) -> str {
 
 /// The line of a list that names `page`, with the address of its Markdown and what it is about.
 priv fn listed_page(site: Site, page: Page) -> str {
-    let about = if page.description.len() > 0 { bloody.html.squash(page.description) } else { opening_words(page.body) }
+    let about = if page.description.len() > 0 { bloody.html.squash(page.description) } else { opening_of(site, page) }
     "- [${page.title}](${site.full_url(site.markdown_url(page.url))})${if about.len() > 0 { ": $about" } else { "" }}\n"
+}
+
+/// What `page` says first, for one without a description.
+priv fn opening_of(site: Site, page: Page) -> str {
+    if !bloody.markdown.is_asciidoc(page.file) { return opening_words(page.body) }
+    let opts = bloody.markdown.Options { file: page.file.clone(), vars: site.vars.clone(), components: site.all_components() }
+    let text = bloody.markdown.render(page.body, opts).opening(FIRST_WORDS)
+    if text.ends_with(":") { text[0..text.len() - 1].clone() } else { text }
 }
 
 /// How much of a page's text stands for a description that it does not have, in bytes.

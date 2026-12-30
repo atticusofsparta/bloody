@@ -95,10 +95,13 @@ test "what llms.txt has of a page in AsciiDoc" {
         let site = site_with([
             File { path: "a.adoc", text: "= One\n\nText.\n" }, File { path: "b.adoc", text: "= Two\n:page-llms: false\n\nText.\n" },
             File { path: "c.adoc", text: "= Three\n:page-llms: optional\n\nText.\n" }, File { path: "d.adoc", text: "= Four\n:page-noindex:\n\nText.\n" },
+            File { path: "e.adoc", text: "= Five\n:tool: Tidy\n\n// A remark.\n[.lead]\n{tool} sorts xref:a.adoc[the files] of a *folder* by what is in them.\n\nMore.\n" },
         ])?
         let list = text_of(site.respond("/llms.txt"))
         assert list.contains("[One](/docs/a.md)") && !list.contains("Two") && !list.contains("Four")
         assert list.contains("## Optional\n\n- [Three](/docs/c.md)")
+        // The start of the text stands for a description.
+        assert list.contains("[Five](/docs/e.md): Tidy sorts the files of a folder by what is in them.\n")
     }
 }
 
@@ -157,5 +160,30 @@ test "pictures of a page in AsciiDoc keep their place" {
         let src = site.load_all()?[0].clone()
         let html = site.render(src, 0).html
         assert html.contains("width=\"40\"") && html.contains("height=\"30\"")
+    }
+}
+
+test "the header says to search engines what front matter does" {
+    let site = Site { theme: Theme.plain(), base_url: "/docs" }
+    let text = "= Install\n:page-search-title: Install Tidy on Linux\n:page-robots: noarchive\n:page-canonical: /docs/other\n:page-redirect-from: [/old, /older]\n:page-image-alt: A cat\n:page-date: 2026-02-03\n\nText.\n"
+    let page = parse_page(site, Found { file: "a.adoc", path: "a.md", lang: "en", text }, "a")?.page
+    assert page.search_title == "Install Tidy on Linux" && page.robots == "noarchive" && page.canonical == "/docs/other"
+    assert std.text.join(page.redirect_from, " ") == "/old /older"
+    assert page.image_alt == "A cat"
+    assert page.date == "2026-02-03"
+    assert adoc_fields("= T\n:page-redirect-from: old\n").contains("guide/a.adoc:2: `redirectFrom` holds addresses")
+}
+
+test "a page that includes has the day of its own file" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "a.adoc", text: "= A\n\ninclude::_part.adoc[]\n" }, File { path: "_part.adoc", text: "A part.\n" }])?
+        site.dates = "/work/bloody.dates"
+        let days: Map<str, str> = Map.new()
+        days.insert("a.adoc", "2026-02-02")
+        std.sys.write_text(site.dates, dates_text(site, site.load_all()?, days, [], "2026-03-03").0)?
+        assert add_noted(mut site) == 1
+        let src = site.load()?
+        assert src.pages[src.find("/docs/a").get()?].updated == "2026-02-02"
+        assert src.pages[src.find("/docs/a").get()?].body.contains("A part.")
     }
 }
