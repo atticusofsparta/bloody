@@ -1,35 +1,94 @@
-/// The files a site gives to programs and not to people: `sitemap.xml`, `robots.txt` and `llms.txt`.
-/// The Markdown of the pages is in `twins.blood`.
+/// The files a site gives to programs and not to people: `sitemap.xml` and `llms.txt`. `robots.txt` is in
+/// `robots.blood`, and the Markdown of the pages in `twins.blood`.
 namespace bloody
 
-/// `sitemap.xml`: the address of every page and route, for search engines. Empty without an
-/// `origin`, because a sitemap holds whole addresses only.
+/// How much a sitemap may hold: addresses, and bytes.
+priv const SITEMAP_URLS: u64 = 50000
+priv const SITEMAP_BYTES: u64 = 50_000_000
+
+/// `sitemap.xml`: the address of every page and route that search engines may list, with the day it
+/// changed and its other languages. Empty without an `origin`, because a sitemap holds whole addresses
+/// only. For more pages than one can hold it names others: see `Site.sitemaps`.
 pub fn Site.sitemap(site: Site, sources: Vec<Source>) -> str {
-    if site.origin.len() == 0 { return "" }
-    let out = std.bytes.Bytes.with_capacity(16384)
-    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n")
+    let files = site.sitemaps(sources)
+    if files.len() == 0 { "" } else { files[0].text.clone() }
+}
+
+/// `sitemap.xml` and, for a site with more than 50,000 addresses or 50 MB of them, the files
+/// `sitemap-1.xml` and so on that it names. None without an `origin`, and none for a site that search
+/// engines are asked to leave out.
+pub fn Site.sitemaps(site: Site, sources: Vec<Source>) -> Vec<File> {
+    if site.origin.len() == 0 || !site.crawlers.index { return [] }
+    sitemap_files(site, sitemap_entries(site, sources), SITEMAP_URLS, SITEMAP_BYTES)
+}
+
+/// `entries` in as many files as they need when one holds at most `urls` of them in `bytes` bytes.
+priv fn sitemap_files(site: Site, entries: Vec<str>, urls: u64, bytes: u64) -> Vec<File> {
+    let head = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    let texts: Vec<str> = [""]
+    let count: u64 = 0
+    for one in entries {
+        let last = texts.len() - 1
+        if count == urls || (count > 0 && texts[last].len() + one.len() + 256 > bytes) {
+            texts.push("")
+            count = 0
+            last += 1
+        }
+        texts[last].push(one)
+        count += 1
+    }
+    let maps: Vec<str> = []
+    for text in texts {
+        maps.push("$head<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n$text</urlset>\n")
+    }
+    if maps.len() == 1 { return [File { path: "sitemap.xml", text: maps[0].clone() }] }
+    let index = "$head<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+    let parts: Vec<File> = []
+    for i in 0..maps.len() {
+        let name = "sitemap-${i + 1}.xml"
+        index.push("<sitemap><loc>${bloody.html.escape(site.full_url(site.in_root(name)))}</loc></sitemap>\n")
+        parts.push(File { path: name, text: maps[i].clone() })
+    }
+    index.push("</sitemapindex>\n")
+    let out: Vec<File> = [File { path: "sitemap.xml", text: index }]
+    out.append_cloned(parts)
+    out
+}
+
+/// What the sitemap has for each address: those that search engines may list, and that are no copy of
+/// another.
+priv fn sitemap_entries(site: Site, sources: Vec<Source>) -> Vec<str> {
+    let out: Vec<str> = []
     for src in sources {
         let here = site.in_language(src.lang)
-        for route in site.routes { push_url(mut out, site.full_url(here.route_url(route.url)), "", []) }
+        for route in site.routes {
+            if robots_hide(robots_said(site, route.robots, true)) || route.canonical.len() > 0 { continue }
+            let twins: Vec<Alternate> = []
+            for locale in site.locales {
+                if site.locales.len() > 1 { twins.push(Alternate { lang: locale.code.clone(), name: "", url: site.page_url(route_url_in(site, locale.code, route.url)) }) }
+            }
+            out.push(sitemap_entry(site.page_url(here.route_url(route.url)), "", twins))
+        }
         for i in 0..src.pages.len() {
             let page = src.pages[i]
-            if !page.index || page.fallback { continue }
+            if page.fallback || robots_hide(robots_said(site, page.robots, page.index)) { continue }
+            if page.canonical.len() > 0 && page.canonical != page.url && page.canonical != site.page_url(page.url) { continue }
             let twins: Vec<Alternate> = []
             if page.languages.len() > 1 {
                 for twin in src.alternates(i) {
-                    if twin.translated { twins.push(Alternate { lang: twin.lang.clone(), name: "", url: site.full_url(twin.url) }) }
+                    if twin.translated { twins.push(Alternate { lang: twin.lang.clone(), name: "", url: site.page_url(twin.url) }) }
                 }
             }
             // A page that does not say when it changed is at least as old as the day it came out: where
             // the history is not at hand, as in a container that builds the site, that is what is known.
-            push_url(mut out, site.full_url(page.url), day_of(page), twins)
+            out.push(sitemap_entry(site.page_url(page.url), day_of(page), twins))
         }
     }
-    out.push_str("</urlset>\n")
-    out.to_str() ?? ""
+    out
 }
 
-priv fn push_url(mut out: std.bytes.Bytes, url: str, updated: str, twins: Vec<Alternate>) {
+priv fn sitemap_entry(url: str, updated: str, twins: Vec<Alternate>) -> str {
+    let out = std.bytes.Bytes.with_capacity(128)
     out.push_str("<url><loc>")
     bloody.html.push_escaped(mut out, url)
     out.push_str("</loc>")
@@ -46,18 +105,7 @@ priv fn push_url(mut out: std.bytes.Bytes, url: str, updated: str, twins: Vec<Al
         out.push_str("\"/>")
     }
     out.push_str("</url>\n")
-}
-
-/// `robots.txt`: every program is welcome, and the sitemap is named when there is one. A
-/// `robots.txt` in the public folder takes its place.
-pub fn Site.robots(site: Site) -> str {
-    let out = "User-agent: *\nAllow: /\n"
-    if site.origin.len() > 0 {
-        out.push("\nSitemap: ")
-        out.push(site.full_url(site.in_root("/sitemap.xml")))
-        out.push("\n")
-    }
-    out
+    out.to_str() ?? ""
 }
 
 /// How long `llms.txt` can be, in bytes, before its lists go into files of their own. What fetches a

@@ -387,6 +387,9 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         listing.pages.sort()
         listing.folders.sort()
     }
+    for doc in mut ld.parsed {
+        if doc.page.robots.len() == 0 { doc.page.robots = folder_robots(ld.metas, doc.page.path) }
+    }
     claim(mut ld)
 
     let loaded = load_folder(mut ld, "", Place { root: "", level: 0, trail: [] })?
@@ -425,6 +428,16 @@ pub fn load_language(site: Site, held: Content) -> Source fails { Error } {
         notes: ld.notes,
         icons: ld.icons,
     }
+}
+
+/// The rules for search engines of the nearest folder around the page at `path` that has any.
+priv fn folder_robots(metas: Map<str, Meta>, path: str) -> str {
+    let folder = path.clone()
+    while folder.len() > 0 {
+        folder = parent_of(folder)
+        if metas.get_view(folder) is .Some(meta) && meta.robots.len() > 0 { return meta.robots.clone() }
+    }
+    ""
 }
 
 /// `Source.folders`: the addresses that are the start of a page's and lead to no page themselves.
@@ -497,6 +510,12 @@ priv fn parse_page(site: Site, f: Found, path: str) -> Parsed fails { Error } {
             tags: fm.tags.clone(),
             keywords: fm.keywords.clone(),
             image: fm.image.clone(),
+            image_alt: fm.image_alt.clone(),
+            search_title: plain_title(site, fm.search_title, file, line_with(f.text, "searchTitle:"))?,
+            robots: fm.robots.clone(),
+            canonical: site.in_root(fm.canonical),
+            redirect_from: fm.redirect_from.clone(),
+            structured_data: fm.structured_data.clone(),
             date: fm.date.clone(),
             index: fm.index,
             extra: fm.extra.clone(),

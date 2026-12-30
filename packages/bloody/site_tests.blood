@@ -554,3 +554,66 @@ test "a language can have a title, links, a banner and a footer of its own" {
         assert why.split("`Docs`").len() == 2
     }
 }
+
+test "a page can have another title, picture text and rules for search engines" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Start\n---\n\nThis program keeps the folders of a computer in order, and asks before it moves anything.\n" },
+            File { path: "one.md", text: "---\ntitle: One\nsearchTitle: The one page about rules\nsummary: What a rule is.\ndescription: Shown on the page.\nimage: ./shot.png\nimageAlt: A window with three rules\nrobots: [nofollow, \"max-snippet:50\"]\n---\n\nText.\n" },
+            File { path: "two.md", text: "---\ntitle: Two\n---\n\n- A list\n" },
+        ])?
+        std.sys.Fs.write("/work/content/docs/shot.png", [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 4, 0xB0, 0, 0, 2, 0x76, 8, 2, 0, 0, 0])?
+        site.origin = "https://example.com"
+        site.title_template = "%s | Plain docs"
+        let _ = build(site)?
+        let start = std.sys.Fs.read_text("/work/out/docs/index.html")?
+        assert start.contains("<title>Start | Plain docs</title>")
+        // Without a description, search engines and previews get the first words, and the page shows none.
+        assert start.contains("<meta name=\"description\" content=\"This program keeps the folders of a computer in order, and asks before it moves anything.\">") && start.contains("og:description")
+        let one = std.sys.Fs.read_text("/work/out/docs/one/index.html")?
+        assert one.contains("<title>The one page about rules</title>") && one.contains("<meta property=\"og:title\" content=\"The one page about rules\">")
+        assert one.contains("name=\"description\" content=\"What a rule is.\"") && one.contains("<meta name=\"robots\" content=\"nofollow, max-snippet:50\">")
+        assert one.contains("og:image:width\" content=\"1200\"") && one.contains("og:image:height\" content=\"630\"") && one.contains("og:image:alt\" content=\"A window with three rules\"")
+        assert !std.sys.Fs.read_text("/work/out/docs/two/index.html")?.contains("name=\"description\"")
+
+        // A site that stays out of search says so on every page, and has no map for search engines.
+        site.crawlers.index = false
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/docs/one/index.html")?.contains("<meta name=\"robots\" content=\"noindex, nofollow\">")
+        assert !std.sys.Fs.exists("/work/out/sitemap.xml")? && std.sys.Fs.read_text("/work/out/robots.txt")?.contains("Allow: /")
+    }
+}
+
+test "link previews name the language with a country, and the others" {
+    assert og_locale("de") == "de_DE" && og_locale("pt-br") == "pt_BR" && og_locale("xx") == ""
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi\n" }, File { path: "index.de.md", text: "Hallo\n" }])?
+        site.origin = "https://example.com"
+        site.locales = [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }]
+        let _ = build(site)?
+        let german = std.sys.Fs.read_text("/work/out/de/docs/index.html")?
+        assert german.contains("og:locale\" content=\"de_DE\"") && german.contains("og:locale:alternate\" content=\"en_US\"")
+    }
+}
+
+test "addresses can end with a slash, for a host that serves them so" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi\n" }, File { path: "one.md", text: "Text.\n" }])?
+        site.origin = "https://example.com"
+        site.trailing_slash = true
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/docs/one/index.html")?.contains("<link rel=\"canonical\" href=\"https://example.com/docs/one/\">")
+        assert std.sys.Fs.read_text("/work/out/sitemap.xml")?.contains("<loc>https://example.com/docs/one/</loc>")
+    }
+}
+
+test "front matter for search engines is checked" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "---\nrobots: noidnex\n---\n" }])?
+        assert build_error(site).contains("noidnex")
+        site = site_with([File { path: "index.md", text: "---\ncanonical: /docs/gone\n---\n" }])?
+        assert build_error(site).contains("`canonical`")
+        site = site_with([File { path: "index.md", text: "---\nstructuredData: \"{}\"\n---\n" }])?
+        assert build_error(site).contains("@type")
+    }
+}

@@ -31,6 +31,20 @@ pub struct Frontmatter {
     /// The picture social cards show for the page, in place of the site's: an address, or a file
     /// beside the page or in the public folder.
     pub image: str = ""
+    /// What `image` shows, in words, for those who cannot see it.
+    pub image_alt: str = ""
+    /// The page's title for the browser's tab, search engines and link previews, when that should say
+    /// more than `title`. It stands there as it is, without the site's.
+    pub search_title: str = ""
+    /// What only search engines are told about the page, such as `nofollow, max-snippet:120`: see
+    /// `Crawlers.robots`. `all` frees a page of the rules of its folder and of the site.
+    pub robots: str = ""
+    /// The address of the page that this one is a copy of, on the site or elsewhere.
+    pub canonical: str = ""
+    /// Addresses that the page had before, which lead to it.
+    pub redirect_from: Vec<str> = []
+    /// What the page says about itself besides in the words of schema.org: JSON-LD.
+    pub structured_data: str = ""
     /// Every other setting, as it was written, for a theme of your own.
     pub extra: Vec<Attr> = []
 }
@@ -58,7 +72,7 @@ priv enum Setting {
     List(Vec<str>)
 }
 
-priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image date"
+priv const SETTINGS: str = "title description icon full draft tags keywords updated toc index noindex image imageAlt date searchTitle robots canonical redirectFrom structuredData"
 
 /// Splits `text` into its frontmatter and the Markdown after it. Text with no frontmatter is all
 /// Markdown.
@@ -383,6 +397,28 @@ priv fn set_field(mut fm: Frontmatter, key: str, setting: Setting, line: u64) fa
         fm.index = !setting_flag(key, setting, line)?
     } else if key == "image" {
         fm.image = setting_text(key, setting, line)?
+    } else if key == "imageAlt" {
+        fm.image_alt = setting_text(key, setting, line)?
+    } else if key == "searchTitle" {
+        fm.search_title = setting_text(key, setting, line)?
+    } else if key == "robots" {
+        fm.robots = std.text.join(setting_list(setting), ", ")
+        let wrong = robots_problem(fm.robots)
+        if wrong.len() > 0 { fail BadFrontmatter { line, message: wrong } }
+    } else if key == "canonical" {
+        fm.canonical = setting_text(key, setting, line)?
+        if !fm.canonical.starts_with("/") && !has_scheme(fm.canonical) {
+            fail BadFrontmatter { line, message: "`canonical` should be an address from the top of the site, such as `/docs/install`, or a whole one" }
+        }
+    } else if key == "redirectFrom" {
+        fm.redirect_from = setting_list(setting)
+        for from in fm.redirect_from {
+            if !from.starts_with("/") { fail BadFrontmatter { line, message: "`redirectFrom` holds addresses from the top of the site: write `/$from`" } }
+        }
+    } else if key == "structuredData" {
+        fm.structured_data = setting_text(key, setting, line)?
+        let wrong = data_problem(fm.structured_data)
+        if wrong.len() > 0 { fail BadFrontmatter { line, message: "`structuredData` $wrong" } }
     } else if key == "tags" {
         fm.tags = setting_list(setting)
     } else if key == "keywords" {

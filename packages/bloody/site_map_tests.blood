@@ -52,3 +52,40 @@ test "a long llms.txt names a file for each part, and no page is lost" {
 }
 
 priv fn empty_page(_site: Site, _src: Source) -> str { "" }
+
+test "a sitemap leaves out what is not to be listed, and what is a copy" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Start\nupdated: 2026-02-03\n---\n" },
+            File { path: "quiet.md", text: "---\nrobots: noindex\n---\n" },
+            File { path: "copy.md", text: "---\ncanonical: /docs\n---\n" },
+            File { path: "far.md", text: "---\ncanonical: https://other.example/far\n---\n" },
+            File { path: "own.md", text: "---\ncanonical: /docs/own\n---\n" },
+            File { path: "drafts/meta.json", text: "{ \"robots\": \"noindex, nofollow\" }" },
+            File { path: "drafts/one.md", text: "Text.\n" },
+            File { path: "drafts/two.md", text: "---\nrobots: all\n---\nText.\n" },
+        ])?
+        site.origin = "https://tidy.example"
+        let text = site.sitemap(site.load_all()?)
+        assert text.contains("<loc>https://tidy.example/docs</loc><lastmod>2026-02-03</lastmod>") && text.contains("/docs/own<")
+        for name in ["quiet", "copy", "far", "one"] { assert !text.contains("$name<") }
+        assert text.contains("/docs/drafts/two<")
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/docs/copy/index.html")?.contains("<link rel=\"canonical\" href=\"https://tidy.example/docs\">")
+        assert std.sys.Fs.read_text("/work/out/docs/far/index.html")?.contains("<link rel=\"canonical\" href=\"https://other.example/far\">")
+        assert std.sys.Fs.read_text("/work/out/docs/drafts/one/index.html")?.contains("content=\"noindex, nofollow\"")
+        site.crawlers.index = false
+        assert site.sitemap(site.load_all()?) == ""
+    }
+}
+
+test "a sitemap that is too long names others" {
+    let site = Site { title: "Tidy", theme: Theme.plain(), origin: "https://tidy.example", root: "/x" }
+    let entries = [sitemap_entry("https://tidy.example/$name", "", []) for name in ["a", "b", "c", "d", "e"]]
+    assert sitemap_files(site, entries, 5, 50000).len() == 1
+    let files = sitemap_files(site, entries, 2, 50000)
+    assert files.len() == 4 && files[0].path == "sitemap.xml" && files[3].path == "sitemap-3.xml"
+    assert files[0].text.contains("<sitemapindex ") && files[0].text.contains("<loc>https://tidy.example/x/sitemap-3.xml</loc>")
+    assert files[1].text.split("<url>").len() == 3 && files[3].text.contains("/e</loc>")
+    assert sitemap_files(site, entries, 5, 400).len() > 2
+}

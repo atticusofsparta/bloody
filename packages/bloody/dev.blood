@@ -459,7 +459,11 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
         }
     }
     if path == "$base/robots.txt" { return text_reply(200, "text/plain; charset=utf-8", here.robots()) }
-    if path == "$base/sitemap.xml" && here.origin.len() > 0 { return text_reply(200, "application/xml", here.sitemap(s.sources)) }
+    if path.starts_with("$base/sitemap") && path.ends_with(".xml") {
+        for file in s.known.sitemaps(s.sources) {
+            if path == "$base/${file.path}" { return text_reply(200, "application/xml", file.text) }
+        }
+    }
     if s.sources[which].folders.lookup(url) is .Some(first) { return sent_to(first) }
     if url.ends_with(".md") { return text_reply(404, "text/markdown; charset=utf-8", missing_markdown(here)) }
     let missing = here.theme.not_found

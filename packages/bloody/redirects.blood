@@ -1,0 +1,395 @@
+/// Addresses that lead elsewhere: those that the settings name, the old ones of pages, and those of
+/// folders without a page of their own. `serve`, `dev` and `preview` answer them, hosts are given rules
+/// for them, and a host that has only files gets a page for each that sends the reader on.
+namespace bloody
+
+/// An address that leads elsewhere: see `Site.redirects`.
+pub struct Redirect {
+    /// The address, from the top of the site: `/old`. With `/*` at its end, such as `/blog/*`, it is
+    /// that address and every one under it. `Site.root` is put before it, as before `to`.
+    pub from: str
+    /// Where it leads: an address of the site, or a whole one elsewhere. In one for `/blog/*` a `*`
+    /// stands for what comes after `/blog/`.
+    pub to: str
+    /// Whether it leads there for good, so that search engines and browsers can forget the old
+    /// address. It answers `308` then, and `307` otherwise.
+    pub permanent: bool = true
+}
+
+/// A redirect as it is answered.
+@derive(std.Json)
+priv struct Move {
+    /// With the site's `root`, and without a slash or a star at its end.
+    from: str
+    /// Whether it holds what is under `from` too.
+    under: bool
+    to: str
+    status: u64
+    /// Whether `from` is a folder, which leads to its first page.
+    folder: bool
+}
+
+/// The file in which a build notes them, for `serve` and `preview`.
+priv const MOVES: str = ".bloody-moves.json"
+
+/// How many addresses lead elsewhere in the rules for a host. Hosts take around two thousand.
+priv const MOVES_MOST: u64 = 900
+
+/// Where `site` sends its readers on, whose pages are in `sources`: single addresses first, then those
+/// with all that is under them, the longest first, and folders last. The first that fits counts.
+priv fn moves_of(site: Site, sources: Vec<Source>) -> Vec<Move> {
+    let out: Vec<Move> = []
+    let wide: Vec<Move> = []
+    for one in site.redirects {
+        let from = site.in_root(one.from)
+        let under = from.ends_with("/*")
+        if under { from = from[0..from.len() - 2].clone() }
+        let made = Move { from: without_slash(from), under, to: site.in_root(one.to), status: if one.permanent { 308 } else { 307 }, folder: false }
+        if under { wide.push(made) } else { out.push(made) }
+    }
+    for src in sources {
+        for page in src.pages {
+            if page.fallback { continue }
+            for from in page.redirect_from { out.push(Move { from: without_slash(site.in_root(from)), under: false, to: page.url.clone(), status: 308, folder: false }) }
+        }
+    }
+    wide.sort_by { a, b => b.from.len().cmp(a.from.len()) }
+    out.append_cloned(wide)
+    for src in sources {
+        let here = site.in_language(src.lang)
+        for file in starts(here, src) {
+            let folder = parent_of(file)
+            out.push(Move { from: if folder.len() == 0 { without_slash(site.route_url("/")) } else { "${site.root}/$folder" }, under: false, to: src.start(), status: 307, folder: true })
+        }
+        for url in src.folders.keys_view() {
+            if here.find_route(url) is .None { out.push(Move { from: url.clone(), under: false, to: src.folders.lookup(url) ?? src.start(), status: 307, folder: true }) }
+        }
+    }
+    out
+}
+
+/// `path` without the slashes at its end; the top of the site keeps its own.
+priv fn without_slash(path: str) -> str {
+    let out = path.clone()
+    while out.len() > 1 && out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    if out.len() == 0 { "/" } else { out }
+}
+
+/// The one of `moves` for the address `path`, which has no query, with the address it leads to. The
+/// Markdown of a page that moved is beside the page.
+priv fn move_for(moves: Vec<Move>, path: str) -> Option<Move> {
+    let asked = decode_address(without_slash(path))
+    let page = if asked.ends_with(".md") { asked[0..asked.len() - 3].clone() } else { "" }
+    for one in moves {
+        let from = decode_address(one.from)
+        if asked == from { return .Some(Move { to: filled(one, ""), ..one.clone() }) }
+        if page == from && moves_twin(one) { return .Some(Move { to: "${one.to}.md", ..one.clone() }) }
+        let start = if from == "/" { "/" } else { "$from/" }
+        if one.under && asked.starts_with(start) { return .Some(Move { to: filled(one, asked[start.len()..]), ..one.clone() }) }
+    }
+    .None
+}
+
+/// Where `one` leads for an address with `rest` after its start.
+priv fn filled(one: Move, rest: str) -> str {
+    if !one.under || !one.to.contains("*") { return one.to.clone() }
+    let to = one.to.replace("*", rest)
+    if rest.len() == 0 { without_slash(to) } else { to }
+}
+
+/// Whether the Markdown beside the page that was at `one.from` moved with it: both are pages of the
+/// site, and no files.
+priv fn moves_twin(one: Move) -> bool {
+    let to = one.to
+    if one.folder || one.under || is_external(to) || to == "/" || to.contains("#") || to.contains("?") { return false }
+    !leaf_of(to).contains(".") && !leaf_of(one.from).contains(".") && one.from != "/"
+}
+
+/// `to` as a `Location` header has it, with `query`, which is empty or starts with `?`, put to it.
+priv fn location_of(to: str, query: str) -> str {
+    let hash = bloody.html.find_or_end(to, "#", 0)
+    let path = to[0..hash].clone()
+    if query.len() > 1 { path.push(if path.contains("?") { "&${query[1..]}" } else { query }) }
+    path.push(to[hash..])
+    let out = std.bytes.Bytes.with_capacity(path.len() + 8)
+    for i in 0..path.len() {
+        let c = path.byte(i)
+        // What stands as `%` and a number stays as it is.
+        if c > ' ' && c < 0x7F && c != '"' && c != '<' && c != '>' && c != '\\' {
+            out.push_byte(c)
+        } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, std.enc.Case.Upper)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The redirects that the build noted in the folder `dir`.
+priv fn read_moves(dir: str) -> Vec<Move> needs { std.sys.Fs } {
+    let text = read_text(join_path(dir, MOVES)) ?? "[]"
+    try { std.json.decode<Vec<Move>>(text)? } catch { std.json.Bad { .. } => [] }
+}
+
+/// The pages that send readers on where a host has only files: one for each single address that a file
+/// can stand for. Those of folders are written beside the folders.
+priv fn move_pages(site: Site, sources: Vec<Source>, moves: Vec<Move>) -> Vec<File> {
+    let out: Vec<File> = []
+    for one in moves {
+        if one.under || one.folder { continue }
+        let local = decode_address(site.local_path(one.from))
+        let leaf = leaf_of(local)
+        let page = leaf.ends_with(".html") || leaf.ends_with(".htm")
+        if local.len() < 2 || (leaf.contains(".") && !page) { continue }
+        let path = split_target(one.to).path
+        let html = ""
+        for src in sources {
+            if html.len() == 0 && src.find(path) is .Some(_) { html = way_on(site.in_language(src.lang), src, path, one.to) }
+        }
+        if html.len() == 0 { html = redirect(if is_external(one.to) { one.to } else { site.full_url(one.to) }) }
+        out.push(File { path: if page { local[1..].clone() } else { "${local[1..]}/index.html" }, text: html })
+    }
+    out
+}
+
+/// `_redirects`, which Netlify, Cloudflare Pages and GitLab Pages read from the top of a built site.
+/// They know `301` and `302` alone, all three. With `forced`, Netlify, and only that, minds a line even
+/// where there is a file.
+priv fn redirects_file(moves: Vec<Move>, forced: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let sign = if forced { "!" } else { "" }
+    for one in moves {
+        let status = if one.status == 308 { "301$sign" } else { "302$sign" }
+        let to = location_of(filled(one, ""), "")
+        let from = location_of(one.from, "")
+        out.push_str("$from $to $status\n")
+        if from != "/" { out.push_str("$from/ $to $status\n") }
+        if moves_twin(one) { out.push_str("$from.md $to.md $status\n") }
+        if one.under { out.push_str("${if from == "/" { "" } else { from }}/* ${location_of(one.to.replace("*", ":splat"), "")} $status\n") }
+    }
+    out.to_str() ?? ""
+}
+
+/// The entries for `routes` in `vercel.json`: `(before, after)` those that look for who wants Markdown,
+/// since the address of a folder has Markdown of its own.
+priv fn vercel_moves(moves: Vec<Move>) -> (Vec<str>, Vec<str>) {
+    let before: Vec<str> = []
+    let after: Vec<str> = []
+    for one in moves {
+        let from = if one.from == "/" { "" } else { literally(one.from) }
+        let twin = moves_twin(one)
+        let line = vercel_move(if twin { "^$from(\\.md)?/?$$" } else { "^$from/?$$" }, if twin { "${one.to}$$1" } else { filled(one, "") }, one.status)
+        if one.folder { after.push(line) } else { before.push(line) }
+        if one.under { before.push(vercel_move("^$from/(.+)$$", one.to.replace("*", "$$1"), one.status)) }
+    }
+    (before, after)
+}
+
+priv fn vercel_move(src: str, to: str, status: u64) -> str {
+    "{ \"src\": ${json_text(src)}, \"status\": $status, \"headers\": { \"Location\": ${json_text(location_of(to, ""))} } }"
+}
+
+/// What the Worker for Cloudflare Pages goes by: a list of `[from, under, to, status, kind]`, and the
+/// function that looks in it.
+priv fn worker_moves(moves: Vec<Move>) -> str {
+    let lines: Vec<str> = []
+    for one in moves {
+        let kind = if one.folder { ", \"folder\"" } else if moves_twin(one) { ", \"page\"" } else { "" }
+        lines.push("  [${json_text(one.from)}, ${one.under}, ${json_text(location_of(one.to, ""))}, ${one.status}$kind],")
+    }
+    "
+// Addresses that lead elsewhere: from, whether all under it too, to, the status, and what it was.
+const MOVES = [
+${std.text.join(lines, "\n")}
+];
+
+const movedTo = (url, markdown) => {
+  const path = decodeURI(url.pathname).replace(/(.)\\/+$$/, \"$$1\");
+  for (const [from, under, to, status, kind] of MOVES) {
+    if (kind === \"folder\" && markdown) continue;
+    let target;
+    const start = from === \"/\" ? \"/\" : from + \"/\";
+    if (path === from) target = under ? to.replace(\"*\", \"\") : to;
+    else if (under && path.startsWith(start)) target = to.replace(\"*\", encodeURI(path.slice(start.length)));
+    else if (kind === \"page\" && path === from + \".md\") target = to + \".md\";
+    if (!target) continue;
+    const there = new URL(target, url);
+    if (!there.search) there.search = url.search;
+    return new Response(null, { status, headers: { Location: there.href } });
+  }
+};
+"
+}
+
+/// `rules`, the text of a host's file without redirects, with `moves` put in. `host` is one of `HOSTS`.
+priv fn with_moves(rules: str, host: str, moves: Vec<Move>) -> str {
+    let own: Vec<Move> = []
+    for one in moves {
+        if own.len() < MOVES_MOST || !one.folder { own.push(one.clone()) }
+    }
+    if own.len() == 0 { return rules.clone() }
+    if host == "vercel" {
+        let (before, after) = vercel_moves(own)
+        let start = "\"routes\": [\n    "
+        let end = "\n  ],\n  \"headers\""
+        let from = bloody.html.find_or_end(rules, start, 0)
+        let to = bloody.html.find_or_end(rules, end, from)
+        if to == rules.len() { return rules.clone() }
+        let routes = before
+        routes.push(rules[from + start.len()..to].clone())
+        routes.append_cloned(after)
+        return "${rules[0..from]}$start${std.text.join(routes, ",\n    ")}${rules[to..]}"
+    }
+    if host == "cloudflare" {
+        let first = "    const url = new URL(request.url);\n"
+        return "${rules.replace(first, "$first    const moved = movedTo(url, wantsMarkdown(request));\n    if (moved) return moved;\n")}${worker_moves(own)}"
+    }
+    rules.clone()
+}
+
+/// What is wrong with the redirects: ones that no address fits, that take a page away, that go round in
+/// circles or through others, or that lead to nothing. `known` has every address of the site.
+priv fn redirect_problems(site: Site, sources: Vec<Source>, known: Addresses, mut files: Map<str, bool>) -> Vec<Error> needs { std.sys.Fs } {
+    let out: Vec<Error> = []
+    let all: Vec<Named> = []
+    for one in site.redirects {
+        let place = "Site.redirects"
+        let wrong = misspelt(one)
+        if wrong.len() > 0 { out.push(Error { path: place.clone(), message: wrong }) } else { all.push(Named { place, one: one.clone() }) }
+    }
+    for src in sources {
+        for page in src.pages {
+            if page.fallback { continue }
+            for from in page.redirect_from {
+                let one = Redirect { from: from.clone(), to: site.local_path(page.url) }
+                let place = join_path(site.content, page.file)
+                let wrong = if from.contains("*") { "`redirectFrom` names single addresses, and `$from` has a `*`: a rule for many belongs in the site's `redirects`" } else { misspelt(one) }
+                    if wrong.len() > 0 { out.push(Error { path: place.clone(), message: wrong }) } else { all.push(Named { place, one }) }
+            }
+        }
+    }
+    if all.len() == 0 { return out }
+    let moves: Vec<Move> = []
+    for one in moves_of(site, sources) {
+        if !one.folder { moves.push(one.clone()) }
+    }
+    let seen: Map<str, bool> = Map.new()
+    for named in all {
+        let from = named.one.from.clone()
+        let place = named.place.clone()
+        let under = from.ends_with("/*")
+        let address = without_slash(site.in_root(if under { from[0..from.len() - 2].clone() } else { from.clone() }))
+        let key = "$address${if under { "/*" } else { "" }}"
+        if seen.contains(key) {
+            out.push(Error { path: place.clone(), message: "`$from` is redirected twice" })
+            continue
+        }
+        seen.insert(key, true)
+        // A page there could not be reached any more.
+        let page = ""
+        let start = if address == "/" { "/" } else { "$address/" }
+        for url in known.urls {
+            if page.len() == 0 && (url == address || (under && url.starts_with(start))) { page = url.clone() }
+        }
+        if page.len() > 0 {
+            out.push(Error { path: place.clone(), message: "`$from` leads away from ${if page == address { "a page of the site" } else { "`$page`, which is a page of the site" }}: remove the redirect or the page" })
+            continue
+        }
+        let wrong = wrong_end(site, known, moves, named.one, mut files)
+        if wrong.len() > 0 { out.push(Error { path: place.clone(), message: wrong }) }
+    }
+    out
+}
+
+/// A redirect, and where it is written.
+priv struct Named {
+    place: str
+    one: Redirect
+}
+
+/// What is wrong with how `one` is written, or empty.
+priv fn misspelt(one: Redirect) -> str {
+    let from = one.from
+    let to = one.to
+    if from.trim().len() == 0 || to.trim().len() == 0 { return "a redirect needs both `from` and `to`" }
+    if !from.starts_with("/") { return "`$from` should be an address from the top of the site: write `/$from`" }
+    if from.contains("?") || from.contains("#") || from.contains(" ") { return "`$from` should be a path alone, without `?`, `#` or spaces" }
+    let stars = from.split("*").len() - 1
+    if stars > 1 || (stars == 1 && !from.ends_with("/*")) { return "`$from` can have one `*`, at its end after a slash, as in `/blog/*`" }
+    if !to.starts_with("/") && !has_scheme(to) { return "`$from` leads to `$to`: write `/$to` for a page of the site, or a whole address such as `https://example.com`" }
+    if to.contains("*") && stars == 0 { return "`$from` leads to `$to`, but a `*` there stands for what the one in `from` holds: write `$from/*`" }
+    if to.split("*").len() > 2 { return "`$to` can have one `*`" }
+    ""
+}
+
+/// What is wrong with where `one` leads, or empty.
+priv fn wrong_end(site: Site, known: Addresses, moves: Vec<Move>, one: Redirect, mut files: Map<str, bool>) -> str needs { std.sys.Fs } {
+    if is_external(one.to) { return "" }
+    let from = one.from
+    // An address that `one` fits, to follow.
+    let to = site.in_root(one.to.replace("*", "x"))
+    let way: Vec<str> = [from.clone(), site.local_path(to)]
+    let at = split_target(to).path
+    let steps: u64 = 0
+    while move_for(moves, at) is .Some(next) {
+        let there = split_target(next.to).path
+        way.push(site.local_path(next.to))
+        steps += 1
+        if steps > 12 || move_for(moves, there) is .Some(back) && split_target(back.to).path == at || there == at {
+            return "`$from` goes round in a circle: ${std.text.join(way[0..std.num.min(way.len(), 4)].to_vec(), " to ")}"
+        }
+        if is_external(next.to) { break }
+        at = there
+    }
+    if steps > 0 {
+        return "`$from` leads to `${one.to}`, which leads on to `${way[way.len() - 1]}`: write where it ends"
+    }
+    if one.to.contains("*") {
+        // What it holds is not known. There should be something at least.
+        let start = site.in_root(one.to[0..bloody.html.find_or_end(one.to, "*", 0)].clone())
+        for url in known.ids.keys_view() {
+            if url.starts_with(start) || "$url/" == start { return "" }
+        }
+        return "`$from` leads to `${one.to}`, but the site has nothing under `$start`"
+    }
+    let wrong = broken_link(site, known, "/", to, mut files)
+    if wrong.len() == 0 { return "" }
+    "`$from` leads nowhere: ${wrong.replace("links to `$to`, but ", "")}"
+}
+
+/// The host's file in the public folder whose redirects are not those that the site has now, as a note
+/// for each: `hosting` wrote it, and pages have moved since.
+priv fn stale_rules(site: Site, sources: Vec<Source>) -> Vec<Error> needs { std.sys.Fs } {
+    let out: Vec<Error> = []
+    for host in HOSTS {
+        if !file_exists(host.1) { continue }
+        let text = read_text(host.1) ?? ""
+        // A file that somebody else wrote is their own affair.
+        if !is_ours(text, host.0) { continue }
+        if lines_with_moves(rules_for(site, host.0, moves_of(site, sources)), host.0) == lines_with_moves(text, host.0) { continue }
+        out.push(Error { path: host.1.clone(), message: "has other redirects than the site has now: write it again with `hosting ${host.0} > ${host.1}`" })
+    }
+    out
+}
+
+/// Whether `hosting` wrote `text` for `host`.
+priv fn is_ours(text: str, host: str) -> bool {
+    if host == "vercel" { return text.contains("openapi.vercel.sh") && text.contains("text/markdown") }
+    text.contains("bloody hosting $host")
+}
+
+/// The lines of `text` that hold a redirect, in the file for `host`.
+priv fn lines_with_moves(text: str, host: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let one = line.trim()
+        let holds = match host {
+            "vercel" => one.contains("\"Location\":")
+            "cloudflare" => one.starts_with("[\"/")
+            "netlify-redirects" => one.starts_with("/")
+            _ => false
+        }
+        if holds { out.push((if one.ends_with(",") { one[0..one.len() - 1] } else { one[0..] }).clone()) }
+    }
+    out
+}

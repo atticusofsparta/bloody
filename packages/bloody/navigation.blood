@@ -143,11 +143,21 @@ pub fn Site.edit_address(site: Site, page: Page) -> str {
     out.to_str() ?? ""
 }
 
-/// What the browser shows as the name of a page called `title`: that and the site's, or the site's
-/// alone when they are the same.
+/// What the browser shows as the name of a page called `title`: that and the site's, by
+/// `Site.title_template`, or the site's alone when they are the same.
 pub fn Site.window_title(site: Site, title: str) -> str {
     if title.len() == 0 || title == site.title { return site.title.clone() }
+    if site.title_template.len() > 0 { return site.title_template.replace("%s", title) }
     "$title - ${site.title}"
+}
+
+/// What search engines and link previews are told the page is about: the `summary` in its
+/// frontmatter, or else its description. Empty when it has neither: see `Spot.opening`.
+pub fn Page.summary(page: Page) -> str {
+    for one in page.extra {
+        if one.name == "summary" && one.value.len() > 0 { return one.value.clone() }
+    }
+    page.description.clone()
 }
 
 /// The languages the reader at `url` can switch to, each with this page in it, whether `url` is a
