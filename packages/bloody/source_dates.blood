@@ -1,0 +1,115 @@
+/// The days pages changed, kept in a file for builds that have no Git history at hand: in a container,
+/// in a shallow clone or from a copy of the files.
+///
+/// A day counts for the text it was written down with. A page that has changed since has no day until
+/// the file is written again, rather than a wrong one.
+namespace bloody
+
+/// Adds the days that the file `Site.dates` holds to `site.history`, under the names that `noted_as`
+/// makes. Answers how many there are.
+priv fn add_noted(mut site: Site) -> u64 needs { std.sys.Fs } {
+    if site.dates.len() == 0 || !file_exists(site.dates) { return 0 }
+    let n: u64 = 0
+    for line in (read_text(site.dates) ?? "").split("\n") {
+        let .Some(one) = noted_in(line) else { continue }
+        site.history.insert(noted_as(one.file, one.hash), one.day)
+        n += 1
+    }
+    n
+}
+
+/// A line of the file: `2026-12-28 0123456789abcdef guide/install.md`.
+priv struct NotedDay {
+    day: str
+    hash: str
+    file: str
+}
+
+priv fn noted_in(line: str) -> Option<NotedDay> {
+    let text = line.trim()
+    if text.len() < 29 || text.byte(10) != ' ' || text.byte(27) != ' ' { return .None }
+    let day = text[0..10].clone()
+    let known = try { std.time.parse_date(day)?; true } catch { std.Malformed { .. } => false }
+    if !known { return .None }
+    .Some(NotedDay { day, hash: text[11..27].clone(), file: text[28..].clone() })
+}
+
+/// What `Site.history` calls the day of `file` while its text has `hash`. No file is called so.
+priv fn noted_as(file: str, hash: str) -> str { "$hash\u{1}$file" }
+
+/// The hash of a page's text. A line ends the same way in it on every system.
+priv fn text_hash(text: str) -> str { content_hash(if text.contains("\r") { text.replace("\r", "") } else { text }) }
+
+/// The day `file` last changed, whose text is `text`: from Git, or else from the file, or empty.
+priv fn day_changed(site: Site, file: str, text: str) -> str {
+    if site.history.lookup(file) is .Some(day) { return day }
+    if site.history.len() == 0 { return "" }
+    site.history.lookup(noted_as(file, text_hash(text))) ?? ""
+}
+
+/// The text of `Site.dates` for the pages in `sources`: a line for each file, by its name. `days` are
+/// those that Git knows, and the files in `changed` have changed since, which is on the day `today`.
+priv fn dates_text(site: Site, sources: Vec<Source>, days: Map<str, str>, changed: Vec<str>, today: str) -> (str, u64) needs { std.sys.Fs } {
+    let lines: Map<str, str> = Map.new()
+    for src in sources {
+        for page in src.pages {
+            if page.generated || lines.contains(page.file) { continue }
+            let text = read_text(join_path(site.content, page.file)) ?? ""
+            let what = "${text_hash(text)} ${page.file}"
+            if changed.contains(page.file) { lines.insert(page.file.clone(), "$today $what") } else if days.lookup(page.file) is .Some(day) { lines.insert(page.file.clone(), "$day $what") }
+        }
+    }
+    let files: Vec<str> = []
+    for file in lines.keys_view() { files.push(file.clone()) }
+    files.sort_by { a, b => a.cmp(b) }
+    let out = "# The day each page last changed, for builds without the Git history. `bloody dates` writes it.\n"
+    for file in files { out.push("${lines.lookup(file) ?? ""}\n") }
+    (out, files.len())
+}
+
+/// The files in `dir` that are not as they were last committed, or were never.
+priv fn uncommitted(dir: str) -> Vec<str> needs { std.sys.Process } {
+    let out: Vec<str> = []
+    for args in ["diff --name-only --no-renames --relative HEAD -- .", "ls-files --others --exclude-standard -- ."] {
+        let all: Vec<str> = ["-c", "core.quotepath=off"]
+        for one in args.split(" ") { all.push(one.clone()) }
+        for line in (git(dir, all) ?? "").split("\n") {
+            if line.len() > 0 { out.push(line.clone()) }
+        }
+    }
+    out
+}
+
+/// Runs `dates`: asks Git, and writes `Site.dates`. Answers the exit status.
+priv fn dates_command(site: Site) -> u8 needs { bloody.System } {
+    let past = read_history(site.content)
+    if past.shallow { return report([Error { path: "", message: "this is a shallow Git clone, which does not say when pages changed; fetch the whole history first" }]) }
+    if past.days.len() == 0 { return report([Error { path: site.content.clone(), message: "Git has no history of this folder: commit the pages first" }]) }
+    let sources = try { load_watched(site)? } catch { e => return report([e]) }
+    let now = std.sys.Clock.wall()
+    let today = std.time.format_date(std.time.utc(now).date)
+    let (text, n) = dates_text(site, sources, past.days, uncommitted(site.content), today)
+    let file = site.dates.clone()
+    try { std.sys.write_text(file, text)? } catch { std.sys.IoError { .. } => return report([Error { path: file, message: "cannot be written" }]) }
+    say(.Info, "", "wrote the days of $n pages to $file; commit it with them")
+    0
+}
+
+/// The pages whose text is not the one that `Site.dates` was written with, as one note.
+priv fn stale_dates(site: Site, sources: Vec<Source>) -> Vec<Error> needs { std.sys.Fs } {
+    if site.dates.len() == 0 || !file_exists(site.dates) { return [] }
+    let known: Map<str, bool> = Map.new()
+    for line in (read_text(site.dates) ?? "").split("\n") {
+        if noted_in(line) is .Some(one) { known.insert(noted_as(one.file, one.hash), true) }
+    }
+    let lost: Vec<str> = []
+    for src in sources {
+        for page in src.pages {
+            if page.generated || page.fallback { continue }
+            if !known.contains(noted_as(page.file, text_hash(read_text(join_path(site.content, page.file)) ?? ""))) { lost.push(page.file.clone()) }
+        }
+    }
+    if lost.len() == 0 { return [] }
+    let who = if lost.len() == 1 { "`${lost[0]}` has" } else { "`${lost[0]}` and ${lost.len() - 1} more pages have" }
+    [Error { path: site.dates.clone(), message: "$who changed since it was written: run `dates` again" }]
+}

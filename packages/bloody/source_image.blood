@@ -124,19 +124,33 @@ priv fn file_at(site: Site, src: Source, url: str) -> str needs { std.sys.Fs } {
 priv fn read_sizes(site: Site, src: Source) -> Map<str, Size> needs { std.sys.Fs } {
     let out: Map<str, Size> = Map.new()
     let seen: Map<str, bool> = Map.new()
+    // Those that link previews show, whose tags tell the size.
+    let shown: Vec<str> = [site.in_root(site.image)]
+    for page in src.pages { shown.push(page.image.clone()) }
+    for route in site.routes { shown.push(site.in_root(route.image)) }
+    for url in shown {
+        if url.len() == 0 || is_external(url) || seen.contains(url) { continue }
+        seen.insert(url.clone(), true)
+        if size_at(site, src, url) is .Some(size) { out.insert(url.clone(), size) }
+    }
     for page in src.pages {
         if !page.body.contains("![") { continue }
         for target in image_targets(page.body) {
             let url = bloody.markdown.resolve_file(target, page.file, src.base_url)
             if is_external(url) || seen.contains(url) { continue }
             seen.insert(url.clone(), true)
-            let file = file_at(site, src, url)
-            if file.len() == 0 { continue }
-            let bytes = try { std.sys.Fs.read(file)? } catch { std.sys.IoError { .. } => continue }
-            if image_size(bytes) is .Some(size) { out.insert(url, size) }
+            if size_at(site, src, url) is .Some(size) { out.insert(url, size) }
         }
     }
     out
+}
+
+/// The size of the picture served at `url`, when its file is at hand.
+priv fn size_at(site: Site, src: Source, url: str) -> Option<Size> needs { std.sys.Fs } {
+    let file = file_at(site, src, url)
+    if file.len() == 0 { return .None }
+    let bytes = try { std.sys.Fs.read(file)? } catch { std.sys.IoError { .. } => return .None }
+    image_size(bytes)
 }
 
 test "the size of a picture is read from its file" {

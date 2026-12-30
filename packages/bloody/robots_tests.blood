@@ -1,0 +1,66 @@
+/// Tests of what crawlers are told.
+namespace bloody
+
+test "robots.txt lets everybody read, and names the sitemap" {
+    let site = Site { theme: Theme.plain(), origin: "https://example.com" }
+    assert site.robots() == "User-agent: *\nAllow: /\n\nSitemap: https://example.com/sitemap.xml\n"
+    assert Site { theme: Theme.plain() }.robots() == "User-agent: *\nAllow: /\n"
+    // A site that wants to stay out of search is read all the same: how else would the wish be seen?
+    let hidden = Site { crawlers: Crawlers { index: false }, ..site.clone() }
+    assert hidden.robots() == "User-agent: *\nAllow: /\n"
+}
+
+test "robots.txt keeps out who trains, and minds rules for one crawler" {
+    let site = Site { theme: Theme.plain(), crawlers: Crawlers { training: false } }
+    let text = site.robots()
+    assert text.starts_with("User-agent: *\nAllow: /\n\nUser-agent: __usage_ai-training\nUser-agent: GPTBot\nUser-agent: ClaudeBot\n")
+    assert text.ends_with("User-agent: Amazonbot\nDisallow: /\n")
+    for name in ["OAI-SearchBot", "ChatGPT-User", "Claude-User", "Claude-SearchBot", "Googlebot"] { assert !text.contains(name) }
+
+    let own = Site {
+        theme: Theme.plain(),
+        root: "/docs",
+        crawlers: Crawlers {
+            training: false,
+            rules: [
+                CrawlerRule { name: "*", disallow: ["/internal/"] },
+                CrawlerRule { name: "gptbot", allow: ["/guide/"], disallow: ["/"] },
+            ],
+            lines: ["Crawl-delay: 5"],
+        },
+    }
+    let said = own.robots()
+    assert said.starts_with("User-agent: *\nDisallow: /docs/internal/\n\nUser-agent: __usage_ai-training\nUser-agent: ClaudeBot\n")
+    assert said.ends_with("Disallow: /\n\nUser-agent: gptbot\nAllow: /docs/guide/\nDisallow: /docs/\n\nCrawl-delay: 5\n")
+}
+
+test "the rules for search engines are read and joined" {
+    assert robots_problem("noarchive, Max-Snippet: 50, max-image-preview:large, unavailable_after:2027-06-30") == ""
+    assert robots_problem("max-snippet:-1") == ""
+    assert robots_problem("noarchiv").contains("did you mean `noarchive`")
+    assert robots_problem("max-snippet").contains("should be a number")
+    assert robots_problem("max-image-preview:huge").contains("`none`, `standard` or `large`")
+    assert robots_problem("unavailable_after:soon").contains("should be a day")
+    assert robots_problem("nofollow:1").contains("stands alone")
+
+    let site = Site { theme: Theme.plain(), crawlers: Crawlers { robots: "max-image-preview:large" } }
+    assert robots_said(site, "", true) == "max-image-preview:large"
+    assert robots_said(site, "nofollow, noarchive", true) == "nofollow, noarchive"
+    // `all` is a page's way out of the rules around it.
+    assert robots_said(site, "all", true) == ""
+    assert robots_said(site, "none", true) == "noindex, nofollow"
+    assert robots_said(site, "max-snippet:20, noarchive", false) == "noindex, noarchive"
+    assert robots_said(Site { crawlers: Crawlers { index: false }, ..site.clone() }, "", true) == "noindex"
+    assert robots_hide("noindex") && robots_hide("NONE") && !robots_hide("nofollow")
+}
+
+test "rules that no crawler can read are reported" {
+    let site = Site {
+        theme: Theme.plain(),
+        crawlers: Crawlers { robots: "noindx", rules: [CrawlerRule { name: "GPTBot", disallow: ["internal"] }, CrawlerRule { name: "gptbot" }, CrawlerRule { name: "" }] },
+    }
+    let wrong = crawler_problems(site)
+    assert wrong.len() == 4
+    assert wrong[0].message.contains("did you mean `noindex`")
+    assert wrong[1].message.contains("`internal` should be an address") && wrong[2].message.contains("two rules") && wrong[3].message.contains("needs the name")
+}

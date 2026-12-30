@@ -1,0 +1,110 @@
+namespace bloody
+
+priv fn cards_site(more: Vec<File> = []) -> Site needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<File> = [
+        File { path: "index.md", text: "---\ntitle: Welcome\ndescription: Start\n---\n\nHello.\n" },
+        File { path: "guide/one.md", text: "---\ntitle: One\nsearchTitle: One of them - Plain\n---\n\nFirst.\n" },
+        File { path: "guide/own.md", text: "---\ntitle: Own\nimage: /own.png\n---\n\nSecond.\n" },
+        File { path: "guide/x-far.md", text: "---\ntitle: 快速入门\n---\n\nThird.\n" },
+    ]
+    files.append_cloned(more)
+    std.sys.Fs.make_dir_all("/work/public")?
+    for name in ["own.png", "card.png"] { std.sys.write_text("/work/public/$name", "x")? }
+    Site { origin: "https://docs.example", image: "/card.png", ..site_with(files)? }
+}
+
+/// The picture that the page at `path` of the built site names.
+priv fn picture_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let html = std.sys.Fs.read_text("/work/out$path/index.html")?
+    let from = bloody.html.find_or_end(html, "og:image\" content=\"", 0) + 19
+    if from > html.len() { return "" }
+    html[from..bloody.html.find_or_end(html, "\"", from)].clone()
+}
+
+test "a build draws a picture for each page without one" {
+    provide { std.sys.MemFs } {
+        let site = cards_site()?
+        let _ = build(site)?
+        let one = picture_of("/docs/guide/one")?
+        assert one.starts_with("https://docs.example/assets/cards/docs/guide/one.png?v=")
+        assert picture_of("/docs")?.starts_with("https://docs.example/assets/cards/docs.png?v=")
+        assert picture_of("/docs/guide/own")? == "https://docs.example/own.png"
+        // Without letters for the title it is the picture of the site.
+        assert picture_of("/docs/guide/x-far")? == "https://docs.example/card.png"
+        assert !file_exists("/work/out/assets/cards/docs/guide/x-far.png") && !file_exists("/work/out/assets/cards/docs/guide/own.png")
+        let html = std.sys.Fs.read_text("/work/out/docs/guide/one/index.html")?
+        assert html.contains("<meta property=\"og:image:width\" content=\"1200\">") && html.contains("<meta property=\"og:image:height\" content=\"630\">")
+        // The words on it, and not those for search engines.
+        assert html.contains("<meta property=\"og:image:alt\" content=\"One - Plain\">") && html.contains("<meta property=\"og:title\" content=\"One of them - Plain\">")
+        // A folder's address has the picture of the page it leads to.
+        assert picture_of("/docs/guide")? == one
+        let size = image_size(std.sys.Fs.read("/work/out/assets/cards/docs/guide/one.png")?)
+        assert size == .Some(Size { width: 1200, height: 630 })
+        // It stays while nothing on it changes, and has another address when something does.
+        let before = std.sys.Fs.stat("/work/out/assets/cards/docs/guide/one.png")?.modified
+        let _ = build(site)?
+        assert picture_of("/docs/guide/one")? == one
+        assert std.sys.Fs.stat("/work/out/assets/cards/docs/guide/one.png")?.modified == before
+        let _ = build(Site { title: "Acme", ..site })?
+        assert picture_of("/docs/guide/one")? != one
+    }
+}
+
+test "a site turns the pictures off, or draws its own" {
+    provide { std.sys.MemFs } {
+        let site = cards_site()?
+        let _ = build(Site { cards: Cards { on: false }, ..site.clone() })?
+        assert picture_of("/docs/guide/one")? == "https://docs.example/card.png" && !file_exists("/work/out/assets/cards")
+        // Nobody can read an address that is not whole.
+        let _ = build(Site { origin: "", ..site.clone() })?
+        assert !file_exists("/work/out/assets/cards")
+        let own = Site { cards: Cards { draw: .Some(|text: CardText| -> Vec<u8> { if text.title == "One" { std.bytes.of_str("${text.title} ${text.section} ${text.site} ${text.url}") } else { [] } }) }, ..site }
+        let _ = build(own)?
+        assert std.sys.Fs.read_text("/work/out/assets/cards/docs/guide/one.png")? == "One Guide Plain /docs/guide/one"
+        assert picture_of("/docs")? == "https://docs.example/card.png"
+    }
+}
+
+test "a typeface that cannot be read is said, and the site keeps its picture" {
+    provide { std.sys.MemFs } {
+        let site = Site { cards: Cards { font: "/a.woff2" }, ..cards_site()? }
+        let built = build(site)?
+        assert built.notes.any(|n| n.message == "no pictures are drawn for link previews: the typeface `/a.woff2` is not in `/work/public`")
+        assert picture_of("/docs/guide/one")? == "https://docs.example/card.png"
+        std.sys.write_text("/work/public/a.woff2", "no font")?
+        assert build(site)?.notes.any(|n| n.message.ends_with("is no font in TrueType, OpenType, WOFF or WOFF2"))
+        assert build(Site { cards: Cards { ground: "blurple" }, ..cards_site()? })?.notes.any(|n| n.message.contains("goes with the color `blurple`"))
+    }
+}
+
+test "the dev server draws a picture when it is asked for" {
+    provide { std.sys.MemFs } {
+        let site = cards_site()?
+        let page = site.respond("/docs/guide/one")
+        assert std.text.from_utf8_lossy(page.body).contains("content=\"https://docs.example/assets/cards/docs/guide/one.png\"")
+        let png = site.respond("/assets/cards/docs/guide/one.png")
+        assert png.status == 200 && png.kind == "image/png" && image_size(png.body) == .Some(Size { width: 1200, height: 630 })
+        let far = site.respond("/assets/cards/docs/guide/x-far.png")
+        assert far.status == 302 && far.location == "/card.png"
+    }
+}
+
+test "pictures have the colors that the stylesheet ends up with where it is dark" {
+    let css = ":root { --x-ground: light-dark(#fff, #080808); --x-ink:#eee }\n@media print { :root { --x-ground: #fff; } }\n.a { --x-ground: var(--b) }\n:root{--x-ground:light-dark(#eee, #0b0908)}"
+    assert last_color(css, "--x-ground") == "#0b0908"
+    assert last_color(css, "--x-ink") == "#eee"
+    assert last_color(css, "--x-none") == "" && last_color("--x-ink:", "--x-ink") == ""
+}
+
+test "each language has pictures with its own words" {
+    provide { std.sys.MemFs } {
+        let site = Site {
+            locales: [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch", title: "Schlicht" }],
+            ..cards_site([File { path: "guide/one.de.md", text: "---\ntitle: Eins\n---\n\nErstens.\n" }])?
+        }
+        let _ = build(site)?
+        assert picture_of("/de/docs/guide/one")?.starts_with("https://docs.example/assets/cards/de/docs/guide/one.png?v=")
+        // A page that is not translated is the one it stands for, and so is its picture.
+        assert picture_of("/de/docs")? == picture_of("/docs")?
+    }
+}

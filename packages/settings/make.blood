@@ -6,14 +6,17 @@ priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
     let lang = text_at(root, "lang", "en")
     let site = bloody.Site {
         title: text_at(root, "title", "Docs"),
+        title_template: text_at(root, "titleTemplate"),
         theme: bloody.ui.with(theme_of(value_at(root, "theme"))),
         description: text_at(root, "description"),
         origin: text_at(root, "origin"),
         root: text_at(root, "root"),
+        trailing_slash: flag_at(root, "trailingSlash", false),
         github: text_at(root, "github"),
         logo: content_at(root, "logo", ".svg", files),
         favicon: texts_at(root, "favicon"),
         image: text_at(root, "image"),
+        image_alt: text_at(root, "imageAlt"),
         links: links_of(root, "links"),
         tabs: tabs_of(root, "tabs"),
         banner: content_at(root, "banner", ".html", files),
@@ -23,6 +26,9 @@ priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
         lang: lang.clone(),
         labels: labels_of(bloody.Labels.of(lang), value_at(root, "labels")),
         publisher: publisher_of(value_at(root, "publisher")),
+        structured_data: content_at(root, "structuredData", ".json", files),
+        crawlers: crawlers_of(value_at(root, "crawlers")),
+        cards: cards_of(value_at(root, "cards"), files),
         docs_skill: flag_at(root, "docsSkill", true),
         catalogs: flag_at(root, "catalogs", true),
         skills: text_at(root, "skills"),
@@ -39,6 +45,9 @@ priv fn site_of(root: Node, files: Vec<bloody.File>) -> bloody.Site {
     }
     for one in list_at(root, "locales") { site.locales.push(locale_of(one, files)) }
     for one in list_at(root, "feeds") { site.feeds.push(feed_of(one)) }
+    for one in list_at(root, "redirects") {
+        site.redirects.push(bloody.Redirect { from: text_at(one, "from"), to: text_at(one, "to"), permanent: flag_at(one, "permanent", true) })
+    }
     for one in list_at(root, "openapi") {
         let file = short_at(one, "file")
         bloody.openapi.add_text(mut site, file, file_text(files, file), text_at(one, "folder", "api"), openapi_of(one))
@@ -64,7 +73,8 @@ priv fn file_text(files: Vec<bloody.File>, name: str) -> str {
 priv fn content_at(node: Node, name: str, ending: str, files: Vec<bloody.File>) -> str {
     let value = text_at(node, name)
     let text = if is_file_name(value, ending) { file_text(files, value) } else { value }
-    if ending == ".svg" && text.len() > 0 { bloody.inline_svg(text) } else { text }
+    // Only the logo has a size to be drawn at.
+    if name == "logo" && text.len() > 0 { bloody.inline_svg(text) } else { text }
 }
 
 /// The files that `root` names, whose texts the site is made with. Each is there once.
@@ -87,6 +97,7 @@ priv fn add_named(mut out: Vec<(str, u64)>, group: Group, node: Node) {
             Kind.Parts { group: inner, .. } => {
                 for item in items_of(value) { add_named(mut out, inner, item) }
             }
+            Kind.Part { group: inner } => add_named(mut out, inner, value)
             _ => {}
         }
     }
@@ -175,6 +186,23 @@ priv fn feed_of(node: Node) -> bloody.Feed {
 priv fn publisher_of(given: Option<Node>) -> bloody.Publisher {
     let .Some(node) = given else { return bloody.Publisher {} }
     bloody.Publisher { name: text_at(node, "name"), url: text_at(node, "url"), logo: text_at(node, "logo") }
+}
+
+priv fn crawlers_of(given: Option<Node>) -> bloody.Crawlers {
+    let .Some(node) = given else { return bloody.Crawlers {} }
+    let out = bloody.Crawlers { index: flag_at(node, "index", true), robots: text_at(node, "robots"), training: flag_at(node, "training", true), lines: texts_at(node, "lines") }
+    for one in list_at(node, "rules") {
+        out.rules.push(bloody.CrawlerRule { name: text_at(one, "name"), allow: texts_at(one, "allow"), disallow: texts_at(one, "disallow") })
+    }
+    out
+}
+
+priv fn cards_of(given: Option<Node>, files: Vec<bloody.File>) -> bloody.Cards {
+    let .Some(node) = given else { return bloody.Cards {} }
+    bloody.Cards {
+        on: flag_at(node, "on", true), font: text_at(node, "font"), ground: text_at(node, "ground"), ink: text_at(node, "ink"),
+        mark: flag_at(node, "mark", true), art: content_at(node, "art", ".svg", files),
+    }
 }
 
 priv fn serve_of(given: Option<Node>) -> bloody.Serve {

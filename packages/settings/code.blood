@@ -88,7 +88,8 @@ priv fn value_code(s: Setting, node: Node, indent: u64) -> str {
         Kind.Content { ending, .. } => {
             let value = text_in(node)
             let text = if is_file_name(value, ending) { "bloody.read_text(${quoted(value)})?" } else { quoted(value) }
-            if ending == ".svg" { "bloody.inline_svg($text)" } else { text }
+            // Only the logo has a size to be drawn at.
+            if s.name == "logo" { "bloody.inline_svg($text)" } else { text }
         }
         Kind.Flag => if node.held is Held.Flag { value: true } { "true" } else { "false" }
         Kind.Number => if node.held is Held.Number { raw } { raw.clone() } else { "0" }
@@ -119,6 +120,10 @@ priv fn part_code(group: Group, node: Node, indent: u64) -> str {
         .Feed => if node.held is Held.Text { value } { "bloody.Feed { path: ${quoted(value)} }" } else { struct_code("bloody.Feed", fields_code(group, node, [], indent + 4), "", indent) }
         .Serve => struct_code("bloody.Serve", fields_code(group, node, [], indent + 4), "", indent)
         .Publisher => struct_code("bloody.Publisher", fields_code(group, node, [], indent + 4), "", indent)
+        .Crawlers => struct_code("bloody.Crawlers", fields_code(group, node, [], indent + 4), "", indent)
+        .CrawlerRule => struct_code("bloody.CrawlerRule", fields_code(group, node, [], indent + 4), "", indent)
+        .Redirect => struct_code("bloody.Redirect", fields_code(group, node, [], indent + 4), "", indent)
+        .Cards => struct_code("bloody.Cards", fields_code(group, node, [], indent + 4), "", indent)
         .Feedback => match text_at(node, "to") {
             "issue" => "bloody.Feedback.Issue { label: ${quoted(text_at(node, "label"))} }"
             "discussion" => "bloody.Feedback.Discussion { category: ${quoted(text_at(node, "category"))} }"

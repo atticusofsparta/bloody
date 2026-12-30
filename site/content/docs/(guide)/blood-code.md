@@ -79,6 +79,8 @@ The site can be a project of its own, such as the folder `docs` of the library i
 
 A name brings everything under it: `tidy.Rule` its fields and its methods, and `tidy` the whole package.
 
+A topic with the title of another page, such as `Search`, can have a `search_title` for search engines and link previews.
+
 ### Capture your code
 
 In your project's folder, with the name of the site's:

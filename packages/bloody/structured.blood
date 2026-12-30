@@ -1,5 +1,6 @@
 /// What a page says about itself in the words of schema.org, as JSON-LD: which article it is, how old,
-/// and whose. Search engines read this, and no reader sees it.
+/// whose, and where on the site. The home page says what the site is. Search engines read this, and no
+/// reader sees it.
 namespace bloody
 
 /// Who publishes a site. It is named as the author and the publisher of every page, so leave it out
@@ -25,13 +26,97 @@ priv fn push_article_data(mut out: std.bytes.Bytes, site: Site, title: str, desc
     if days.updated.len() > 0 { push_said(mut out, "dateModified", days.updated) }
     out.push_str(",\"isPartOf\":{\"@type\":\"WebSite\",\"name\":")
     bloody.html.push_json(mut out, site.title)
-    push_said(mut out, "url", site.full_url(site.route_url("/")))
+    push_said(mut out, "url", site.page_url(site.route_url("/")))
     out.push_byte('}')
     if site.publisher.name.len() > 0 {
         let who = organization(site)
         out.push_str(",\"author\":$who,\"publisher\":$who")
     }
     out.push_str("}</script>\n")
+}
+
+/// Appends what the home page says: which site this is, who publishes it, and what the site adds.
+/// Search engines take the name they show over a result from here.
+priv fn push_site_data(mut out: std.bytes.Bytes, site: Site) {
+    out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"WebSite\",\"name\":")
+    bloody.html.push_json(mut out, site.title)
+    push_said(mut out, "url", site.page_url(site.route_url("/")))
+    if site.description.len() > 0 { push_said(mut out, "description", site.description) }
+    push_said(mut out, "inLanguage", site.lang)
+    if site.publisher.name.len() > 0 { out.push_str(",\"publisher\":${organization(site)}") }
+    out.push_str("}</script>\n")
+    if site.publisher.name.len() > 0 {
+        // It is looked for alone as well.
+        let who = organization(site)
+        out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",${who[1..]}</script>\n")
+    }
+    push_own_data(mut out, site.structured_data)
+}
+
+/// Appends JSON-LD that the site's owner wrote, with the parts that all of it needs.
+priv fn push_own_data(mut out: std.bytes.Bytes, text: str) {
+    let own = text.trim().clone()
+    if own.len() == 0 || data_problem(text).len() > 0 { return }
+    out.push_str("<script type=\"application/ld+json\">")
+    // Nothing in it can end the script: outside of its texts, JSON has no `<`.
+    let safe = own.replace("<", "\\u003c")
+    let has_context = try { std.json.Value.parse(own)?.get_view("@context") is .Some(_) } catch { std.json.Bad { .. } => false }
+    if safe.starts_with("[") {
+        out.push_str("{\"@context\":\"https://schema.org\",\"@graph\":$safe}")
+    } else if has_context {
+        out.push_str(safe)
+    } else {
+        out.push_str("{\"@context\":\"https://schema.org\",${safe[1..]}")
+    }
+    out.push_str("</script>\n")
+}
+
+/// What is wrong with the JSON-LD in `text`, as the end of a sentence, or empty.
+priv fn data_problem(text: str) -> str {
+    if text.trim().len() == 0 { return "" }
+    let value = try { std.json.Value.parse(text)? } catch { std.json.Bad { at, .. } => return "is no JSON: see line ${line_at(text, at)} of it" }
+    if value.is_array() {
+        if value.len() == 0 { return "is an empty list" }
+        for i in 0..value.len() {
+            if !(value.at_view(i) is .Some(one) && is_typed(one)) { return UNTYPED }
+        }
+        return ""
+    }
+    if !value.is_object() { return "should be an object such as `{ \"@type\": \"SoftwareApplication\", \"name\": \"...\" }`, or a list of them" }
+    if is_typed(value) { "" } else { UNTYPED }
+}
+
+priv const UNTYPED: str = "needs an `@type` in each object, such as `SoftwareApplication`"
+
+priv fn is_typed(value: std.json.Value) -> bool {
+    value.is_object() && (value.get_view("@type") is .Some(_) || value.get_view("@graph") is .Some(_))
+}
+
+/// What the page at `url` says about its place on the site: the way to it, as search engines show it in
+/// place of its address. It is a `<script>` for anywhere in the document, beside `Site.head_tags`. Empty
+/// for a route, for a page at the top, and without `Site.origin`, because it holds whole addresses.
+pub fn Site.page_data(site: Site, src: Source, url: str) -> str {
+    let .Some(at) = src.find(url) else { return "" }
+    if site.origin.len() == 0 { return "" }
+    let steps: Vec<Crumb> = []
+    // A label leads nowhere, and is no step for a search engine.
+    for step in src.breadcrumb(url) {
+        if step.url.len() > 0 && step.url != url && !is_external(step.url) { steps.push(step.clone()) }
+    }
+    if steps.len() == 0 { return "" }
+    // The last step is the page itself, whose address need not be said.
+    steps.push(Crumb { title: src.pages[at].title.clone() })
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"BreadcrumbList\",\"itemListElement\":[")
+    for i in 0..steps.len() {
+        if i > 0 { out.push_byte(',') }
+        out.push_str("{\"@type\":\"ListItem\",\"position\":${i + 1}")
+        push_said(mut out, "name", steps[i].title)
+        if steps[i].url.len() > 0 { push_said(mut out, "item", site.page_url(steps[i].url)) }
+        out.push_byte('}')
+    }
+    out.push_str("]}</script>\n")
+    out.to_str() ?? ""
 }
 
 /// Appends another thing said under `name`.

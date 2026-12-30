@@ -45,9 +45,11 @@ A release has two parts:
 
    The last one tags a copy of this folder on your machine, and starts a site from it with empty caches. If it
    passes, the release will work for a stranger too.
-4. Commit, tag, and push both at once, so that no page names a tag that is not there:
+4. Write down the days the site's pages changed, for a build of the site without the Git history. Then commit, tag, and push both at
+   once, so that no page names a tag that is not there:
 
    ```sh
+   (cd site && blood run site.main -- dates)
    git commit -am "Release 0.2.0"
    git tag -a v0.2.0 -m "Bloody 0.2.0"
    git push --atomic origin main v0.2.0

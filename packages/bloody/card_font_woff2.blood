@@ -1,0 +1,219 @@
+/// WOFF2: a font that is compressed with Brotli. Its outlines are also written in another way than in a
+/// TrueType file, which is undone here.
+namespace bloody.card
+
+/// The names of tables that a WOFF2 file gives as a number.
+priv const TAGS: str = "cmap head hhea hmtx maxp name OS/2 post cvt  fpgm glyf loca prep CFF  VORG EBDT EBLC gasp hdmx kern LTSH PCLT VDMX vhea vmtx BASE GDEF GPOS GSUB EBSC JSTF MATH CBDT CBLC COLR CPAL SVG  sbix acnt avar bdat bloc bsln cvar fdsc feat fmtx fvar gvar hsty just lcar mort morx opbd prop trak Zapf Silf Glat Gloc Feat Sill"
+
+/// The tables of the WOFF2 file `bytes`.
+priv fn unpacked(bytes: [u8]) -> Vec<Table> fails { Unreadable } {
+    // "ttcf" holds several fonts.
+    if u32_at(bytes, 4) == 0x74746366 { fail Unreadable { why: "holds several typefaces" } }
+    let at: u64 = 48
+    let whole: u64 = 0
+    let parts: Vec<(str, u64, bool)> = []
+    for _ in 0..u16_at(bytes, 12) {
+        let flags = u8_at(bytes, at)
+        at += 1
+        let tag = ""
+        if flags & 63 == 63 {
+            tag = tag_at(bytes, at)
+            at += 4
+        } else {
+            tag = TAGS[(flags & 63) * 5..(flags & 63) * 5 + 4].clone()
+        }
+        let (size, next) = long_number(bytes, at)?
+        at = next
+        // The usual form of the outlines is the changed one, and that of the others the plain one.
+        let form = flags >> 6
+        let changed = if tag == "glyf" || tag == "loca" { form != 3 } else { form != 0 }
+        if changed {
+            let read = long_number(bytes, at)?
+            size = read.0
+            at = read.1
+        }
+        whole += size
+        if whole > MOST { fail Unreadable { why: "is too large" } }
+        parts.push((tag, size, changed))
+    }
+    let packed = u32_at(bytes, 20)
+    if at + packed > bytes.len() { fail Unreadable { why: "ends too early" } }
+    let data = try { brotli.decompress(bytes[at..at + packed], whole)? } catch { _ => fail Unreadable { why: "is damaged" } }
+    if data.len() < whole { fail Unreadable { why: "is damaged" } }
+    let out: Vec<Table> = []
+    let from: u64 = 0
+    let outlines: Vec<Table> = []
+    for part in parts {
+        let (tag, size, changed) = part
+        let here = data[from..from + size]
+        from += size
+        if !is_read(tag) { continue }
+        if tag == "glyf" && changed {
+            outlines = outlines_of(here)
+            continue
+        }
+        if tag == "loca" && changed { continue }
+        if tag == "hmtx" && changed {
+            out.push(Table { tag: tag.clone(), data: widths_of(here, table_or_none(out, "hhea")) })
+            continue
+        }
+        out.push(Table { tag: tag.clone(), data: here.to_vec() })
+    }
+    if out.len() == 0 { fail Unreadable { why: "has no tables" } }
+    if outlines.len() > 0 {
+        for i in 0..out.len() {
+            // The places of the outlines are written as long numbers.
+            if out[i].tag == "head" && out[i].data.len() > 51 {
+                out[i].data[50] = 0
+                out[i].data[51] = 1
+            }
+        }
+        out.append_cloned(outlines)
+    }
+    out
+}
+
+priv fn table_or_none(tables: Vec<Table>, tag: str) -> Vec<u8> {
+    for one in tables {
+        if one.tag == tag { return one.data.clone() }
+    }
+    []
+}
+
+/// The number at `at`, with 7 bits in each byte, and where it ends.
+priv fn long_number(bytes: [u8], at: u64) -> (u64, u64) fails { Unreadable } {
+    let n: u64 = 0
+    for i in 0..5 {
+        let c = u8_at(bytes, at + i)
+        n = n * 128 + (c & 0x7F)
+        if c & 0x80 == 0 { return (n, at + i + 1) }
+    }
+    fail Unreadable { why: "is damaged" }
+}
+
+/// `hmtx` as a TrueType file has it, with nothing in the place of what was left out: only widths are read.
+priv fn widths_of(data: [u8], hhea: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..u16_at(hhea, 34) {
+        let width = u16_at(data, 1 + i * 2)
+        push_u16(mut out, width)
+        push_u16(mut out, 0)
+    }
+    out
+}
+
+priv fn push_u16(mut out: Vec<u8>, n: u64) {
+    out.push((n / 256 % 256).to_u8())
+    out.push((n % 256).to_u8())
+}
+
+/// A reader of one of the streams that the outlines are divided into.
+@derive(Copy)
+priv struct Stream {
+    at: u64
+    end: u64
+}
+
+priv fn take_u8(data: [u8], mut s: Stream) -> u64 {
+    let n = if s.at < s.end { u8_at(data, s.at) } else { 0 }
+    s.at += 1
+    n
+}
+
+priv fn take_u16(data: [u8], mut s: Stream) -> u64 {
+    let high = take_u8(data, mut s)
+    high * 256 + take_u8(data, mut s)
+}
+
+/// A number that takes one byte when it is small.
+priv fn take_short(data: [u8], mut s: Stream) -> u64 {
+    let code = take_u8(data, mut s)
+    if code == 253 { return take_u16(data, mut s) }
+    if code == 254 { return take_u8(data, mut s) + 506 }
+    if code == 255 { return take_u8(data, mut s) + 253 }
+    code
+}
+
+/// `glyf` and `loca` as a TrueType file has them, of the changed `glyf` in `data`. Boxes and
+/// instructions are left out.
+priv fn outlines_of(data: [u8]) -> Vec<Table> {
+    let count = u16_at(data, 4)
+    let streams: Vec<Stream> = []
+    let at: u64 = 36
+    for i in 0..7 {
+        let size = u32_at(data, 8 + i * 4)
+        streams.push(Stream { at, end: std.num.min(at + size, data.len()) })
+        at += size
+    }
+    let glyf: Vec<u8> = []
+    let loca: Vec<u8> = []
+    for _ in 0..count {
+        push_u16(mut loca, glyf.len() / 65536)
+        push_u16(mut loca, glyf.len() % 65536)
+        let rings = take_u16(data, mut streams[0])
+        if rings == 0 || streams[0].at > streams[0].end { continue }
+        push_u16(mut glyf, rings)
+        for _ in 0..8 { glyf.push(0) }
+        if rings == 0xFFFF { copy_parts(data, mut streams, mut glyf) } else { copy_rings(data, mut streams, mut glyf, rings) }
+    }
+    push_u16(mut loca, glyf.len() / 65536)
+    push_u16(mut loca, glyf.len() % 65536)
+    [Table { tag: "glyf", data: glyf }, Table { tag: "loca", data: loca }]
+}
+
+/// Appends a letter that is made of others.
+priv fn copy_parts(data: [u8], mut streams: Vec<Stream>, mut glyf: Vec<u8>) {
+    let told = false
+    while streams[4].at < streams[4].end {
+        let flags = take_u16(data, mut streams[4])
+        push_u16(mut glyf, flags)
+        let rest: u64 = 2 + (if flags & 1 != 0 { 4 } else { 2 }) + (if flags & 8 != 0 { 2 } else if flags & 0x40 != 0 { 4 } else if flags & 0x80 != 0 { 8 } else { 0 })
+        for _ in 0..rest { glyf.push(take_u8(data, mut streams[4]).to_u8()) }
+        told = told || flags & 0x100 != 0
+        if flags & 0x20 == 0 { break }
+    }
+    if told { let _ = take_short(data, mut streams[3]) }
+}
+
+/// Appends a letter with `rings` rings, with two bytes for each step.
+priv fn copy_rings(data: [u8], mut streams: Vec<Stream>, mut glyf: Vec<u8>, rings: u64) {
+    let total: u64 = 0
+    for _ in 0..rings {
+        total += take_short(data, mut streams[1])
+        push_u16(mut glyf, if total > 0 { (total - 1) % 65536 } else { 0 })
+    }
+    push_u16(mut glyf, 0)
+    let steps: Vec<(u64, u64)> = []
+    for _ in 0..total {
+        if streams[2].at >= streams[2].end { break }
+        let flag = take_u8(data, mut streams[2])
+        glyf.push(if flag & 0x80 == 0 { 1 } else { 0 })
+        steps.push(step_of(data, mut streams[3], flag & 0x7F))
+    }
+    for one in steps { push_u16(mut glyf, one.0) }
+    for one in steps { push_u16(mut glyf, one.1) }
+    let _ = take_short(data, mut streams[3])
+}
+
+/// The step from one point to the next, as numbers of two bytes. `flag` says how it is written.
+priv fn step_of(data: [u8], mut s: Stream, flag: u64) -> (u64, u64) {
+    let b0 = take_u8(data, mut s)
+    if flag < 10 { return (0, signed(flag, (flag & 14) * 128 + b0)) }
+    if flag < 20 { return (signed(flag, ((flag - 10) & 14) * 128 + b0), 0) }
+    if flag < 84 {
+        let n = flag - 20
+        return (signed(flag, 1 + (n & 0x30) + b0 / 16), signed(flag / 2, 1 + (n & 0x0C) * 4 + b0 % 16))
+    }
+    let b1 = take_u8(data, mut s)
+    if flag < 120 {
+        let n = flag - 84
+        return (signed(flag, 1 + n / 12 * 256 + b0), signed(flag / 2, 1 + n % 12 / 4 * 256 + b1))
+    }
+    let b2 = take_u8(data, mut s)
+    if flag < 124 { return (signed(flag, b0 * 16 + b1 / 16), signed(flag / 2, b1 % 16 * 256 + b2)) }
+    let b3 = take_u8(data, mut s)
+    (signed(flag, b0 * 256 + b1), signed(flag / 2, b2 * 256 + b3))
+}
+
+/// `n`, or for an even `flag` the same below zero, as two bytes hold it.
+priv fn signed(flag: u64, n: u64) -> u64 { if flag % 2 == 1 { n % 65536 } else { (65536 - n % 65536) % 65536 } }
