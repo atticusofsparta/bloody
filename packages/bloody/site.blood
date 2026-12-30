@@ -66,6 +66,9 @@ pub struct Site {
     /// The site's name: in the header, after the name of each page in the browser's tab, and in link
     /// previews, feeds and `llms.txt`.
     pub title: str = "Docs"
+    /// How the browser's tab and search engines name a page: `%s | Acme` puts its title in the place
+    /// of `%s`. Empty for the page's title, a dash and the site's.
+    pub title_template: str = ""
     /// How the site looks: `bloody.ui.theme()`, or a theme of your own.
     pub theme: Theme
     /// What the site is about, in a sentence: for feeds, `llms.txt`, and a `Route` without a
@@ -104,9 +107,16 @@ pub struct Site {
     /// Where the finished site is hosted, such as `https://bloodydocs.com`, without a final slash.
     /// Social cards, the sitemap and canonical addresses need it.
     pub origin: str = ""
-    /// The picture social cards show, such as `/card.png` from the public folder. `root` is put
-    /// before it.
+    /// Whether the addresses of pages end with a slash, for a host that sends readers there, such as
+    /// GitHub Pages. Canonical addresses and the sitemap then say what the host does. Off, they do not.
+    pub trailing_slash: bool = false
+    /// The picture social cards show for the home page and wherever none can be drawn, such as `/card.png`
+    /// from the public folder. `root` is put before it. See `cards` for the other pages.
     pub image: str = ""
+    /// What `image` shows, in words, for those who cannot see it.
+    pub image_alt: str = ""
+    /// The pictures that a build draws for the link previews of pages without one of their own.
+    pub cards: Cards = Cards {}
     /// The site's icon in tabs and bookmarks, from the public folder: `["/favicon.svg"]`. With
     /// several, browsers take the one that suits them: an `.svg`, an `.ico` or `.png` for those that
     /// cannot draw one, and a `.png` with `apple` in its name for the home screen of a phone.
@@ -117,6 +127,14 @@ pub struct Site {
     pub head: str = ""
     /// Who publishes the site, for what search engines read about each page.
     pub publisher: Publisher = Publisher {}
+    /// What the home page says about the site besides, in the words of schema.org: JSON-LD, one object
+    /// or a list, without the `<script>`. A `SoftwareApplication`, say.
+    pub structured_data: str = ""
+    /// What `robots.txt` and the robots tags ask of crawlers.
+    pub crawlers: Crawlers = Crawlers {}
+    /// Addresses that lead elsewhere, such as those of pages that moved. A page can name its own old
+    /// addresses: see `Frontmatter.redirect_from`.
+    pub redirects: Vec<Redirect> = []
     /// Feeds of the site's newest pages, for feed readers.
     pub feeds: Vec<Feed> = []
     /// HTML shown across the top of every page until the reader closes it.
@@ -164,12 +182,19 @@ pub struct Site {
     pub ui: str = "ui"
     /// Where the compiled views are. `scripts/ui-views.sh` writes it.
     pub ui_built: str = ".bloody/ui"
+    /// The file with the days that pages last changed, for builds without the Git history, such as in a
+    /// container. The command `dates` writes it.
+    pub dates: str = "bloody.dates"
     /// The day each content file last changed, by its path in the content folder. `run` reads it
-    /// from Git.
+    /// from Git, and from `dates`.
     pub history: Map<str, str> = Map.new()
     /// What loading found out about each page, by its address.
     /// `Site.knowing` fills it in, for `Site.head_tags`.
     pub facts: Map<str, Facts> = Map.new()
+    /// The size of the pictures that link previews show, by their addresses. `Site.knowing` fills it in.
+    pub picture_sizes: Map<str, Size> = Map.new()
+    /// The address of the picture that was drawn for each page, by the page's. `build` fills it in.
+    pub previews: Map<str, str> = Map.new()
     /// A hash of the contents of each built asset, which its address ends with. `build` fills it in.
     pub versions: Vec<Attr> = []
     /// What the site says where a language says nothing of its own, while the site is drawn in one:
@@ -190,6 +215,13 @@ pub struct Facts {
     pub image: str = ""
     pub date: str = ""
     pub updated: str = ""
+    /// `Page.image_alt`, `Page.search_title`, `Page.robots`, `Page.canonical` and
+    /// `Page.structured_data`.
+    pub image_alt: str = ""
+    pub search_title: str = ""
+    pub robots: str = ""
+    pub canonical: str = ""
+    pub structured_data: str = ""
 }
 
 /// The language the site is in when none is named: the first of `locales`, or `lang`.
@@ -391,12 +423,34 @@ pub fn Site.local_path(site: Site, url: str) -> str {
 /// The site with what `sources`, one for each language, say about its pages.
 pub fn Site.knowing(site: Site, sources: Vec<Source>) -> Site {
     let facts: Map<str, Facts> = Map.new()
+    let picture_sizes: Map<str, Size> = Map.new()
+    let shown: Vec<str> = [site.in_root(site.image)]
+    for route in site.routes { shown.push(site.in_root(route.image)) }
     for src in sources {
         for page in src.pages {
             facts.insert(page.url.clone(), Facts {
                 languages: page.languages.clone(), index: page.index, image: page.image.clone(), date: page.date.clone(), updated: page.updated.clone(),
+                image_alt: page.image_alt.clone(), search_title: page.search_title.clone(), robots: page.robots.clone(), canonical: page.canonical.clone(), structured_data: page.structured_data.clone(),
             })
+            if page.image.len() > 0 && src.sizes.lookup(page.image) is .Some(size) { picture_sizes.insert(page.image.clone(), size) }
+        }
+        for url in shown {
+            if src.sizes.lookup(url) is .Some(size) { picture_sizes.insert(url.clone(), size) }
         }
     }
-    Site { facts, ..site.clone() }
+    Site { facts, picture_sizes, ..site.clone() }
+}
+
+/// What is known about what is served at `url`: a page, or one of the routes.
+priv fn facts_at(site: Site, url: str) -> Option<Facts> {
+    if url.len() == 0 { return .None }
+    if site.facts.lookup(url) is .Some(f) { return .Some(f) }
+    let .Some(at) = site.find_route(url) else { return .None }
+    let route = site.routes[at]
+    let languages: Vec<str> = [locale.code.clone() for locale in site.locales]
+    if languages.len() == 0 { languages.push(site.lang.clone()) }
+    .Some(Facts {
+        languages, image: site.in_root(route.image), image_alt: route.image_alt.clone(), search_title: route.search_title.clone(), robots: route.robots.clone(),
+        canonical: site.in_root(route.canonical), structured_data: route.structured_data.clone(),
+    })
 }

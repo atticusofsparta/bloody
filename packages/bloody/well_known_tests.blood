@@ -52,8 +52,9 @@ test "a site for files alone names its APIs and no server" {
         assert !(parsed(text) is std.json.Value.Null) && text.contains("https://tidy.example/.well-known/mcp/server-card.json")
         assert had(mut h, "/mcp/server-card").1.contains("application/mcp-server-card+json") && had(mut h, "/mcp/server-card").2 == had(mut h, "/.well-known/mcp/server-card.json").2
         assert had(mut h, "/.well-known/api-catalog").1.contains("application/linkset+json; profile=")
-        let home = had(mut h, "/docs").1
-        assert !home.contains("api-catalog")
+        // The top leads to the first page, which names them in place of a home page. Others do not.
+        assert had(mut h, "/").0 == 307 && had(mut h, "/docs").1.contains("rel=\"api-catalog\"") && !had(mut h, "/docs/guide/install").1.contains("api-catalog")
+        for host in ["vercel", "cloudflare"] { assert site.hosting(host, site.load_all()?).contains(if host == "vercel" { "{ \"source\": \"/docs\", \"headers\": [{ \"key\": \"Link\"" } else { "const HOME = \"/docs\";" }) }
 
         site.catalogs = false
         site.serve.mcp = []

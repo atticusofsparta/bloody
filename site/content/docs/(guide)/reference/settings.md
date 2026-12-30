@@ -129,6 +129,28 @@ Search engines read it as the author and the publisher of every page, so leave i
 
 ::settings[publisher]
 
+## Crawlers [#crawlers]
+
+What `robots.txt` and the robots tag of each page say. [SEO and link previews](../seo.md#crawlers) shows what they are for.
+
+::settings[crawlers]
+
+### Rules for one crawler [#crawler-rules]
+
+::settings[crawlerRule]
+
+## Redirects [#redirects]
+
+A page can also [name its old addresses](../seo.md#redirects) itself.
+
+::settings[redirect]
+
+## Pictures in link previews [#cards]
+
+A build draws [one for each page](../seo.md#pictures). `cards` says how they look.
+
+::settings[cards]
+
 ## Serve [#serve]
 
 What [`bloody serve`](../deploy.md#serve-it-yourself) answers besides the pages, or the function that [`bloody hosting`](../language-models.md#on-a-host-for-files) writes for a host. It
@@ -161,4 +183,6 @@ These need [a site in Blood](../site-in-blood.md): [components](../customize/com
 | `themeConfig.navbar` in Docusaurus | `links`, `logo` and `github` |
 | `i18n` in Docusaurus | `locales` |
 | `customCss` | `style` |
+| `redirects` in a `docs.json`, with `source` and `destination` | `redirects`, with `from` and `to` |
+| `seo.indexing` and `seo.metatags` in a `docs.json` | `crawlers` and `head` |
 | Scripts for analytics | `head` |

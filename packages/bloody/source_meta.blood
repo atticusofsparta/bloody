@@ -19,6 +19,8 @@ priv struct Meta {
     pages: Vec<Entry> = []
     /// The page or link the folder's own name leads to, when `pagesIndex` is given.
     index: Option<Entry> = .None
+    /// The rules for search engines of the pages in it that have none: see `Frontmatter.robots`.
+    robots: str = ""
     /// The settings it has that mean nothing.
     unknown: Vec<str> = []
 }
@@ -54,7 +56,7 @@ priv enum Entry {
     Item { path: str }
 }
 
-priv const META_KEYS: str = "title description icon root defaultOpen collapsible pages pagesIndex"
+priv const META_KEYS: str = "title description icon root defaultOpen collapsible pages pagesIndex robots"
 
 /// Reads the `meta.json` whose text is `text`. `file` is where it is, for messages.
 priv fn parse_meta(file: str, text: str) -> Meta fails { Error } {
@@ -79,6 +81,9 @@ priv fn parse_meta(file: str, text: str) -> Meta fails { Error } {
     meta.icon = meta_text(value, "icon", file)?
     meta.open = meta_flag(value, "defaultOpen", false, file)?
     meta.collapsible = meta_flag(value, "collapsible", true, file)?
+    meta.robots = meta_text(value, "robots", file)?
+    let wrong = robots_problem(meta.robots)
+    if wrong.len() > 0 { fail Error { path: file.clone(), message: "`robots`: $wrong" } }
     if value.get_view("root") is .Some(v) {
         if v.as_str() is .Some(kind) {
             meta.root = true

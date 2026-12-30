@@ -11,7 +11,8 @@
 | `content/docs/(start)/install.md` | `/docs/install`: a folder in parentheses is in no address |
 | `content/docs/_parts/note.md` | None. Names that start with `_` or `.` are left out, for parts and notes |
 
-To rename a page in the sidebar, change its `title`. To change its address, rename the file, and correct the links that `check` then names.
+To rename a page in the sidebar, change its `title`. To change its address, rename the file, and correct the links that `check` then names. Name the old
+address in `redirectFrom`.
 
 ## Settings at the top of a page
 
@@ -30,6 +31,7 @@ Tidy sorts by type unless you say otherwise.
 |---|---|
 | `title` | The page's heading, its name in the sidebar and in the browser tab |
 | `description` | One sentence, under the title, for search engines and in `llms.txt` |
+| `searchTitle` | Another title for search results, the browser tab and link previews, when `title` is short or another page has it too |
 | `summary` | Another sentence for search engines, when `description` does not suit them |
 | `icon` | An icon before the name. `check` names close ones when it does not know one |
 | `badge` | A word beside the name in the sidebar, such as `New` |
@@ -37,11 +39,15 @@ Tidy sorts by type unless you say otherwise.
 | `tags` | The same, with less weight. `reference` marks pages that are looked up and not read, such as an API |
 | `updated` | The day it last changed, as `2026-12-28`. Git knows it already |
 | `date` | The day it was published. It puts the page into a feed |
-| `image` | The picture for link previews |
+| `image` | The picture for link previews, in place of the one that a build draws. `imageAlt` says what it shows |
+| `redirectFrom` | Addresses that the page had before: `[/docs/sort, /old/sorting]`. They lead to it |
 | `toc` | `false` hides the list of headings |
 | `full` | `true` gives the page the whole width |
 | `draft` | `true` leaves the page out of the site |
 | `index` | `false` keeps it out of search, the sitemap and `llms.txt`. `noindex: true` is the same |
+| `robots` | Finer rules for search engines: `nofollow, max-snippet:120` |
+| `canonical` | The address of the original, when the page is a copy |
+| `structuredData` | JSON-LD about the page. Say only what it shows |
 | `llms` | `false` leaves it out of `llms.txt`; `optional` puts it last there, with what can be skipped |
 
 Some icons: `book`, `rocket`, `download`, `pencil`, `terminal`, `code`, `list`, `search`, `globe`, `folder`, `file-text`. All of them:
@@ -82,6 +88,7 @@ Each folder can have a `meta.json`. Without one, pages come by file name, and th
 | `defaultOpen` | `true` starts it open |
 | `collapsible` | `false` keeps it open |
 | `root` | `true` gives the folder a sidebar of its own, with a switch at the top. `"version"` makes it one of several versions |
+| `robots` | Rules for search engines on its pages that have none of their own |
 
 Entries of `pages`:
 

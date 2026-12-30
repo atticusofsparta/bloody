@@ -241,8 +241,9 @@ With [`publisher`](./reference/settings.md#publisher) it says whose it is too.
 
 ## Keep your docs out of training [#crawlers]
 
-The `robots.txt` that a build writes lets everybody in. To keep some out, put your own in `public`. The companies behind the assistants
-have a name for each purpose, so a site can stay out of training and still be found and quoted:
+The `robots.txt` that a build writes lets everybody in. The companies behind the assistants have a name for each purpose, so a site
+can stay out of training and still be found and quoted. `"crawlers": { "training": false }` in `bloody.json` writes this. To write it
+yourself:
 
 ```text title="public/robots.txt"
 User-agent: __usage_ai-training
@@ -252,6 +253,7 @@ User-agent: Google-Extended
 User-agent: Applebot-Extended
 User-agent: CCBot
 User-agent: meta-externalagent
+User-agent: Amazonbot
 Disallow: /
 
 User-agent: *

@@ -1,0 +1,55 @@
+/// The rules for search engines as the header `X-Robots-Tag`, for what has no tag to say them in: the
+/// Markdown of a page, and every picture and file of a site that is to be left out.
+namespace bloody
+
+/// What search engines are told of the file at an address.
+@derive(std.Json)
+priv struct Quiet {
+    /// With the site's `root`. Empty for all of the site.
+    path: str
+    rules: str
+}
+
+/// What is said in a header on `site`, whose pages are in `sources`.
+priv fn quiet_of(site: Site, sources: Vec<Source>) -> Vec<Quiet> {
+    if !site.crawlers.index { return [Quiet { path: "", rules: robots_said(site, "", true) }] }
+    let out: Vec<Quiet> = []
+    for src in sources {
+        for page in src.pages {
+            if page.index && page.robots.len() == 0 { continue }
+            let rules = robots_said(site, page.robots, page.index)
+            if rules.len() > 0 { out.push(Quiet { path: site.in_language(src.lang).markdown_url(page.url), rules }) }
+        }
+    }
+    out
+}
+
+/// The header for the file at `path` with the end of its line, or empty.
+priv fn quiet_line(all: Vec<Quiet>, path: str) -> str {
+    for one in all {
+        if one.path.len() == 0 || decode_address(one.path) == path { return "X-Robots-Tag: ${one.rules}\r\n" }
+    }
+    ""
+}
+
+/// `_headers`, which Netlify and Cloudflare Pages read from the top of a built site.
+priv fn headers_file(all: Vec<Quiet>) -> str {
+    let out = ""
+    for one in all { out.push("${if one.path.len() == 0 { "/*" } else { one.path.clone() }}\n  X-Robots-Tag: ${one.rules}\n") }
+    out
+}
+
+/// The entries for `headers` in `vercel.json`. The Markdown of each page is one more address of it, and
+/// says so.
+priv fn vercel_headers(site: Site, all: Vec<Quiet>) -> Vec<str> {
+    let out: Vec<str> = []
+    if site.origin.len() > 0 {
+        let link = "<${site.full_url("/")}$$1${if site.trailing_slash { "/" } else { "" }}>; rel=\"canonical\""
+        out.push("{ \"source\": \"/((?!(?:.*/)?(?:index|404)\\\\.md).*)\\\\.md\", \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text(link)} }] }")
+    }
+    for one in all {
+        let source = if one.path.len() == 0 { "/(.*)" } else { literally(one.path) }
+        out.push("{ \"source\": ${json_text(source)}, \"headers\": [{ \"key\": \"X-Robots-Tag\", \"value\": ${json_text(one.rules)} }] }")
+    }
+    out
+}

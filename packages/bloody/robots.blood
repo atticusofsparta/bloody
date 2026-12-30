@@ -1,0 +1,181 @@
+/// What crawlers are told: the rules for search engines in the head of a page, and `robots.txt`.
+namespace bloody
+
+/// What a site tells the programs that read it: see `Site.crawlers`.
+pub struct Crawlers {
+    /// Whether search engines may list the site. Off, every page asks them not to, and there is no
+    /// sitemap: for a preview or a staging site. `build --noindex` does the same.
+    pub index: bool = true
+    /// The rules for search engines on every page that has none of its own, as in a robots tag:
+    /// `max-image-preview:large, max-snippet:200`.
+    pub robots: str = ""
+    /// Whether crawlers that collect text to train models are welcome. Off, `robots.txt` asks those
+    /// in `TRAINING_CRAWLERS` to stay away. Search engines, and what fetches a page because
+    /// somebody asked about it, stay welcome.
+    pub training: bool = true
+    /// Rules of your own for single crawlers, in `robots.txt`.
+    pub rules: Vec<CrawlerRule> = []
+    /// Lines of your own at the end of `robots.txt`.
+    pub lines: Vec<str> = []
+}
+
+/// What one crawler may read, as `robots.txt` says it. A crawler minds only the rules under its own
+/// name, and those for `*` when it has none.
+pub struct CrawlerRule {
+    /// The name it goes by in `robots.txt`, such as `GPTBot`, or `*` for all without rules of their own.
+    pub name: str
+    /// What it may read although `disallow` holds it: addresses from the top of the site.
+    pub allow: Vec<str> = []
+    /// What it should leave alone: `/` for everything, `/docs/internal/` for a folder.
+    pub disallow: Vec<str> = []
+}
+
+/// The names under which `robots.txt` asks for a page not to be used to train models. Each is in the
+/// documentation of whoever runs it. `Google-Extended` and `Applebot-Extended` fetch nothing: they
+/// say what the pages that a search engine has may be used for. The first is no crawler either, but the
+/// signal for all of them that is proposed as a standard: draft-kelley-aipref-training-preference-signal.
+pub const TRAINING_CRAWLERS: [str; 8] = ["__usage_ai-training", "GPTBot", "ClaudeBot", "Google-Extended", "Applebot-Extended", "CCBot", "meta-externalagent", "Amazonbot"]
+
+/// The rules of a robots tag that are a word alone.
+priv const ROBOTS_WORDS: str = "all index follow none noindex nofollow noarchive nocache nosnippet notranslate noimageindex indexifembedded"
+/// Those that have a value after a colon.
+priv const ROBOTS_VALUES: str = "max-snippet max-image-preview max-video-preview unavailable_after"
+
+/// The rules in `text`, divided by commas, with their names in lower case.
+priv fn robots_rules(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in text.split(",") {
+        let one = part.trim()
+        if one.len() == 0 { continue }
+        let colon = bloody.html.find_or_end(one, ":", 0)
+        let name = bloody.html.lower(one[0..colon].trim())
+        out.push(if colon < one.len() { "$name:${one[colon + 1..].trim()}" } else { name })
+    }
+    out
+}
+
+/// What is wrong with the rules in `text`, or empty.
+priv fn robots_problem(text: str) -> str {
+    for rule in robots_rules(text) {
+        let colon = bloody.html.find_or_end(rule, ":", 0)
+        let name = rule[0..colon].clone()
+        if ROBOTS_WORDS.split(" ").contains(name) {
+            if colon < rule.len() { return "`$rule`: `$name` stands alone, without a value" }
+            continue
+        }
+        if !ROBOTS_VALUES.split(" ").contains(name) {
+            let all = ROBOTS_WORDS.split(" ")
+            for one in ROBOTS_VALUES.split(" ") { all.push(one.clone()) }
+            let meant = nearest(name, all)
+            return if meant.len() > 0 { "`$name` is no rule for search engines; did you mean `$meant`?" } else { "`$name` is no rule for search engines: they know ${std.text.join(all, ", ")}" }
+        }
+        let value = if colon < rule.len() { rule[colon + 1..].clone() } else { "" }
+        if name == "max-image-preview" {
+            if value != "none" && value != "standard" && value != "large" { return "`$name` should be `none`, `standard` or `large`, as in `$name:large`" }
+        } else if name == "unavailable_after" {
+            let day = if value.len() >= 10 { value[0..value.floor_char_boundary(10)].clone() } else { "" }
+            let known = try { std.time.parse_date(day)?; true } catch { std.Malformed { .. } => false }
+            if !known { return "`$name` should be a day, as in `$name:2027-06-30`" }
+        } else if value != "-1" && (value.len() == 0 || (std.num.parse_u64(value) ?? std.u64.MAX) == std.u64.MAX) {
+            return "`$name` should be a number, or `-1` for no limit, as in `$name:120`"
+        }
+    }
+    ""
+}
+
+/// Whether the rules in `text` keep a page out of search engines.
+priv fn robots_hide(text: str) -> bool {
+    let rules = robots_rules(text)
+    rules.contains("noindex") || rules.contains("none")
+}
+
+/// What a page of `site` tells search engines, for its robots tag, or empty when it has nothing to say.
+/// `own` holds the rules of the page or of a folder around it, and `index` is whether it may be
+/// listed besides.
+priv fn robots_said(site: Site, own: str, index: bool) -> str {
+    let rules = robots_rules(if own.len() > 0 { own } else { site.crawlers.robots })
+    let hidden = !index || !site.crawlers.index || rules.contains("noindex") || rules.contains("none")
+    let out: Vec<str> = []
+    if hidden { out.push("noindex") }
+    if rules.contains("none") { out.push("nofollow") }
+    for rule in rules {
+        // What everybody does without being told, and what is there by now.
+        if rule == "all" || rule == "index" || rule == "follow" || rule == "none" || out.contains(rule) { continue }
+        // Nothing is shown of a page that is not listed.
+        if hidden && (rule.starts_with("max-") || rule == "nosnippet" || rule.starts_with("unavailable_after")) { continue }
+        out.push(rule.clone())
+    }
+    std.text.join(out, ", ")
+}
+
+/// `robots.txt`: who may read what, by `Site.crawlers`, and where the sitemap is, when there is one. A
+/// `robots.txt` in the public folder takes its place.
+pub fn Site.robots(site: Site) -> str {
+    let out = std.bytes.Bytes.new()
+    let how = site.crawlers
+    let all = CrawlerRule { name: "*" }
+    let named: Vec<str> = []
+    for rule in how.rules {
+        named.push(bloody.html.lower(rule.name))
+        if rule.name.trim() == "*" { all = rule.clone() }
+    }
+    push_rules(mut out, site, ["*"], all)
+    if !how.training {
+        // Rules of the site's own for one of them say more.
+        let kept_out: Vec<str> = []
+        for name in TRAINING_CRAWLERS {
+            if !named.contains(bloody.html.lower(name)) { kept_out.push(name.clone()) }
+        }
+        if kept_out.len() > 0 {
+            out.push_byte('\n')
+            for name in kept_out { out.push_str("User-agent: $name\n") }
+            out.push_str("Disallow: /\n")
+        }
+    }
+    for rule in how.rules {
+        if rule.name.trim() == "*" { continue }
+        out.push_byte('\n')
+        push_rules(mut out, site, [rule.name.trim().clone()], rule)
+    }
+    if how.lines.len() > 0 {
+        out.push_byte('\n')
+        for line in how.lines { out.push_str("$line\n") }
+    }
+    if site.origin.len() > 0 && how.index { out.push_str("\nSitemap: ${site.full_url(site.in_root("/sitemap.xml"))}\n") }
+    out.to_str() ?? ""
+}
+
+/// Appends what the crawlers called `names` may read.
+priv fn push_rules(mut out: std.bytes.Bytes, site: Site, names: Vec<str>, rule: CrawlerRule) {
+    for name in names { out.push_str("User-agent: $name\n") }
+    for path in rule.allow { out.push_str("Allow: ${site.in_root(path)}\n") }
+    for path in rule.disallow { out.push_str("Disallow: ${site.in_root(path)}\n") }
+    if rule.allow.len() + rule.disallow.len() == 0 { out.push_str("Allow: /\n") }
+}
+
+/// What is wrong with `Site.crawlers`.
+priv fn crawler_problems(site: Site) -> Vec<Error> {
+    let out: Vec<Error> = []
+    let place = "Site.crawlers"
+    let wrong = robots_problem(site.crawlers.robots)
+    if wrong.len() > 0 { out.push(Error { path: place.clone(), message: "`robots`: $wrong" }) }
+    let names: Vec<str> = []
+    for rule in site.crawlers.rules {
+        let name = rule.name.trim().clone()
+        if name.len() == 0 || name.contains(" ") || name.contains("\n") {
+            out.push(Error { path: place.clone(), message: "a rule needs the name of a crawler as `robots.txt` has it, such as `GPTBot`, or `*` for all" })
+            continue
+        }
+        if names.contains(bloody.html.lower(name)) { out.push(Error { path: place.clone(), message: "there are two rules for `$name`: write one with both lists" }) }
+        names.push(bloody.html.lower(name))
+        let paths = rule.allow.clone()
+        paths.append_cloned(rule.disallow)
+        for path in paths {
+            if !(path.starts_with("/") || path.starts_with("*")) || path.contains("\n") { out.push(Error { path: place.clone(), message: "`$name`: `$path` should be an address from the top of the site, such as `/docs/internal/`" }) }
+        }
+    }
+    for line in site.crawlers.lines {
+        if line.contains("\n") { out.push(Error { path: place.clone(), message: "each of `lines` is one line of `robots.txt`" }) }
+    }
+    out
+}

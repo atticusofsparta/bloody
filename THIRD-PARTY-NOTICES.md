@@ -32,6 +32,9 @@ The words in `site/logo/word.blood`, and in the pictures made from them, are set
 
 `site/public/fonts` has both fonts, unchanged. They are for bloodydocs.com. A site made with `new.blood` has no font files.
 
+`packages/bloody/card_letters.blood` has 397 letters of Geist at the weight 500, for the pictures in link previews of sites that name no
+typeface. They are in every program made with Bloody, as outlines in a form of their own.
+
 ## Fetched when you build
 
 These packages are not in this repository. Blood fetches them from its own, at the commit in `package.lock`, and compiles them into the
@@ -39,7 +42,7 @@ programs you build. All are Copyright (c) 2026 Anomaly, under the [MIT License](
 
 | Used by | Packages |
 |---|---|
-| `bloody` | `md`, `syntax`, and through them `ansi` and `html` |
+| `bloody` | `brotli`, `md`, `svg`, `syntax`, and through them `ansi`, `color`, `html` and `xml` |
 | `bloody.ui` | `color`, `mermaid`, and through them `xml` |
 | `bloody.openapi` | `yaml` |
 | `bloody.otel` | `http`, `otel`, and through them `proto`, `schedule`, `tls` and others of Blood's own |

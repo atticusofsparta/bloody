@@ -1,5 +1,6 @@
 ---
 title: Search
+searchTitle: Headless search for a docs site - Bloody
 description: Build the index in Blood, and ask it in the browser from a search box of your own.
 icon: search
 ---

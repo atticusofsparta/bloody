@@ -9,13 +9,19 @@ keywords: [seo]
 
 `site.head_tags(title, description, url)` answers the tags for one document. Put them in its `<head>`:
 
-- the description, and the title, the description and the picture for link previews
+- the description as you hand it over, and what link previews show: the title, the description, the languages, the days of a page, and the picture with its size and words
 - `canonical`, and `hreflang` for each translation, when the site has an `origin`
 - a link to the page [as Markdown](../(guide)/language-models.md)
-- `noindex`, for a page that asked for it
+- the robots tag, for a page, a folder or a site that [has rules for search engines](../(guide)/seo.md#noindex)
+- structured data: a `TechArticle` for a page, and a `WebSite` with its publisher for the home page
 - the icons of `Site.favicon`, a link to each of `Site.feeds`, and the HTML of `Site.head`
 
-You write `<title>`, the character set and the viewport yourself.
+You write `<title>`, the character set and the viewport yourself. `site.window_title(page.title)` answers the text for the first, by the
+site's template. A page with a `search_title` wants that instead. For the description, `page.summary()` is what the page says for search
+engines, and `view.spot(source).opening` the start of its text when it says nothing.
+
+`site.page_data(source, url)` answers the way to a page as a `BreadcrumbList`, in a `<script>` that can be anywhere in the document. Write it
+where you show the same way to readers.
 
 ## Beside the pages
 
@@ -23,11 +29,16 @@ You write `<title>`, the character set and the viewport yourself.
 
 | Function | The file |
 |---|---|
-| `site.sitemap(sources)` | `sitemap.xml`. Empty without an `origin` |
+| `site.sitemaps(sources)` | `sitemap.xml`, and the files it names when one is not enough. None without an `origin` |
 | `site.robots()` | `robots.txt` |
 | `site.llms(source, false)` | `llms.txt`, and with `true`, `llms-full.txt` |
 | `site.atom(source, feed)`, `site.json_feed(source, feed)` | A [feed](../(guide)/writing/feeds.md), in both forms |
 | `site.page_markdown(source, index)` | One page as Markdown |
+
+The [pictures of link previews](../(guide)/seo.md#pictures) are drawn for any UI. `Theme.card_font` and `Theme.card_colors` say in which typeface and
+colors, or else `Site.cards` does. [`bloody.card`](/docs/api/search-engines) draws one for you.
+
+`site.advice(sources, rendered)` lists what `check` would tell search engines lack.
 
 ## Addresses
 

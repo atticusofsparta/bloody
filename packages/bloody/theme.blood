@@ -23,6 +23,19 @@ pub struct Route {
     pub title: str = ""
     /// What it is about, for search engines and link previews. Empty for the site's.
     pub description: str = ""
+    /// Its title for the browser's tab, search engines and link previews as it is, without the site's.
+    /// Empty for `title` in `Site.title_template`.
+    pub search_title: str = ""
+    /// The picture social cards show for it, such as `/tools/card.png`, and what that shows in words.
+    /// Empty for the site's.
+    pub image: str = ""
+    pub image_alt: str = ""
+    /// The rules for search engines, as in `Frontmatter.robots`. `noindex` leaves it out of the sitemap.
+    pub robots: str = ""
+    /// The address it is a copy of, on the site or elsewhere. Empty for its own.
+    pub canonical: str = ""
+    /// What it says about itself in the words of schema.org: JSON-LD, without the `<script>`.
+    pub structured_data: str = ""
     /// The HTML of the page, without the document around it.
     pub render: fn(Site, Source) -> str
     /// Leaves out the theme's header and footer.
@@ -44,12 +57,17 @@ pub struct Spot {
     pub docs: bool = true
     /// `View.dev`.
     pub dev: bool = false
+    /// What the page says first, for one that has no description: see `bloody.markdown.Rendered`.
+    pub opening: str = ""
 }
 
 /// The spot of the page `view` shows.
 pub fn View.spot(view: View, src: Source) -> Spot {
     let page = src.pages[view.index]
-    Spot { url: page.url.clone(), page: .Some(view.index), toc: if page.toc { view.body.toc.clone() } else { [] }, title_id: view.body.title_id(page.title), dev: view.dev }
+    Spot {
+        url: page.url.clone(), page: .Some(view.index), toc: if page.toc { view.body.toc.clone() } else { [] }, title_id: view.body.title_id(page.title), dev: view.dev,
+        opening: if page.summary().len() == 0 { view.body.opening() } else { "" },
+    }
 }
 
 /// A piece of the interface that a site draws in place of its theme.
@@ -74,6 +92,11 @@ pub struct Theme {
     pub script: str = ""
     /// Scripts that only the pages get which have what they are for.
     pub page_scripts: Vec<PageScript> = []
+    /// The typeface of the pictures for link previews, a file of the public folder: see `Cards.font`.
+    pub card_font: str = ""
+    /// The custom properties of the stylesheet with the colors of those pictures: that of the background,
+    /// of the title and of the folder's name. Without them the pictures are light grey on near black.
+    pub card_colors: Vec<str> = []
     /// How the class names start that are the theme's own, such as `bd-`. A built site leaves out the
     /// rules for names of these that no page and no script holds. Without any the stylesheet is sent
     /// whole.
@@ -103,7 +126,7 @@ pub struct Theme {
 /// A document that sends the reader on to `url`.
 pub fn redirect(url: str) -> str {
     let to = bloody.html.escape(url)
-    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=$to\"><link rel=\"canonical\" href=\"$to\"><title>Redirecting</title></head><body><a href=\"$to\">Continue to the docs</a></body></html>\n"
+    "<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0; url=$to\"><link rel=\"canonical\" href=\"$to\"><title>Redirecting</title></head><body><a href=\"$to\">Continue to $to</a></body></html>\n"
 }
 
 priv fn plain_document(site: Site, title: str, about: PlainHead, body: str, dev: bool) -> str {
@@ -112,9 +135,9 @@ priv fn plain_document(site: Site, title: str, about: PlainHead, body: str, dev:
     let js = bloody.html.escape(site.asset_url("bloody.js"))
     let lang = bloody.html.escape(site.lang)
     let dir = if right_to_left(site.lang) { " dir=\"rtl\"" } else { "" }
-    let tags = site.head_tags(title, about.description, about.url)
+    let tags = "${site.head_tags(if about.title.len() > 0 { about.title } else { title }, about.description, about.url)}${about.data}"
     let more = if dev { "<script>$RELOAD_SCRIPT</script>" } else { PAGE_SCRIPTS }
-    "<!doctype html>\n<html lang=\"$lang\"$dir><head><meta charset=\"utf-8\"><title>$name</title>$tags<link rel=\"stylesheet\" href=\"$css\"></head><body><main><h1>$name</h1>$body</main><script src=\"$js\" defer></script>$more</body></html>\n"
+    "<!doctype html>\n<html lang=\"$lang\"$dir><head><meta charset=\"utf-8\"><title>$name</title>$tags<link rel=\"stylesheet\" href=\"$css\"></head><body><main><h1>${if about.title.len() > 0 { bloody.html.escape(about.title) } else { name }}</h1>$body</main><script src=\"$js\" defer></script>$more</body></html>\n"
 }
 
 /// What the head of a plain document says about it.
@@ -122,16 +145,22 @@ priv struct PlainHead {
     description: str = ""
     /// Its address, or empty for a document that search engines leave out.
     url: str = ""
+    /// Its title without the site's.
+    title: str = ""
+    /// `Site.page_data`.
+    data: str = ""
 }
 
 priv fn plain_page(site: Site, src: Source, view: View) -> str {
     let page = src.pages[view.index]
-    let about = PlainHead { description: page.description.clone(), url: page.url.clone() }
-    plain_document(site, "${page.title} - ${site.title}", about, view.body.html, view.dev)
+    let said = page.summary()
+    let about = PlainHead { description: if said.len() > 0 { said } else { view.body.opening() }, url: page.url.clone(), title: page.title.clone(), data: site.page_data(src, page.url) }
+    plain_document(site, if page.search_title.len() > 0 { page.search_title.clone() } else { site.window_title(page.title) }, about, view.body.html, view.dev)
 }
 
-priv fn plain_route(site: Site, _src: Source, route: Route, body: str, dev: bool) -> str {
-    plain_document(site, route.title, PlainHead { description: route.description.clone(), url: route.url.clone() }, body, dev)
+priv fn plain_route(site: Site, src: Source, route: Route, body: str, dev: bool) -> str {
+    let about = PlainHead { description: route.description.clone(), url: route.url.clone(), title: route.title.clone(), data: site.page_data(src, route.url) }
+    plain_document(site, if route.search_title.len() > 0 { route.search_title.clone() } else { route.title.clone() }, about, body, dev)
 }
 
 priv fn plain_not_found(site: Site, _src: Source, dev: bool) -> str {

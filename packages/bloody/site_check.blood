@@ -37,6 +37,12 @@ priv fn setting_problems(site: Site) -> Vec<Error> {
     if site.edit_url.len() > 0 && !has_scheme(site.edit_url) && !site.edit_url.starts_with("/") {
         out.push(Error { path: "Site.edit_url", message: "`${site.edit_url}` is not a whole address: write one such as `https://github.com/owner/name/edit/main/${site.content}`" })
     }
+    out.append_cloned(crawler_problems(site))
+    let data = data_problem(site.structured_data)
+    if data.len() > 0 { out.push(Error { path: "Site.structured_data", message: data }) }
+    if site.title_template.len() > 0 && !site.title_template.contains("%s") {
+        out.push(Error { path: "Site.title_template", message: "`${site.title_template}` has no place for the title of the page: write `%s` there, as in `%s | ${site.title}`" })
+    }
     link_problems(site.links, "Site.links", mut out)
     tab_problems(site.tabs, "Site.tabs", mut out)
     for locale in site.locales {
@@ -46,6 +52,10 @@ priv fn setting_problems(site: Site) -> Vec<Error> {
     for route in site.routes {
         let url = route.url
         if !url.starts_with("/") { out.push(Error { path: "Site.routes", message: "`$url` should start with a slash: write `/$url`" }) }
+        let rules = robots_problem(route.robots)
+        if rules.len() > 0 { out.push(Error { path: "Site.routes, `$url`", message: "`robots`: $rules" }) }
+        let own = data_problem(route.structured_data)
+        if own.len() > 0 { out.push(Error { path: "Site.routes, `$url`", message: "`structured_data` $own" }) }
     }
     out
 }

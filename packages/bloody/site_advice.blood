@@ -1,0 +1,173 @@
+/// What would help the site in search and in link previews, and is no fault: `check` says it, and
+/// `--strict` makes it count.
+namespace bloody
+
+/// How many characters of a title search results show, about: they go by its width.
+priv const TITLE_SHOWN: u64 = 60
+
+/// How long a description can be before enough of it is cut off to tell the author.
+priv const DESCRIPTION_LONG: u64 = 170
+
+/// How many pages are named for the same reason, before the rest are counted.
+priv const NAMED: u64 = 8
+
+/// What search engines and link previews lack, for the pages that they are to list. `rendered` holds the
+/// pages of each of `sources`, in order. A reason that fits many pages names some and counts the rest.
+pub fn Site.advice(site: Site, sources: Vec<Source>, rendered: Vec<Vec<bloody.markdown.Rendered>>) -> Vec<Error> needs { std.sys.Fs } {
+    let out: Vec<Error> = []
+    if site.origin.len() == 0 { out.push(Error { path: "Site.origin", message: "is not set, so there are no canonical addresses, no sitemap and no pictures in link previews: write where the site will be, such as `https://docs.example.com`" }) }
+    if !site.crawlers.index { out.push(Error { path: "Site.crawlers", message: "`index` is off, so every page asks search engines to leave it out" }) }
+    if site.description.len() == 0 && site.routes.len() > 0 { out.push(Error { path: "Site.description", message: "is not set: search results show it under the home page" }) }
+    out.append_cloned(stale_dates(site, sources))
+
+    let bare: Vec<Error> = []
+    let long_titles: Vec<Error> = []
+    let long_texts: Vec<Error> = []
+    let same_titles: Vec<Error> = []
+    let same_texts: Vec<Error> = []
+    let headings: Vec<Error> = []
+    let pictures: Vec<Error> = []
+    let alone: Vec<Error> = []
+    for s in 0..sources.len() {
+        let src = sources[s]
+        let here = site.in_language(src.lang)
+        let linked = linked_from(here, src, rendered[s])
+        // The first page with each title and description.
+        let titles: Map<str, str> = Map.new()
+        let texts: Map<str, str> = Map.new()
+        for route in site.routes {
+            if route.canonical.len() > 0 || robots_hide(robots_said(site, route.robots, true)) { continue }
+            let title = if route.search_title.len() > 0 { route.search_title.clone() } else { here.window_title(route.title) }
+            titles.insert(title, if route.url == "/" { "the home page" } else { route.url.clone() })
+        }
+        for i in 0..src.pages.len() {
+            let page = src.pages[i]
+            if page.fallback { continue }
+            let file = join_path(site.content, page.file)
+            let body = rendered[s][i]
+            headings.append_cloned(second_heading(file, body))
+            pictures.append_cloned(wordless(file, page, body))
+            if page.canonical.len() > 0 || robots_hide(robots_said(site, page.robots, page.index)) { continue }
+
+            let title = if page.search_title.len() > 0 { page.search_title.clone() } else { page.title.clone() }
+            if characters(title) > TITLE_SHOWN + 10 { long_titles.push(Error { path: file.clone(), message: "its title has ${characters(title)} characters, and search results show around $TITLE_SHOWN: write a shorter `searchTitle`" }) }
+            let whole = if page.search_title.len() > 0 { page.search_title.clone() } else { here.window_title(page.title) }
+            if titles.lookup(whole) is .Some(first) {
+                same_titles.push(Error { path: file.clone(), message: "has the same title as ${if first.contains(" ") { first } else { "`$first`" }}, `${page.title}`: write a `searchTitle` that tells them apart" })
+            } else {
+                titles.insert(whole, page.file.clone())
+            }
+
+            let own = page.summary()
+            let text = if own.len() > 0 { own.clone() } else { body.opening() }
+            if text.len() == 0 {
+                // A page that a program made has what that program was given.
+                if !page.generated { bare.push(Error { path: file.clone(), message: "has no `description`, and no paragraph to take one from" }) }
+                continue
+            }
+            if characters(own) > DESCRIPTION_LONG { long_texts.push(Error { path: file.clone(), message: "its description has ${characters(own)} characters, and search results show around ${bloody.markdown.SHOWN}: write a shorter `summary`" }) }
+            if texts.lookup(text) is .Some(first) {
+                same_texts.push(Error { path: file.clone(), message: "has the same description as `$first`: say what is on this page" })
+            } else {
+                texts.insert(text, page.file.clone())
+            }
+            if page.url != here.docs_url() && page.url != here.route_url("/") && !linked.contains(page.url) { alone.push(Error { path: file.clone(), message: "no page and no sidebar links to it, so few will find it" }) }
+        }
+    }
+    for kind in [bare, long_titles, same_titles, long_texts, same_texts, headings, pictures, alone] { push_some(mut out, kind) }
+    for route in site.routes {
+        if route.url == "/" || route.canonical.len() > 0 || robots_hide(robots_said(site, route.robots, true)) { continue }
+        let lacks = if route.title.len() == 0 { "title" } else if route.description.len() == 0 { "description" } else { "" }
+        if lacks.len() > 0 { out.push(Error { path: "the route `${route.url}`", message: "has no `$lacks`, so search results show the site's" }) }
+    }
+    in_its_words(site, out)
+}
+
+priv fn characters(text: str) -> u64 { bloody.markdown.characters(text) }
+
+/// Adds the first of `all`, which have the same reason, and says how many more there are.
+priv fn push_some(mut out: Vec<Error>, all: Vec<Error>) {
+    for i in 0..std.num.min(all.len(), NAMED) { out.push(all[i].clone()) }
+    if all.len() <= NAMED { return }
+    let files: Vec<str> = []
+    for i in NAMED..all.len() { files.push("${leaf_of(parent_of(all[i].path))}/${leaf_of(all[i].path)}") }
+    let last = all[NAMED - 1]
+    out.push(Error { path: last.path.clone(), message: "the same goes for ${files.len()} more pages, such as `${files[0]}`" })
+}
+
+/// The addresses that something on the site leads to: a sidebar, a page, a route, or a link around the
+/// pages.
+priv fn linked_from(site: Site, src: Source, rendered: Vec<bloody.markdown.Rendered>) -> Map<str, bool> {
+    let out: Map<str, bool> = Map.new()
+    for node in src.tree { add_listed(node, mut out) }
+    for i in 0..src.pages.len() {
+        for href in rendered[i].links { add_target(absolute(src.pages[i].url, href), mut out) }
+    }
+    for route in site.routes {
+        let render = route.render
+        let url = site.route_url(route.url)
+        for href in links_of(render(site, src)).links { add_target(absolute(url, href), mut out) }
+    }
+    for link in site.links { add_menu(site, link, mut out) }
+    for tab in site.tabs { add_target(tab_url(site, tab), mut out) }
+    out
+}
+
+priv fn add_target(href: str, mut out: Map<str, bool>) { out.insert(split_target(href).path.clone(), true) }
+
+priv fn add_listed(node: Node, mut out: Map<str, bool>) {
+    match node {
+        Node.Page { url, .. } => add_target(url, mut out)
+        Node.Folder { url, children, .. } => {
+            if url.len() > 0 { add_target(url, mut out) }
+            for child in children { add_listed(child, mut out) }
+        }
+        Node.Separator { .. } => ()
+    }
+}
+
+priv fn add_menu(site: Site, link: Link, mut out: Map<str, bool>) {
+    add_target(site.in_root(link.url), mut out)
+    for item in link.items { add_menu(site, item, mut out) }
+}
+
+/// An `<h1>` in the text of a page, whose title is one.
+priv fn second_heading(file: str, body: bloody.markdown.Rendered) -> Vec<Error> {
+    let at = bloody.html.find_or_end(body.html, "<h1", 0)
+    if at >= body.html.len() { return [] }
+    let end = bloody.html.find_or_end(body.html, "</h1>", at)
+    let from = std.num.min(bloody.html.find_or_end(body.html, ">", at) + 1, end)
+    let text = bloody.html.squash(bloody.html.strip_tags(body.html[from..end].clone()))
+    // The link to the heading itself reads `#`.
+    if text.ends_with("#") { text = text[0..text.len() - 1].trim_end().clone() }
+    [Error { path: file.clone(), message: "has a second heading of the first level, `$text`: the title of a page is one, so start with `##`" }]
+}
+
+/// The pictures of a page that say nothing to who cannot see them. HTML with an empty `alt` means that
+/// there is nothing to say; Markdown has no other way to leave it out.
+priv fn wordless(file: str, page: Page, body: bloody.markdown.Rendered) -> Vec<Error> {
+    let out: Vec<Error> = []
+    let html = body.html
+    if !html.contains("<img") { return out }
+    let at = bloody.html.find_or_end(html, "<img", 0)
+    while at < html.len() {
+        let end = bloody.html.find_or_end(html, ">", at)
+        let tag = html[at..end].clone()
+        let src = value_of(tag, "src")
+        let forgotten = !tag.contains(" alt=") || (tag.contains(" alt=\"\"") && page.body.contains("![]("))
+        if forgotten && !tag.contains("aria-hidden=\"true\"") && !tag.contains("role=\"presentation\"") {
+            let name = leaf_of(src[0..bloody.html.find_or_end(src, "?", 0)].clone())
+            out.push(Error { path: file.clone(), message: "shows `$name` without words for who cannot see it: write `![what it shows]($name)`" })
+        }
+        at = bloody.html.find_or_end(html, "<img", end)
+    }
+    out
+}
+
+/// The value of the attribute `name` in `tag`, or empty.
+priv fn value_of(tag: str, name: str) -> str {
+    let start = " $name=\""
+    let from = bloody.html.find_or_end(tag, start, 0) + start.len()
+    if from >= tag.len() { return "" }
+    tag[from..bloody.html.find_or_end(tag, "\"", from)].clone()
+}

@@ -364,6 +364,9 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     }
     Watch.ended(indexing)
 
+    let drawing = Watch.began("cards")
+    put_cards(mut out, mut known, sources)?
+    Watch.ended(drawing)
     let graph = graph_json(sources[0], rendered[0])
     let skills = read_skills(site).0
     // `/skill.md` is the one about the docs, or else the only one.
@@ -438,6 +441,12 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
         }
     }
     let here = known.in_language(known.default_lang())
+    let addresses = AddressRecord { moves: moves_of(here, sources), quiet: quiet_of(here, sources) }
+    for file in move_pages(here, sources, addresses.moves) { put(mut out, file.path, file.text)? }
+    // Both are read at the top of a host alone.
+    if addresses.moves.len() > 0 && site.root.len() == 0 { put(mut out, "_redirects", redirects_file(addresses.moves, false))? }
+    if addresses.quiet.len() > 0 && site.root.len() == 0 { put(mut out, "_headers", headers_file(addresses.quiet))? }
+    put(mut out, ADDRESSES, "${std.json.encode<AddressRecord>(addresses)}\n")?
     put(mut out, "assets/graph.json", graph)?
     let missing = here.theme.not_found
     drawn.push(Drawn { file: "404.html", html: missing(here, sources[0], false).clone() })
@@ -449,7 +458,7 @@ priv fn build_watched(site: Site) -> Built needs { std.sys.Fs, bloody.Watch } fa
     if skills.len() > 0 {
         for file in skill_outputs(here, skills, front) { put_bytes(mut out, file.path, file.bytes)? }
     }
-    if site.origin.len() > 0 { put(mut out, "sitemap.xml", here.sitemap(sources))? }
+    for file in here.sitemaps(sources) { put(mut out, file.path, file.text)? }
     for file in well_known_files(here, record, skills.len() > 0) { put(mut out, file.path, file.text)? }
     if online { put(mut out, SERVER_DATA, server_data(record))? }
     Watch.ended(writing)

@@ -56,6 +56,31 @@ The first is the main one, with its pages in `content/docs`. `index.de.md` besid
 main language. `meta.de.json` beside `meta.json` names a folder in German. It stands in for the whole of the first one, so repeat its `pages`
 and the rest. https://bloodydocs.com/docs/writing/languages.md
 
+## Search engines and link previews
+
+Titles, descriptions, canonical addresses, a sitemap, `robots.txt`, structured data and a picture for each page are there once `origin` is
+set. These change them:
+
+```json title="bloody.json"
+{
+  "title": "Tidy",
+  "origin": "https://tidy.example.com",
+  "titleTemplate": "%s | Tidy docs",
+  "redirects": [
+    { "from": "/blog/*", "to": "/docs/*" },
+    { "from": "/chat", "to": "https://chat.example.com", "permanent": false }
+  ],
+  "crawlers": { "training": false }
+}
+```
+
+- `redirects`: old addresses. One that a page had before belongs at the top of that page.
+- `crawlers`: `"training": false` keeps crawlers for AI training out and lets search in. `"index": false` keeps the whole site out of search,
+  and `bloody build --noindex` does so for one build.
+- `cards`: how the pictures of link previews look. `image` is the one of the home page.
+- `structuredData`: JSON-LD for the home page. Say only what it shows, and never make up ratings.
+- `bloody check` has notes on titles and descriptions that are repeated or too long. https://bloodydocs.com/docs/seo.md
+
 ## Publish
 
 `bloody build` writes `out`, which any host for static files can serve. Do not publish without being asked to.
