@@ -117,7 +117,7 @@ priv fn folder_markdown(site: Site, src: Source, url: str) -> str {
     let out = with_index(site, "# ${folder_name(src, url)}\n\n")
     out.push("These pages are in ${site.full_url(url)}.\n\n")
     for page in src.pages {
-        if page.index && parent_of(page.url) == url { out.push(listed_page(site, page)) }
+        if in_lists(page) && parent_of(page.url) == url { out.push(listed_page(site, page)) }
     }
     for inner in src.folders.keys_view() {
         if parent_of(inner) != url { continue }
@@ -126,10 +126,55 @@ priv fn folder_markdown(site: Site, src: Source, url: str) -> str {
     out
 }
 
-/// The line of a list that names `page`, with the address of its Markdown.
+/// The line of a list that names `page`, with the address of its Markdown and what it is about.
 priv fn listed_page(site: Site, page: Page) -> str {
-    let about = if page.description.len() > 0 { ": ${bloody.html.squash(page.description)}" } else { "" }
-    "- [${page.title}](${site.full_url(site.markdown_url(page.url))})$about\n"
+    let about = if page.description.len() > 0 { bloody.html.squash(page.description) } else { opening_words(page.body) }
+    "- [${page.title}](${site.full_url(site.markdown_url(page.url))})${if about.len() > 0 { ": $about" } else { "" }}\n"
+}
+
+/// How much of a page's text stands for a description that it does not have, in bytes.
+priv const FIRST_WORDS: u64 = 160
+
+/// What the page with the text `body` says first, as plain text: its first paragraph, or as many
+/// sentences or words of it as fit. A list of titles alone is hard to choose by.
+priv fn opening_words(body: str) -> str {
+    let text = ""
+    let fence = ""
+    for line in body.split("\n") {
+        let it = line.trim()
+        let mark = fence_of(line)
+        if fence.len() > 0 {
+            if mark.len() >= fence.len() && mark.starts_with(fence) && it == mark { fence = "" }
+            continue
+        }
+        if mark.len() > 0 {
+            if text.len() > 0 { break }
+            fence = mark
+            continue
+        }
+        if it.len() == 0 {
+            if text.len() > 0 { break }
+            continue
+        }
+        // A paragraph starts with a letter or with a link or words that stand out, and not with what makes
+        // a line a heading, a list, a table, a picture or a component.
+        if text.len() == 0 {
+            let c = it.byte(0)
+            let number = c >= '0' && c <= '9' && (it.contains(". ") || it.contains(") "))
+            if "#>|-+:!<&=".contains(it[0..it.floor_char_boundary(1)]) && c < 0x80 || it.starts_with("* ") || number { continue }
+        }
+        if text.len() > 0 { text.push(" ") }
+        text.push(it)
+        if text.len() > 2000 { break }
+    }
+    if text.len() == 0 { return "" }
+    let plain = bloody.html.squash(bloody.html.strip_tags(bloody.markdown.render(text, bloody.markdown.Options {}).html))
+    if plain.ends_with(":") { plain = plain[0..plain.len() - 1].clone() }
+    if plain.len() <= FIRST_WORDS { return plain }
+    let start = plain[0..plain.floor_char_boundary(FIRST_WORDS)]
+    let sentence = start.rfind(". ") ?? 0
+    if sentence > FIRST_WORDS / 3 { return plain[0..sentence + 1].clone() }
+    "${plain[0..start.rfind(" ") ?? start.len()]}…"
 }
 
 /// The name of the folder at `url`, as the sidebar has it.

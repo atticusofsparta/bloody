@@ -24,7 +24,7 @@ test "llms.txt says what its links are, and where the text of all pages is" {
     let page = Page { url: "/docs/a", file: "a.md", title: "A", description: "", icon: "", full: false, body: std.text.repeat("word ", 1000) }
     let site = Site { title: "Tidy", description: "Keeps order.", theme: Theme.plain(), origin: "https://example.com" }
     let src = Source { base_url: "/docs", pages: [page.clone()], tree: [] }
-    assert site.llms(src, false) == "# Tidy\n\n> Keeps order.\n\nThe links to pages lead to Markdown. https://example.com/llms-full.txt has the text of all pages in one file of about 5 kB.\n\n## Pages\n\n- [A](https://example.com/docs/a.md)\n"
+    assert site.llms(src, false) == "# Tidy\n\n> Keeps order.\n\nThe links to pages lead to Markdown. https://example.com/llms-full.txt has the text of all pages in one file of about 5 kB, some 1,000 tokens.\n\n## Pages\n\n- [A](https://example.com/docs/a.md): ${std.text.repeat("word ", 32).trim()}…\n"
     page.tags = [bloody.search.ASIDE]
     src.pages.push(page)
     assert site.llms(src, false).contains("has the text of all guides in one file")
@@ -46,9 +46,48 @@ test "a long llms.txt names a file for each part, and no page is lost" {
         assert part.text.len() < 51000 && index.contains("](/tidy/${part.path}): ")
         found += part.text.split("\n- [").len() - 1
     }
-    assert found == 1500 && parts.any(|p| p.path == "llms/pages.txt")
+    assert parts[0].text.starts_with("# Tidy: Guide\n\n> ") && found == 1500 && parts.any(|p| p.path == "llms/pages.txt")
     src.pages.truncate(3)
     assert site.llms_parts(src).len() == 0 && site.llms(src, false).contains("[Page 2]")
+}
+
+/// Pages as `llms.txt` lists them, with a text of a line each.
+priv fn some_page(name: str, about: str) -> Page {
+    Page { url: "/docs/$name", file: "$name.md", title: name.clone(), description: about.clone(), icon: "", full: false, body: "Text of $name.\n" }
+}
+
+test "a page can stay out of llms.txt, or stand under Optional at its end" {
+    let site = Site { title: "Tidy", theme: Theme.plain(), routes: [Route { url: "/speed", title: "Speed", render: empty_page }] }
+    let pages: Vec<Page> = [some_page("a", "First."), some_page("b", "Second."), some_page("c", "Third.")]
+    pages[0].llms = .Optional
+    pages[1].llms = .LeftOut
+    let src = Source { base_url: "/docs", pages, tree: [] }
+    let llms = with_skills(site, site.llms(src, false), [Skill { name: "tidy", description: "Tidies.", text: "" }], "tidy")
+    assert llms.ends_with("## Pages\n\n- [c](/docs/c.md): Third.\n\n## Other pages\n\n- [Speed](/speed)\n\n## Skills for agents\n\n- [tidy](/skill.md): Tidies.\n\n## Optional\n\n- [a](/docs/a.md): First.\n")
+    let full = site.llms(src, true)
+    assert full.contains("Text of c.") && !full.contains("Text of a.") && !full.contains("Text of b.")
+    assert full.contains("The optional pages are not in this file. /llms.txt lists each of them")
+}
+
+test "older versions of the docs stand under Optional" {
+    let site = Site { title: "Tidy", theme: Theme.plain() }
+    let pages: Vec<Page> = [some_page("v2/a", "New."), some_page("v1/a", "Old."), some_page("b", "Same.")]
+    pages[0].root = "v2"
+    pages[1].root = "v1"
+    let src = Source { base_url: "/docs", pages, tree: [], roots: [Root { tag: "v2", title: "Version 2", kind: "version" }, Root { tag: "v1", title: "Version 1", kind: "version" }] }
+    let llms = site.llms(src, false)
+    assert llms.contains("## Pages\n\n- [v2/a](/docs/v2/a.md): New.\n- [b](/docs/b.md): Same.\n\n## Optional\n\n- [v1/a](/docs/v1/a.md): Old.\n")
+}
+
+test "a page without a description is listed with what it says first" {
+    assert opening_words("## Start\n\n:::note\n\n- One\n\n```sh\nrun it\n```\n\nRun [the *program*](/x) with `--port`,\nthen look.\n\nMore.") == "Run the program with --port, then look."
+    assert opening_words("You need two things:\n\n1. One") == "You need two things"
+    assert opening_words("${std.text.repeat("Short words here. ", 20)}") == std.text.repeat("Short words here. ", 8).trim()
+    assert opening_words("- Only\n- a list") == "" && opening_words("<Card />") == ""
+}
+
+test "tokens are said in round numbers" {
+    assert thousands(300) == "1,000" && thousands(120_400) == "120,000" && thousands(1_005_000) == "1,005,000"
 }
 
 priv fn empty_page(_site: Site, _src: Source) -> str { "" }

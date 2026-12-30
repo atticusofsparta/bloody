@@ -7,16 +7,17 @@ namespace bloody
 priv const LLMS_MOST: u64 = 50000
 
 /// `llms.txt`: the pages of `src` as a list a language model can read, under a heading for each
-/// part of the site, each linked as Markdown; pages that are looked up rather than read come after
-/// them, and the pages that the program draws come last. With many pages it names a file for each
-/// part instead: see `Site.llms_parts`.
-/// With `full`, the text of every page follows instead, but for those that are looked up.
+/// part of the site, each linked as Markdown and with a line about it. Pages that are looked up rather
+/// than read come after them, then those that the program draws. What a reader can do without stands
+/// under "Optional" at the end: pages that say so, and older versions of the docs. With many pages it
+/// names a file for each part instead: see `Site.llms_parts`.
+/// With `full`, the text of every page follows instead, but for those that are looked up or optional.
 pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
     let out = llms_start(site, src, full)
     if full {
         let opts = render_options(site, src)
         for page in src.pages {
-            if !in_full(page) { continue }
+            if !in_full(src, page) { continue }
             out.push_str(twin_top(site, page))
             out.push_str(twin_text(site, src, page, mut opts))
             out.push_byte('\n')
@@ -24,6 +25,7 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
         return out.into_str() ?? ""
     }
     let lists = page_lists(site, src)
+    let optional: Option<PageList> = if lists.len() > 0 && !is_long(lists) && lists[lists.len() - 1].title == OPTIONAL { lists.try_remove(lists.len() - 1) } else { .None }
     if is_long(lists) {
         out.push_str("## Lists of pages\n\n")
         for list in lists {
@@ -37,8 +39,25 @@ pub fn Site.llms(site: Site, src: Source, full: bool) -> str {
         }
     }
     push_routes(mut out, site)
+    if optional is .Some(last) {
+        if out.len() > 0 { out.push_byte('\n') }
+        push_list(mut out, last)
+    }
     out.to_str() ?? ""
 }
+
+/// `llms`, the text of an `llms.txt`, with `more` before the part that can be skipped, or at the end.
+priv fn before_optional(llms: str, more: str) -> str {
+    for mark in ["\n## $OPTIONAL\n", "\n- [$OPTIONAL]("] {
+        let at = bloody.html.find_or_end(llms, mark, 0)
+        // A list of lists has that part as one of its lines, so what is added comes after them.
+        if at < llms.len() { return if mark.starts_with("\n## ") { "${llms[0..at]}$more${llms[at..]}" } else { "$llms$more" } }
+    }
+    "$llms$more"
+}
+
+/// The heading of what a reader can do without.
+priv const OPTIONAL: str = "Optional"
 
 /// The files that `llms.txt` names when it would be too long with every page in it, such as
 /// `llms/guide.txt`, one for each part of the site and more for a long one. None for most sites.
@@ -48,7 +67,8 @@ pub fn Site.llms_parts(site: Site, src: Source) -> Vec<File> {
     if !is_long(lists) { return out }
     for list in lists {
         let text = std.bytes.Bytes.new()
-        text.push_str("# ${site.title}: ${list.title}\n\nAll lists: ${site.full_url(site.route_url("/llms.txt"))}\n\n")
+        let count = list.lines.len()
+        text.push_str("# ${site.title}: ${list.title}\n\n> $count pages of the documentation of ${bloody.html.squash(site.title)}, each as Markdown.\n\nAll lists: ${site.full_url(site.route_url("/llms.txt"))}\n\n")
         push_list(mut text, list)
         out.push(File { path: list.url[1..].clone(), text: text.to_str() ?? "" })
     }
@@ -78,7 +98,8 @@ priv fn is_long(lists: Vec<PageList>) -> bool {
 }
 
 /// The pages of `src` in the lists of `llms.txt`: one for each folder, in the order the folders
-/// first come up, none longer than a file may be.
+/// first come up, none longer than a file may be. The last one is of the pages that can be skipped,
+/// if there are any.
 priv fn page_lists(site: Site, src: Source) -> Vec<PageList> {
     let lists: Vec<PageList> = []
     let at: Map<str, u64> = Map.new()
@@ -86,7 +107,7 @@ priv fn page_lists(site: Site, src: Source) -> Vec<PageList> {
     for late in [false, true] {
         guides = lists.len()
         for page in src.pages {
-            if !page.index || bloody.search.is_aside(page) != late { continue }
+            if !in_lists(page) || is_optional(src, page) || bloody.search.is_aside(page) != late { continue }
             // The top of the content folder has no name of its own.
             let heading = if page.trail.len() > 0 { std.text.join(page.trail, " / ") } else if late { "Reference" } else { "Pages" }
             if late && at.lookup(heading) is .Some(found) && found < guides { heading.push(" / Reference") }
@@ -100,6 +121,11 @@ priv fn page_lists(site: Site, src: Source) -> Vec<PageList> {
             lists[k].lines.push(listed_page(site, page))
         }
     }
+    let skipped = PageList { title: OPTIONAL.clone() }
+    for page in src.pages {
+        if in_lists(page) && is_optional(src, page) { skipped.lines.push(listed_page(site, page)) }
+    }
+    if skipped.lines.len() > 0 { lists.push(skipped) }
     if !is_long(lists) { return lists }
     let out: Vec<PageList> = []
     let names: Map<str, u64> = Map.new()
@@ -161,22 +187,53 @@ priv fn llms_start(site: Site, src: Source, full: bool) -> std.bytes.Bytes {
         let size: u64 = 0
         let all = true
         for page in src.pages {
-            if in_full(page) { size += page.body.len() + 200 } else if page.index { all = false }
+            if in_full(src, page) { size += page.body.len() + 200 } else if in_lists(page) { all = false }
         }
         out.push_str("The links to pages lead to Markdown.")
-        if size > 0 { out.push_str(" ${site.full_url(site.route_url("/llms-full.txt"))} has the text of ${if all { "all pages" } else { "all guides" }} in one file of about ${std.num.max(size / 1000, 1)} kB.") }
+        if size > 0 { out.push_str(" ${site.full_url(site.route_url("/llms-full.txt"))} has the text of ${if all { "all pages" } else { "all guides" }} in one file of about ${std.num.max(size / 1000, 1)} kB, some ${thousands(size / 4)} tokens.") }
         out.push_str("\n\n")
     }
-    if full && src.pages.any(|page| page.index && bloody.search.is_aside(page)) {
-        out.push_str("The reference pages are not in this file. ")
+    if full && src.pages.any(|page| in_lists(page) && !in_full(src, page)) {
+        let aside = src.pages.any(|page| in_lists(page) && bloody.search.is_aside(page))
+        let skipped = src.pages.any(|page| in_lists(page) && is_optional(src, page))
+        out.push_str("The ${if aside && skipped { "reference pages and the optional ones" } else if aside { "reference pages" } else { "optional pages" }} are not in this file. ")
         out.push_str(site.full_url(site.route_url("/llms.txt")))
         out.push_str(" lists each of them as Markdown.\n\n")
     }
     out
 }
 
+/// Whether `llms.txt` names `page`.
+priv fn in_lists(page: Page) -> bool { page.index && page.llms != .LeftOut }
+
+/// Whether `page` stands among what a reader can skip: it says so, or it is of an older version.
+priv fn is_optional(src: Source, page: Page) -> bool { page.llms == .Optional || is_older(src, page.root) }
+
 /// Whether `llms-full.txt` has the text of `page`.
-priv fn in_full(page: Page) -> bool { page.index && !bloody.search.is_aside(page) }
+priv fn in_full(src: Source, page: Page) -> bool { in_lists(page) && !is_optional(src, page) && !bloody.search.is_aside(page) }
+
+/// Whether the root folder `tag`, or one around it, is a version of the docs with a newer one before it.
+priv fn is_older(src: Source, tag: str) -> bool {
+    let at = find_root(src, tag)
+    while at is .Some(r) {
+        let own = src.roots[r]
+        if own.kind == "version" {
+            for i in 0..r {
+                if src.roots[i].kind == "version" && src.roots[i].parent == own.parent { return true }
+            }
+        }
+        at = find_root(src, own.parent)
+    }
+    false
+}
+
+/// `n` as a round number of thousands, such as `120,000`.
+priv fn thousands(n: u64) -> str {
+    let k = std.num.max((n + 500) / 1000, 1)
+    if k < 1000 { return "$k,000" }
+    let rest = k % 1000
+    "${k / 1000},${if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }}$rest,000"
+}
 
 /// The pages the program draws, for `llms.txt`. The home page is what the top of the file is about,
 /// and a route without a title has nothing to be listed as.
