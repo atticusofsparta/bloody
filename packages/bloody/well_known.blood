@@ -116,11 +116,24 @@ priv fn host_backwards(origin: str) -> str {
 
 /// The entry of the catalog for the server card.
 priv fn card_entry(r: SiteRecord) -> str {
-    catalog_entry(r.origin, "mcp", docs_name(r.title, r.origin), "${r.title}: MCP server", "application/mcp-server-card+json", "${r.origin}${r.root}$CARD_FILE", "Search and read the documentation of ${r.title}.")
+    offer_text(r.origin, Offer {
+        id: "mcp:${docs_name(r.title, r.origin)}", title: "${r.title}: MCP server", type: "application/mcp-server-card+json",
+        url: "${r.origin}${r.root}$CARD_FILE", about: "Search and read the documentation of ${r.title}.",
+    })
 }
 
-priv fn catalog_entry(origin: str, kind: str, name: str, title: str, type: str, url: str, about: str) -> str {
-    "    {\n      \"identifier\": ${json_text("urn:air:${host_of(origin)}:$kind:$name")},\n      \"displayName\": ${json_text(title)},\n      \"type\": \"$type\",\n      \"url\": ${json_text(url)},\n      \"description\": ${json_text(about)}\n    }"
+/// One thing that the catalog lists.
+priv struct Offer {
+    /// What it is and its name, with a colon between them.
+    id: str
+    title: str
+    type: str
+    url: str
+    about: str
+}
+
+priv fn offer_text(origin: str, e: Offer) -> str {
+    "    {\n      \"identifier\": ${json_text("urn:air:${host_of(origin)}:${e.id}")},\n      \"displayName\": ${json_text(e.title)},\n      \"type\": \"${e.type}\",\n      \"url\": ${json_text(e.url)},\n      \"description\": ${json_text(e.about)}\n    }"
 }
 
 /// What the list of `ai-catalog.json` starts with.
@@ -133,10 +146,10 @@ priv fn catalog_text(site: Site, r: SiteRecord, skills: bool) -> str {
     if r.online && r.mcp.len() > 0 { all.push(card_entry(r)) }
     let origin = r.origin
     let name = docs_name(r.title, origin)
-    all.push(catalog_entry(origin, "docs", name, "${r.title}: all pages", "text/plain", site.full_url(site.route_url("/llms.txt")), "Every page of the documentation, with a line about each and the address of its Markdown."))
-    if skills { all.push(catalog_entry(origin, "skills", name, "${r.title}: skills", "application/json", site.full_url(site.in_root("/$SKILLS_AT/index.json")), "Skills for agents.")) }
+    all.push(offer_text(origin, Offer { id: "docs:$name", title: "${r.title}: all pages", type: "text/plain", url: site.full_url(site.route_url("/llms.txt")), about: "Every page of the documentation, with a line about each and the address of its Markdown." }))
+    if skills { all.push(offer_text(origin, Offer { id: "skills:$name", title: "${r.title}: skills", type: "application/json", url: site.full_url(site.in_root("/$SKILLS_AT/index.json")), about: "Skills for agents." })) }
     for one in site.apis {
-        all.push(catalog_entry(origin, "api", file_slug(one.page), one.title, "application/vnd.oai.openapi+json", site.full_url(site.in_root(one.url)), "The description of the API, as OpenAPI."))
+        all.push(offer_text(origin, Offer { id: "api:${file_slug(one.page)}", title: one.title.clone(), type: "application/vnd.oai.openapi+json", url: site.full_url(site.in_root(one.url)), about: "The description of the API, as OpenAPI." }))
     }
     "{\n  \"specVersion\": \"0.9\",\n  \"host\": {\n    \"displayName\": ${json_text(r.title)},\n    \"identifier\": ${json_text(origin)}\n  },\n$ENTRIES${std.text.join(all, ",\n")}\n  ]\n}\n"
 }
