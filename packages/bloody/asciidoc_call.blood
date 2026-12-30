@@ -72,7 +72,11 @@ priv fn adoc_content(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u6
 /// Reads the block at line `i` as the content of the component at `found`.
 priv fn adoc_called_block(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: u64, to: u64, move m: AdocAttrs, found: u64) -> u64 {
     let name = m.style.clone()
-    let id = adoc_use(mut a, opts, name, found, m, 1, m.title)
+    // What stands after the name of a diagram is a file that Asciidoctor writes, and nothing here.
+    if opts.components[found].fence { m.pos.truncate(1) }
+    let labelled = m.title.len() == 0 && m.pos.len() > 1
+    let label = if labelled { m.pos[1].clone() } else { m.title.clone() }
+    let id = adoc_use(mut a, opts, name, found, m, if labelled { 2 } else { 1 }, label)
     adoc_name_call(mut a, m, id, name == "details")
     if opts.components[found].raw {
         let kind = adoc_fence(adoc_line(src, rows[i]))
@@ -144,7 +148,8 @@ priv fn adoc_part_block(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i:
 priv fn adoc_open_admonition(mut a: Adoc, opts: Options, m: AdocAttrs) -> u64 {
     let tone = adoc_tone(m.style)
     let found = find(opts.components, tone)
-    let own = m.title.clone()
+    let labelled = m.title.len() == 0 && m.pos.len() > 1
+    let own = if labelled { m.pos[1].clone() } else { m.title.clone() }
     let without: Vec<bloody.Attr> = []
     let known = AdocAttrs { id: m.id.clone(), roles: m.roles.clone(), options: m.options.clone(), pos: m.pos.clone(), reftext: m.reftext.clone(), title: own.clone(), line: m.line, list_line: m.list_line }
     for one in m.named {
@@ -156,7 +161,7 @@ priv fn adoc_open_admonition(mut a: Adoc, opts: Options, m: AdocAttrs) -> u64 {
         a.st.out.push_str("<div${adoc_classes(m, "bd-example")}>\n<p><strong>$title</strong></p>\n")
         return a.st.uses.len()
     }
-    let id = adoc_use(mut a, opts, tone, found, known, 1, own)
+    let id = adoc_use(mut a, opts, tone, found, known, if labelled { 2 } else { 1 }, own)
     adoc_name_call(mut a, m, id, false)
     adoc_mark(mut a, 'o', id)
     id
