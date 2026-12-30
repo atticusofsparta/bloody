@@ -1,0 +1,78 @@
+/// One page by itself, without the site that it was in.
+namespace bloody.migrate
+
+/// A page that was moved by itself.
+pub struct OnePage {
+    /// The page as it is written here.
+    pub text: str
+    pub tool: Tool
+    /// What is left to do in it, with the lines there and here.
+    pub left: Vec<Left>
+    /// What was left out because nothing here is like it.
+    pub notes: Vec<str>
+}
+
+/// The tool that the page `text`, from a file called `name`, was likely written for.
+pub fn guess(name: str, text: str) -> Tool {
+    let mdx = name.ends_with(".mdx")
+    for word in ["@theme/", "@docusaurus/", "@site/", "<TabItem", "```mdx-code-block", "sidebar_position:", "sidebar_label:", "npm2yarn", "highlight-next-line"] {
+        if text.contains(word) { return if text.contains("@astrojs/starlight") { .Starlight } else { .Docusaurus } }
+    }
+    for word in ["@astrojs/starlight", "<CardGrid", "<LinkCard", "<Aside", ":::caution["] {
+        if text.contains(word) { return .Starlight }
+    }
+    for word in ["nextra/components", "nextra-theme", "<Tabs.Tab", "<Cards.Card", "<FileTree.", "filename=\""] {
+        if text.contains(word) { return .Nextra }
+    }
+    for word in ["fumadocs-", "<Cards>", "<Accordions", "<TypeTable", "```package-install", "<include", "<Files>", "[!toc]", "<Tabs items="] {
+        if text.contains(word) { return .Fumadocs }
+    }
+    for word in ["<CodeGroup", "<CardGroup", "<AccordionGroup", "<ParamField", "<ResponseField", "<Frame", "sidebarTitle:", "<Snippet", "<Note>", "<Warning>", "<Info>", "<Tip>", "<Check>", "<Expandable", "<Card "] {
+        if text.contains(word) { return .Mintlify }
+    }
+    if text.contains("{% ") { return .GitBook }
+    for word in ["\n!!! ", "\n??? ", "\n???+", "\n=== \"", "--8<--", "hl_lines=", "{ .annotate", "\n[TOC]"] {
+        if "\n$text".contains(word) { return .MkDocs }
+    }
+    for word in ["<script setup", "\n<<< ", "::: code-group", "::: info", "::: tip", "::: warning", "::: danger", "::: details", "<!--@include", "layout: home", "[[toc]]", ":line-numbers", "$$frontmatter"] {
+        if "\n$text".contains(word) { return .VitePress }
+    }
+    if text.contains("\n:::") { return if mdx || text.contains("[") { .Docusaurus } else { .VitePress } }
+    .Other
+}
+
+/// The page `text`, from a file called `name`, as it is written here. What it links to and what it
+/// takes from other files is not known, so links stay as they are.
+pub fn page(name: str, text: str, tool: Tool) -> OnePage {
+    let file = if name.len() > 0 { name.clone() } else { "page.mdx" }
+    let w = new_world(Given.new([], []), tool)
+    let st = new_sheet(file, "/page", "page.md")
+    // MDX is read as such whatever its file is called.
+    st.mdx = file.ends_with(".mdx") || file.ends_with(".mdoc") || tool == .Docusaurus || tool == .Mintlify || has_elements(text)
+    if tool == .VitePress || tool == .MkDocs { st.mdx = false }
+    st.math = text.contains("$$$$") || tool == .Fumadocs && text.contains("$")
+    let made = write_page(w, mut st, PageAt { file, url: "/page", to: "page.md" }, text, false)
+    let notes = st.dropped.clone()
+    if st.math { notes.push("Math: write `\"math\": true` into `bloody.json`") }
+    OnePage { text: made.text, tool, left: made.left, notes }
+}
+
+/// Whether `text` has a component, or an import of one, outside of its code.
+priv fn has_elements(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        let end = line_end(text, at)
+        let row = text[at..end].trim_start()
+        if fence_len(row) > 0 {
+            at = fence_to(text, at + (end - at - row.len())) + 1
+            continue
+        }
+        if row.starts_with("import ") && row.contains("from ") || row.starts_with("export const ") || row.starts_with("{/*") { return true }
+        if row.starts_with("<") {
+            let c = byte_at(row, 1)
+            if c >= 'A' && c <= 'Z' && row.len() > 2 && (is_name_part(row.byte(2)) || row.byte(2) == '>') { return true }
+        }
+        at = end + 1
+    }
+    false
+}
