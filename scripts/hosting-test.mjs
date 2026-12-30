@@ -8,6 +8,9 @@
 //   bloody hosting netlify-redirects > rules/netlify-redirects
 //   node ../scripts/hosting-test.mjs out rules
 //
+// Other functions in the folder `api` of the built site, such as `api/check.mjs`, are asked too: whether the
+// rules let a request through to them, and leave its answer alone.
+//
 // With the address of a `bloody serve` of the same folder after it, every function is asked some hundred
 // questions and has to answer what that does, letter for letter.
 //
@@ -18,7 +21,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const [out, rules, serve] = process.argv.slice(2)
 const live = /^https?:/.test(out ?? '')
@@ -85,6 +88,11 @@ async function vercel() {
         // The function sees the address that was asked for, and the query of the rule with it.
         if (called.search) url.search = `${called.search}&${url.search.slice(1)}`
         const answer = await run.fetch(copied(request, url))
+        return new Response(answer.body, { status: answer.status, headers: [...headers, ...answer.headers] })
+      }
+      const own = /^\/api\/[^_./][^./]*$/.test(called.pathname) && fileAt(`${called.pathname}.mjs`)
+      if (own) {
+        const answer = await (await import(pathToFileURL(own))).default.fetch(copied(request, url))
         return new Response(answer.body, { status: answer.status, headers: [...headers, ...answer.headers] })
       }
       status = rewrite ? (rewrite.statusCode ?? 200) : 404
@@ -207,6 +215,22 @@ async function tryMoves(name, answer, origin) {
     }
   }
   console.log(`hosting-test: ${name}: ${moves.length} addresses that lead elsewhere`)
+}
+
+/** Asks the function behind the tools of bloodydocs.com for what it refuses, which loads nothing. */
+async function tryCheck(name, answer, origin) {
+  const at = `${origin}/api/check`
+  for (const accept of ['*/*', MARKDOWN]) {
+    const plain = await answer(new Request(at, { headers: { accept } }))
+    assert.equal(plain.status, 405, `${name}: /api/check without POST`)
+    const body = JSON.stringify({ test: 'speed', url: 'http://169.254.169.254/' })
+    const refused = await answer(new Request(at, { method: 'POST', headers: { accept, origin, host: new URL(origin).host, 'content-type': 'application/json' }, body }))
+    assert.equal(refused.status, 400, `${name}: /api/check for a private address`)
+    assert.match(refused.headers.get('content-type'), /^application\/json/, `${name}: /api/check`)
+    assert.equal(refused.headers.get('link'), null, `${name}: /api/check has the header of a page`)
+    assert.equal((await refused.json()).error.code, 'private', `${name}: /api/check for a private address`)
+  }
+  console.log(`hosting-test: ${name}: /api/check answers beside the MCP server`)
 }
 
 const HELLO = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'hosting-test', version: '1' } }
@@ -433,7 +457,7 @@ if (live) {
   const pages = ['/']
   for (const at of fs.readdirSync(out, { recursive: true })) {
     const address = `/${at.replaceAll('\\', '/')}`
-    if (!/^\/docs.*\.md$/.test(address) || address.endsWith('/index.md')) continue
+    if (!address.endsWith('.md') || address.endsWith('/index.md') || address.startsWith('/assets/')) continue
     if (fileAt(address.replace(/\.md$/, '/index.html'))) pages.push(address.slice(0, -3))
   }
   assert(pages.length > 1, `${out} has no pages with Markdown`)
@@ -441,6 +465,7 @@ if (live) {
     const answer = await make()
     await tryHost(name, answer, 'https://docs.test', pages)
     await tryMoves(name, answer, 'https://docs.test')
+    if (name === 'vercel' && fileAt('/api/check.mjs')) await tryCheck(name, answer, 'https://docs.test')
     console.log(`hosting-test: ${name}: has ${(await tryAgents(name, answer, 'https://docs.test', record?.root)).join(', ')}`)
     if (serve) await compare(name, answer, serve, record)
   }
