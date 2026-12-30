@@ -2,7 +2,7 @@
 title: Move to Bloody
 description: Bring docs from Docusaurus, Mintlify, Fumadocs, Nextra, Starlight, VitePress, MkDocs or GitBook over with one command, and finish the rest by hand.
 short: Move your docs
-icon: arrow-right
+icon: import
 keywords: [migrate, migration, convert, import, switch]
 ---
 
@@ -20,8 +20,8 @@ Give it the folder of the project, the one with the settings in it:
 
 ```console
 $ bloody migrate my-docs
-bloody: moved 42 pages from Docusaurus to my-docs-bloody. 3 places need a look. MIGRATION.md there lists what is
-left to do, and what is different now. To see the site:
+bloody: moved 42 pages from Docusaurus to my-docs-bloody. 3 places need a look.
+MIGRATION.md there lists what is left to do, and what is different now. To see the site:
 
   cd my-docs-bloody
   bloody check
@@ -33,7 +33,7 @@ It finds out by itself which tool the docs were written for. When it is wrong, s
 ### Read what is left
 
 `MIGRATION.md` in the new folder names every place that needs you, with the file and the line, there and here. In the page, what could not be moved
-stands in a warning with its old code, so nobody publishes it by accident:
+stands in a warning with its old code, where you cannot miss it:
 
 ````md
 :::warning[Not moved: `<PriceTable>`]
