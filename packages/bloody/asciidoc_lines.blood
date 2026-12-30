@@ -1,0 +1,426 @@
+/// The lines of an AsciiDoc page before anything else is read in them: `include::` puts in the lines of
+/// another file, and `ifdef::`, `ifndef::` and `ifeval::` leave lines out.
+///
+/// Files are read when the content is loaded, as those of Markdown pages are. The conditions wait until
+/// the page is rendered, because they ask for attributes that the site gives its pages, and so does
+/// `\include::`, which stands for the line itself.
+namespace bloody.markdown
+
+/// A line of an AsciiDoc text: where it stands there, without the blanks at its end, and its number
+/// in the page.
+@derive(Copy)
+priv struct Row {
+    start: u64
+    end: u64
+    line: u64
+}
+
+/// The kinds of block that stand between two lines that are the same.
+@derive(Copy, Eq)
+priv enum AdocFence {
+    Nothing
+    Comment
+    Example
+    Listing
+    Literal
+    Open
+    Sidebar
+    Table
+    Pass
+    Quote
+    Ticks
+}
+
+/// The block that `line` opens or closes.
+priv fn adoc_fence(line: str) -> AdocFence {
+    let n = line.len()
+    if n < 2 { return .Nothing }
+    let c = line.byte(0)
+    if c == '-' && n == 2 && line.byte(1) == '-' { return .Open }
+    if c == '`' && line.starts_with("```") && !line[3..].contains("`") { return .Ticks }
+    if n < 4 { return .Nothing }
+    if (c == '|' || c == ',' || c == ':' || c == '!') && line.byte(1) == '=' { return if leading(line[1..], '=') == n - 1 { .Table } else { .Nothing } }
+    let kind: AdocFence = match c {
+        '/' => .Comment
+        '=' => .Example
+        '-' => .Listing
+        '.' => .Literal
+        '*' => .Sidebar
+        '+' => .Pass
+        '_' => .Quote
+        _ => return .Nothing
+    }
+    if leading(line, c) == n { kind } else { .Nothing }
+}
+
+/// Whether what stands in the block `kind` is shown as it is written.
+priv fn adoc_is_verbatim(kind: AdocFence) -> bool {
+    kind == .Comment || kind == .Listing || kind == .Literal || kind == .Pass || kind == .Ticks
+}
+
+/// Whether `line` closes the block of `kind` that `opener` opened.
+priv fn adoc_closes(line: str, opener: str, kind: AdocFence) -> bool {
+    if kind == .Ticks { line == "```" } else { line == opener }
+}
+
+/// The lines of `src`.
+priv fn adoc_rows(src: str) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let at: u64 = 0
+    let line: u64 = 0
+    while at < src.len() {
+        let nl = bloody.html.find_or_end(src, "\n", at)
+        let end = nl
+        while end > at && (src.byte(end - 1) == ' ' || src.byte(end - 1) == '\t' || src.byte(end - 1) == '\r') { end -= 1 }
+        line += 1
+        rows.push(Row { start: at, end, line })
+        at = nl + 1
+    }
+    rows
+}
+
+/// A line that asks for something before the page is read.
+priv struct AdocDirective {
+    name: str
+    target: str
+    /// What stands in its brackets, and where in the line that is.
+    text: str
+    text_at: u64
+    /// Written with a `\`, for the line itself.
+    escaped: bool
+}
+
+priv fn adoc_directive(line: str) -> Option<AdocDirective> {
+    if !line.ends_with("]") { return .None }
+    let from: u64 = if line.starts_with("\\") { 1 } else { 0 }
+    let name = ""
+    for one in ["include", "ifdef", "ifndef", "ifeval", "endif"] {
+        if bloody.html.starts_at(line, from, one) && bloody.html.starts_at(line, from + one.len(), "::") { name = one.clone() }
+    }
+    if name.len() == 0 { return .None }
+    let at = from + name.len() + 2
+    let open = bloody.html.find_or_end(line, "[", at)
+    if open >= line.len() { return .None }
+    let target = line[at..open].clone()
+    if target.starts_with(" ") || target.ends_with(" ") || (name == "include" && target.len() == 0) { return .None }
+    .Some(AdocDirective { name, target, text: line[open + 1..line.len() - 1].clone(), text_at: open + 1, escaped: from == 1 })
+}
+
+/// A line that stands for what an include could not do: U+E009, and why.
+priv const ADOC_REPORT: u8 = 0x89
+
+/// The lines around what `leveloffset=` moves: U+E00A with by how much, and U+E00B.
+priv const ADOC_DEEPER: u8 = 0x8A
+priv const ADOC_BACK: u8 = 0x8B
+
+/// The mark of `kind` that `line` starts with, or 0.
+priv fn adoc_line_mark(s: str, at: u64) -> u8 {
+    if at + 2 >= s.len() || s.byte(at) != 0xEE || s.byte(at + 1) != 0x80 { return 0 }
+    let kind = s.byte(at + 2)
+    if kind == ADOC_REPORT || kind == ADOC_DEEPER || kind == ADOC_BACK { kind } else { 0 }
+}
+
+/// A condition that has been opened and not yet closed.
+priv struct AdocWhen {
+    target: str
+    name: str
+    line: u64
+    shown: bool
+}
+
+/// What becomes of a line.
+@derive(Copy, Eq)
+priv enum AdocFate {
+    Shown
+    /// Left out by a condition, or a condition itself.
+    Hidden
+    /// Shown from `from` to `to`: the text of `ifdef::x[text]`, or a line after its `\`.
+    Part
+    /// An `include::` that is to be read.
+    Include
+}
+
+/// Reads lines one after the other and says which of them a page has. It is asked twice, when the files
+/// are put in and when the page is rendered, so it goes by nothing but the lines and the attributes that
+/// the page starts with.
+priv struct AdocGate {
+    attrs: Map<str, str>
+    open: Vec<AdocWhen> = []
+    /// The block that the line is in, when that shows what it holds as it is written.
+    fence: AdocFence = .Nothing
+    opener: str = ""
+    /// Whether the line before was text, in which no attribute is set.
+    prose: bool = false
+    /// The entry whose value goes on in the next line.
+    entry: Option<AdocEntry> = .None
+    /// The part of the line that is shown, and the directive it was read as.
+    from: u64 = 0
+    to: u64 = 0
+    said: AdocDirective
+    remarks: Vec<Remark> = []
+}
+
+priv fn new_gate(attrs: Map<str, str>) -> AdocGate {
+    AdocGate { attrs: attrs.clone(), said: AdocDirective { name: "", target: "", text: "", text_at: 0, escaped: false } }
+}
+
+/// Whether the conditions around it leave the next line in the page.
+priv fn adoc_is_open(g: AdocGate) -> bool { g.open.len() == 0 || g.open[g.open.len() - 1].shown }
+
+/// What becomes of `line`, which is the line `number` of the page.
+priv fn adoc_gate(mut g: AdocGate, line: str, number: u64) -> AdocFate {
+    let shown = adoc_is_open(g)
+    if g.fence != .Comment && adoc_directive(line) is .Some(d) {
+        if d.escaped {
+            g.from = 1
+            g.to = line.len()
+            return if shown { .Part } else { .Hidden }
+        }
+        g.said = d
+        match g.said.name {
+            "include" => return if shown { .Include } else { .Hidden }
+            "endif" => {
+                adoc_end_when(mut g, number)
+                return .Hidden
+            }
+            _ => ()
+        }
+        let holds = shown && adoc_holds(mut g, number)
+        if g.said.name != "ifeval" && g.said.text.len() > 0 {
+            // The text itself stands in the brackets.
+            g.from = g.said.text_at
+            g.to = line.len() - 1
+            return if holds { .Part } else { .Hidden }
+        }
+        g.open.push(AdocWhen { target: g.said.target.clone(), name: g.said.name.clone(), line: number, shown: holds })
+        return .Hidden
+    }
+    if !shown { return .Hidden }
+    if g.entry is .Some(begun) {
+        let entry = AdocEntry { name: begun.name.clone(), unset: begun.unset, value: adoc_with_line(begun.value, line) }
+        if adoc_goes_on(entry.value) {
+            g.entry = .Some(entry)
+        } else {
+            adoc_apply(mut g.attrs, entry)
+            g.entry = .None
+        }
+        return .Shown
+    }
+    if g.fence != .Nothing {
+        if adoc_closes(line, g.opener, g.fence) { g.fence = .Nothing }
+        g.prose = false
+        return .Shown
+    }
+    let kind = adoc_fence(line)
+    if adoc_is_verbatim(kind) {
+        g.fence = kind
+        g.opener = line.clone()
+        return .Shown
+    }
+    if !g.prose && line.starts_with(":") && adoc_entry(line) is .Some(entry) {
+        if adoc_goes_on(entry.value) { g.entry = .Some(entry) } else { adoc_apply(mut g.attrs, entry) }
+        return .Shown
+    }
+    g.prose = line.len() > 0 && !line.starts_with("[") && !line.starts_with("//") && !line.starts_with("= ")
+    .Shown
+}
+
+/// Closes the condition that the `endif::` just read names.
+priv fn adoc_end_when(mut g: AdocGate, number: u64) {
+    let n = g.open.len()
+    if n == 0 {
+        g.remarks.push(Remark { line: number, text: "This `endif::` ends nothing: no condition is open here." })
+        return
+    }
+    let last = g.open[n - 1].target.clone()
+    if g.said.target.len() > 0 && last != g.said.target {
+        g.remarks.push(Remark { line: number, text: "`endif::${g.said.target}[]` stands where `endif::$last[]` should, for the condition on line ${g.open[n - 1].line}." })
+        return
+    }
+    g.open.truncate(n - 1)
+}
+
+/// The lines of the page `src` that its conditions leave in it.
+priv fn adoc_shown_rows(mut a: Adoc, src: str) -> Vec<Row> {
+    let all = adoc_rows(src)
+    if !src.contains("::") && !src.contains("\u{E009}") { return all }
+    let g = new_gate(a.attrs)
+    let out: Vec<Row> = []
+    for row in all {
+        let line: view str = src[row.start..row.end]
+        if adoc_line_mark(line, 0) == ADOC_REPORT {
+            if adoc_is_open(g) { report_at(mut a.st, row.line, line[3..].clone()) }
+            continue
+        }
+        match adoc_gate(mut g, line.to_owned(), row.line) {
+            .Shown => out.push(row)
+            .Hidden => ()
+            .Part => out.push(Row { start: row.start + g.from, end: row.start + g.to, line: row.line })
+            .Include => report_at(mut a.st, row.line, "`include::${g.said.target}[]` was not read: this page was rendered without its files.")
+        }
+    }
+    for one in g.remarks { a.st.warnings.push(one.clone()) }
+    for one in g.open {
+        a.st.warnings.push(Remark { line: one.line, text: "`${one.name}::${one.target}[]` is never closed. End it with `endif::${one.target}[]`." })
+    }
+    out
+}
+
+/// Whether the value of an entry goes on in the line after it.
+priv fn adoc_goes_on(value: str) -> bool { value.ends_with(" \\") || value == "\\" }
+
+/// `value`, which goes on in `line`. A ` +` before the end of the line is a break in it.
+priv fn adoc_with_line(value: str, line: str) -> str {
+    let start = value[0..value.len() - 1].trim_end().clone()
+    start.push(if start.ends_with(" +") || start == "+" { "\n" } else { " " })
+    start.push(line.trim())
+    start
+}
+
+/// Sets or unsets what `entry` says.
+priv fn adoc_apply(mut attrs: Map<str, str>, entry: AdocEntry) {
+    if entry.unset {
+        let _ = attrs.remove(entry.name)
+    } else {
+        attrs.insert(entry.name.clone(), adoc_escape(adoc_fill(attrs, entry.value)))
+    }
+}
+
+/// Whether what the condition just read asks for is so.
+priv fn adoc_holds(mut g: AdocGate, number: u64) -> bool {
+    let name = g.said.name.clone()
+    let target = g.said.target.clone()
+    if name == "ifeval" {
+        let wrong = ""
+        let holds = adoc_eval(g.said.text, g.attrs, mut wrong)
+        if wrong.len() > 0 { g.remarks.push(Remark { line: number, text: "`ifeval::[${g.said.text}]` $wrong. What it holds is left out." }) }
+        return holds
+    }
+    if target.len() == 0 {
+        g.remarks.push(Remark { line: number, text: "`$name::` needs the name of an attribute, such as `$name::draft[]`." })
+        return false
+    }
+    let every = target.contains("+")
+    let some = false
+    let all = true
+    for one in target.split(if every { "+" } else { "," }) {
+        if adoc_is_set(g.attrs, bloody.html.lower(one.trim())) { some = true } else { all = false }
+    }
+    let set = if every { all } else { some }
+    if name == "ifndef" { !set } else { set }
+}
+
+/// One side of a comparison: what it says, and whether it stood in quotes.
+priv struct AdocSide {
+    text: str
+    quoted: bool
+}
+
+/// Reads `a == b`. What is wrong with it is put in `wrong`, as the end of a sentence.
+priv fn adoc_eval(text: str, attrs: Map<str, str>, mut wrong: str) -> bool {
+    let left = ""
+    let right = ""
+    let op = ""
+    let quote: u8 = 0
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if quote > 0 {
+            if c == quote { quote = 0 }
+            i += 1
+            continue
+        }
+        if c == '"' || c == '\'' {
+            quote = c
+            i += 1
+            continue
+        }
+        if c == '&' || c == '|' || c == '(' || c == ')' {
+            wrong = "joins conditions, which is not possible: put one inside another"
+            return false
+        }
+        let two = i + 1 < text.len() && text.byte(i + 1) == '='
+        if (c == '<' || c == '>') || ((c == '=' || c == '!') && two) {
+            if op.len() > 0 {
+                wrong = "compares more than two values"
+                return false
+            }
+            let end = if two { i + 2 } else { i + 1 }
+            left = text[from..i].trim().clone()
+            op = text[i..end].clone()
+            from = end
+            i = end
+            continue
+        }
+        i += 1
+    }
+    if quote > 0 {
+        wrong = "opens a quote and does not close it"
+        return false
+    }
+    if op.len() == 0 {
+        wrong = "compares nothing: write it like `{sectnumlevels} == 3`"
+        return false
+    }
+    right = text[from..].trim().clone()
+    if left.len() == 0 || right.len() == 0 {
+        wrong = "has only one value: write `\"\"` for one that is empty"
+        return false
+    }
+    let l = adoc_side(left, attrs)
+    let r = adoc_side(right, attrs)
+    let numbers = !l.quoted && !r.quoted && adoc_number(l.text) is .Some(_) && adoc_number(r.text) is .Some(_)
+    let order: i64 = 0
+    if numbers {
+        let x = adoc_number(l.text) ?? 0.0
+        let y = adoc_number(r.text) ?? 0.0
+        order = if x < y { -1 } else if x > y { 1 } else { 0 }
+    } else {
+        let l_number = !l.quoted && adoc_number(l.text) is .Some(_)
+        let r_number = !r.quoted && adoc_number(r.text) is .Some(_)
+        if op == "==" { return l.text == r.text }
+        if op == "!=" { return l.text != r.text }
+        // A number and a word have no order.
+        if l_number != r_number { return false }
+        order = match std.text.cmp(l.text, r.text) {
+            .Less => -1
+            .Greater => 1
+            _ => 0
+        }
+    }
+    match op {
+        "==" => order == 0
+        "!=" => order != 0
+        "<" => order < 0
+        "<=" => order <= 0
+        ">" => order > 0
+        _ => order >= 0
+    }
+}
+
+priv fn adoc_side(text: str, attrs: Map<str, str>) -> AdocSide {
+    let n = text.len()
+    let first = text.byte(0)
+    if n >= 2 && (first == '"' || first == '\'') && text.byte(n - 1) == first { return AdocSide { text: adoc_fill(attrs, text[1..n - 1].clone()), quoted: true } }
+    AdocSide { text: adoc_fill(attrs, text).trim().clone(), quoted: false }
+}
+
+/// `text` as a number: digits with one dot at most between them, and a `-` before.
+priv fn adoc_number(text: str) -> Option<f64> {
+    let digits = text[if text.starts_with("-") { 1 } else { 0 }..].clone()
+    let dot = bloody.html.find_or_end(digits, ".", 0)
+    let whole = digits[0..dot].clone()
+    let part = if dot < digits.len() { digits[dot + 1..].clone() } else { "0" }
+    if whole.len() == 0 || whole.len() > 15 || part.len() == 0 || part.len() > 15 { return .None }
+    for i in 0..whole.len() { if !is_digit(whole.byte(i)) { return .None } }
+    for i in 0..part.len() { if !is_digit(part.byte(i)) { return .None } }
+    let value: f64 = 0.0
+    for i in 0..whole.len() { value = value * 10.0 + (whole.byte(i) - '0').to_f64() }
+    let unit: f64 = 0.1
+    for i in 0..part.len() {
+        value += unit * (part.byte(i) - '0').to_f64()
+        unit = unit / 10.0
+    }
+    .Some(if text.starts_with("-") { 0.0 - value } else { value })
+}
