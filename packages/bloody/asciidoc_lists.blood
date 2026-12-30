@@ -331,12 +331,13 @@ priv fn adoc_next_item(src: str, rows: Vec<Row>, i: u64, to: u64, item: AdocItem
 
 /// Writes the text of an item and the blocks after it, as the content of its element.
 priv fn adoc_item_body(mut a: Adoc, opts: Options, src: str, inner: Vec<Row>, used: u64, before: str, text: str, line: u64) {
-    let loose = adoc_is_loose(src, inner, used)
-    if loose && text.len() + before.len() > 0 { a.st.out.push_str("<p>") }
-    a.st.out.push_str(before)
     let html = adoc_words_of(mut a, opts, text, line)
+    // `{empty}` stands for the text of an item that starts with a block.
+    let loose = html.len() + before.len() > 0 && adoc_is_loose(src, inner, used)
+    if loose { a.st.out.push_str("<p>") }
+    a.st.out.push_str(before)
     a.st.out.push_str(html)
-    if loose && text.len() + before.len() > 0 { a.st.out.push_str("</p>") }
+    if loose { a.st.out.push_str("</p>") }
     if used >= inner.len() { return }
     a.st.out.push_byte('\n')
     adoc_blocks(mut a, opts, src, inner, used, inner.len(), .Item)
