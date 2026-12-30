@@ -340,6 +340,7 @@ priv fn adoc_put_tags(mut x: AdocExpand, text: str, place: u64, first: u64, list
             wants.push(want)
         }
     }
+    if all is .Some(false) && every is .None && wants.len() > 0 && !wants[0] { every = .Some(true) }
     // The lines outside of all tags are wanted when the list starts by taking something away.
     let base = all ?? (if every is .Some(want) && every_first { !want } else { wants.len() > 0 && !wants[0] })
     let lines = text.split("\n")
@@ -359,6 +360,8 @@ priv fn adoc_put_tags(mut x: AdocExpand, text: str, place: u64, first: u64, list
         wanted.push(false)
         found.insert(tag.clone())
         if opens {
+            // A tag that nobody asks about is a line that is left out, and no more.
+            if !names.contains(tag) && every is .None { continue }
             let now = if states.len() > 0 { states[states.len() - 1] } else { base }
             let state = now
             if every is .Some(want) { state = want }
