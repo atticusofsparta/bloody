@@ -57,13 +57,39 @@ pub fn tools_routes() -> Vec<bloody.Route> {
         title: "Free tools for documentation sites",
         description: "Test the speed of your docs, check them for search engines, and see what coding agents find. For every docs tool, free and without sign-up.",
         render: site.tools_page,
+        markdown: .Some(site.checkers_told),
+        updated: TOLD_ON.clone(),
     }, bloody.Route {
-        url: all[0].url.clone(), title: all[0].title.clone(), description: all[0].description.clone(), render: site.speed_page,
+        render: site.speed_page, markdown: .Some(site.speed_told), ..checker_route(all[0])
     }, bloody.Route {
-        url: all[1].url.clone(), title: all[1].title.clone(), description: all[1].description.clone(), render: site.seo_page,
+        render: site.seo_page, markdown: .Some(site.seo_told), ..checker_route(all[1])
     }, bloody.Route {
-        url: all[2].url.clone(), title: all[2].title.clone(), description: all[2].description.clone(), render: site.agents_page,
+        render: site.agents_page, markdown: .Some(site.agents_told), ..checker_route(all[2])
     }]
+}
+
+/// What the pages of all tools have in common.
+priv fn checker_route(t: Checker) -> bloody.Route {
+    bloody.Route {
+        url: t.url.clone(), title: t.title.clone(), description: t.description.clone(), render: site.tools_page, updated: TOLD_ON.clone(),
+        structured_data: way_to("Tools", "/tools", t.name),
+    }
+}
+
+pub fn speed_told(_site: bloody.Site, _src: bloody.Source) -> str { checker_told(0) }
+pub fn seo_told(_site: bloody.Site, _src: bloody.Source) -> str { checker_told(1) }
+pub fn agents_told(_site: bloody.Site, _src: bloody.Source) -> str { checker_told(2) }
+
+priv fn checker_told(at: u64) -> str {
+    let t = checkers()[at].clone()
+    "${t.about}\n\n${t.text}$PRIVATE_TEXT"
+}
+
+/// The overview in Markdown.
+pub fn checkers_told(site: bloody.Site, _src: bloody.Source) -> str {
+    let out = "They work for every docs site, whatever it is made with.\n\n"
+    for one in checkers_listed(site, "") { out.push("- [${one.0}](${one.1}): ${one.2}\n") }
+    "$out\n$ROBOT_TEXT"
 }
 
 pub fn speed_page(site: bloody.Site, _src: bloody.Source) -> str { tool_page(site, 0) }
@@ -127,21 +153,27 @@ priv fn tool_page(site: bloody.Site, at: u64) -> str {
     out.to_str() ?? ""
 }
 
-/// The list of all tools without the one at `here`. Tools that lie in other files, such as the one that moves docs
-/// to Bloody, are in it as soon as the site has a route for them.
-priv fn push_tools(mut out: std.bytes.Bytes, site: bloody.Site, here: str) {
-    let root = bloody.html.escape(site.root)
+/// All tools without the one at `here`: the name, the address and what a reader learns there. Tools that lie in
+/// other files, such as the one that moves docs to Bloody, are in it as soon as the site has a route for them.
+priv fn checkers_listed(site: bloody.Site, here: str) -> Vec<(str, str, str)> {
     let own = checkers()
-    out.push_str("<ul class=\"bd-t-list\">\n")
+    let out: Vec<(str, str, str)> = []
     for t in own {
-        if t.url != here { push_row(mut out, "$root${t.url}", t.name, t.about) }
+        if t.url != here { out.push((t.name.clone(), t.url.clone(), t.about.clone())) }
     }
     for r in site.routes {
         let known = r.url == "/tools" || r.url == here
         for t in own { if t.url == r.url { known = true } }
         if known || !(r.url.starts_with("/tools/") || r.url == "/templates") { continue }
-        push_row(mut out, "$root${bloody.html.escape(r.url)}", r.title, r.description)
+        out.push((r.title.clone(), r.url.clone(), r.description.clone()))
     }
+    out
+}
+
+priv fn push_tools(mut out: std.bytes.Bytes, site: bloody.Site, here: str) {
+    let root = bloody.html.escape(site.root)
+    out.push_str("<ul class=\"bd-t-list\">\n")
+    for one in checkers_listed(site, here) { push_row(mut out, "$root${bloody.html.escape(one.1)}", one.0, one.2) }
     out.push_str("</ul>\n")
 }
 

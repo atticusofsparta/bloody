@@ -38,6 +38,7 @@ pub fn compared(key: str, own: Compared) -> Written {
         lead: own.lead.clone(),
         under: "Alternatives",
         under_url: "/alternatives",
+        updated: CHECKED_ON.clone(),
         note: "What this page says about [$name]($address) was checked on $CHECKED in its own docs, price page, license or repository. If something has changed since, [tell us](https://github.com/madster456/bloody/issues).",
         text: "$text$moving\n## Other comparisons\n\n::others{tool=$key}\n\nOr see [all of them in one table](/alternatives), and [which open-source generators there are](/open-source-documentation-generators).\n",
     }
@@ -50,6 +51,7 @@ pub fn alternatives_page() -> Written {
         description: "Bloody next to Fumadocs, Mintlify, Docusaurus, Starlight, VitePress, Nextra, Material for MkDocs, GitBook and ReadMe: features, licenses and prices.",
         heading: "Bloody next to other docs tools",
         lead: "Which tool fits your docs depends on who writes them, what a page has to hold, and who should run the site. Each page here says when Bloody is the better choice, and when the other one is.",
+        updated: CHECKED_ON.clone(),
         note: "Checked on $CHECKED in the docs, price pages, licenses and repositories of each tool. If something is wrong, [tell us](https://github.com/madster456/bloody/issues).",
         // 0.3.1: the MCP server for static hosts, in "When Bloody fits"
         text: r#"## The tools
@@ -82,26 +84,30 @@ These are tools that make a site from pages you write. [The overview of open-sou
 }
 
 pub fn draw_alternatives(site: bloody.Site, src: bloody.Source) -> str { written_html(site, src, alternatives_page()) }
+pub fn tell_alternatives(site: bloody.Site, _src: bloody.Source) -> str { written_told(site, alternatives_page()) }
 
-priv fn written_route(page: Written, render: fn(bloody.Site, bloody.Source) -> str) -> bloody.Route {
-    bloody.Route { url: page.url.clone(), title: page.title.clone(), description: page.description.clone(), render }
+priv fn written_route(page: Written, render: fn(bloody.Site, bloody.Source) -> str, tell: fn(bloody.Site, bloody.Source) -> str) -> bloody.Route {
+    bloody.Route {
+        url: page.url.clone(), title: page.title.clone(), description: page.description.clone(), render, markdown: .Some(tell), updated: page.updated.clone(),
+        structured_data: if page.under.len() > 0 { way_to(page.under, page.under_url, page.heading) } else { "" },
+    }
 }
 
 /// The routes of all pages of text, for `Site.routes`.
 pub fn written_routes() -> Vec<bloody.Route> {
     [
-        written_route(alternatives_page(), site.draw_alternatives),
-        written_route(fumadocs_page(), site.draw_fumadocs),
-        written_route(mintlify_page(), site.draw_mintlify),
-        written_route(docusaurus_page(), site.draw_docusaurus),
-        written_route(starlight_page(), site.draw_starlight),
-        written_route(vitepress_page(), site.draw_vitepress),
-        written_route(nextra_page(), site.draw_nextra),
-        written_route(mkdocs_material_page(), site.draw_mkdocs_material),
-        written_route(gitbook_page(), site.draw_gitbook),
-        written_route(readme_page(), site.draw_readme),
-        written_route(static_site_page(), site.draw_static_site),
-        written_route(blood_docs_page(), site.draw_blood_docs),
-        written_route(generators_page(), site.draw_generators),
+        written_route(alternatives_page(), site.draw_alternatives, site.tell_alternatives),
+        written_route(fumadocs_page(), site.draw_fumadocs, site.tell_fumadocs),
+        written_route(mintlify_page(), site.draw_mintlify, site.tell_mintlify),
+        written_route(docusaurus_page(), site.draw_docusaurus, site.tell_docusaurus),
+        written_route(starlight_page(), site.draw_starlight, site.tell_starlight),
+        written_route(vitepress_page(), site.draw_vitepress, site.tell_vitepress),
+        written_route(nextra_page(), site.draw_nextra, site.tell_nextra),
+        written_route(mkdocs_material_page(), site.draw_mkdocs_material, site.tell_mkdocs_material),
+        written_route(gitbook_page(), site.draw_gitbook, site.tell_gitbook),
+        written_route(readme_page(), site.draw_readme, site.tell_readme),
+        written_route(static_site_page(), site.draw_static_site, site.tell_static_site),
+        written_route(blood_docs_page(), site.draw_blood_docs, site.tell_blood_docs),
+        written_route(generators_page(), site.draw_generators, site.tell_generators),
     ]
 }
