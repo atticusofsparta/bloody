@@ -130,6 +130,14 @@ test('seo: what is wrong is found', async () => {
   assert.equal(of('list').level, 'fix');
 });
 
+test('seo: a title that is too general, too short or too long', async () => {
+  const about = async (title) => (await run(seo, sent({ 'docs.example.com': { '/docs/install': { body: page('/docs/install', 'x').replace(/<title>[^<]*/, '<title>' + title) } } }))).of('title');
+  assert.equal((await about('Getting started')).level, 'fix');
+  assert.match((await about('Shelter')).title, /only "Shelter"/);
+  assert.match((await about('Install Shelter on every system that it runs on, and keep it up to date')).title, /cut off/);
+  assert.equal(await about('Install the Shelter command line'), undefined);
+});
+
 test('seo: robots.txt keeps the check from links it does not want followed', async () => {
   const sites = good();
   sites['docs.example.com']['/robots.txt'].body = 'User-agent: BloodyDocsTools\nDisallow: /docs/use\n';

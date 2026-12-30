@@ -88,7 +88,7 @@ async function load(visit, file) {
 const packed = (body) => zlib.gzipSync(body, { level: 6 }).length;
 const NAMES = { html: 'HTML', css: 'CSS', js: 'JavaScript', font: 'Typefaces', image: 'Pictures', other: 'Other' };
 
-export async function speed(visit, url, say, { place = '' } = {}) {
+export async function speed(visit, url, say) {
   say({ step: 'Loading the page' });
   const { answer, page, hops, host } = await loadPage(visit, url);
   const html = { kind: 'html', url: answer.url, sent: answer.sent, size: answer.size, encoding: answer.encoding, headers: answer.headers, body: answer.body };
@@ -97,7 +97,7 @@ export async function speed(visit, url, say, { place = '' } = {}) {
   const facts = (more = {}) => {
     const sum = (name) => files.reduce((n, f) => n + (f[name] ?? 0), 0);
     say({
-      id: 'facts', kind: 'facts', address: answer.url, place,
+      id: 'facts', kind: 'facts', address: answer.url,
       list: [
         { name: 'Answer', value: time(answer.time.wait), note: 'until the first byte' },
         { name: 'Sent', value: kilo(sum('sent')), note: `${kilo(sum('size'))} unpacked` },
@@ -154,12 +154,12 @@ export async function speed(visit, url, say, { place = '' } = {}) {
 
   const good = reportFindings(say, judge({ answer, page, hops, host, files, html, faces, speaks, again, text, rules }));
   say({ id: 'made', kind: 'sizes', title: 'What the page is made of', rows: Object.entries(NAMES).map(([kind, name]) => {
-    const some = files.filter((f) => f.kind === kind);
+    const some = files.filter((f) => f.kind === kind && !f.missing);
     return { name, files: some.length, sent: some.reduce((n, f) => n + f.sent, 0), size: some.reduce((n, f) => n + f.size, 0) };
   }).filter((r) => r.files), note: madeOf({ page, faces, files, left }) });
   const wait = phone({ answer, page, hops, files, speaks });
   say({ id: 'phone', kind: 'waits', title: 'Before a phone with a weak signal shows anything', total: `At least ${time(wait.total)}`, rows: wait.rows, note: `This is arithmetic and not a measurement: ${PHONE.trip} ms for each trip to the server and back, and ${kilo(PHONE.rate * 1000)} a second, which is what Lighthouse assumes for a slow phone. The time to draw the page comes on top.` });
-  const large = files.filter((f) => f.sent > 0).sort((a, b) => b.sent - a.sent).slice(0, 10);
+  const large = files.filter((f) => f.sent > 0 && !f.missing).sort((a, b) => b.sent - a.sent).slice(0, 10);
   say({ id: 'large', kind: 'table', title: 'The largest files', columns: ['File', 'Kind', 'Sent', 'Unpacked', 'Kept for'], rows: large.map((f) => [short(f.url, host), NAMES[f.kind], kilo(f.sent), kilo(f.size), kept(f.headers)]) });
   const t = answer.time;
   say({ id: 'answer', kind: 'table', title: 'How the answer came', columns: ['Step', 'Time'], rows: [
@@ -184,7 +184,7 @@ async function askAgain(visit, answer) {
 
 function kept(headers) {
   const seconds = keptFor(headers);
-  if (!seconds) return 'asks each time';
+  if (!seconds) return 'no time';
   if (seconds > 31000000) return 'a year';
   const [n, name] = seconds >= 86400 ? [Math.round(seconds / 86400), 'day'] : seconds >= 3600 ? [Math.round(seconds / 3600), 'hour'] : seconds >= 60 ? [Math.round(seconds / 60), 'minute'] : [Math.round(seconds), 'second'];
   return `${count(n)} ${name}${n === 1 ? '' : 's'}`;
