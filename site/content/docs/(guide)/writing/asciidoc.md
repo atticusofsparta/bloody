@@ -49,7 +49,7 @@ The document header sets what [the lines at the top](./pages.md#the-lines-at-the
 An attribute without a value is `true`. Front matter between two `---` lines may stand above the title as well, and what it sets counts
 before the header.
 
-[Variables of the site](./includes.md#variables) are attributes in every page: with `version` among `Site.vars`, `{version}` is its value,
+[Variables of the site](./includes.md#variables) are attributes in every page: with `version` among the site's `vars`, `{version}` is its value,
 and `ifdef::version[]` holds.
 
 ## Links and pictures
@@ -94,7 +94,7 @@ Then open a new terminal.
 | `:::tip[Try it]` | `.Try it` and `[TIP]` above a block |
 | `:::details[More]` | `.More` and `[%collapsible]` above a block |
 | `:::name[Label](address){key=value flag}` | `[name%flag,Label,link=address,key=value]` above a block |
-| `::tab[Label]`, a part of a component | `[tab,Label]` above a block. A list of `Label:: text` in the component makes one part of each entry |
+| `::tab[Label]`, a part of a component | `[tab,Label]` above a block. A list of `Label:: text` in the component makes one part of each entry, unless a style such as `[horizontal]` stands above it |
 | `:::steps` | `[steps]` above a numbered list, or above a block with headings |
 | `::github[owner/name]`, a component on its own | `github::owner/name[]` |
 | `:badge[New]{tone=tip}`, in a line | `badge:[New,tone=tip]` |
