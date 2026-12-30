@@ -1,0 +1,315 @@
+/// The script of `/tools/migrate`. It hands files to a thread that has the engine, which starts when somebody first
+/// uses the page, and shows what comes back. Old pages can hold anything, so theirs is only ever text here, and
+/// the new page is drawn in a frame that can reach neither this page nor its address.
+namespace site
+
+pub const MIGRATE_SCRIPT: str = r#"(function () {
+  'use strict';
+  var desk = document.querySelector('.bd-m-desk'), root = document.documentElement;
+  if (!desk) return;
+  function find(sel) { return desk.querySelector(sel); }
+  function all(sel, el) { return Array.prototype.slice.call((el || desk).querySelectorAll(sel)); }
+  var tool = find('select'), page = find('textarea'), said = find('.bd-m-said'), list = find('.bd-m-pages'), stage = find('.bd-m-frame');
+  var empty = find('.bd-m-empty'), code = find('.bd-m-code'), left = find('.bd-m-left'), over = find('[data-do="over"]'), copy = find('[data-do="copy"]'), save = find('[data-do="save"]');
+  var files = document.querySelector('.bd-m').dataset.files, tabs = all('[data-show]');
+  // `made` is what came of a page or of a project, `at` the address that is shown, and `turn` counts the changes
+  // `chosen` says that the reader named the tool, and not the link that led here
+  var chosen = false, made = null, whole = false, pages = [], at = '', view = 'page', turn = 0, text = '', scrolled = 0, SKIP = /^(?:node_modules|\.git|\.next|\.docusaurus|\.astro|\.source|\.turbo|\.vercel|\.cache|\.venv|venv|__pycache__)$/;
+  if (!window.WebAssembly || !window.Worker || !window.DecompressionStream) {
+    say('Your browser is too old for this tool. The program does the same: bloody migrate my-docs', true);
+    all('button, textarea, select').forEach(function (el) { el.disabled = true; });
+    return;
+  }
+
+  // The thread
+  var thread = null, waiting = {}, asked = 0;
+  function ask(job, more) {
+    if (!thread) {
+      thread = new Worker(files + 'worker.js');
+      thread.onmessage = function (e) {
+        var wait = waiting[e.data.id];
+        delete waiting[e.data.id];
+        if (e.data.failed) wait[1](new Error(e.data.failed)); else wait[0](e.data.answer);
+      };
+      thread.onerror = function () {
+        var lost = waiting;
+        waiting = {}; thread = null;
+        Object.keys(lost).forEach(function (id) { lost[id][1](new Error('The tool could not start. Check your connection, then try again.')); });
+      };
+      ask('start', { url: files + 'engine.wasm' }).catch(function () { if (thread) thread.terminate(); thread = null; });
+    }
+    var id = ++asked, what = Object.assign({ id: id, job: job }, more);
+    return new Promise(function (good, bad) { waiting[id] = [good, bad]; thread.postMessage(what); });
+  }
+
+  // Words
+  function el(name, cls, words) {
+    var node = document.createElement(name);
+    if (cls) node.className = cls;
+    if (words !== undefined) node.textContent = words;
+    return node;
+  }
+  function say(words, bad) { said.textContent = words; if (bad) said.dataset.bad = ''; else delete said.dataset.bad; }
+  function count(n, one, more) { return n + ' ' + (n === 1 ? one : more || one + 's'); }
+  // Words with `code` in them
+  function coded(node, words) {
+    words.split('`').forEach(function (part, i) { if (part) node.append(i % 2 ? el('code', '', part) : part); });
+    return node;
+  }
+  function name() { return made.name === 'Markdown' ? 'Markdown' : made.name; }
+  function dark() { return root.dataset.theme ? root.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; }
+
+  // What is shown on the right
+  function show(which) {
+    view = which;
+    tabs.forEach(function (b) { b.disabled = !made; b.setAttribute('aria-pressed', String(b.dataset.show === which)); });
+    empty.hidden = !!made;
+    stage.hidden = !made || which !== 'page';
+    code.hidden = !made || which !== 'text';
+    left.hidden = !made || which !== 'left';
+    copy.disabled = !made;
+    copy.hidden = which === 'left';
+    save.disabled = !made;
+    var n = made ? made.left.length + (made.lost ? made.lost.length : 0) : 0;
+    tabs[2].textContent = n ? 'To do ' + n : 'To do';
+  }
+  function draw(url, hash, y) {
+    var mine = ++turn;
+    return ask('show', { url: url, hash: hash || '', y: y || 0, dark: dark(), alone: !whole }).then(function (r) {
+      if (mine !== turn) return;
+      if (at !== r.url) scrolled = 0;
+      at = r.url;
+      // The new frame lies over the old one once it is there, so nothing blinks.
+      var next = el('iframe'), old = all('iframe', stage);
+      next.setAttribute('sandbox', 'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+      next.title = 'Preview of the new page';
+      next.style.visibility = 'hidden';
+      next.onload = function () { next.style.visibility = ''; old.forEach(function (f) { f.remove(); }); };
+      next.srcdoc = r.html;
+      stage.append(next);
+      mark();
+      return write();
+    });
+  }
+  function current() { return pages.filter(function (p) { return p.url === at; })[0]; }
+  function write(line) {
+    var here = current();
+    return (whole ? (here ? ask('file', { path: here.file }) : Promise.resolve('')) : Promise.resolve(made.text)).then(function (words) {
+      text = words;
+      var marks = {}, body = code.firstChild;
+      made.left.forEach(function (one) { if (one.toLine && (!whole || here && one.to === here.file)) marks[one.toLine] = one.what; });
+      body.replaceChildren.apply(body, words.replace(/\n$/, '').split('\n').map(function (row, i) {
+        var node = el('span', marks[i + 1] ? 'bd-m-mark' : '', row);
+        if (marks[i + 1]) node.title = marks[i + 1].replace(/`/g, '');
+        return node;
+      }));
+      if (line) { var to = body.children[line - 1]; if (to) code.scrollTop = to.offsetTop - code.clientHeight / 3; }
+    });
+  }
+
+  // The list of pages
+  function mark() {
+    all('button', list).forEach(function (b) {
+      if (b.dataset.url === at) { b.setAttribute('aria-current', 'page'); var r = b.offsetTop - list.offsetTop; if (r < list.scrollTop || r > list.scrollTop + list.clientHeight - 40) list.scrollTop = r - list.clientHeight / 2; } else b.removeAttribute('aria-current');
+    });
+  }
+  function fill() {
+    var n = {}, same = {}, ul = list.firstChild;
+    made.left.forEach(function (one) { n[one.to] = (n[one.to] || 0) + 1; });
+    pages.forEach(function (p) { same[p.title] = (same[p.title] || 0) + 1; });
+    ul.replaceChildren.apply(ul, pages.map(function (p) {
+      var item = el('li'), b = el('button');
+      b.type = 'button'; b.dataset.url = p.url;
+      b.title = p.url;
+      b.append(el('span', '', p.title));
+      if (n[p.file]) b.append(el('span', '', n[p.file] + ' to do'));
+      // Pages of the same name, in two versions say, are told apart by their addresses.
+      else if (same[p.title] > 1) b.append(el('span', '', p.url));
+      item.append(b);
+      return item;
+    }));
+  }
+
+  // What is left to do
+  function rows(places, open) {
+    var ul = el('ul');
+    places.forEach(function (one) {
+      var item = el('li'), near = open && one.to && (!whole || pages.some(function (p) { return p.file === one.to; })), box = el(near ? 'button' : 'div');
+      coded(box.appendChild(el('span')), one.what);
+      if (one.to && whole) box.append(el('small', '', one.to + (one.toLine ? ':' + one.toLine : '')));
+      else if (one.file && whole) box.append(el('small', '', one.file + (one.line ? ':' + one.line : '') + ' in the old project'));
+      else if (one.toLine) box.append(el('small', '', 'line ' + one.toLine));
+      if (near) { box.type = 'button'; box.onclick = function () { go(one); }; }
+      item.append(box);
+      ul.append(item);
+    });
+    return ul;
+  }
+  function go(one) {
+    show('text');
+    var p = whole && pages.filter(function (p) { return p.file === one.to; })[0];
+    (p && p.url !== at ? draw(p.url) : Promise.resolve()).then(function () { return write(one.toLine); }).then(function () { code.focus({ preventScroll: true }); }, fail);
+  }
+  function todo() {
+    left.replaceChildren();
+    var lost = made.lost || [], notes = made.notes || [];
+    if (!made.left.length && !lost.length) left.append(el('h2', '', 'Nothing is left to do'), el('p', '', whole ? 'Every page was moved with all that is in it. What is different now is listed in MIGRATION.md, which is in the download.' : 'All of the page was moved.'));
+    if (made.left.length) left.append(el('h2', '', count(made.left.length, 'place') + (made.left.length === 1 ? ' needs' : ' need') + ' a look'), el('p', '', made.left.some(function (one) { return one.to; }) ? 'What has no counterpart here is still in the page and marked, so nothing is lost.' : 'It is in the old settings. Write it into bloody.json yourself, if you still need it.'), rows(made.left.slice(0, 500), true));
+    if (made.left.length > 500) left.append(el('p', '', 'The other ' + (made.left.length - 500) + ' are in MIGRATION.md.'));
+    if (lost.length) left.append(el('h2', '', count(lost.length, 'link') + (lost.length === 1 ? ' leads' : ' lead') + ' nowhere'), el('p', '', 'They did so before too, or lead to a part of the project that is not here.'), rows(lost.slice(0, 200), true));
+    if (notes.length) { left.append(el('h2', '', 'Left out')); var ul = el('ul'); notes.forEach(function (words) { var item = el('li'); item.append(coded(el('div'), words)); ul.append(item); }); left.append(ul); }
+  }
+
+  // A page
+  var timer = 0;
+  function convert() {
+    clearTimeout(timer);
+    if (!page.value.trim()) { made = null; turn++; at = ''; stage.replaceChildren(); say(''); show('page'); return; }
+    var mine = ++turn, first = !thread;
+    if (first) say('Loading the engine');
+    ask('page', { name: 'page.mdx', text: page.value, tool: tool.value }).then(function (r) {
+      if (mine !== turn) return;
+      made = r;
+      say(tool.value ? '' : 'Read as ' + name());
+      todo(); show(view);
+      return draw('/docs', '', scrolled);
+    }).catch(fail);
+  }
+  page.addEventListener('input', function () { clearTimeout(timer); timer = setTimeout(convert, 250); });
+
+  // A project
+  function project(what) {
+    var mine = ++turn;
+    clearTimeout(timer);
+    say(what.job === 'move' ? 'Moving the pages' : thread ? 'Reading the files' : 'Loading the engine and reading the files');
+    desk.setAttribute('aria-busy', 'true');
+    return ask(what.job, what).then(function (r) {
+      if (mine !== turn) return;
+      if (!r.pages) throw new Error('There are no pages in Markdown in it. Open the folder that has the docs and their settings in it.');
+      made = r; whole = true;
+      return ask('pages').then(function (found) {
+        if (mine !== turn) return;
+        pages = found;
+        desk.dataset.view = 'site';
+        page.hidden = find('.bd-m-old .bd-m-row').hidden = true;
+        list.hidden = over.hidden = false;
+        save.textContent = 'Download the site';
+        say(name() + ', ' + count(r.pages, 'page') + '. ' + (r.left.length ? count(r.left.length, 'place') + (r.left.length === 1 ? ' needs' : ' need') + ' a look.' : 'All of it was moved.'));
+        fill(); todo(); show('page');
+        // The first page is the one with the shortest address, such as `/` or `/docs`.
+        return draw(pages.reduce(function (a, p) { return p.url.length < a.length ? p.url : a; }, pages.length ? pages[0].url : '/'));
+      });
+    }).catch(function (e) { if (mine === turn || !made) fail(e); }).then(function () { desk.removeAttribute('aria-busy'); });
+  }
+  function fail(e) { say(e.message, true); }
+  function restart() {
+    turn++; made = null; whole = false; pages = []; at = ''; text = ''; scrolled = 0;
+    stage.replaceChildren(); page.value = ''; page.hidden = find('.bd-m-old .bd-m-row').hidden = false; list.hidden = over.hidden = true;
+    desk.dataset.view = 'page'; save.textContent = 'Download'; say(''); show('page'); page.focus();
+  }
+  function listed(found) {
+    function open(more) { if (!chosen) tool.value = ''; return project(Object.assign({ job: 'open', tool: tool.value }, more)); }
+    if (found.length === 1 && /\.zip$/i.test(found[0][0])) return open({ zip: found[0][1] });
+    if (found.length === 1 && /\.(?:mdx?|markdown|mdoc|txt)$/i.test(found[0][0])) return found[0][1].text().then(function (words) { if (whole) restart(); page.value = words; convert(); });
+    if (!found.length) return say('There are no files in it.', true);
+    return open({ list: found });
+  }
+  function pick(folder) {
+    var input = el('input');
+    input.type = 'file';
+    if (folder) input.webkitdirectory = true; else input.accept = '.zip,.md,.mdx';
+    input.onchange = function () {
+      listed(Array.prototype.map.call(input.files, function (f) { return [f.webkitRelativePath || f.name, f]; }).filter(function (f) { return !f[0].split('/').some(function (part) { return SKIP.test(part); }); }));
+    };
+    input.click();
+  }
+
+  // Dropped files. A folder is read here, without what no docs are in.
+  function walk(entry, path, out) {
+    return new Promise(function (good, bad) {
+      if (entry.isFile) return entry.file(function (f) { out.push([path + entry.name, f]); good(); }, good);
+      if (SKIP.test(entry.name)) return good();
+      var reader = entry.createReader(), inner = [];
+      (function more() {
+        reader.readEntries(function (some) {
+          if (!some.length) return inner.reduce(function (before, one) { return before.then(function () { return walk(one, path + entry.name + '/', out); }); }, Promise.resolve()).then(good, bad);
+          inner = inner.concat(Array.prototype.slice.call(some));
+          more();
+        }, bad);
+      })();
+    });
+  }
+  // While files are over the page, the frame lets them through to the desk.
+  var held = 0;
+  function hold(e) {
+    if (Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') < 0) return;
+    clearTimeout(held);
+    held = setTimeout(function () { delete desk.dataset.held; delete desk.dataset.drop; }, 700);
+    desk.dataset.held = '';
+    if (desk.contains(e.target)) { e.preventDefault(); desk.dataset.drop = ''; } else delete desk.dataset.drop;
+  }
+  addEventListener('dragenter', hold);
+  addEventListener('dragover', hold);
+  desk.addEventListener('drop', function (e) {
+    if (!('drop' in desk.dataset)) return;
+    e.preventDefault();
+    delete desk.dataset.drop;
+    var entries = Array.prototype.map.call(e.dataTransfer.items, function (i) { return i.webkitGetAsEntry && i.webkitGetAsEntry(); }).filter(Boolean), out = [];
+    say('Reading the files');
+    if (!entries.length) out = Array.prototype.map.call(e.dataTransfer.files, function (f) { return [f.name, f]; });
+    Promise.all(entries.map(function (one) { return walk(one, '', out); })).then(function () { return listed(out); }).catch(fail);
+  });
+
+  // Saving
+  function give(blob, called) {
+    var a = el('a');
+    a.href = URL.createObjectURL(blob); a.download = called;
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+  }
+  function download() {
+    if (!whole) return give(new Blob([made.text], { type: 'text/markdown' }), 'page.md');
+    var called = ((made.title || 'docs').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'docs') + '-bloody.zip';
+    save.disabled = true;
+    ask('pack').then(function (zip) { give(zip, called); say('Unpack ' + called + ', and run bloody dev in it to see the site.'); }).catch(fail).then(function () { save.disabled = !made; });
+  }
+  function example() {
+    fetch(files + 'examples.json').then(function (r) { if (!r.ok) throw new Error('The example did not load.'); return r.json(); }).then(function (some) {
+      if (!tool.value || !some[tool.value]) tool.value = 'docusaurus';
+      page.value = some[tool.value];
+      convert();
+    }).catch(fail);
+  }
+  var acts = {
+    folder: function () { pick(true); },
+    zip: function () { pick(false); },
+    'try': example,
+    over: restart,
+    save: download,
+    copy: function () { navigator.clipboard.writeText(text || (made && made.text) || '').then(function () { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy'; }, 1500); }, function () { fail(new Error('The browser did not allow it. Select the text under Markdown and copy it there.')); }); }
+  };
+  desk.addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.do) acts[b.dataset.do]();
+    else if (b.dataset.show) show(b.dataset.show);
+    else if (b.dataset.url) { if (view === 'left') show('page'); draw(b.dataset.url).catch(fail); }
+  });
+  tool.addEventListener('change', function () { chosen = !!tool.value; if (whole) project({ job: 'move', tool: tool.value }); else convert(); });
+  // What the frame says: where somebody clicked, and how far down it is
+  addEventListener('message', function (e) {
+    var frames = all('iframe', stage), last = frames[frames.length - 1];
+    if (!last || e.source !== last.contentWindow || !e.data) return;
+    if (e.data.mover === 'at') scrolled = +e.data.y || 0;
+    if (e.data.mover === 'go' && typeof e.data.url === 'string') draw(e.data.url, String(e.data.hash || '')).catch(fail);
+  });
+  new MutationObserver(function () { if (made) draw(at, '', scrolled).catch(fail); }).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+
+  // A link can name the tool: ?from=docusaurus
+  var from = (new URLSearchParams(location.search).get('from') || '').toLowerCase().replace(/^mkdocs-material$|^material$/, 'mkdocs');
+  if (from && all('option', tool).some(function (o) { return o.value === from; })) tool.value = from;
+  show('page');
+  // What was typed before the script was there, or before the reader went away
+  if (page.value.trim()) convert();
+})();
+"#

@@ -1,0 +1,39 @@
+namespace site
+
+priv fn migrate_at(root: str, there: bool) -> str {
+    let own = site.site()
+    own.root = root.clone()
+    let src = bloody.Source { base_url: "/docs", pages: [], tree: [] }
+    if there { site.migrate_page(own, src) } else { site.migrate_words(own, src) }
+}
+
+test "the migrator offers every tool, and the text has a part on each" {
+    let html = migrate_at("", true)
+    for one in MOVED_FROM {
+        assert html.contains("<option value=\"${one.0}\">${one.1}</option>")
+        if one.0 != "markdown" { assert html.contains("href=\"/docs/migrate#from-${one.0}") }
+    }
+    assert html.contains("\"@type\":\"WebApplication\"")
+    assert html.contains("data-files=\"/migrate/\"") && html.contains("id=\"what-happens-with-your-files\"")
+}
+
+test "without the engine the page says so, and keeps its text" {
+    let html = migrate_at("", false)
+    assert html.contains("scripts/migrate.sh") && !html.contains("<textarea") && !html.contains("<script")
+    assert html.contains("Moving from Docusaurus")
+}
+
+test "the migrator follows the site's root" {
+    let html = migrate_at("/preview", true)
+    assert html.contains("data-files=\"/preview/migrate/\"") && html.contains("href=\"/preview/docs/migrate#from-nextra\"")
+    assert !html.contains("href=\"/docs")
+}
+
+test "the way back to the tools is there once the site has them" {
+    let own = site.site()
+    let src = bloody.Source { base_url: "/docs", pages: [], tree: [] }
+    own.routes = []
+    assert !site.migrate_words(own, src).contains("aria-label=\"Breadcrumb\"")
+    own.routes = [bloody.Route { url: "/tools", title: "Tools", render: site.migrate_words }]
+    assert site.migrate_words(own, src).contains("<a href=\"/tools\">Tools</a>")
+}

@@ -1,0 +1,267 @@
+/// Where links and pictures lead, there and here.
+namespace bloody.migrate
+
+/// What a link names.
+priv enum Target {
+    /// The page at that place in `World.pages`, and what followed its address: `#id`.
+    Page { page: u64, rest: str }
+    /// A file of the old site.
+    File { file: str, rest: str }
+    /// Another site, an address of mail, or a place on the same page.
+    Outside
+    /// Nothing that is known.
+    Lost
+}
+
+/// Whether `target` leaves the site or stays on the page.
+priv fn is_outside(target: str) -> bool {
+    if target.len() == 0 || target.starts_with("#") || target.starts_with("//") { return true }
+    let colon = bloody.html.find_or_end(target, ":", 0)
+    if colon >= target.len() || colon < 2 { return false }
+    for i in 0..colon {
+        let b = target.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '+' || b == '-') { return false }
+    }
+    true
+}
+
+/// `url` with a slash before it, none after it, and without the ending of a file of HTML.
+priv fn bare_url(url: str) -> str {
+    let out = url.clone()
+    if !out.starts_with("/") { out = "/$out" }
+    for end in ["/index.html", "/index", ".html"] {
+        if out.ends_with(end) { out = out[0..out.len() - end.len()].clone() }
+    }
+    while out.len() > 1 && out.ends_with("/") { out = out[0..out.len() - 1].clone() }
+    if out.len() == 0 { "/" } else { out }
+}
+
+/// The page at the address `url`, first the one in the language of the page.
+priv fn page_at(w: World, st: Sheet, url: str) -> Option<u64> {
+    let bare = bare_url(url)
+    if st.lang.len() > 0 {
+        if w.by_url.lookup("/${st.lang}${if bare == "/" { "" } else { bare }}") is .Some(i) { return .Some(i) }
+    }
+    if w.by_url.lookup(bare) is .Some(i) { return .Some(i) }
+    if w.under.len() > 0 && (bare.starts_with("${w.under}/") || bare == w.under) {
+        return w.by_url.lookup(bare_url(bare[w.under.len()..].clone()))
+    }
+    .None
+}
+
+/// The page in the file `path`, which may lack its ending.
+priv fn page_in(w: World, path: str) -> Option<u64> {
+    for end in ["", ".mdx", ".md", ".mdoc", ".markdown", "/index.mdx", "/index.md", "/index.mdoc", "/README.md", "/README.mdx"] {
+        if w.by_file.lookup("$path$end") is .Some(i) { return .Some(i) }
+    }
+    .None
+}
+
+/// Finds what `written`, a link of the page, names.
+priv fn target_of(w: World, st: Sheet, written: str) -> Target {
+    let target = if written.starts_with("pathname://") { written[11..].clone() } else { written.clone() }
+    if is_outside(target) { return .Outside }
+    let end = std.num.min(bloody.html.find_or_end(target, "#", 0), bloody.html.find_or_end(target, "?", 0))
+    let rest = target[bloody.html.find_or_end(target, "#", 0)..].clone()
+    let path = target[0..end].clone().replace("%20", " ")
+    if path.starts_with("@site/") {
+        let file = joined(w.root, path[6..])
+        if page_in(w, file) is .Some(page) { return .Page { page, rest } }
+        return if w.given.has(file) { .File { file, rest } } else { .Lost }
+    }
+    if path.starts_with("@/") {
+        for folder in w.content {
+            let file = joined(folder, path[2..])
+            if page_in(w, file) is .Some(page) { return .Page { page, rest } }
+            if w.given.has(file) { return .File { file, rest } }
+        }
+    }
+    if path.starts_with("~/") {
+        // Astro's and Vite's word for the folder of the code.
+        for folder in ["src", "app", ""] {
+            let file = joined(joined(w.root, folder), path[2..])
+            if w.given.has(file) { return .File { file, rest } }
+        }
+    }
+    if path.starts_with("/") {
+        if page_at(w, st, path) is .Some(page) { return .Page { page, rest } }
+        for one in w.statics {
+            let under = if path.starts_with(one.1) { path[one.1.len()..].clone() } else { continue }
+            let file = joined(one.0, if under.starts_with("/") { under[1..].clone() } else { under })
+            if w.given.has(file) { return .File { file, rest } }
+        }
+        if w.under.len() > 0 && path.starts_with("${w.under}/") {
+            for one in w.statics {
+                let file = joined(one.0, path[w.under.len() + 1..])
+                if w.given.has(file) { return .File { file, rest } }
+            }
+        }
+        for folder in w.content {
+            let file = joined(folder, path[1..])
+            if page_in(w, file) is .Some(page) { return .Page { page, rest } }
+            if w.given.has(file) { return .File { file, rest } }
+        }
+        return .Lost
+    }
+    let file = joined(folder_of(if st.seen.len() > 0 { st.seen.clone() } else { st.file.clone() }), path)
+    if page_in(w, file) is .Some(page) { return .Page { page, rest } }
+    if w.given.has(file) { return .File { file, rest } }
+    // An address seen from that of the page, whether it ended with a slash or not.
+    let here = if st.url == "/" { "" } else { st.url.clone() }
+    if page_at(w, st, "/${joined(folder_of(here), path)}") is .Some(page) { return .Page { page, rest } }
+    if page_at(w, st, "/${joined(here, path)}") is .Some(page) { return .Page { page, rest } }
+    .Lost
+}
+
+/// `to`, a path in the content folder, as it is written in a file of the folder `from`.
+priv fn seen_from(from: str, to: str) -> str {
+    let near = std.path.relative(from, to)
+    if near.starts_with("..") { near } else { "./$near" }
+}
+
+/// The folder here that the page is in, with that of its language.
+priv fn folder_here(st: Sheet) -> str {
+    joined(st.lang, folder_of(st.to))
+}
+
+/// The address here of the page `page`.
+priv fn new_url(w: World, page: u64) -> str {
+    let one = w.pages[page]
+    let path = without_groups(without_ending(one.to))
+    if path == "index" { path = "" } else if path.ends_with("/index") { path = path[0..path.len() - 6].clone() }
+    let url = if one.lang.len() > 0 { "/${one.lang}${w.base}" } else { w.base.clone() }
+    if path.len() > 0 { url = "$url/$path" }
+    if url.len() == 0 { "/" } else { url }
+}
+
+/// Where `file`, which is in one of the content folders, goes in the content folder here. Empty for one
+/// that is in none.
+priv fn place_in(w: World, file: str) -> str {
+    let found = ""
+    let longest: u64 = 0
+    for i in 0..w.content.len() {
+        let folder = w.content[i]
+        if folder.len() > 0 && !file.starts_with("$folder/") { continue }
+        if found.len() > 0 && folder.len() < longest { continue }
+        longest = folder.len()
+        let under = clean_folder(w.tool, if folder.len() == 0 { "$file" } else { file[folder.len() + 1..].clone() })
+        let place = if i < w.places.len() { w.places[i].clone() } else { "" }
+        found = if place.len() > 0 { "$place/$under" } else { under }
+    }
+    found
+}
+
+/// `path` without the folders in brackets, which add nothing to addresses.
+priv fn without_groups(path: str) -> str {
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        if part.len() > 2 && part.starts_with("(") && part.ends_with(")") { continue }
+        parts.push(part.clone())
+    }
+    joined_with(parts, "/")
+}
+
+/// Where the file `file` of the old site goes: its path in the public folder with a slash before it, or
+/// its path in the content folder. It is copied there.
+priv fn moved_file(w: World, mut st: Sheet, file: str) -> str {
+    for one in w.statics {
+        let under = if one.0.len() == 0 { file.clone() } else if file.starts_with("${one.0}/") { file[one.0.len() + 1..].clone() } else { continue }
+        let url = if one.1 == "/" { "/$under" } else { "${one.1}/$under" }
+        // From a folder that is not copied whole, only what is used comes along.
+        if w.loose { add_copy(mut st, file, url) }
+        return url
+    }
+    let to = place_in(w, file)
+    if to.len() == 0 || to.starts_with("_") || to.starts_with(".") || to.contains("/_") || to.contains("/.") {
+        to = "/files/${file_name(file)}"
+    }
+    add_copy(mut st, file, to)
+    to
+}
+
+/// Notes that the page needs the file `from` at `to`.
+priv fn add_copy(mut st: Sheet, from: str, to: str) {
+    for one in st.copies {
+        if one.from == from { return }
+    }
+    st.copies.push(Copy { from: from.clone(), to: to.clone() })
+}
+
+/// `path` without what Docusaurus takes away from the names of folders and files: `01-intro/` is
+/// `intro/`.
+priv fn clean_folder(tool: Tool, path: str) -> str {
+    if tool != .Docusaurus { return path.clone() }
+    let folder = folder_of(path)
+    if folder.len() == 0 { return path.clone() }
+    let parts: Vec<str> = []
+    for part in folder.split("/") { parts.push(without_number(part)) }
+    "${joined_with(parts, "/")}/${leaf_of(path)}"
+}
+
+/// `name` without the number at its start that only orders it: `01-intro`, `2. Setup`.
+priv fn without_number(name: str) -> str {
+    let n: u64 = 0
+    while n < name.len() && is_digit(name.byte(n)) { n += 1 }
+    if n == 0 || n >= name.len() { return name.clone() }
+    let at = n
+    while at < name.len() && name.byte(at) == ' ' { at += 1 }
+    let c = byte_at(name, at)
+    if c != '-' && c != '_' && c != '.' { return name.clone() }
+    at += 1
+    while at < name.len() && name.byte(at) == ' ' { at += 1 }
+    // `7.0-intro` and `2021-11-foo` are versions and dates.
+    if at >= name.len() || is_digit(name.byte(at)) { return name.clone() }
+    name[at..].clone()
+}
+
+/// The place that the number at the start of `name` gives it.
+priv fn leading_number(name: str) -> i64 {
+    if without_number(name) == name { return LAST }
+    let n: u64 = 0
+    while n < name.len() && is_digit(name.byte(n)) { n += 1 }
+    order_of(name[0..n].clone())
+}
+
+/// `target`, an address on the site that is none of its pages, in full when the site says where it is.
+/// It can be a page that something else than the docs makes.
+priv fn whole_url(w: World, target: str) -> str {
+    if !target.starts_with("/") || w.origin.len() == 0 { return target.clone() }
+    if w.under.len() > 0 && !target.starts_with("${w.under}/") { return "${w.origin}${w.under}$target" }
+    "${w.origin}$target"
+}
+
+/// `written`, a link on `line` of the page, as it is written here. `html` says that it stands in a tag,
+/// where a file is not looked for from the page.
+priv fn link_to(w: World, mut st: Sheet, written: str, line: u64, html: bool) -> str {
+    let target = written.trim().clone()
+    if target.starts_with("<") && target.ends_with(">") { target = target[1..target.len() - 1].clone() }
+    let folder = folder_of(st.to)
+    match target_of(w, st, target) {
+        Target.Outside => return target
+        Target.Page { page, rest } => {
+            if html { return "${new_url(w, page)}$rest" }
+            let here = w.pages[page].to
+            let lang = w.pages[page].lang
+            if lang != st.lang { return "${new_url(w, page)}$rest" }
+            // One that is not translated is a file of the first language.
+            if w.pages[page].standin { return "${seen_from(joined(lang, folder), here).replace(" ", "%20")}$rest" }
+            if here == st.to && rest.len() > 0 { return rest }
+            return "${seen_from(folder, here).replace(" ", "%20")}$rest"
+        }
+        Target.File { file, rest } => {
+            let to = moved_file(w, mut st, file).replace(" ", "%20")
+            if to.starts_with("/") { return "$to$rest" }
+            if html { return "${w.base}/$to$rest" }
+            // The files of a language are in its folder.
+            return "${seen_from(folder_here(st), to)}$rest"
+        }
+        Target.Lost => {
+            let known = false
+            for one in st.lost {
+                if one.0 == target { known = true }
+            }
+            if !known { st.lost.push((target.clone(), line)) }
+            return whole_url(w, target)
+        }
+    }
+}

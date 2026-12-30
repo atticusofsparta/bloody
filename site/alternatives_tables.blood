@@ -1,0 +1,165 @@
+/// The tables under `/alternatives`, drawn from the facts in `alternatives_facts.blood`. Pages call
+/// them as components.
+namespace site
+
+/// Text with code in backticks, as HTML.
+priv fn push_said(mut out: std.bytes.Bytes, say: str) {
+    let inside = false
+    for piece in say.split("`") {
+        if inside { out.push_str("<code>") }
+        bloody.html.push_escaped(mut out, piece)
+        if inside { out.push_str("</code>") }
+        inside = !inside
+    }
+}
+
+priv fn push_fact(mut out: std.bytes.Bytes, fact: Fact, of: str) {
+    out.push_str("<td role=\"cell\" data-of=\"")
+    bloody.html.push_escaped(mut out, of)
+    out.push_str("\">")
+    let word = has_name(fact.has)
+    if word.len() > 0 {
+        out.push_str(if fact.has == Has.No { "<b class=\"bd-w-no\">$word</b> " } else { "<b>$word</b> " })
+    }
+    push_said(mut out, fact.say)
+    out.push_str("</td>")
+}
+
+/// The head of a table: what it is, and the names of its columns.
+priv fn open_table(mut out: std.bytes.Bytes, class: str, caption: str, columns: Vec<str>) {
+    out.push_str("<div class=\"bd-w-facts $class\"><table role=\"table\"><caption>")
+    bloody.html.push_escaped(mut out, caption)
+    out.push_str("</caption><colgroup>")
+    for _ in columns { out.push_str("<col>") }
+    out.push_str("</colgroup><thead role=\"rowgroup\"><tr role=\"row\">")
+    for name in columns {
+        out.push_str("<th role=\"columnheader\" scope=\"col\">")
+        bloody.html.push_escaped(mut out, name)
+        out.push_str("</th>")
+    }
+    out.push_str("</tr></thead><tbody role=\"rowgroup\">\n")
+}
+
+priv fn close_table(mut out: std.bytes.Bytes) {
+    out.push_str("</tbody></table></div>\n")
+}
+
+/// `::facts{tool=fumadocs}`: every fact about a tool, and Bloody's beside it.
+pub fn facts(p: bloody.Props) -> str {
+    let key = p.attr("tool")
+    let other = tool(key) ?? { return bloody.problem("`::facts` knows no tool `$key`.") }
+    let own = bloody_tool()
+    let out = std.bytes.Bytes.with_capacity(16384)
+    open_table(mut out, "bd-w-pair", "${other.name} and Bloody, feature by feature", ["Feature", other.name.clone(), own.name.clone()])
+    for group in groups() {
+        out.push_str("<tr role=\"row\" class=\"bd-w-group\"><th role=\"rowheader\" scope=\"rowgroup\" colspan=\"3\">")
+        bloody.html.push_escaped(mut out, group.name)
+        out.push_str("</th></tr>\n")
+        for row in group.rows {
+            out.push_str("<tr role=\"row\"><th role=\"rowheader\" scope=\"row\">")
+            push_said(mut out, row_name(row))
+            out.push_str("</th>")
+            push_fact(mut out, other.fact(row), other.name)
+            push_fact(mut out, own.fact(row), own.name)
+            out.push_str("</tr>\n")
+        }
+    }
+    close_table(mut out)
+    out.to_str() ?? ""
+}
+
+/// `::tools`: the tools, one to a row, each linked to its page.
+pub fn tools_table(_p: bloody.Props) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    open_table(mut out, "bd-w-list", "Docs tools compared with Bloody", ["Tool", "Pages are written in", "What you need", "License"])
+    for t in tools() {
+        let key = t.key
+        out.push_str("<tr role=\"row\"><th role=\"rowheader\" scope=\"row\"><a href=\"/alternatives/$key\">")
+        bloody.html.push_escaped(mut out, t.name)
+        out.push_str("</a><br><span>")
+        bloody.html.push_escaped(mut out, t.what)
+        out.push_str("</span></th>")
+        push_fact(mut out, t.pages, "Pages are written in")
+        push_fact(mut out, t.needs, "What you need")
+        push_fact(mut out, t.license, "License")
+        out.push_str("</tr>\n")
+    }
+    close_table(mut out)
+    out.to_str() ?? ""
+}
+
+/// The names of the tools that have `row` to one of the degrees in `wanted`.
+priv fn having(row: Row, wanted: Vec<Has>) -> str {
+    let names: Vec<str> = []
+    let all = tools()
+    all.push(bloody_tool())
+    for t in all {
+        if wanted.contains(t.fact(row).has) { names.push(t.name.clone()) }
+    }
+    if names.len() == 0 { "None of these" } else { std.text.join(names, ", ") }
+}
+
+/// What a docs site may need, in the order of the table of it.
+priv fn needed() -> Vec<Row> { [.Versions, .Languages, .Blog, .Editor, .Search, .Openapi, .Links, .Redirects, .Llms, .Mcp, .Ask, .Login] }
+
+/// `::needs`: for each thing a docs site may need, the tools that bring it.
+pub fn needs_table(_p: bloody.Props) -> str {
+    let out = std.bytes.Bytes.with_capacity(8192)
+    open_table(mut out, "bd-w-list", "Which tool brings what", ["If you need", "It comes with", "In part, by plugin or in a paid plan"])
+    for row in needed() {
+        out.push_str("<tr role=\"row\"><th role=\"rowheader\" scope=\"row\">")
+        push_said(mut out, row_name(row))
+        out.push_str("</th>")
+        push_fact(mut out, Fact { has: .Plain, say: having(row, [.Yes]) }, "It comes with")
+        push_fact(mut out, Fact { has: .Plain, say: having(row, [.Part, .Plugin, .Paid]) }, "In part, by plugin or in a paid plan")
+        out.push_str("</tr>\n")
+    }
+    close_table(mut out)
+    out.to_str() ?? ""
+}
+
+/// `::generators`: open-source generators, those with a page of their own and the rest.
+/// `{from=code}` lists those that read source code.
+pub fn generators_table(p: bloody.Props) -> str {
+    let from_code = p.attr("from") == "code"
+    let out = std.bytes.Bytes.with_capacity(8192)
+    let first = if from_code { "It reads" } else { "Pages are written in" }
+    open_table(mut out, "bd-w-list", if from_code { "Generators that read source code" } else { "Generators of docs sites" }, ["Generator", first.clone(), "What you need", "License"])
+    for g in generators() {
+        if g.from_code != from_code { continue }
+        out.push_str("<tr role=\"row\"><th role=\"rowheader\" scope=\"row\"><a href=\"")
+        bloody.html.push_escaped(mut out, g.url)
+        out.push_str("\">")
+        bloody.html.push_escaped(mut out, g.name)
+        out.push_str("</a>")
+        if g.compared.len() > 0 {
+            let key = g.compared
+            out.push_str("<br><a href=\"/alternatives/$key\" aria-label=\"")
+            bloody.html.push_escaped(mut out, g.name)
+            out.push_str(" next to Bloody\">Next to Bloody</a>")
+        }
+        out.push_str("</th>")
+        push_fact(mut out, Fact { has: .Plain, say: g.reads.clone() }, first)
+        push_fact(mut out, Fact { has: .Plain, say: g.needs.clone() }, "What you need")
+        push_fact(mut out, Fact { has: .Plain, say: g.license.clone() }, "License")
+        out.push_str("</tr>\n")
+    }
+    close_table(mut out)
+    out.to_str() ?? ""
+}
+
+/// `::others{tool=fumadocs}`: links to the comparisons with the other tools.
+pub fn others(p: bloody.Props) -> str {
+    let own = p.attr("tool")
+    let out = std.bytes.Bytes.new()
+    out.push_str("<ul class=\"bd-w-others\">")
+    for t in tools() {
+        if t.key == own { continue }
+        let key = t.key
+        out.push_str("<li><a href=\"/alternatives/$key\">")
+        bloody.html.push_escaped(mut out, t.name)
+        out.push_str("</a></li>")
+    }
+    out.push_str("</ul>\n")
+    out.to_str() ?? ""
+}

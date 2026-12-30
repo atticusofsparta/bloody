@@ -1,0 +1,212 @@
+/// What the pages of a site are moved with: where each of them was and goes, and what is noted on the
+/// way.
+namespace bloody.migrate
+
+/// A page of the old site.
+priv struct PageAt {
+    /// Its file there.
+    file: str
+    /// Its language, or empty for the site's first.
+    lang: str = ""
+    /// Its address there, with a slash at its start and none at its end, without the language.
+    url: str
+    /// Its file here, in the content folder of its language.
+    to: str = ""
+    title: str = ""
+    /// What the sidebars there call it, when that is not its file.
+    name: str = ""
+    /// Its name in the sidebar, when that is another than its title.
+    short: str = ""
+    description: str = ""
+    icon: str = ""
+    /// Whether other pages can stand under it: it was the first page of a folder.
+    folder: bool = false
+    /// Its place among the pages of its folder.
+    order: i64 = LAST
+    /// Whether it is left out of the sidebar.
+    hidden: bool = false
+    /// Whether it is not translated: the page of the first language stands in for it.
+    standin: bool = false
+    /// Lines of front matter to add, for what the tool says elsewhere.
+    extra: Vec<(str, str)> = []
+}
+
+/// Something to look at by hand: where it was, where it is now, and what it is.
+pub struct Left {
+    /// The file of the old site, and the line in it, or 0.
+    pub file: str
+    pub line: u64
+    /// The file of the new site, and the line in it, or 0. Empty when it is in none.
+    pub to: str = ""
+    pub to_line: u64 = 0
+    pub what: str
+    /// The mark in the text that stands where it is, until the lines are counted.
+    mark: u64 = 0
+}
+
+/// A file to copy as it is.
+pub struct Copy {
+    pub from: str
+    pub to: str
+}
+
+/// An address that changed.
+pub struct Moved {
+    pub from: str
+    pub to: str
+    /// Whether it is not for good.
+    pub temporary: bool = false
+}
+
+/// What all pages are moved with.
+priv struct World {
+    given: Given
+    tool: Tool
+    pages: Vec<PageAt>
+    /// Where a page is in `pages`, by its file and by its address with the language before it.
+    by_file: Map<str, u64>
+    by_url: Map<str, u64>
+    /// Folders whose files are at the root of the site, such as `static`, and the address they are at.
+    statics: Vec<(str, str)>
+    /// Whether only the files in them that pages use are copied, since they hold more than that.
+    loose: bool
+    /// The folder of the project that `@site` stands for, and the ones its content is in.
+    root: str
+    content: Vec<str>
+    /// The folder of the content here that the files of each go to, such as `blog`.
+    places: Vec<str>
+    /// What stood before every address, such as `/project`, and stands there in links too.
+    under: str
+    /// Where the site is, such as `https://example.com`, or empty.
+    origin: str = ""
+    /// The address the docs are at here.
+    base: str
+    math: bool
+    /// Names that stand for a value on every page.
+    vars: Vec<(str, str)>
+}
+
+/// What is known about the page that is being moved.
+priv struct Sheet {
+    file: str
+    lang: str
+    /// Its address there, and whether what is relative is seen from it as from a folder.
+    url: str
+    folder: bool
+    /// Its file here.
+    to: str
+    /// Whether braces hold code and capitals name components.
+    mdx: bool
+    /// What it imports: the name in the page and the file it stands for, or the package.
+    names: Vec<(str, str)>
+    /// What it states with `export const`, and what its front matter says.
+    tree: Tree
+    values: Vec<(str, u64)>
+    left: Vec<Left>
+    /// The ids of the headings so far: there, and here.
+    old_ids: Map<str, u64>
+    new_ids: Map<str, u64>
+    copies: Vec<Copy>
+    /// Files that it needs and that were named without their text.
+    wants: Vec<str>
+    /// What was left out of what was moved, such as `cta` of a card: said once for the site.
+    dropped: Vec<str>
+    math: bool
+    /// The names of icons that have none like them here.
+    icons: Vec<str> = []
+    /// What is good to know about it.
+    said: Vec<str> = []
+    /// Files whose text went into it.
+    used: Vec<str> = []
+    /// The links that led nowhere.
+    lost: Vec<(str, u64)>
+    /// The file that its relative links are seen from, when that is not its own.
+    seen: str = ""
+    /// The parts it was put together from, which end the walk through one that holds itself.
+    within: Vec<str>
+}
+
+priv fn new_sheet(file: str, url: str, to: str) -> Sheet {
+    Sheet {
+        file: file.clone(), lang: "", url: url.clone(), folder: false, to: to.clone(), mdx: file.ends_with(".mdx") || file.ends_with(".mdoc"), names: [], tree: new_tree(),
+        values: [], left: [], old_ids: Map.new(), new_ids: Map.new(), copies: [], wants: [], dropped: [], math: false, lost: [], within: [],
+    }
+}
+
+/// A world with nothing in it but the files.
+priv fn new_world(move given: Given, tool: Tool) -> World {
+    World {
+        given, tool, pages: [], by_file: Map.new(), by_url: Map.new(), statics: [], loose: false, root: "", content: [], places: [], under: "", base: "/docs", math: false,
+        vars: [],
+    }
+}
+
+// The mark that stands in the text of a page for something that is left. It is taken out when the page
+// is whole, and its line is then known.
+priv const MARK: u8 = 1
+
+/// Notes that `what` on `line` of the page was not moved, and answers the mark for its place.
+priv fn leave(mut st: Sheet, line: u64, what: str) -> str {
+    st.left.push(Left { file: st.file.clone(), line, what: what.clone(), mark: st.left.len() + 1 })
+    let out = std.bytes.Bytes.new()
+    out.push_byte(MARK)
+    out.push_u64(st.left.len())
+    out.push_byte(MARK)
+    out.to_str() ?? ""
+}
+
+/// Notes that no icon here is like the one called `name`.
+priv fn no_icon(mut st: Sheet, name: str) {
+    if !st.icons.contains(name) { st.icons.push(name.clone()) }
+}
+
+/// Notes once what is good to know.
+priv fn say(mut st: Sheet, what: str) {
+    if !st.said.contains(what) { st.said.push(what.clone()) }
+}
+
+/// Notes once that `what` has no counterpart.
+priv fn drop(mut st: Sheet, what: str) {
+    if !st.dropped.contains(what) { st.dropped.push(what.clone()) }
+}
+
+/// `text` without its marks. Each of `left` that one stands for gets the line it is on, counted from
+/// `first`.
+priv fn without_marks(text: str, mut left: Vec<Left>, first: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let line = first
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == MARK {
+            let n: u64 = 0
+            i += 1
+            while i < text.len() && is_digit(text.byte(i)) {
+                n = n * 10 + (text.byte(i) - '0').to_u64()
+                i += 1
+            }
+            i += 1
+            if n > 0 && n <= left.len() && left[n - 1].to_line == 0 { left[n - 1].to_line = line }
+            continue
+        }
+        if b == '\n' { line += 1 }
+        out.push_byte(b)
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// The place of a page that has none, after all that have.
+priv const LAST: i64 = 100000000
+
+/// The place that `text`, a number, names: `1.5` stands between 1 and 2.
+priv fn order_of(text: str) -> i64 {
+    if !is_number(text) { return LAST }
+    let minus = text.starts_with("-")
+    let digits = if minus { text[1..].clone() } else { text.clone() }
+    let point = bloody.html.find_or_end(digits, ".", 0)
+    let whole = (std.num.parse_u64(digits[0..point]) ?? 0).to_i64() * 1000
+    let after = if point + 1 < digits.len() { "${digits[point + 1..]}000"[0..3].clone() } else { "0" }
+    let n = whole + (std.num.parse_u64(after) ?? 0).to_i64()
+    if minus { 0 - n } else { n }
+}

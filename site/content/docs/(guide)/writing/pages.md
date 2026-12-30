@@ -50,6 +50,7 @@ Download it, then run it.
 | `description` | One sentence. It is shown [under the title](../../ui/theme/index.md#layout), to search engines and in `llms.txt` |
 | `summary` | The sentence for search engines alone, when `description` does not suit them |
 | `icon` | An [icon](../../ui/components/icon.md) beside the name in the sidebar and in menus |
+| `short` | A shorter name for the sidebar, when the title is a long one |
 | `badge` | A word beside its name in the sidebar, such as `New`. The page of a folder does not show one |
 | `keywords` | What readers call the subject when they search and the page does not: `[setup, brew]`. They count like the title |
 | `tags` | The same, but they count like a heading. The tag `reference` [has a meaning](./search.md#pages-that-are-looked-up) |

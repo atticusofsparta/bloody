@@ -1,0 +1,272 @@
+/// Reading MkDocs with Material: `mkdocs.yml`.
+namespace bloody.migrate
+
+/// The colors that Material names.
+priv const MATERIAL: [(str, str); 21] = [
+    ("red", "#ef5552"), ("pink", "#e92063"), ("purple", "#ab47bd"), ("deep-purple", "#7e56c2"), ("indigo", "#4051b5"), ("blue", "#2094f3"),
+    ("light-blue", "#02a6f2"), ("cyan", "#00bdd6"), ("teal", "#009485"), ("green", "#4cae4f"), ("light-green", "#8bc34b"), ("lime", "#cbdc38"),
+    ("yellow", "#ffec3d"), ("amber", "#ffc105"), ("orange", "#ffa724"), ("deep-orange", "#ff6e42"), ("brown", "#795649"), ("grey", "#757575"),
+    ("blue-grey", "#546d78"), ("black", ""), ("white", ""),
+]
+
+priv fn read_mkdocs(given: Given, root: str) -> Plan {
+    let p = new_plan(.MkDocs, root)
+    let file = first_file(given, root, "mkdocs.yml mkdocs.yaml")
+    p.done.push(file.clone())
+    let wrong = ""
+    let at = read_yaml(mut p.tree, file, given.text(file) ?? "", mut wrong)
+    if wrong.len() > 0 { p.left.push(Left { file: file.clone(), line: 0, what: "It cannot be read: $wrong" }) }
+    let above = text_at(p.tree, at, "INHERIT")
+    let parent: u64 = 0
+    if above.len() > 0 {
+        let from = joined(folder_of(file), above)
+        parent = read_yaml(mut p.tree, from, given.text(from) ?? "", mut wrong)
+        p.done.push(from)
+    }
+    p.title = text_at(p.tree, at, "site_name")
+    p.description = text_at(p.tree, at, "site_description")
+    let (origin, under) = split_origin(text_at(p.tree, at, "site_url"))
+    p.origin = origin
+    p.under = under
+    p.github = repository_of(text_at(p.tree, at, "repo_url"))
+    p.footer = words_in(text_at(p.tree, at, "copyright"))
+    let docs = text_at(p.tree, at, "docs_dir")
+    let folder = joined(root, if docs.len() > 0 { docs } else { "docs" })
+    p.content = [folder.clone()]
+    p.places = [""]
+    p.logo = mkdocs_file(given, folder, text_at(p.tree, at, "theme.logo"))
+    p.favicon = mkdocs_file(given, folder, text_at(p.tree, at, "theme.favicon"))
+    let lang = text_at(p.tree, at, "theme.language")
+    if lang.len() > 0 { add_lang(mut p, lang, "") }
+
+    let features = texts_at(p.tree, at, "theme.features")
+    let palettes = list_at(p.tree, at, "theme.palette")
+    if palettes.len() == 0 { palettes = [find(p.tree, at, "theme.palette")] }
+    for one in palettes {
+        let primary = text_at(p.tree, one, "primary").replace(" ", "-")
+        let color = ""
+        for known in MATERIAL {
+            if known.0 == primary { color = known.1.clone() }
+        }
+        if color.len() == 0 { continue }
+        if text_at(p.tree, one, "scheme") == "slate" { p.dark = color } else if p.color.len() == 0 { p.color = color }
+    }
+    // Colors for print and white text are too light or too dark as they are.
+    if p.color.len() > 0 && p.dark == p.color { p.dark = "color-mix(in oklab, ${p.color} 70%, white)" }
+
+    // Plugins are names, or names with settings.
+    let i18n: u64 = 0
+    let awesome = false
+    for one in list_of_pairs(p.tree, find(p.tree, at, "plugins")) {
+        let name = one.0
+        let set = one.1
+        if name == "redirects" {
+            for pair in items_in(p.tree, child(p.tree, set, "redirect_maps")) {
+                let to = text_of(p.tree, pair)
+                add_move(mut p, "/${url_path(p.tree.nodes[pair].key.clone())}", if is_outside(to) { to } else { "/${url_path(to)}" }, false)
+            }
+        } else if name == "i18n" {
+            i18n = set
+        } else if name == "awesome-pages" || name == "awesome-nav" {
+            awesome = true
+        } else if name == "blog" || name == "material/blog" {
+            note(mut p, "The blog of Material: its posts are pages like others here, in the order of their files. The setting `feeds` makes a feed of a folder")
+        } else if name == "macros" {
+            note(mut p, "The plugin `macros`: what stands in double braces in pages was not worked out. `vars` in the settings and `:var[name]` in pages are there for words that change")
+        } else if name.contains("mkdocstrings") {
+            note(mut p, "The plugin `mkdocstrings` makes pages from code in Python. The lines that ask for them, which start with `:::`, are marked")
+        } else if !one_of(name, "search material/search tags material/tags minify social material/social git-revision-date-localized git-revision-date offline material/offline privacy material/privacy autorefs section-index glightbox git-authors git-committers optimize typeset material/typeset meta material/meta group info material/info") {
+            note(mut p, "The plugin `$name`: what it adds is not here")
+        }
+    }
+    for part in [at, parent] {
+        for one in list_of_pairs(p.tree, find(p.tree, part, "markdown_extensions")) {
+            if one.0 == "pymdownx.arithmatex" || one.0 == "mdx_math" { p.math = true }
+        }
+    }
+    for one in items_in(p.tree, find(p.tree, at, "extra")) {
+        // Values for pages, where the plugin `macros` reads them.
+        if is_leaf(p.tree, one) && (given.text(file) ?? "").contains("macros") { p.vars.push((p.tree.nodes[one].key.clone(), text_of(p.tree, one))) }
+    }
+
+    // Languages by the ending of a file or by its folder.
+    let in_folders = text_at(p.tree, i18n, "docs_structure") == "folder"
+    for one in list_at(p.tree, i18n, "languages") {
+        let code = text_at(p.tree, one, "locale")
+        if code.len() == 0 || code == "null" { continue }
+        if flag_at(p.tree, one, "default") { p.langs = joined_langs(code, p.langs) } else { add_lang(mut p, code, "") }
+        add_name(mut p, code, text_at(p.tree, one, "name"))
+    }
+
+    let flat = off_at(p.tree, at, "use_directory_urls")
+    let nots: Vec<str> = []
+    for line in text_at(p.tree, at, "exclude_docs").split("\n") {
+        let row = line.trim().replace("*", "")
+        if row.len() > 0 && !row.starts_with("!") && !row.starts_with("#") { nots.push(row) }
+    }
+    for name in files_under(given, folder) {
+        let path = name[folder.len() + 1..].clone()
+        if leaf_of(path) == ".pages" || leaf_of(path) == ".nav.yml" { p.done.push(name.clone()) }
+        if !is_shown(path) { continue }
+        let skip = leaf_of(path) == "README.md" && given.has(joined(folder_of(name), "index.md"))
+        for one in nots {
+            if path.starts_with(if one.starts_with("/") { one[1..].clone() } else { one.clone() }) || path.ends_with(one) { skip = true }
+        }
+        if skip { continue }
+        let (code, near) = if p.langs.len() > 1 { fumadocs_lang(p, path, in_folders) } else { ("", path) }
+        let front = add_page(mut p, given, name, code, "/${url_path(near)}")
+        let last = p.pages.len() - 1
+        if text_of_any(p.tree, front, "status").len() > 0 { p.pages[last].extra.push(("badge", bloody.html.title_case(text_at(p.tree, front, "status")))) }
+        if flat && !p.pages[last].folder { add_move(mut p, "${p.pages[last].url}.html", p.pages[last].url.clone(), false) }
+    }
+
+    let nav = find(p.tree, at, "nav")
+    if nav == 0 { nav = find(p.tree, parent, "nav") }
+    let langs: Vec<str> = [""]
+    for i in 1..p.langs.len() { langs.push(p.langs[i].0.clone()) }
+    let tabs = features.contains("navigation.tabs")
+    let sections = features.contains("navigation.sections") && !tabs
+    for i in 1..langs.len() {
+        if has_lang(p, langs[i]) { stand_ins(mut p, langs[i], folder, if in_folders { joined(folder, langs[i]) } else { "$folder" }, !off_at(p.tree, i18n, "fallback_to_default")) }
+    }
+    for lang in langs {
+        let items: Vec<Item> = []
+        if nav > 0 {
+            for one in items_in(p.tree, nav) { mkdocs_item(mut p, one, lang, folder, mut items) }
+        } else {
+            if awesome { read_pages_files(mut p, given, folder) }
+            items = without_shell(by_folders(p, lang, if in_folders && lang.len() > 0 { joined(folder, lang) } else { "$folder" }, false))
+        }
+        if items.len() == 0 { continue }
+        for item in mut items {
+            if item.sort != .Folder { continue }
+            if features.contains("navigation.expand") { item.open = true }
+            if tabs {
+                item.root = "true"
+                // In a part with a sidebar of its own the sections are labels, if they are here.
+                if features.contains("navigation.sections") { as_groups(mut item.items) }
+            }
+        }
+        if sections { as_groups(mut items) }
+        p.navs.push(Nav { lang: lang.clone(), items })
+    }
+    for one in list_at(p.tree, at, "extra.social") {
+        let url = text_at(p.tree, one, "link")
+        let icon = text_at(p.tree, one, "icon")
+        let name = text_at(p.tree, one, "name")
+        let word = leaf_of(icon)
+        if word.starts_with("github") && p.github.len() == 0 { p.github = repository_of(url) } else { add_link(mut p, if name.len() > 0 { name } else { bloody.html.title_case(word) }, url, word) }
+    }
+    if text_at(p.tree, at, "extra.version.provider").len() > 0 { note(mut p, "Versions by `mike`: here a version is a folder with `\"root\": \"version\"` in its `meta.json`, and all of them are one site") }
+    if list_at(p.tree, at, "extra_css").len() > 0 || list_at(p.tree, at, "extra_javascript").len() > 0 { note(mut p, "`extra_css` and `extra_javascript` were written for Material: styles go into the setting `style` here, and scripts into `head`") }
+    if text_of_any(p.tree, at, "theme.custom_dir").len() > 0 { note(mut p, "The templates in `${text_at(p.tree, at, "theme.custom_dir")}` were written for Material") }
+    p
+}
+
+/// `name`, a file of the docs folder or an address.
+priv fn mkdocs_file(given: Given, folder: str, name: str) -> str {
+    if name.len() == 0 || name.contains("://") { return name.clone() }
+    let path = joined(folder, name)
+    if given.has(path) { path } else { "" }
+}
+
+/// The names in a list whose items are names, or names with settings, each with those.
+priv fn list_of_pairs(t: Tree, at: u64) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    for one in items_in(t, at) {
+        if kind_of(t, at) == .Object {
+            out.push((t.nodes[one].key.clone(), one))
+        } else if kind_of(t, one) == .Object {
+            for pair in items_in(t, one) { out.push((t.nodes[pair].key.clone(), pair)) }
+        } else {
+            out.push((text_of(t, one), 0))
+        }
+    }
+    out
+}
+
+priv fn as_groups(mut items: Vec<Item>) {
+    for item in mut items {
+        if item.sort != .Folder || item.items.len() == 0 { continue }
+        item.sort = .Group
+        if item.page > 0 {
+            let all: Vec<Item> = [page_item(item.page, "", "")]
+            all.append_cloned(item.items)
+            item.items = all
+            item.page = 0
+        }
+    }
+}
+
+/// Adds the entry `at` of `nav`: `page.md`, `Name: page.md` or `Name: [...]`.
+priv fn mkdocs_item(mut p: Plan, at: u64, lang: str, folder: str, mut out: Vec<Item>) {
+    let kind = kind_of(p.tree, at)
+    if kind == .Object {
+        for pair in items_in(p.tree, at) {
+            let name = p.tree.nodes[pair].key.clone()
+            if kind_of(p.tree, pair) == .List {
+                let items: Vec<Item> = []
+                for one in items_in(p.tree, pair) { mkdocs_item(mut p, one, lang, folder, mut items) }
+                let item = Item { sort: .Folder, text: name, items }
+                // The first page of a section is the section's own when it is an index.
+                if item.items.len() > 0 && item.items[0].sort == .Page && p.pages[item.items[0].page - 1].folder && item.items[0].text.len() == 0 {
+                    item.page = item.items[0].page
+                    let rest: Vec<Item> = []
+                    for i in 1..item.items.len() { rest.push(item.items[i].clone()) }
+                    item.items = rest
+                }
+                if item.items.len() > 0 || item.page > 0 { out.push(item) }
+            } else {
+                mkdocs_page(mut p, pair, name, text_of(p.tree, pair), mut out, lang, folder)
+            }
+        }
+        return
+    }
+    mkdocs_page(mut p, at, "", text_of(p.tree, at), mut out, lang, folder)
+}
+
+priv fn mkdocs_page(mut p: Plan, at: u64, name: str, target: str, mut out: Vec<Item>, lang: str, folder: str) {
+    if target.len() == 0 { return }
+    if is_outside(target) {
+        out.push(Item { sort: .Link, text: name.clone(), url: target.clone() })
+        return
+    }
+    if target.ends_with("/") {
+        // The plugin `literate-nav` and others put a whole folder there.
+        let items = by_folders(p, lang, joined(folder, target), false)
+        if items.len() > 0 { out.push(Item { sort: .Folder, text: if name.len() > 0 { name.clone() } else { bloody.html.title_case(leaf_of(joined("", target))) }, items }) }
+        return
+    }
+    let page = page_of_url(p, lang, "/${url_path(joined("", target))}")
+    if page == 0 {
+        if lang.len() == 0 { p.left.push(Left { file: p.done[0].clone(), line: 0, what: "`nav` lists `$target`, and there is no such page" }) }
+        let _ = at
+        return
+    }
+    out.push(page_item(page, name, ""))
+}
+
+/// Reads the `.pages` files of the plugin `awesome-pages`, which name and order folders.
+priv fn read_pages_files(mut p: Plan, given: Given, folder: str) {
+    for f in given.files {
+        if leaf_of(f.path) != ".pages" || !f.path.starts_with("$folder/") { continue }
+        let wrong = ""
+        let at = read_yaml(mut p.tree, f.path, f.text, mut wrong)
+        let one = p.folders.lookup(folder_of(f.path)) ?? FolderAt {}
+        let title = text_at(p.tree, at, "title")
+        if title.len() > 0 { one.label = title }
+        p.folders.insert(folder_of(f.path), one)
+        let n: i64 = 1
+        for entry in items_in(p.tree, child(p.tree, at, "nav")) {
+            let name = if is_leaf(p.tree, entry) { text_of(p.tree, entry) } else if items_in(p.tree, entry).len() > 0 { text_of(p.tree, items_in(p.tree, entry)[0]) } else { "" }
+            n += 1
+            let path = joined(folder_of(f.path), name)
+            let page = page_of_file(p, path)
+            if page > 0 { p.pages[page - 1].order = n } else {
+                let inner = p.folders.lookup(path) ?? FolderAt {}
+                inner.order = n
+                p.folders.insert(path, inner)
+            }
+        }
+    }
+}

@@ -451,6 +451,7 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
         let src = s.sources[which]
         if src.find(twin) is .Some(index) { return text_reply(200, "text/markdown; charset=utf-8", here.page_markdown(src, index)) }
         if src.folders.contains(twin) { return text_reply(200, "text/markdown; charset=utf-8", folder_markdown(here, src, twin)) }
+        if route_markdown(here, src, twin) is .Some(text) { return text_reply(200, "text/markdown; charset=utf-8", text) }
         if twin == home { return text_reply(200, "text/markdown; charset=utf-8", here.llms(src, false)) }
     }
     if here.find_route(url) is .Some(index) {
@@ -525,7 +526,7 @@ priv fn respond_made(mut s: Server, path: str) -> Option<str> needs { bloody.Wat
     if !path.starts_with("${assets}search") || s.made.contains("${assets}search.json") { return .None }
     for which in 0..s.sources.len() {
         let bodies = all_bodies(mut s, which)
-        for file in search_files(s.ready[which].site, s.sources[which], bodies) { s.made.insert("$assets${file.path}", file.text.clone()) }
+        for file in search_files(s.ready[which].site, s.sources[which], bodies).0 { s.made.insert("$assets${file.path}", file.text.clone()) }
     }
     s.made.lookup(path)
 }

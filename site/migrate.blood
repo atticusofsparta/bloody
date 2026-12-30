@@ -1,0 +1,191 @@
+/// `/tools/migrate`: `bloody migrate` in the browser. The page has a place for the old pages and one for the new
+/// ones, and text about moving from each tool below. `site/migrate` is what runs behind it, and
+/// `scripts/migrate.sh` compiles that.
+namespace site
+
+/// The compiled engine. Without it the page says how to get it.
+priv const MIGRATE_ENGINE: str = "public/migrate/engine.wasm"
+
+/// The tools that it reads: the name in an address, and what the tool calls itself.
+priv const MOVED_FROM: [(str, str); 9] = [
+    ("docusaurus", "Docusaurus"), ("fumadocs", "Fumadocs"), ("gitbook", "GitBook"), ("mintlify", "Mintlify"), ("mkdocs", "MkDocs with Material"),
+    ("nextra", "Nextra"), ("starlight", "Starlight"), ("vitepress", "VitePress"), ("markdown", "Any other Markdown"),
+]
+
+/// Adds the page to the site, with the tool on it when the engine is there.
+pub fn add_migrate(mut whole: bloody.Site) needs { std.sys.Fs } {
+    let there = std.sys.Fs.exists(MIGRATE_ENGINE) ?? false
+    whole.routes.push(bloody.Route {
+        url: "/tools/migrate",
+        title: "Docs migrator for Docusaurus, Mintlify and more",
+        description: "Move documentation from Docusaurus, Mintlify, Fumadocs, Nextra, Starlight, VitePress, MkDocs or GitBook to plain Markdown. In your browser, without an upload.",
+        render: if there { site.migrate_page } else { site.migrate_words },
+        markdown: .Some(site.migrate_told),
+        updated: TOLD_ON.clone(),
+        structured_data: way_to("Tools", "/tools", "Move your docs to Bloody"),
+    })
+}
+
+/// The page in Markdown.
+pub fn migrate_told(_site: bloody.Site, _src: bloody.Source) -> str {
+    "In a browser, this page translates a page that is pasted into it, or a whole project from a folder or a zip. The files stay on the computer. In a terminal, `bloody migrate my-docs` does the same.\n\n$MIGRATE_TEXT"
+}
+
+/// What stands for the list of tools once the site has one.
+priv fn push_way_back(mut out: std.bytes.Bytes, site: bloody.Site) {
+    for r in site.routes {
+        if r.url == "/tools" { out.push_str("<nav aria-label=\"Breadcrumb\"><a href=\"${bloody.html.escape(site.root)}/tools\">Tools</a></nav>\n") }
+    }
+}
+
+pub fn migrate_page(site: bloody.Site, _src: bloody.Source) -> str { draw_migrate(site, true) }
+
+/// The page without the tool.
+pub fn migrate_words(site: bloody.Site, _src: bloody.Source) -> str { draw_migrate(site, false) }
+
+priv fn draw_migrate(site: bloody.Site, there: bool) -> str {
+    let root = bloody.html.escape(site.root)
+    let out = std.bytes.Bytes.with_capacity(65536)
+    out.push_str("<style>")
+    out.push_str(MIGRATE_STYLE)
+    out.push_str("</style>\n<div class=\"bd-m\" data-files=\"$root/migrate/\">\n<header class=\"bd-m-head\">\n")
+    push_way_back(mut out, site)
+    out.push_str("<h1>Move your docs to Bloody</h1>\n<p class=\"bd-m-lead\">Paste a page, or open the whole project. You see the new pages next to it, can click through the new site, and download it. Your files stay on your computer.</p>\n</header>\n")
+    if !there {
+        out.push_str("<p class=\"bd-m-off\">The engine is not compiled in this copy of the site. <code>scripts/migrate.sh</code> does it, and needs Clang.</p>\n")
+    } else {
+        out.push_str("<noscript><p class=\"bd-m-off\">This tool needs JavaScript, since it is your browser that does the work. The program does the same: <code>bloody migrate my-docs</code></p></noscript>\n")
+        push_desk(mut out)
+    }
+    out.push_str("<div class=\"bd-m-text bd-prose\">\n")
+    out.push_str(bloody.markdown.render(MIGRATE_TEXT, bloody.markdown.Options { components: site.components.clone() }).html.replace("href=\"/", "href=\"$root/"))
+    out.push_str("</div>\n</div>\n")
+    if there {
+        // What the page is, for search engines. It says no more than the page does.
+        if site.origin.len() > 0 { out.push_str("<script type=\"application/ld+json\">{\"@context\":\"https://schema.org\",\"@type\":\"WebApplication\",\"name\":\"Docs migrator\",\"url\":\"${bloody.html.escape(site.origin)}$root/tools/migrate\",\"applicationCategory\":\"DeveloperApplication\",\"operatingSystem\":\"Any\",\"isAccessibleForFree\":true}</script>\n") }
+        out.push_str("<script>")
+        out.push_str(MIGRATE_SCRIPT)
+        out.push_str("</script>\n")
+    }
+    out.to_str() ?? ""
+}
+
+/// The two halves that the work is done in.
+priv fn push_desk(mut out: std.bytes.Bytes) {
+    out.push_str("<section class=\"bd-m-desk bd-js\" aria-label=\"Migrator\" data-view=\"page\">\n<div class=\"bd-m-bar\">\n<label for=\"bd-m-tool\">Written for</label>\n<select id=\"bd-m-tool\"><option value=\"\">Detect automatically</option>")
+    for one in MOVED_FROM { out.push_str("<option value=\"${one.0}\">${one.1}</option>") }
+    out.push_str("</select>\n<p class=\"bd-m-said\" role=\"status\"></p>\n<button type=\"button\" class=\"bd-m-small\" data-do=\"over\" hidden>Start over</button>\n</div>\n<div class=\"bd-m-both\">\n<div class=\"bd-m-old\">\n")
+    out.push_str("<div class=\"bd-m-row\"><button type=\"button\" class=\"bd-m-small\" data-do=\"folder\">${bloody.icon("folder")}Open a folder</button><button type=\"button\" class=\"bd-m-small\" data-do=\"zip\">${bloody.icon("package")}Open a zip</button><button type=\"button\" class=\"bd-m-small\" data-do=\"try\">Show me an example</button></div>\n")
+    out.push_str("<label class=\"bd-sr\" for=\"bd-m-page\">A page in MDX or Markdown</label>\n<textarea id=\"bd-m-page\" spellcheck=\"false\" autocapitalize=\"none\" autocomplete=\"off\" autocorrect=\"off\" placeholder=\"Paste a page in MDX or Markdown, or drop a folder or a zip here\"></textarea>\n")
+    out.push_str("<nav class=\"bd-m-pages\" aria-label=\"Pages of the new site\" hidden><ul></ul></nav>\n</div>\n<div class=\"bd-m-new\">\n<div class=\"bd-m-row\"><span class=\"bd-segments\" role=\"group\" aria-label=\"What to show\">")
+    for one in [("page", "Preview"), ("text", "Markdown"), ("left", "To do")] {
+        let on = if one.0 == "page" { "true" } else { "false" }
+        out.push_str("<button type=\"button\" data-show=\"${one.0}\" aria-pressed=\"$on\" disabled>${one.1}</button>")
+    }
+    out.push_str("</span><button type=\"button\" class=\"bd-m-small\" data-do=\"copy\" disabled>Copy</button><button type=\"button\" class=\"bd-m-small bd-m-main\" data-do=\"save\" disabled>Download</button></div>\n")
+    out.push_str("<div class=\"bd-m-stage\"><p class=\"bd-m-empty\">The new page shows up here, as Bloody draws it.</p><div class=\"bd-m-frame\" hidden></div><pre class=\"bd-m-code\" tabindex=\"0\" aria-label=\"The new page in Markdown\" hidden><code></code></pre><div class=\"bd-m-left\" tabindex=\"-1\" hidden></div></div>\n</div>\n</div>\n</section>\n")
+    out.push_str("<p class=\"bd-m-after bd-js\">In a terminal, <code>bloody migrate my-docs</code> does the same. <a href=\"#what-happens-with-your-files\">What happens with your files</a></p>\n")
+}
+
+pub const MIGRATE_STYLE: str = r#".bd-m { max-width: 90rem; margin: 0 auto; padding: 0 clamp(1rem, 3.4vw, 3rem) 4rem; font-family: var(--bd-font-sans); font-size: 1rem; line-height: 1.55; color: var(--bd-ink); }
+:is(.bd-m-head, .bd-m-desk) :where(h1, h2, h3, p, ul, pre) { margin: 0; }
+.bd-m [hidden] { display: none !important; }
+.bd-m-head { padding: clamp(2rem, 5vw, 4.5rem) 0 clamp(1.5rem, 3vw, 2.25rem); }
+.bd-m-head nav { margin-bottom: 0.875rem; font-size: 0.9375rem; line-height: 1.5; }
+.bd-m-head nav a { display: inline-block; color: var(--bd-muted); text-decoration: none; }
+.bd-m-head nav a:hover { color: var(--bd-ink); }
+.bd-m-head nav a::before { content: ""; display: inline-block; width: 0.375rem; height: 0.375rem; margin: 0 0.5rem 0.125rem 0.125rem; border: solid currentColor; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
+.bd-m h1 { font-weight: 500; font-size: clamp(2.25rem, 5.4vw, 4rem); line-height: 1.04; letter-spacing: -0.04em; text-wrap: balance; }
+.bd-m-lead { max-width: 40rem; margin-top: 1rem; font-size: 1.125rem; color: var(--bd-muted); text-wrap: pretty; }
+.bd-m-off { max-width: 40rem; padding: 0.875rem 1rem; border-radius: var(--bd-radius-card); background: var(--bd-panel); }
+
+/* The desk: the old on the left, the new on the right */
+.bd-m-desk { border-radius: var(--bd-radius-window); background: var(--bd-panel); box-shadow: 0 0 0 1px var(--bd-line); overflow: clip; }
+.bd-m-desk[data-drop] { box-shadow: 0 0 0 2px var(--bd-accent); }
+.bd-m-bar { display: flex; align-items: center; gap: 0.75rem; min-height: 3.25rem; padding: 0.5rem 0.75rem 0.5rem 1.25rem; border-bottom: 1px solid var(--bd-line); font-size: var(--bd-ui); }
+.bd-m-bar label { flex: none; color: var(--bd-muted); }
+.bd-m-bar select { flex: none; height: 2rem; max-width: 14rem; padding: 0 0.5rem; border: 0; border-radius: var(--bd-radius-control); background: var(--bd-inset); box-shadow: inset 0 0 0 1px var(--bd-line-strong); color: var(--bd-ink); font: 500 var(--bd-ui)/1.2 var(--bd-font-sans); cursor: pointer; }
+.bd-m-bar option { background: var(--bd-panel); color: var(--bd-ink); }
+.bd-m-said { flex: 1; min-width: 0; color: var(--bd-muted); text-wrap: pretty; }
+.bd-m-said[data-bad] { color: var(--bd-danger); }
+.bd-m-both { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); height: min(40rem, calc(100vh - 7rem)); min-height: 28rem; }
+.bd-m-desk[data-view="site"] .bd-m-both { grid-template-columns: 17rem minmax(0, 1fr); }
+.bd-m-old, .bd-m-new { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bd-m-new { border-inline-start: 1px solid var(--bd-line); }
+.bd-m-row { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 0.375rem; padding: 0.625rem 0.75rem; }
+.bd-m-row { border-bottom: 1px solid var(--bd-line); }
+.bd-m-row .bd-segments { margin: 0; margin-inline-end: auto; }
+.bd-m-row .bd-segments button { height: 1.75rem; padding-inline: 0.75rem; font-size: 0.8125rem; }
+.bd-m-row .bd-segments button:disabled { color: var(--bd-faint); cursor: default; }
+.bd-m-small { display: inline-flex; align-items: center; gap: 0.5rem; flex: none; height: 2rem; padding: 0 0.75rem; border: 0; border-radius: var(--bd-radius-control); background: var(--bd-active); color: var(--bd-ink); font: 500 var(--bd-ui)/1 var(--bd-font-sans); cursor: pointer; }
+.bd-m-small:hover:enabled { background: var(--bd-line-strong); }
+.bd-m-small .bd-icon { color: var(--bd-muted); }
+.bd-m-main { background: var(--bd-ink); color: var(--bd-ground); }
+.bd-m-main:hover:enabled { background: color-mix(in srgb, var(--bd-ink) 86%, var(--bd-ground)); }
+.bd-m-small:disabled { background: var(--bd-raised); color: var(--bd-faint); cursor: default; }
+.bd-m textarea { flex: 1; width: 100%; min-height: 0; padding: 1rem 1.25rem; border: 0; background: none; color: var(--bd-ink); font: 0.8125rem/1.65 var(--bd-font-mono); font-variant-ligatures: none; tab-size: 2; resize: none; scrollbar-width: thin; scrollbar-color: var(--bd-line-strong) transparent; }
+.bd-m textarea::placeholder { color: var(--bd-muted); opacity: 1; font-family: var(--bd-font-sans); font-size: 0.9375rem; }
+.bd-m :is(textarea, .bd-m-code):focus-visible { outline: 2px solid var(--bd-accent); outline-offset: -2px; }
+.bd-m-stage { position: relative; flex: 1; min-height: 0; }
+.bd-m-stage > * { position: absolute; inset: 0; }
+.bd-m-empty { display: grid; place-items: center; padding: 1.5rem; color: var(--bd-muted); font-size: 0.9375rem; text-align: center; }
+.bd-m-desk[data-held] iframe { pointer-events: none; }
+.bd-m-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; color-scheme: normal; }
+.bd-m-code { overflow: auto; padding: 1rem 0; font: 0.8125rem/1.65 var(--bd-font-mono); font-variant-ligatures: none; tab-size: 2; scrollbar-width: thin; scrollbar-color: var(--bd-line-strong) transparent; }
+.bd-m-code code { display: grid; width: max-content; min-width: 100%; font: inherit; }
+.bd-m-code span { padding-inline: 1.25rem; white-space: pre; }
+.bd-m-code span:empty::before { content: " "; }
+.bd-m-code .bd-m-mark { background: var(--bd-active); box-shadow: inset 2px 0 0 var(--bd-ink); }
+
+/* The pages of the new site */
+.bd-m-pages { flex: 1; min-height: 0; overflow-y: auto; padding: 0.5rem; scrollbar-width: thin; scrollbar-color: var(--bd-line-strong) transparent; }
+.bd-m-pages ul, .bd-m-left ul { padding: 0; list-style: none; }
+.bd-m-pages button { display: flex; align-items: baseline; gap: 0.75rem; width: 100%; padding: 0.375rem 0.75rem; border: 0; border-radius: var(--bd-radius-control); background: none; color: var(--bd-ink); font: var(--bd-ui)/1.5 var(--bd-font-sans); text-align: start; cursor: pointer; }
+.bd-m-pages button:hover { background: var(--bd-raised); }
+.bd-m-pages button[aria-current] { background: var(--bd-active); font-weight: 500; }
+.bd-m-pages button span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-m-pages button span + span { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bd-muted); font-weight: 400; font-size: 0.75rem; }
+
+/* What is left to do */
+.bd-m-left { overflow-y: auto; padding: 1.25rem; font-size: 0.9375rem; scrollbar-width: thin; scrollbar-color: var(--bd-line-strong) transparent; }
+.bd-m-left h2 { font-weight: 500; font-size: 1.125rem; line-height: 1.3; letter-spacing: -0.015em; }
+.bd-m-left h2:not(:first-child) { margin-top: 1.75rem; }
+.bd-m-left p { max-width: 40rem; margin-top: 0.375rem; color: var(--bd-muted); text-wrap: pretty; }
+.bd-m-left ul { margin-top: 0.75rem; }
+.bd-m-left li + li { margin-top: 0.375rem; }
+.bd-m-left :is(li > button, li > div) { display: block; width: 100%; padding: 0.625rem 0.875rem; border: 0; border-radius: var(--bd-radius-card); background: var(--bd-raised); color: var(--bd-ink); font: 0.875rem/1.5 var(--bd-font-sans); text-align: start; overflow-wrap: anywhere; }
+.bd-m-left li > button { cursor: pointer; }
+.bd-m-left li > button:hover { background: var(--bd-active); }
+.bd-m-left li small { display: block; color: var(--bd-muted); font: 0.75rem/1.6 var(--bd-font-mono); }
+.bd-m-left code { font: 0.875em var(--bd-font-mono); }
+
+.bd-m-after { margin: 0.875rem 0 0; font-size: 0.875rem; color: var(--bd-muted); }
+.bd-m-after code { color: var(--bd-ink); font: 0.8125rem var(--bd-font-mono); }
+.bd-m-after a { color: var(--bd-ink); text-decoration: underline; text-decoration-color: var(--bd-faint); text-underline-offset: 3px; }
+.bd-m-after a:hover { text-decoration-color: currentColor; }
+.bd-m-text { margin-top: clamp(2.5rem, 6vw, 4.5rem); }
+.bd-m-text > * { max-width: 44rem; }
+.bd-m-text > :first-child { margin-top: 0; }
+.bd-m-text :is(h2, h3) { scroll-margin-top: calc(var(--bd-top, 3.5rem) + 1rem); }
+
+@media (max-width: 860px) {
+  .bd-m-bar { flex-wrap: wrap; padding-inline: 1rem; }
+  .bd-m-bar select { flex: 1; max-width: none; height: 2.5rem; font-size: 1rem; }
+  .bd-m-said { flex: 1 1 100%; order: 3; }
+  .bd-m-said:empty { display: none; }
+  .bd-m-both { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 0; }
+  .bd-m-desk[data-view="site"] .bd-m-both { grid-template-columns: minmax(0, 1fr); }
+  .bd-m-old { height: 20rem; }
+  .bd-m-desk[data-view="site"] .bd-m-old { height: 13rem; }
+  .bd-m-new { height: 34rem; border-inline-start: 0; border-top: 1px solid var(--bd-line); }
+  .bd-m-small, .bd-m-row .bd-segments button { height: 2.5rem; }
+  .bd-m-row .bd-segments { flex: 1 1 100%; }
+  .bd-m-row .bd-segments button { flex: 1; justify-content: center; }
+  .bd-m-new > .bd-m-row .bd-m-small { flex: 1; justify-content: center; }
+  .bd-m-pages button { padding-block: 0.5625rem; }
+  .bd-m textarea { font-size: 1rem; }
+}
+@media (pointer: coarse) { .bd-m [data-do="folder"] { display: none; } }
+@media (forced-colors: active) { .bd-m-desk, .bd-m-small, .bd-m-bar select { border: 1px solid; } }
+@media print { .bd-m-desk, .bd-m-after { display: none; } }
+"#

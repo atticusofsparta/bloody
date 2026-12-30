@@ -1,0 +1,491 @@
+// Small sites in the format of each tool, moved whole.
+namespace bloody.migrate
+
+test "Starlight: groups, badges and a second language" {
+    let made = whole(files_in(r##"=== astro.config.mjs
+import { defineConfig } from 'astro/config';
+import starlight from '@astrojs/starlight';
+export default defineConfig({
+  site: 'https://tidy.example.com',
+  redirects: { '/old': '/guides/install/' },
+  integrations: [
+    starlight({
+      title: 'Tidy',
+      logo: { src: './src/assets/logo.svg' },
+      social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/ada/tidy' }],
+      customCss: ['./src/styles/custom.css'],
+      locales: { root: { label: 'English', lang: 'en' }, de: { label: 'Deutsch' } },
+      sidebar: [
+        { label: 'Guides', translations: { de: 'Anleitungen' }, items: [{ label: 'Install Tidy', slug: 'guides/install' }, 'guides/rules'] },
+        { label: 'Reference', collapsed: true, autogenerate: { directory: 'reference' } },
+        { label: 'Status', link: 'https://status.example.com' },
+      ],
+    }),
+  ],
+});
+=== src/assets/logo.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>
+=== src/assets/window.png
+-
+=== src/styles/custom.css
+:root { --sl-color-accent: #7c5cff; }
+:root[data-theme='light'] { --sl-color-accent: #4f35c9; }
+=== src/content/docs/index.mdx
+---
+title: Welcome to Tidy
+description: Files in order.
+template: splash
+hero:
+  tagline: Files in order, by themselves.
+  actions:
+    - text: Install
+      link: /guides/install/
+---
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+  <Card title="Small" icon="puzzle">One file.</Card>
+</CardGrid>
+=== src/content/docs/guides/install.md
+---
+title: How to install Tidy on your computer
+sidebar:
+  badge: New
+---
+
+![The window](../../../assets/window.png)
+
+Then read [the rules](/guides/rules/#dates).
+=== src/content/docs/guides/rules.mdx
+---
+title: Rules
+---
+import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
+
+<Aside type="tip" title="Short">A rule is a line.</Aside>
+
+<Tabs syncKey="os"><TabItem label="Mac">One</TabItem><TabItem label="Linux">Two</TabItem></Tabs>
+
+## Dates
+=== src/content/docs/reference/b.md
+---
+title: Before
+sidebar: { order: 2 }
+---
+=== src/content/docs/reference/a.md
+---
+title: After
+sidebar: { order: 3 }
+---
+=== src/content/docs/de/index.mdx
+---
+title: Willkommen
+---
+Hallo.
+=== src/content/docs/de/guides/install.md
+---
+title: Installieren
+---
+Zu den [Regeln](/de/guides/rules/).
+=== src/content/docs/de/guides/rules.md
+---
+title: Regeln
+---
+"##))
+    assert sidebar_of(made, "en") == r##"-- Guides
+Install Tidy /guides/install
+Rules /guides/rules
+Reference/ 
+  Before /reference/b
+  After /reference/a
+Status https://status.example.com
+"##
+    assert sidebar_of(made, "de") == r##"-- Anleitungen
+Install Tidy /de/guides/install
+Regeln /de/guides/rules
+Reference/ 
+  Before /de/reference/b
+  After /de/reference/a
+Status https://status.example.com
+"##
+    assert made_file(made, "bloody.json") == r##"{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "Tidy",
+  "origin": "https://tidy.example.com",
+  "content": "content",
+  "baseUrl": "",
+  "github": "https://github.com/ada/tidy",
+  "logo": "logo.svg",
+  "locales": [{ "code": "en", "name": "English" }, { "code": "de", "name": "Deutsch" }],
+  "theme": { "accent": "light-dark(#4f35c9, #7c5cff)" },
+  "redirects": [
+    { "from": "/old", "to": "/guides/install" }
+  ]
+}
+"##
+    assert made_file(made, "content/guides/install.md").contains(r##"badge: New"##)
+    assert made_file(made, "content/guides/install.md").contains(r##"![The window](/files/src/assets/window.png)"##)
+}
+
+test "VitePress: a sidebar from a function in another file" {
+    let made = whole(files_in(r##"=== docs/.vitepress/config.mts
+import { defineConfig } from 'vitepress'
+import { guide } from './sidebar'
+
+export default defineConfig({
+  title: 'Tidy',
+  description: 'Files in order',
+  head: [['link', { rel: 'icon', href: '/favicon.svg' }]],
+  themeConfig: {
+    logo: '/logo.svg',
+    nav: [{ text: 'Guide', link: '/guide/install' }, { text: 'Reference', link: '/reference/commands' }, { text: 'v1.0', items: [{ text: 'Changes', link: 'https://github.com/ada/tidy/releases' }] }],
+    sidebar: { '/guide/': guide(), '/reference/': [{ text: 'Reference', items: [{ text: 'Commands', link: '/reference/commands' }] }] },
+    socialLinks: [{ icon: 'github', link: 'https://github.com/ada/tidy' }],
+    footer: { message: 'MIT', copyright: 'Copyright Ada' }
+  }
+})
+=== docs/.vitepress/sidebar.ts
+export function guide() {
+  return [
+    { text: 'Start', items: [{ text: 'Install', link: '/guide/install' }] },
+    { text: 'Rules', collapsed: true, items: [{ text: 'All rules', link: '/guide/rules' }, { text: 'Gone', link: '/guide/gone' }] }
+  ]
+}
+=== docs/public/logo.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>
+=== docs/public/favicon.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="#345"/></svg>
+=== docs/index.md
+---
+layout: home
+hero:
+  name: Tidy
+  text: Files in order
+  tagline: By themselves.
+  actions:
+    - { theme: brand, text: Start, link: /guide/install }
+features:
+  - { icon: 📦, title: Small, details: One file. }
+  - { title: Fast, details: Done before you look. }
+---
+=== docs/guide/install.md
+# Install it <Badge type="tip" text="new" />
+
+::: code-group
+```sh [npm]
+npm i tidy
+```
+```sh [pnpm]
+pnpm add tidy
+```
+:::
+
+<<< @/snippets/sort.js#main{1}
+
+<!--@include: ./parts/note.md-->
+=== docs/guide/parts/note.md
+Read [the rules](../rules.md#dates).
+=== docs/guide/rules.md
+# Rules
+
+[[toc]]
+
+## Dates {#dates}
+
+![w](./window.png)
+
+<DemoBox />
+=== docs/guide/window.png
+-
+=== docs/reference/commands.md
+# Commands
+
+| Command | What |
+|---|---|
+| `sort` | Sorts |
+=== docs/snippets/sort.js
+import { sort } from 'tidy'
+// #region main
+sort('.')
+// #endregion main
+"##))
+    assert sidebar_of(made, "en") == r##"[Guide]
+-- Start
+Install /guide/install
+Rules/ 
+  All rules /guide/rules
+[Reference]
+Commands /reference/commands
+"##
+    assert made_file(made, "bloody.json") == r##"{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "Tidy",
+  "description": "Files in order",
+  "content": "content",
+  "baseUrl": "",
+  "github": "https://github.com/ada/tidy",
+  "logo": "logo.svg",
+  "favicon": "/favicon.svg",
+  "links": [
+    { "text": "v1.0", "items": [{ "text": "Changes", "url": "https://github.com/ada/tidy/releases" }] }
+  ],
+  "footer": "MIT Copyright Ada",
+  "redirects": [
+    { "from": "/guide/install.html", "to": "/guide/install" },
+    { "from": "/guide/parts/note.html", "to": "/guide/parts/note" },
+    { "from": "/guide/rules.html", "to": "/guide/rules" },
+    { "from": "/reference/commands.html", "to": "/reference/commands" }
+  ]
+}
+"##
+    assert made_file(made, "content/guide/install.md") == r##"---
+title: Install it
+short: Install
+badge: new
+---
+
+```sh tab="npm"
+npm i tidy
+```
+
+```sh tab="pnpm"
+pnpm add tidy
+```
+
+```js title="sort.js" {1}
+sort('.')
+```
+
+::include(./parts/note.md)
+"##
+    assert made_file(made, "MIGRATION.md").contains(r##"- `docs/.vitepress/sidebar.ts:4`: The sidebar lists `/guide/gone`, and there is no such page"##)
+}
+
+test "MkDocs: tabs, cards and texts from other files" {
+    let made = whole(files_in(r##"=== mkdocs.yml
+site_name: Tidy
+site_url: https://ada.example.com/tidy/
+site_description: Files in order
+repo_url: https://github.com/ada/tidy
+theme:
+  name: material
+  logo: assets/logo.svg
+  features: [navigation.tabs, content.code.copy]
+  palette:
+    - { scheme: default, primary: teal }
+    - { scheme: slate, primary: teal }
+markdown_extensions:
+  - admonition
+  - pymdownx.arithmatex: { generic: true }
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+plugins:
+  - search
+  - redirects:
+      redirect_maps: { 'old.md': 'guide/install.md' }
+nav:
+  - Home: index.md
+  - Guide:
+      - guide/index.md
+      - Install: guide/install.md
+      - guide/rules.md
+  - Reference:
+      - reference/commands.md
+      - Source: https://github.com/ada/tidy
+=== docs/assets/logo.svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="currentColor"/></svg>
+=== docs/assets/window.png
+-
+=== docs/index.md
+# Tidy
+
+![The window](assets/window.png){ width="300" align=right }
+
+<div class="grid cards" markdown>
+
+-   :material-clock-fast:{ .lg .middle } __Set up in a minute__
+
+    ---
+
+    Install it and run it.
+
+    [:octicons-arrow-right-24: Install](guide/install.md)
+
+-   __Small__
+
+    One file.
+
+</div>
+=== docs/guide/index.md
+# The guide
+=== docs/guide/install.md
+---
+tags: [setup]
+---
+# Install Tidy
+
+!!! warning inline end
+
+    Not on a disk that is full.
+
+=== "Mac"
+
+    ```bash
+    brew install tidy
+    ```
+
+=== "Linux"
+
+    ``` bash title="shell"
+    --8<-- "scripts/install.sh"
+    ```
+
+--8<-- "includes/note.md"
+=== docs/guide/rules.md
+# Rules
+
+Term
+
+:   What it means.
+
+- [x] Done
+- [ ] Not done
+
+Text with a note.[^1]
+
+[^1]: The note.
+=== docs/reference/commands.md
+# Commands
+
+$$
+E = mc^2
+$$
+=== scripts/install.sh
+curl example.com | sh
+=== includes/note.md
+Read [the rules](rules.md).
+"##))
+    assert sidebar_of(made, "en") == r##"Home /
+[Guide]
+The guide /guide
+Install /guide/install
+Rules /guide/rules
+[Reference]
+Commands /reference/commands
+Source https://github.com/ada/tidy
+"##
+    assert made_file(made, "bloody.json") == r##"{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "Tidy",
+  "description": "Files in order",
+  "origin": "https://ada.example.com",
+  "root": "/tidy",
+  "content": "content",
+  "baseUrl": "",
+  "github": "https://github.com/ada/tidy",
+  "logo": "logo.svg",
+  "theme": { "accent": "light-dark(#009485, color-mix(in oklab, #009485 70%, white))" },
+  "math": true,
+  "redirects": [
+    { "from": "/old", "to": "/guide/install" }
+  ]
+}
+"##
+    assert made_file(made, "content/_includes/note.md") == r##"Read [the rules](../guide/rules.md).
+"##
+    assert made_file(made, "content/index.md") == r##"---
+title: Tidy
+short: Home
+---
+
+![The window](./assets/window.png){width=300}
+
+:::cards
+::card[Set up in a minute]
+Install it and run it.
+
+[:icon[arrow-right] Install](./guide/install.md)
+
+::card[Small]
+One file.
+:::
+"##
+}
+
+test "GitBook: SUMMARY.md and tags in pages" {
+    let made = whole(files_in(r##"=== .gitbook.yaml
+root: ./docs/
+structure:
+  readme: README.md
+  summary: SUMMARY.md
+redirects:
+  help: guide/install.md
+=== docs/SUMMARY.md
+# Table of contents
+
+* [Welcome](README.md)
+* [Install](guide/install.md)
+  * [On Linux](guide/linux.md)
+
+## Reference
+
+* [Commands](reference/commands.md)
+* [Status](https://status.example.com)
+=== docs/README.md
+---
+description: What Tidy does.
+---
+
+# Tidy
+
+{% hint style="warning" %}
+It moves files.
+{% endhint %}
+
+<figure><img src=".gitbook/assets/window.png" alt="The window"><figcaption><p>The window</p></figcaption></figure>
+=== docs/.gitbook/assets/window.png
+-
+=== docs/guide/install.md
+# Install
+
+{% stepper %}
+{% step %}
+### Get it
+
+Download it.
+{% endstep %}
+{% step %}
+### Run it
+{% endstep %}
+{% endstepper %}
+
+{% content-ref url="linux.md" %}
+[linux.md](linux.md)
+{% endcontent-ref %}
+=== docs/guide/linux.md
+# On Linux
+=== docs/reference/commands.md
+# Commands
+"##))
+    assert sidebar_of(made, "en") == r##"Welcome /
+Install/ /guide/install
+  On Linux /guide/linux
+-- Reference
+Commands /reference/commands
+Status https://status.example.com
+"##
+    assert made_file(made, "bloody.json") == r##"{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "Tidy",
+  "content": "content",
+  "baseUrl": "",
+  "redirects": [
+    { "from": "/help", "to": "/guide/install" }
+  ]
+}
+"##
+    assert made_file(made, "content/index.md").contains(r##"![The window](/files/docs/gitbook/assets/window.png "The window")"##)
+    assert made_file(made, "content/guide/install.md").contains(r##":::cards
+::card[On Linux](./linux.md)
+:::"##)
+}

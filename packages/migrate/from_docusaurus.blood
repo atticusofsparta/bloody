@@ -1,0 +1,605 @@
+/// Reading Docusaurus: `docusaurus.config.js`, the sidebars, versions, languages and the blog.
+namespace bloody.migrate
+
+/// One use of the plugin for docs: a folder of pages at an address, with a sidebar file.
+priv struct DocsAt {
+    id: str = "default"
+    path: str = "docs"
+    route: str = "docs"
+    sidebar: str = ""
+    /// Its settings, for what each version is called.
+    options: u64 = 0
+    /// Whether it has no `sidebarPath` that could be read.
+    auto: bool = false
+}
+
+/// One version of the docs: its files, its address, and what other pages call its pages.
+priv struct VersionAt {
+    name: str
+    label: str = ""
+    folder: str
+    url: str
+    /// The file of its sidebars.
+    sidebar: str = ""
+    /// The folder in brackets or not that holds it here.
+    place: str = ""
+}
+
+priv fn read_docusaurus(given: Given, root: str) -> Plan {
+    let p = new_plan(.Docusaurus, root)
+    let file = first_file(given, root, "docusaurus.config.js docusaurus.config.ts docusaurus.config.mjs docusaurus.config.cjs docusaurus.config.mts")
+    p.done.push(file.clone())
+    let made = read_code(mut p.tree, given, file)
+    let at = opened(p.tree, made)
+    if at == 0 && file.len() > 0 { p.left.push(Left { file: file.clone(), line: 1, what: "The settings are worked out by code there, which is not run" }) }
+    p.title = told(mut p, at, "title")
+    p.description = told(mut p, at, "tagline")
+    p.origin = told(mut p, at, "url")
+    while p.origin.ends_with("/") { p.origin = p.origin[0..p.origin.len() - 1].clone() }
+    p.under = split_origin(told(mut p, at, "baseUrl")).1
+    p.favicon = told(mut p, at, "favicon")
+    let owner = text_at(p.tree, at, "organizationName")
+    let name = text_at(p.tree, at, "projectName")
+    if owner.len() > 0 && name.len() > 0 { p.github = "https://github.com/$owner/$name" }
+    let statics = texts_at(p.tree, at, "staticDirectories")
+    if statics.len() == 0 { statics = ["static"] }
+    for one in statics { p.statics.push((joined(root, one), "/")) }
+
+    // Languages, the usual one first.
+    let usual = text_at(p.tree, at, "i18n.defaultLocale")
+    let codes = texts_at(p.tree, at, "i18n.locales")
+    if usual.len() > 0 { add_lang(mut p, usual, text_at(p.tree, at, "i18n.localeConfigs.$usual.label")) }
+    for code in codes { add_lang(mut p, code, text_at(p.tree, child(p.tree, find(p.tree, at, "i18n.localeConfigs"), code), "label")) }
+
+    // The presets and plugins, each a name with its options.
+    let docs: Vec<DocsAt> = []
+    let blogs: Vec<(str, str, str)> = []
+    let classic = false
+    let css: Vec<str> = []
+    for part in told_list(mut p, at, "presets") {
+        let (kind, options) = plugin_of(p.tree, part)
+        if !kind.contains("classic") && !kind.contains("docs") { note(mut p, "The preset `$kind`: what it adds is not here") }
+        classic = true
+        let own = find(p.tree, options, "docs")
+        if kind_of(p.tree, own) != .Flag { docs.push(docs_at(p.tree, own)) }
+        let blog = find(p.tree, options, "blog")
+        if kind_of(p.tree, blog) != .Flag { blogs.push(blog_at(p.tree, blog)) }
+        for one in texts_at(p.tree, options, "theme.customCss") { css.push(one.clone()) }
+        if text_at(p.tree, options, "gtag.trackingID").len() > 0 || find(p.tree, options, "gtag") > 0 || find(p.tree, options, "googleTagManager") > 0 { note(mut p, "The code of Google's analytics goes into the setting `head`, as HTML") }
+        read_math(mut p, given, file)
+    }
+    if !classic && at > 0 {
+        docs.push(DocsAt {})
+        blogs.push(("blog", "blog", "Blog"))
+    }
+    for part in told_list(mut p, at, "plugins") {
+        let (kind, options) = plugin_of(p.tree, part)
+        if kind.contains("content-docs") {
+            docs.push(docs_at(p.tree, options))
+        } else if kind.contains("content-blog") {
+            blogs.push(blog_at(p.tree, options))
+        } else if kind.contains("client-redirects") {
+            for one in told_list(mut p, options, "redirects") {
+                let to = text_at(p.tree, one, "to")
+                for from in texts_at(p.tree, one, "from") { add_move(mut p, from, to, false) }
+            }
+            if find(p.tree, options, "createRedirects") > 0 { not_read(mut p, find(p.tree, options, "createRedirects"), "`createRedirects`") }
+        } else if kind.contains("openapi") {
+            note(mut p, "The pages of the plugin `$kind` were moved as files. The setting `openapi` makes them from the file of the API, so they can go")
+        } else if kind.len() > 0 && !kind.contains("search") && !kind.contains("sitemap") && !kind.contains("content-pages") && !kind.contains("ideal-image") {
+            note(mut p, "The plugin `$kind`: what it adds is not here")
+        }
+    }
+
+    for one in docs { add_docs(mut p, given, one, docs.len() > 1) }
+    for one in blogs { add_blog(mut p, given, one.0, one.1, one.2) }
+    add_own_pages(mut p, given)
+    read_look(mut p, given, at, css)
+    join_navs(mut p, at)
+    p
+}
+
+/// The name of the plugin or preset at `part`, and its options.
+priv fn plugin_of(t: Tree, part: u64) -> (str, u64) {
+    if kind_of(t, part) == .Text { return (text_of(t, part), 0) }
+    let items = items_in(t, part)
+    if items.len() == 0 { return ("", 0) }
+    (text_of(t, items[0]), if items.len() > 1 { items[1] } else { 0 })
+}
+
+priv fn docs_at(t: Tree, options: u64) -> DocsAt {
+    let out = DocsAt { options }
+    let id = text_at(t, options, "id")
+    if id.len() > 0 {
+        out.id = id
+        out.path = out.id.clone()
+        out.route = out.id.clone()
+    }
+    if find(t, options, "path") > 0 { out.path = joined("", text_at(t, options, "path")) }
+    if find(t, options, "routeBasePath") > 0 { out.route = joined("", text_at(t, options, "routeBasePath")) }
+    out.sidebar = text_at(t, options, "sidebarPath")
+    out.auto = out.sidebar.len() == 0
+    out
+}
+
+priv fn blog_at(t: Tree, options: u64) -> (str, str, str) {
+    let path = text_at(t, options, "path")
+    let id = text_at(t, options, "id")
+    if path.len() == 0 { path = if id.len() > 0 && id != "default" { id.clone() } else { "blog" } }
+    let route = if find(t, options, "routeBasePath") > 0 { text_at(t, options, "routeBasePath") } else { "blog" }
+    let title = text_at(t, options, "blogSidebarTitle")
+    if title.len() == 0 { title = text_at(t, options, "blogTitle") }
+    (joined("", path), joined("", route), title)
+}
+
+/// Whether the settings ask for a plugin that reads formulas.
+priv fn read_math(mut p: Plan, given: Given, file: str) {
+    let text = given.text(file) ?? ""
+    if text.contains("remark-math") || text.contains("remarkMath") { p.math = true }
+}
+
+/// Adds the pages and sidebars of one use of the plugin for docs.
+priv fn add_docs(mut p: Plan, given: Given, d: DocsAt, several: bool) {
+    let prefix = if d.id == "default" { "" } else { "${d.id}_" }
+    let base = if d.route.len() > 0 { "/${d.route}" } else { "" }
+    let versions: Vec<VersionAt> = []
+    let sidebar = joined(p.root, d.sidebar)
+    let list = joined(p.root, "${prefix}versions.json")
+    let names: Vec<str> = []
+    if given.text(list) is .Some(text) {
+        p.done.push(list.clone())
+        let at = read_json(mut p.tree, list, text)
+        for one in items_in(p.tree, at) { names.push(text_of(p.tree, one)) }
+    }
+    let folder = joined(p.root, d.path)
+    if names.len() == 0 {
+        versions.push(VersionAt { name: "current", folder, url: base.clone(), sidebar })
+    } else {
+        let only = texts_at(p.tree, d.options, "onlyIncludeVersions")
+        let last = text_at(p.tree, d.options, "lastVersion")
+        if last.len() == 0 { last = names[0].clone() }
+        if !off_at(p.tree, d.options, "includeCurrentVersion") {
+            let all: Vec<str> = ["current"]
+            all.append_cloned(names)
+            names = all
+        }
+        for name in names {
+            if only.len() > 0 && !only.contains(name) { continue }
+            let said = child(p.tree, find(p.tree, d.options, "versions"), name)
+            let one = VersionAt { name: name.clone(), folder: if name == "current" { folder.clone() } else { joined(p.root, "${prefix}versioned_docs/version-$name") }, url: "" }
+            one.label = text_at(p.tree, said, "label")
+            if one.label.len() == 0 { one.label = if name == "current" { "Next" } else { name.clone() } }
+            let path = if find(p.tree, said, "path") > 0 { joined("", text_at(p.tree, said, "path")) } else if name == last { "" } else if name == "current" { "next" } else { name.clone() }
+            one.url = if path.len() > 0 { "$base/$path" } else { base.clone() }
+            one.sidebar = if name == "current" { sidebar.clone() } else { joined(p.root, "${prefix}versioned_sidebars/version-$name-sidebars.json") }
+            // The version that readers get has no name in its addresses.
+            one.place = if path.len() > 0 { "" } else { "(${file_name(name)})" }
+            versions.push(one)
+        }
+    }
+    let langs: Vec<str> = [""]
+    for i in 1..p.langs.len() { langs.push(p.langs[i].0.clone()) }
+    for v in versions {
+        for lang in langs {
+            let from = if lang.len() == 0 { "${v.folder}" } else { joined(p.root, "i18n/$lang/docusaurus-plugin-content-docs${if d.id == "default" { "" } else { "-${d.id}" }}/${if v.name == "current" { "current" } else { "version-${v.name}" }}") }
+            p.content.push(from.clone())
+            p.places.push(joined(lang, v.url))
+            let start = p.pages.len()
+            for name in files_under(given, from) { add_doc(mut p, given, from, name, lang, v) }
+            // A language that has one version has the pages of the others from the first language.
+            if lang.len() > 0 && count_pages(given, joined(p.root, "i18n/$lang/docusaurus-plugin-content-docs${if d.id == "default" { "" } else { "-${d.id}" }}")) > 0 { stand_ins(mut p, lang, v.folder, from, true) }
+            if p.pages.len() == start { continue }
+            let ids: Map<str, u64> = Map.new()
+            for i in start..p.pages.len() { ids.insert(p.pages[i].name.clone(), i + 1) }
+            let items = sidebar_items(mut p, given, d, v, from, lang, ids)
+            if v.place.len() > 0 || versions.len() > 1 {
+                items = [Item { sort: .Folder, text: v.label.clone(), root: "version", items, place: "" }]
+            } else if several && items.len() > 0 && items[0].root.len() == 0 {
+                items = [Item { sort: .Folder, text: bloody.html.title_case(if d.id == "default" { "docs" } else { "${d.id}" }), root: "true", items }]
+            }
+            push_nav(mut p, lang, items)
+        }
+    }
+}
+
+/// Adds `items` to the sidebar of `lang`.
+priv fn push_nav(mut p: Plan, lang: str, items: Vec<Item>) {
+    for one in mut p.navs {
+        if one.lang == lang {
+            one.items.append_cloned(items)
+            return
+        }
+    }
+    p.navs.push(Nav { lang: lang.clone(), items: items.clone() })
+}
+
+/// Adds the page `file` of the folder `from`.
+priv fn add_doc(mut p: Plan, given: Given, from: str, file: str, lang: str, v: VersionAt) {
+    let path = file[from.len() + 1..].clone()
+    if path.contains("_category_.") {
+        read_category(mut p, given, file)
+        return
+    }
+    if !is_shown(path) || path.contains(".test.") { return }
+    let at = add_page(mut p, given, file, lang, "/")
+    let last = p.pages.len() - 1
+    let folder = folder_of(clean_folder(.Docusaurus, "${without_ending(path)}/x"))
+    let parent = folder_of(folder)
+    let bare = leaf_of(folder)
+    let id = text_at(p.tree, at, "id")
+    let name = if id.len() > 0 { id.clone() } else { bare.clone() }
+    p.pages[last].name = joined(parent, name)
+    let slug = text_at(p.tree, at, "slug")
+    let lower = bloody.html.lower(bare)
+    let first = (lower == "index" || lower == "readme" || (parent.len() > 0 && lower == bloody.html.lower(leaf_of(parent)))) && id.len() == 0
+    p.pages[last].folder = first
+    let url = if slug.starts_with("/") { slug.clone() } else if slug.len() > 0 { "/${joined(parent, slug)}" } else if first { "/$parent" } else { "/${joined(parent, name)}" }
+    p.pages[last].url = bare_url("${v.url}${if url == "/" { "" } else { url }}")
+    let order = text_at(p.tree, at, "sidebar_position")
+    p.pages[last].order = if order.len() > 0 { order_of(order) } else { leading_number(leaf_of(without_ending(path))) }
+    p.pages[last].short = text_at(p.tree, at, "sidebar_label")
+    if p.pages[last].short == p.pages[last].title { p.pages[last].short = "" }
+    if flag_at(p.tree, at, "unlisted") || flag_at(p.tree, at, "draft") { p.pages[last].hidden = true }
+}
+
+/// Reads `_category_.json` or `_category_.yml`, which names and orders a folder.
+priv fn read_category(mut p: Plan, given: Given, file: str) {
+    let text = given.text(file) ?? ""
+    let wrong = ""
+    let at = if file.ends_with(".json") { read_json(mut p.tree, file, text) } else { read_yaml(mut p.tree, file, text, mut wrong) }
+    let order = text_at(p.tree, at, "position")
+    let one = FolderAt { label: text_at(p.tree, at, "label"), order: if order.len() > 0 { order_of(order) } else { LAST }, open: off_at(p.tree, at, "collapsed") || off_at(p.tree, at, "collapsible") }
+    one.description = text_at(p.tree, at, "link.description")
+    one.slug = text_at(p.tree, at, "link.slug")
+    one.made = text_at(p.tree, at, "link.type") == "generated-index"
+    p.folders.insert(folder_of(file), one)
+}
+
+/// The sidebar of the version `v`, whose pages are in `from` and have the names `ids`.
+priv fn sidebar_items(mut p: Plan, given: Given, d: DocsAt, v: VersionAt, from: str, lang: str, ids: Map<str, u64>) -> Vec<Item> {
+    let file = ""
+    for end in ["", ".js", ".ts", ".json", ".cjs", ".mjs"] {
+        if file.len() == 0 && v.sidebar.len() > 0 && given.has("${v.sidebar}$end") && leaf_of(v.sidebar).len() > 0 { file = "${v.sidebar}$end" }
+    }
+    if file.len() == 0 {
+        if !d.auto && v.name == "current" { p.left.push(Left { file: v.sidebar.clone(), line: 0, what: "The file of the sidebars was not found, so the folders are the sidebar" }) }
+        return auto_items(mut p, lang, from, v)
+    }
+    if !p.done.contains(file) { p.done.push(file.clone()) }
+    let read = if file.ends_with(".json") { read_json(mut p.tree, file, given.text(file) ?? "") } else { read_code(mut p.tree, given, file) }
+    let at = opened(p.tree, read)
+    let bars = items_in(p.tree, at)
+    if bars.len() == 0 {
+        p.left.push(Left { file, line: 1, what: "The sidebars are worked out by code there, which is not run, so the folders are the sidebar" })
+        return auto_items(mut p, lang, from, v)
+    }
+    let out: Vec<Item> = []
+    for bar in bars {
+        let name = p.tree.nodes[bar].key.clone()
+        // Old files of versions have `version-1.0/docs` for a name.
+        let items: Vec<Item> = []
+        let inner = if kind_of(p.tree, bar) == .Object { shorthand(mut p, bar) } else { told_list(mut p, bar, "") }
+        for one in inner { bar_item(mut p, one, lang, from, v, ids, mut items) }
+        if items.len() == 0 { continue }
+        if bars.len() == 1 { return items }
+        out.push(Item { sort: .Folder, text: name.clone(), root: "true", items, bar: name })
+    }
+    if out.len() == 1 { return out[0].items.clone() }
+    out
+}
+
+/// The entries of a category that is written as `{ Name: [...] }`: the pairs themselves.
+priv fn shorthand(mut p: Plan, at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for pair in items_in(p.tree, at) {
+        let n = p.tree.nodes[pair].clone()
+        if n.kind != .List { continue }
+        let one = add(mut p.tree, .Object, "", n.file, n.line)
+        let kind = add(mut p.tree, .Text, "category", n.file, n.line)
+        put(mut p.tree, one, "type", kind)
+        let label = add(mut p.tree, .Text, n.key, n.file, n.line)
+        put(mut p.tree, one, "label", label)
+        let items = copy_of(mut p.tree, pair)
+        put(mut p.tree, one, "items", items)
+        out.push(one)
+    }
+    out
+}
+
+/// Adds what the entry `at` of a sidebar says to `out`.
+priv fn bar_item(mut p: Plan, at: u64, lang: str, from: str, v: VersionAt, ids: Map<str, u64>, mut out: Vec<Item>) {
+    let kind = text_at(p.tree, at, "type")
+    if kind_of(p.tree, at) == .Text { kind = "doc" }
+    let id = if kind_of(p.tree, at) == .Text { text_of(p.tree, at) } else { text_at(p.tree, at, "id") }
+    let label = told(mut p, at, "label")
+    if kind.len() == 0 {
+        for one in shorthand(mut p, at) { bar_item(mut p, one, lang, from, v, ids, mut out) }
+        return
+    }
+    match kind {
+        "doc" | "ref" => {
+            let page = page_named(ids, id, v)
+            if page > 0 { out.push(page_item(page, label, "")) } else { missing_page(mut p, at, id) }
+        }
+        "link" => {
+            let href = told(mut p, at, "href")
+            if href.len() > 0 { out.push(url_item(p, lang, label, href)) }
+        }
+        "html" => {
+            let words = words_in(text_at(p.tree, at, "value"))
+            if words.len() > 0 { out.push(Item { sort: .Label, text: words }) }
+        }
+        "autogenerated" => {
+            let dir = joined("", text_at(p.tree, at, "dirName"))
+            let items = auto_items(mut p, lang, joined(from, dir), v)
+            out.append_cloned(items)
+        }
+        "category" => {
+            let item = Item { sort: .Folder, text: label, open: off_at(p.tree, at, "collapsed") || off_at(p.tree, at, "collapsible"), description: text_at(p.tree, at, "link.description") }
+            let link = find(p.tree, at, "link")
+            if text_at(p.tree, link, "type") == "doc" { item.page = page_named(ids, text_at(p.tree, link, "id"), v) }
+            for one in told_list(mut p, at, "items") { bar_item(mut p, one, lang, from, v, ids, mut item.items) }
+            if text_at(p.tree, link, "type") == "generated-index" {
+                let slug = text_at(p.tree, link, "slug")
+                index_gone(mut p, item, if slug.len() > 0 { "${v.url}/${joined("", slug)}" } else { "${v.url}/category/${bloody.markdown.slug(item.text)}" }, lang)
+            }
+            if item.items.len() > 0 || item.page > 0 { out.push(item) }
+        }
+        _ => note(mut p, "An entry of the type `$kind` in the sidebar")
+    }
+}
+
+/// An address that listed the pages of a category leads to the first of them.
+priv fn index_gone(mut p: Plan, item: Item, url: str, lang: str) {
+    let pages: Vec<u64> = []
+    pages_in(item, mut pages)
+    if pages.len() == 0 { return }
+    let to = p.pages[pages[0] - 1].url.clone()
+    let start = if lang.len() > 0 { "/$lang" } else { "" }
+    add_move(mut p, "$start$url", "$start$to", false)
+    note(mut p, "The pages that only listed the pages of a category: their addresses lead to the first page of the category")
+}
+
+priv fn missing_page(mut p: Plan, at: u64, id: str) {
+    let n = p.tree.nodes[at].clone()
+    p.left.push(Left { file: p.tree.files[n.file].clone(), line: n.line, what: "The sidebar lists `$id`, and there is no such page" })
+}
+
+/// The page that a sidebar calls `id`, which old versions write with `version-1.0/` before it.
+priv fn page_named(ids: Map<str, u64>, id: str, v: VersionAt) -> u64 {
+    if ids.lookup(id) is .Some(page) { return page }
+    let start = "version-${v.name}/"
+    if id.starts_with(start) { return ids.lookup(id[start.len()..].clone()) ?? 0 }
+    0
+}
+
+/// The sidebar that Docusaurus makes from the folder `folder`.
+priv fn auto_items(mut p: Plan, lang: str, folder: str, v: VersionAt) -> Vec<Item> {
+    let items = by_folders(p, lang, folder, true)
+    // Pages that listed a category have an address too.
+    let start = "$folder/"
+    for path in p.folders.keys() {
+        let about = p.folders.lookup(path) ?? FolderAt {}
+        if !about.made || !path.starts_with(start) { continue }
+        let inner = Item { sort: .Folder, items: by_folders(p, lang, path, true) }
+        let slug = if about.slug.len() > 0 { "${v.url}/${joined("", about.slug)}" } else { "${v.url}/category/${bloody.markdown.slug(if about.label.len() > 0 { about.label.clone() } else { leaf_of(path) })}" }
+        index_gone(mut p, inner, slug, lang)
+    }
+    items
+}
+
+/// Adds the posts of the blog in the folder `path`.
+priv fn add_blog(mut p: Plan, given: Given, path: str, route: str, title: str) {
+    let langs: Vec<str> = [""]
+    for i in 1..p.langs.len() { langs.push(p.langs[i].0.clone()) }
+    let base = if route.len() > 0 { "/$route" } else { "" }
+    for lang in langs {
+        let from = if lang.len() == 0 { joined(p.root, path) } else { joined(p.root, "i18n/$lang/docusaurus-plugin-content-blog") }
+        let start = p.pages.len()
+        for file in files_under(given, from) {
+            let near = file[from.len() + 1..].clone()
+            if near == "authors.yml" || near == "tags.yml" { p.done.push(file.clone()) }
+            if !is_shown(near) { continue }
+            let at = add_page(mut p, given, file, lang, "/")
+            let last = p.pages.len() - 1
+            let bare = without_ending(near)
+            if leaf_of(bare) == "index" { bare = folder_of(bare) }
+            let day = day_of(bare)
+            if day.len() == 0 { day = day_of(leaf_of(bare)) }
+            let slug = text_at(p.tree, at, "slug")
+            let url = if slug.len() > 0 { joined("", slug) } else if day.len() > 0 && day_of(bare).len() > 0 { "${day.replace("-", "/")}/${bare[std.num.min(11, bare.len())..]}" } else { bare.clone() }
+            p.pages[last].url = bare_url("$base/$url")
+            p.pages[last].folder = false
+            let stated = day_of(text_at(p.tree, at, "date"))
+            if stated.len() > 0 { day = stated }
+            if day.len() > 0 {
+                p.pages[last].extra.push(("date", day.clone()))
+                // The newest comes first.
+                p.pages[last].order = 0 - order_of(day.replace("-", ""))
+            }
+            if flag_at(p.tree, at, "draft") || flag_at(p.tree, at, "unlisted") { p.pages[last].hidden = true }
+            let names: Vec<str> = []
+            for one in author_names(mut p, given, at, from) { names.push(one.clone()) }
+            if names.len() > 0 { p.pages[last].extra.push(("author", joined_with(names, ", "))) }
+        }
+        if p.pages.len() == start { continue }
+        p.content.push(from.clone())
+        p.places.push(joined(lang, route))
+        let items: Vec<Item> = []
+        let order: Vec<u64> = []
+        for i in start..p.pages.len() { order.push(i) }
+        let all = p.pages.clone()
+        order.sort_by { a, b => all[a].order.cmp(all[b].order) }
+        for i in order {
+            if !all[i].hidden { items.push(page_item(i + 1, "", "")) }
+        }
+        if items.len() == 0 { continue }
+        push_nav(mut p, lang, [Item { sort: .Folder, text: if title.len() > 0 && title != "Blog Title" { title.clone() } else { bloody.html.title_case(leaf_of(path)) }, root: "true", items }])
+        if lang.len() == 0 {
+            p.feeds.push(("$base/atom", route.clone()))
+            add_move(mut p, "$base/rss.xml", "$base/atom.xml", false)
+            note(mut p, "The blog is a part of the site with a sidebar of its own, newest posts first. It has no page that shows them one under the other, and none for tags and authors")
+        }
+    }
+}
+
+/// The names of the authors that the post with the front matter `at` has.
+priv fn author_names(mut p: Plan, given: Given, at: u64, folder: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let one = text_at(p.tree, at, "author")
+    if one.len() > 0 { out.push(one) }
+    let known: u64 = 0
+    let file = joined(folder, "authors.yml")
+    if given.text(file) is .Some(text) {
+        let wrong = ""
+        known = read_yaml(mut p.tree, file, text, mut wrong)
+    }
+    let all = texts_at(p.tree, at, "authors")
+    for key in all {
+        let name = text_at(p.tree, child(p.tree, known, key), "name")
+        out.push(if name.len() > 0 { name } else { key.clone() })
+    }
+    for item in list_at(p.tree, at, "authors") {
+        let name = text_at(p.tree, item, "name")
+        if name.len() > 0 { out.push(name) }
+    }
+    let single = text_at(p.tree, at, "authors.name")
+    if single.len() > 0 { out.push(single) }
+    out
+}
+
+/// Adds the pages in `src/pages` that are Markdown, and names the others.
+priv fn add_own_pages(mut p: Plan, given: Given) {
+    let from = joined(p.root, "src/pages")
+    let any = false
+    for file in files_under(given, from) {
+        let near = file[from.len() + 1..].clone()
+        if near.contains("/_") || near.starts_with("_") || near.contains(".module.") || near.contains("__tests__") { continue }
+        if is_page_file(file) {
+            let at = add_page(mut p, given, file, "", "/${url_path(near)}")
+            let last = p.pages.len() - 1
+            let slug = text_at(p.tree, at, "slug")
+            if slug.len() > 0 { p.pages[last].url = bare_url("/${joined("", slug)}") }
+            // These pages stand on their own, in no sidebar.
+            p.pages[last].hidden = true
+            any = true
+        } else if file.ends_with(".js") || file.ends_with(".jsx") || file.ends_with(".tsx") || file.ends_with(".ts") {
+            let url = "/${url_path(near)}"
+            p.done.push(file.clone())
+            p.left.push(Left { file: file.clone(), line: 0, what: "The page `$url` is a component of React. ${if url == "/" { "Without one of its own the site starts with its first page" } else { "It has no page here" }}" })
+        }
+    }
+    if any {
+        p.content.push(from)
+        p.places.push("")
+    }
+}
+
+/// Reads what `themeConfig` says: the header, the footer, the logo and the color.
+priv fn read_look(mut p: Plan, given: Given, at: u64, css: Vec<str>) {
+    let theme = find(p.tree, at, "themeConfig")
+    if kind_of(p.tree, theme) == .Unread { not_read(mut p, theme, "`themeConfig`") }
+    p.logo = text_at(p.tree, theme, "navbar.logo.src")
+    p.image = text_at(p.tree, theme, "image")
+    let title = text_at(p.tree, theme, "navbar.title")
+    if title.len() > 0 && p.title.len() == 0 { p.title = title }
+    p.banner = text_at(p.tree, theme, "announcementBar.content")
+    let foot = find(p.tree, theme, "footer.copyright")
+    if kind_of(p.tree, foot) == .Unread { not_read(mut p, foot, "`footer.copyright`") }
+    p.footer = words_in(text_of(p.tree, foot))
+    if list_at(p.tree, theme, "footer.links").len() > 0 { note(mut p, "The links of the footer: a footer here is one line of text, the setting `footer`") }
+    if find(p.tree, theme, "algolia") > 0 { note(mut p, "Search by Algolia: search is built in, and needs no service") }
+    for file in css {
+        let text = given.text(joined(p.root, file)) ?? ""
+        let light = css_value(text, "--ifm-color-primary:", 0)
+        if light.len() == 0 { continue }
+        p.color = light
+        let dark = bloody.html.find_or_end(text, "[data-theme='dark']", 0)
+        if dark >= text.len() { dark = bloody.html.find_or_end(text, "[data-theme=\"dark\"]", 0) }
+        if dark < text.len() { p.dark = css_value(text, "--ifm-color-primary:", dark) }
+        note(mut p, "The styles in `$file`: its color is in `theme.accent`, and the rest was written for the pages of Docusaurus")
+    }
+}
+
+/// The value of the property `name` in `text`, looked for from `from` on.
+priv fn css_value(text: str, name: str, from: u64) -> str {
+    let at = bloody.html.find_or_end(text, name, from)
+    if at >= text.len() { return "" }
+    let end = std.num.min(bloody.html.find_or_end(text, ";", at), bloody.html.find_or_end(text, "}", at))
+    let value = text[std.num.min(at + name.len(), end)..end].trim().clone()
+    if value.contains("var(") || value.contains("\n") { "" } else { value }
+}
+
+/// Names the sidebars as the header does, and makes links of the rest of it.
+priv fn join_navs(mut p: Plan, at: u64) {
+    let theme = find(p.tree, at, "themeConfig.navbar")
+    for one in told_list(mut p, theme, "items") {
+        let kind = text_at(p.tree, one, "type")
+        let label = told(mut p, one, "label")
+        if kind == "docSidebar" || kind == "doc" || kind == "docsVersion" {
+            let bar = text_at(p.tree, one, "sidebarId")
+            let id = text_at(p.tree, one, "docId")
+            for nav in mut p.navs { name_bar(mut nav.items, bar, label) }
+            if id.len() > 0 {
+                for i in 0..p.pages.len() {
+                    if p.pages[i].name == id && p.pages[i].lang.len() == 0 {
+                        // The start of a sidebar has its name there already.
+                        if !starts_part(p, i + 1) || p.navs.len() == 0 { p.links.push(Named { text: label.clone(), url: p.pages[i].url.clone() }) }
+                        break
+                    }
+                }
+            }
+            continue
+        }
+        if one_of(kind, "docsVersionDropdown localeDropdown search") { continue }
+        let named = Named { text: label, url: text_of_any(p.tree, one, "to href") }
+        if kind == "dropdown" || list_at(p.tree, one, "items").len() > 0 {
+            for inner in list_at(p.tree, one, "items") {
+                let url = text_of_any(p.tree, inner, "to href")
+                let text = text_at(p.tree, inner, "label")
+                if url.len() > 0 && text.len() > 0 { named.items.push(Named { text, url }) }
+            }
+            if named.items.len() > 0 { p.links.push(named) }
+            continue
+        }
+        if kind == "html" || named.url.len() == 0 { continue }
+        let css = text_at(p.tree, one, "className")
+        if css.contains("github") || text_at(p.tree, one, "aria-label").contains("GitHub") { named.text = "GitHub" }
+        // The blog is among the parts of the site already.
+        let route = bare_url(named.url)
+        let part = false
+        for feed in p.feeds {
+            if route == "/${feed.1}" { part = true }
+        }
+        if !part { add_link(mut p, named.text, named.url, "") }
+    }
+    for nav in mut p.navs {
+        for item in mut nav.items {
+            if item.bar.len() > 0 && item.text == item.bar { item.text = bloody.html.title_case(dashed(item.bar).replace("-sidebar", "")) }
+            for inner in mut item.items {
+                if inner.bar.len() > 0 && inner.text == inner.bar { inner.text = bloody.html.title_case(dashed(inner.bar).replace("-sidebar", "")) }
+            }
+        }
+    }
+}
+
+priv fn name_bar(mut items: Vec<Item>, bar: str, label: str) {
+    if bar.len() == 0 || label.len() == 0 { return }
+    for item in mut items {
+        if item.bar == bar && item.text == bar { item.text = label.clone() }
+        if item.root == "version" { name_bar(mut item.items, bar, label) }
+    }
+}
+
+/// Whether the page at that place, plus one, comes first in a part of the site.
+priv fn starts_part(p: Plan, page: u64) -> bool {
+    for nav in p.navs {
+        for item in nav.items {
+            if item.root.len() == 0 { continue }
+            let pages: Vec<u64> = []
+            pages_in(item, mut pages)
+            if pages.len() > 0 && pages[0] == page { return true }
+        }
+    }
+    false
+}

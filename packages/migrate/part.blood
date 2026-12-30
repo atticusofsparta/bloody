@@ -1,0 +1,220 @@
+/// Stretches of a page that know which lines of its file they came from.
+namespace bloody.migrate
+
+/// Some lines of a page.
+priv struct Part {
+    text: str
+    /// The line of the file that each line of `text` came from.
+    nos: Vec<u64>
+}
+
+priv fn part_of(text: str, first: u64) -> Part {
+    let nos: Vec<u64> = [first]
+    let n = first
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' {
+            n += 1
+            nos.push(n)
+        }
+    }
+    Part { text: text.clone(), nos }
+}
+
+/// How many lines end between `from` and `to` in `s`.
+priv fn lines_between(s: str, from: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    let b: [u8] = s
+    for i in from..std.num.min(to, b.len()) {
+        if b[i] == '\n' { n += 1 }
+    }
+    n
+}
+
+/// The line of the file that `at` in `part` is on.
+priv fn line_at(part: Part, at: u64) -> u64 {
+    let n = lines_between(part.text, 0, at)
+    if n < part.nos.len() { part.nos[n] } else { 0 }
+}
+
+/// What `part` holds from `from` to `to`.
+priv fn cut(part: Part, from: u64, to: u64) -> Part {
+    let first = lines_between(part.text, 0, from)
+    let end = std.num.max(from, to)
+    let count = lines_between(part.text, from, end) + 1
+    let nos: Vec<u64> = []
+    for i in first..std.num.min(first + count, part.nos.len()) { nos.push(part.nos[i]) }
+    Part { text: part.text[from..end].clone(), nos }
+}
+
+/// How many spaces `line` starts with. A tab counts as four.
+priv fn indent_of(line: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..line.len() {
+        if line.byte(i) == ' ' { n += 1 } else if line.byte(i) == '\t' { n += 4 - n % 4 } else { break }
+    }
+    n
+}
+
+/// `line` without the first `width` of the spaces it starts with.
+priv fn without_indent(line: str, width: u64) -> str {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < line.len() && n < width {
+        if line.byte(i) == ' ' { n += 1 } else if line.byte(i) == '\t' { n += 4 - n % 4 } else { break }
+        i += 1
+    }
+    if n <= width { return line[i..].clone() }
+    // A tab reached further than asked.
+    "${spaces(n - width)}${line[i..]}"
+}
+
+priv fn spaces(n: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(n)
+    for _ in 0..n { out.push_byte(' ') }
+    out.to_str() ?? ""
+}
+
+/// `part` without the empty lines around it and without the indent that all its lines have. `inside`
+/// says that it starts in the middle of a line, whose indent is then not known.
+priv fn dedented(part: Part, inside: bool) -> Part {
+    let lines: Vec<str> = part.text.split("\n")
+    let least: u64 = 10000
+    for i in 0..lines.len() {
+        if lines[i].trim().len() == 0 || (inside && i == 0) { continue }
+        least = std.num.min(least, indent_of(lines[i]))
+    }
+    let first: u64 = 0
+    while first < lines.len() && lines[first].trim().len() == 0 { first += 1 }
+    let end = lines.len()
+    while end > first && lines[end - 1].trim().len() == 0 { end -= 1 }
+    let out = std.bytes.Bytes.with_capacity(part.text.len())
+    let nos: Vec<u64> = []
+    for i in first..end {
+        if i > first { out.push_byte('\n') }
+        out.push_str(if inside && i == 0 { lines[i].trim_start().clone() } else { without_indent(lines[i], least) })
+        if i < part.nos.len() { nos.push(part.nos[i]) }
+    }
+    if nos.len() == 0 { nos.push(if part.nos.len() > 0 { part.nos[0] } else { 0 }) }
+    Part { text: out.to_str() ?? "", nos }
+}
+
+/// `text` with `lead` before each of its lines that has something on it.
+priv fn indented(text: str, lead: str) -> str {
+    if lead.len() == 0 { return text.clone() }
+    let out = std.bytes.Bytes.with_capacity(text.len() + 64)
+    let first = true
+    for line in text.split_views("\n") {
+        if !first { out.push_byte('\n') }
+        first = false
+        if line.trim().len() > 0 { out.push_str(lead) }
+        out.push_str(line)
+    }
+    out.to_str() ?? text.clone()
+}
+
+/// How long the fence is that `text` opens with, or 0.
+priv fn fence_len(text: str) -> u64 {
+    let c = byte_at(text, 0)
+    if c != '`' && c != '~' { return 0 }
+    let n = run_of(text, 0, c)
+    // Code in a line of text can start with three marks too.
+    if n < 3 || (c == '`' && text[n..].contains("`")) { return 0 }
+    n
+}
+
+/// How many times `c` stands in `s` from `at` on.
+priv fn run_of(s: str, at: u64, c: u8) -> u64 {
+    let n: u64 = 0
+    while at + n < s.len() && s.byte(at + n) == c { n += 1 }
+    n
+}
+
+/// Where the line that `at` is on ends.
+priv fn line_end(s: str, at: u64) -> u64 { bloody.html.find_or_end(s, "\n", at) }
+
+/// Where the fence that opens on the line at `at` ends: after the line that closes it, without its line
+/// end. `at` is where its first mark is.
+priv fn fence_to(s: str, at: u64) -> u64 {
+    let first = line_end(s, at)
+    let c = s.byte(at)
+    let n = run_of(s, at, c)
+    let from = first + 1
+    while from < s.len() {
+        let end = line_end(s, from)
+        let row = s[from..end].trim()
+        if row.len() >= n && run_of(row, 0, c) == row.len() { return end }
+        from = end + 1
+    }
+    s.len()
+}
+
+/// Where the code span that opens at `at` ends, or just past its marks when nothing closes it before the
+/// next empty line.
+priv fn span_to(s: str, at: u64) -> u64 {
+    let n = run_of(s, at, '`')
+    let i = at + n
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '`' {
+            let more = run_of(s, i, '`')
+            if more == n { return i + n }
+            i += more
+            continue
+        }
+        if b == '\n' && s[i + 1..line_end(s, i + 1)].trim().len() == 0 { break }
+        i += 1
+    }
+    at + n
+}
+
+/// Whether `at` is the first thing on its line.
+priv fn starts_line(s: str, at: u64) -> bool {
+    let i = at
+    while i > 0 {
+        let b = s.byte(i - 1)
+        if b == '\n' { return true }
+        if b != ' ' && b != '\t' { return false }
+        i -= 1
+    }
+    true
+}
+
+/// Where the content of the element ends whose opening tag is `tag`, and where what follows it starts.
+/// Nothing when it is never closed. `code` says that braces hold code, as in MDX.
+priv fn content_to(s: str, tag: Tag, code: bool) -> Option<(u64, u64)> {
+    let depth: u64 = 1
+    let at = tag.end
+    while at < s.len() {
+        let b = s.byte(at)
+        if (b == '`' || b == '~') && starts_line(s, at) && fence_len(s[at..line_end(s, at)]) > 0 {
+            at = fence_to(s, at)
+        } else if b == '`' {
+            at = span_to(s, at)
+        } else if b == '\\' {
+            at += 2
+        } else if b == '{' && code {
+            let end = bracket_to(s, at)
+            // A brace that is never closed is text.
+            at = if end >= s.len() { at + 1 } else { end }
+        } else if bloody.html.starts_at(s, at, "<!--") {
+            at = std.num.min(bloody.html.find_or_end(s, "-->", at) + 3, s.len())
+        } else if b == '<' {
+            let .Some(one) = read_tag(s, at) else {
+                at += 1
+                continue
+            }
+            if one.name == tag.name {
+                if one.closing {
+                    depth -= 1
+                    if depth == 0 { return .Some((at, one.end)) }
+                } else if !one.alone {
+                    depth += 1
+                }
+            }
+            at = one.end
+        } else {
+            at += 1
+        }
+    }
+    .None
+}

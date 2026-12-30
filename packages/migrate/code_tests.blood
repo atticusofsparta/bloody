@@ -1,0 +1,133 @@
+namespace bloody.migrate
+
+priv fn project(files: Vec<(str, str)>) -> Given {
+    let all: Vec<bloody.File> = []
+    for one in files { all.push(bloody.File { path: one.0.clone(), text: one.1.clone() }) }
+    Given.new(all, [])
+}
+
+test "settings in JavaScript are read without running them" {
+    let given = project([
+        ("docs.config.ts", r#"// @ts-check
+import { themes } from 'prism-react-renderer';
+import type { Config } from '@docusaurus/types';
+import sidebar, { more as extra } from './sidebar';
+
+const org = 'acme';
+const repo = `https://github.com/${org}/tidy`;
+
+const config: Config = {
+  title: 'Tidy',
+  tagline: "Cleans \"up\"",
+  url: process.env.SITE_URL || 'https://tidy.example.com',
+  baseUrl: process.env.PREVIEW ? '/preview/' : '/',
+  onBrokenLinks: 'throw',
+  repo,
+  editUrl: repo + '/edit/main/',
+  sidebar,
+  extra: [...extra, { text: 'Last' }],
+  isOn: !false,
+  presets: [
+    ['classic', /** @type {import('x').Options} */ ({
+      docs: { routeBasePath: '/', sidebarPath: require.resolve('./sidebars.js') },
+    })],
+  ],
+  plugins: [function own(context) { return { name: 'own' }; }, items.map((x) => x.name)],
+  theme: themes.github,
+} satisfies Config;
+
+export default config;
+"#),
+        ("sidebar.js", "export const more = [{ text: 'First' }]\nexport default { items: [1, -2.5,], }"),
+    ])
+    let t = new_tree()
+    let at = read_code(mut t, given, "docs.config.ts")
+    assert text_at(t, at, "title") == "Tidy"
+    assert text_at(t, at, "tagline") == "Cleans \"up\""
+    assert text_at(t, at, "url") == "https://tidy.example.com"
+    assert kind_of(t, find(t, at, "baseUrl")) == .Unread
+    assert place_of(t, find(t, at, "baseUrl")) == "docs.config.ts:13"
+    assert text_at(t, at, "repo") == "https://github.com/acme/tidy"
+    assert text_at(t, at, "editUrl") == "https://github.com/acme/tidy/edit/main/"
+    assert list_at(t, at, "sidebar.items").len() == 2
+    assert list_at(t, at, "extra").len() == 2
+    assert text_at(t, list_at(t, at, "extra")[0], "text") == "First"
+    assert flag_at(t, at, "isOn")
+    let preset = items_in(t, list_at(t, at, "presets")[0])
+    assert text_of(t, preset[0]) == "classic"
+    assert text_at(t, preset[1], "docs.routeBasePath") == "/"
+    let path = find(t, preset[1], "docs.sidebarPath")
+    assert kind_of(t, path) == .Call && t.nodes[path].text == "require.resolve"
+    assert text_of(t, items_in(t, path)[0]) == "./sidebars.js"
+    let plugins = list_at(t, at, "plugins")
+    assert plugins.len() == 2
+    assert text_at(t, plugins[0], "name") == "own"
+    assert kind_of(t, plugins[1]) == .Unread
+}
+
+test "a function that answers the settings is read as what it answers" {
+    let given = project([
+        ("a.mjs", "module.exports = async function make() {\n  const x = 1;\n  return { title: 'A' };\n};"),
+        ("b.js", "import { defineConfig } from 'vitepress'\nconst nav = () => [{ text: 'Guide', link: '/guide/' }]\nexport default defineConfig({ themeConfig: { nav: nav() }, transform(x) { return x } })"),
+        ("c.jsx", "export default {\n  logo: <span>Don't <b>panic</b></span>,\n  link: 'https://x.y'\n}"),
+        ("d.json", "{\n  // comments are fine\n  \"a\": [1, 2,],\n}"),
+    ])
+    let t = new_tree()
+    let a = read_code(mut t, given, "a.mjs")
+    assert text_at(t, a, "title") == "A"
+    let b = read_code(mut t, given, "b.js")
+    assert kind_of(t, b) == .Call
+    b = opened(t, b)
+    assert text_at(t, list_at(t, b, "themeConfig.nav")[0], "link") == "/guide/"
+    let c = read_code(mut t, given, "c.jsx")
+    assert t.nodes[find(t, c, "logo")].text == "<span>Don't <b>panic</b></span>"
+    assert text_at(t, c, "link") == "https://x.y"
+    let d = read_code(mut t, given, "d.json")
+    assert list_at(t, d, "a").len() == 2
+}
+
+test "yaml is read into the same tree" {
+    let t = new_tree()
+    let wrong = ""
+    let at = read_yaml(mut t, "mkdocs.yml", "site_name: Tidy\nnav:\n  - Home: index.md\n  - Guide:\n      - a.md\nx:\n  emoji: !!python/name:material.extensions.emoji.twemoji\n  on: !ENV [CI, false]\n", mut wrong)
+    assert wrong == ""
+    assert text_at(t, at, "site_name") == "Tidy"
+    let nav = list_at(t, at, "nav")
+    assert text_at(t, nav[0], "Home") == "index.md"
+    assert text_of(t, list_at(t, nav[1], "Guide")[0]) == "a.md"
+    assert text_at(t, at, "x.emoji").contains("twemoji")
+}
+
+test "tags are read with what is in them" {
+    let s = "<Tab title=\"A &amp; b\" items={['x', \"y\"]} open\n  icon={<Icon name=\"z\" />}>"
+    let .Some(tag) = read_tag(s, 0) else { assert false }
+    assert tag.name == "Tab" && tag.end == s.len() && !tag.alone
+    assert attr_text(tag, "title") == "A & b"
+    assert attr_on(tag, "open")
+    let t = new_tree()
+    let items = attr_value(mut t, tag, "items")
+    assert items_in(t, items).len() == 2
+    assert kind_of(t, attr_value(mut t, tag, "icon")) == .Markup
+    assert read_tag("<https://x.y>", 0) is .None
+    assert read_tag("< b", 0) is .None
+    assert element_to("<a><b/>x {'</a>'}</a> y", 0) == 21
+}
+
+test "yaml with tags of Python keeps what stands around them" {
+    let t = new_tree()
+    let wrong = ""
+    let at = read_yaml(mut t, "mkdocs.yml", r##"site_name: Kit
+markdown_extensions:
+  - toc:
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+nav:
+  - Home: index.md
+"##, mut wrong)
+    assert wrong == ""
+    assert text_at(t, at, "site_name") == "Kit"
+    assert list_at(t, at, "nav").len() == 1
+}

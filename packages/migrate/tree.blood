@@ -1,0 +1,306 @@
+/// Settings as a tree of nodes, the same whether they were JSON, YAML or JavaScript. A node is a
+/// number; `0` is the node that is not there, and asking it for anything answers `0`, an empty text
+/// or an empty list.
+namespace bloody.migrate
+
+/// What a node of a `Tree` is.
+@derive(Copy, Eq, Show)
+priv enum Kind {
+    Nothing
+    Null
+    Flag
+    Number
+    Text
+    List
+    Object
+    /// The call of a function that is not in the file: `text` is its name, and what is in it are its
+    /// arguments.
+    Call
+    /// An element of JSX: `text` is its source.
+    Markup
+    /// Code that would have to run: `text` is its source.
+    Unread
+}
+
+/// One value of a file.
+priv struct Node {
+    kind: Kind
+    /// Its name in the object it is in.
+    key: str
+    text: str = ""
+    /// The first node inside it, and the one after it beside it. `0` for none.
+    first: u64 = 0
+    next: u64 = 0
+    /// The last node inside it.
+    last: u64 = 0
+    /// The line it starts on, and which of `Tree.files` that is in.
+    line: u64 = 0
+    file: u64 = 0
+}
+
+/// The values of any number of files.
+priv struct Tree {
+    nodes: Vec<Node>
+    files: Vec<str>
+}
+
+priv fn new_tree() -> Tree {
+    Tree { nodes: [Node { kind: .Nothing, key: "" }], files: [""] }
+}
+
+/// The number of `file` among the files of `t`.
+priv fn file_in(mut t: Tree, file: str) -> u64 {
+    for i in 0..t.files.len() {
+        if t.files[i] == file { return i }
+    }
+    t.files.push(file.clone())
+    t.files.len() - 1
+}
+
+/// Adds a node that is in nothing yet.
+priv fn add(mut t: Tree, kind: Kind, text: str, file: u64, line: u64) -> u64 {
+    t.nodes.push(Node { kind, key: "", text: text.clone(), line, file })
+    t.nodes.len() - 1
+}
+
+/// Puts the node `at`, which is in nothing yet, at the end of what is in `parent`, as `key`. In an
+/// object it takes the place of what had that name.
+priv fn put(mut t: Tree, parent: u64, key: str, at: u64) {
+    if at == 0 || parent == 0 { return }
+    t.nodes[at].key = key.clone()
+    if t.nodes[parent].kind == .Object {
+        let n = t.nodes[parent].first
+        while n > 0 {
+            if t.nodes[n].key == key {
+                let next = t.nodes[n].next
+                t.nodes[n] = t.nodes[at].clone()
+                t.nodes[n].next = next
+                return
+            }
+            n = t.nodes[n].next
+        }
+    }
+    let last = t.nodes[parent].last
+    if last == 0 { t.nodes[parent].first = at } else { t.nodes[last].next = at }
+    t.nodes[parent].last = at
+}
+
+/// A node that says what `at` says and is in nothing yet.
+priv fn copy_of(mut t: Tree, at: u64) -> u64 {
+    let one = t.nodes[at].clone()
+    one.next = 0
+    t.nodes.push(one)
+    t.nodes.len() - 1
+}
+
+/// The value of `key` in the object `at`, or `0`.
+priv fn child(t: Tree, at: u64, key: str) -> u64 {
+    if t.nodes[at].kind != .Object { return 0 }
+    let n = t.nodes[at].first
+    while n > 0 {
+        if t.nodes[n].key == key { return n }
+        n = t.nodes[n].next
+    }
+    0
+}
+
+/// The value at `path`, names with dots between them, or `0`.
+priv fn find(t: Tree, at: u64, path: str) -> u64 {
+    let n = at
+    for key in path.split(".") { n = child(t, n, key) }
+    n
+}
+
+priv fn kind_of(t: Tree, at: u64) -> Kind { t.nodes[at].kind }
+
+/// The text of the node `at` when it is a text or a number, or empty.
+priv fn text_of(t: Tree, at: u64) -> str {
+    if t.nodes[at].kind == .Text || t.nodes[at].kind == .Number { t.nodes[at].text.clone() } else { "" }
+}
+
+/// The text at `path` in `at`, or empty.
+priv fn text_at(t: Tree, at: u64, path: str) -> str { text_of(t, find(t, at, path)) }
+
+/// The first of the texts at `paths`, which spaces divide, that is there.
+priv fn text_of_any(t: Tree, at: u64, paths: str) -> str {
+    for path in paths.split(" ") {
+        let text = text_at(t, at, path)
+        if text.len() > 0 { return text }
+    }
+    ""
+}
+
+/// Whether the value at `path` in `at` is `true`.
+priv fn flag_at(t: Tree, at: u64, path: str) -> bool {
+    let n = find(t, at, path)
+    t.nodes[n].kind == .Flag && t.nodes[n].text == "true"
+}
+
+/// Whether the value at `path` in `at` is `false`.
+priv fn off_at(t: Tree, at: u64, path: str) -> bool {
+    let n = find(t, at, path)
+    t.nodes[n].kind == .Flag && t.nodes[n].text == "false"
+}
+
+/// What the list, the object or the call `at` holds, in the order of the file.
+priv fn items_in(t: Tree, at: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let n = t.nodes[at].first
+    while n > 0 {
+        found.push(n)
+        n = t.nodes[n].next
+    }
+    found
+}
+
+/// What the list at `path` in `at` holds.
+priv fn list_at(t: Tree, at: u64, path: str) -> Vec<u64> {
+    let n = find(t, at, path)
+    if t.nodes[n].kind != .List { return [] }
+    items_in(t, n)
+}
+
+/// The texts at `path` in `at`: one, or those of a list.
+priv fn texts_at(t: Tree, at: u64, path: str) -> Vec<str> {
+    let n = find(t, at, path)
+    let one = text_of(t, n)
+    if one.len() > 0 { return [one] }
+    let found: Vec<str> = []
+    for item in list_at(t, at, path) {
+        let text = text_of(t, item)
+        if text.len() > 0 { found.push(text) }
+    }
+    found
+}
+
+/// `file:line` of the node `at`.
+priv fn place_of(t: Tree, at: u64) -> str {
+    let n = t.nodes[at]
+    if n.line == 0 { t.files[n.file].clone() } else { "${t.files[n.file]}:${n.line}" }
+}
+
+/// The node `at`, or what is in the call it is: `defineConfig({ ... })` is its object.
+priv fn opened(t: Tree, at: u64) -> u64 {
+    let n = at
+    while t.nodes[n].kind == .Call && t.nodes[n].first > 0 { n = t.nodes[n].first }
+    n
+}
+
+/// Containers inside one another beyond this are left out.
+priv const DEEPEST: u64 = 80
+
+/// Reads `text`, which is YAML, and answers its value. What is wrong with it goes to `wrong`.
+priv fn read_yaml(mut t: Tree, file: str, text: str, mut wrong: str) -> u64 {
+    if text.trim().len() == 0 { return 0 }
+    let number = file_in(mut t, file)
+    let doc = try { yaml.parse(plain_tags(text))? } catch {
+        yaml.Error { line, msg } => {
+            wrong = "line $line: $msg"
+            return 0
+        }
+    }
+    let .Some(root) = doc.root_id() else { return 0 }
+    add_yaml(mut t, doc, root, number, 0)
+}
+
+priv fn add_yaml(mut t: Tree, doc: yaml.Doc, given: yaml.NodeId, file: u64, depth: u64) -> u64 {
+    let .Some(id) = doc.resolve(given) else { return add(mut t, .Null, "", file, 0) }
+    let kind = doc.kind(id)
+    if kind == .Scalar {
+        let text = doc.as_str(id) ?? ""
+        if doc.scalar_style(id) != .Plain { return add(mut t, .Text, text, file, 0) }
+        if doc.is_null(id) { return add(mut t, .Null, "", file, 0) }
+        if doc.as_bool(id) is .Some(on) { return add(mut t, .Flag, if on { "true" } else { "false" }, file, 0) }
+        return add(mut t, if is_number(text) { .Number } else { .Text }, text, file, 0)
+    }
+    let at = add(mut t, if kind == .Map { .Object } else { .List }, "", file, 0)
+    if depth >= DEEPEST { return at }
+    if kind == .Map {
+        add_pairs(mut t, at, doc, id, file, depth)
+        return at
+    }
+    let next = doc.first_child(id)
+    while next is .Some(item) {
+        let one = add_yaml(mut t, doc, item, file, depth + 1)
+        put(mut t, at, "", one)
+        next = doc.next_child(id, item)
+    }
+    at
+}
+
+/// Adds the pairs of the map `id` to the object `at`. Those of the maps it merges with `<<` count only
+/// for names it lacks.
+priv fn add_pairs(mut t: Tree, at: u64, doc: yaml.Doc, id: yaml.NodeId, file: u64, depth: u64) {
+    let merged: Vec<yaml.NodeId> = []
+    let next = doc.first_child(id)
+    while next is .Some(name) {
+        let .Some(given) = doc.next_child(id, name) else { break }
+        next = doc.next_child(id, given)
+        let key = doc.as_str(doc.resolve(name) ?? name) ?? ""
+        if key == "<<" {
+            merged.push(doc.resolve(given) ?? given)
+            continue
+        }
+        if child(t, at, key) > 0 { continue }
+        let one = add_yaml(mut t, doc, given, file, depth + 1)
+        put(mut t, at, key, one)
+    }
+    if depth >= DEEPEST { return }
+    for from in merged {
+        if doc.kind(from) == .Map { add_pairs(mut t, at, doc, from, file, depth + 1) }
+    }
+}
+
+/// Whether `text` is a whole number or one with a point.
+priv fn is_number(text: str) -> bool {
+    let digits: u64 = 0
+    let points: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b >= '0' && b <= '9' {
+            digits += 1
+        } else if b == '.' {
+            points += 1
+        } else if b != '-' || i > 0 {
+            return false
+        }
+    }
+    digits > 0 && points < 2
+}
+
+/// `text` without the tags of a program that reads it, such as `!!python/name:x` and `!ENV`, which
+/// would have to run.
+priv fn plain_tags(text: str) -> str {
+    if !text.contains(" !") { return text.clone() }
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let first = true
+    let rows: Vec<str> = text.split("\n")
+    for i in 0..rows.len() {
+        let line = rows[i].clone()
+        if !first { out.push_byte('\n') }
+        first = false
+        let at = bloody.html.find_or_end(line, " !", 0)
+        let quoted = bloody.html.find_or_end(line, "\"", 0) < at || bloody.html.find_or_end(line, "'", 0) < at
+        let start = line.trim_start()
+        let valued = at < line.len() && (line[0..at].ends_with(":") || line[0..at].trim() == "-")
+        if at + 2 >= line.len() || quoted || !valued || start.starts_with("#") {
+            out.push_str(line)
+            continue
+        }
+        let end = bloody.html.find_or_end(line, " ", at + 1)
+        out.push_str(line[0..at])
+        let next = i + 1
+        while next < rows.len() && rows[next].trim().len() == 0 { next += 1 }
+        if end < line.len() {
+            out.push_str(line[end..])
+        } else if next < rows.len() && indent_of(rows[next]) > indent_of(line) {
+            // What it is made with comes in the lines after it.
+            continue
+        } else {
+            out.push_str(" \"")
+            out.push_str(line[at + 1..])
+            out.push_byte('"')
+        }
+    }
+    out.to_str() ?? text.clone()
+}

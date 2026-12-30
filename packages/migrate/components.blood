@@ -1,0 +1,905 @@
+/// The components that stand on lines of their own: what each of them is here.
+namespace bloody.migrate
+
+/// One of the things that stand in a component: an element, or text with an empty name.
+priv struct Kid {
+    name: str
+    tag: Tag
+    /// What is in it.
+    part: Part
+    line: u64
+    source: str
+}
+
+/// What stands in `part`, in order.
+priv fn kids_in(part: Part, code: bool) -> Vec<Kid> {
+    let out: Vec<Kid> = []
+    let s = part.text.clone()
+    let at: u64 = 0
+    let from: u64 = 0
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '`' && starts_line(s, at) && fence_len(s[at..line_end(s, at)]) > 0 {
+            at = fence_to(s, at)
+            continue
+        }
+        if b == '`' {
+            at = span_to(s, at)
+            continue
+        }
+        if b != '<' || !(starts_line(s, at) || from == at) {
+            // An element can follow another on its line.
+            at += 1
+            if from + 1 == at && is_space(b) { from = at }
+            continue
+        }
+        let .Some(tag) = read_tag(s, at) else {
+            at += 1
+            continue
+        }
+        if tag.closing || bloody.html.starts_at(s, at, "<!--") {
+            at = std.num.max(tag.end, at + 1)
+            continue
+        }
+        let end = tag.end
+        let inner = Part { text: "", nos: [line_at(part, at)] }
+        if !tag.alone {
+            if content_to(s, tag, code) is .Some(ends) {
+                inner = dedented(cut(part, tag.end, ends.0), true)
+                end = ends.1
+            }
+        }
+        add_words(mut out, part, from, at)
+        out.push(Kid { name: tag.name.clone(), line: line_at(part, at), source: s[at..end].clone(), tag, part: inner })
+        at = end
+        from = end
+    }
+    add_words(mut out, part, from, s.len())
+    out
+}
+
+priv fn add_words(mut out: Vec<Kid>, part: Part, from: u64, to: u64) {
+    if to <= from || part.text[from..to].trim().len() == 0 { return }
+    let words = dedented(cut(part, from, to), !starts_line(part.text, from))
+    out.push(Kid { name: "", line: words.nos[0], source: words.text.clone(), tag: Tag { name: "", attrs: [] }, part: words })
+}
+
+/// The last part of `name`: `Tab` for `Tabs.Tab`.
+priv fn last_name(name: str) -> str { name[(name.rfind(".") ?? 0)..].clone().replace(".", "") }
+
+/// The words that one of the attributes `names` of `tag` gives, as Markdown on one line.
+priv fn said(w: World, mut st: Sheet, tag: Tag, names: str, line: u64) -> str {
+    for name in names.split(" ") {
+        let .Some(one) = attr_of(tag, name) else { continue }
+        if plain_value(one) is .Some(text) {
+            if text.trim().len() == 0 { continue }
+            return label(literal(text))
+        }
+        let t = new_tree()
+        let node = value_of(mut t, one)
+        if kind_of(t, node) == .Markup { return label(inline(w, mut st, t.nodes[node].text.clone(), line)) }
+    }
+    ""
+}
+
+/// The icon that the attribute `icon` of `tag` gives, or empty. One that has no counterpart is noted.
+priv fn icon_of(mut st: Sheet, tag: Tag) -> str {
+    let .Some(one) = attr_of(tag, "icon") else { return "" }
+    let name = ""
+    if plain_value(one) is .Some(text) {
+        name = text
+    } else {
+        let t = new_tree()
+        let node = value_of(mut t, one)
+        if kind_of(t, node) == .Markup {
+            if read_tag(t.nodes[node].text, 0) is .Some(inner) {
+                name = attr_text(inner, "icon name")
+                if name.len() == 0 { name = inner.name.clone() }
+            }
+        } else {
+            name = one.value.clone()
+        }
+    }
+    if name.len() == 0 { return "" }
+    // A picture of its own is no name.
+    let icon = icon_for(name)
+    if icon.len() == 0 { no_icon(mut st, short_code(name)) }
+    icon
+}
+
+/// A component of ours: its first line, what is in it, and its last.
+priv fn block(first: str, body: str) -> str {
+    let inner = body.trim_end()
+    if inner.len() == 0 { return "$first\n:::" }
+    "$first\n$inner\n:::"
+}
+
+/// The component `tag` that stands on `line`, with `inner` in it. `source` is all of it.
+priv fn component(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, line: u64) -> str {
+    let name = tag.name.clone()
+    // What the page imports from a file of its own comes before what a tool calls so.
+    for one in st.names {
+        if one.0 == name && is_page_file(one.1) && !one.1.starts_with("npm:") {
+            let file = one.1.clone()
+            return part_use(w, mut st, tag, inner, file, line)
+        }
+    }
+    match name {
+        "Callout" | "Admonition" | "Aside" | "Alert" | "Notice" => {
+            let kind = tone_for(attr_text(tag, "type variant intent kind tone"))
+            return callout(w, mut st, if kind.len() > 0 { kind } else { "note" }, tag, inner, line)
+        }
+        "Note" | "Info" | "Tip" | "Check" | "Warning" | "Danger" | "Caution" | "Important" | "Success" | "Error" | "Hint" => return callout(w, mut st, tone_for(name), tag, inner, line)
+        "Tabs" | "CodeTabs" | "TabGroup" | "Views" => return tabs(w, mut st, tag, inner, source, line)
+        "CodeGroup" | "CodeBlockTabs" | "RequestExample" | "ResponseExample" | "PackageManagerTabs" => return code_group(w, mut st, tag, inner, line)
+        "Cards" | "CardGroup" | "CardGrid" | "Columns" | "Column" | "CardList" | "Grid" => return cards(w, mut st, tag, inner, line)
+        "Steps" | "Stepper" => return steps(w, mut st, inner, line)
+        "Accordions" | "AccordionGroup" | "FAQ" => return accordion(w, mut st, tag, inner, line)
+        "Accordion" | "Expandable" | "Details" | "details" | "Collapsible" | "Collapse" | "Spoiler" => return details(w, mut st, tag, inner, line)
+        "Files" | "FileTree" | "Tree" => return files(mut st, inner, line)
+        "TypeTable" | "PropsTable" => return type_table(w, mut st, tag, source, line)
+        "Fields" | "ParamFields" => return fields(w, mut st, inner, line)
+        "Frame" => return frame(w, mut st, tag, inner, line)
+        "ContentRef" => {
+            let to = written_url(w, mut st, tag, "url", line, false)
+            if to.len() > 0 { return ":::cards\n::card[${label(link_title(w, st, attr_text(tag, "url"), inner.text))}]($to)\n:::" }
+        }
+        "Update" => {
+            let head = said(w, mut st, tag, "label title", line)
+            let about = said(w, mut st, tag, "description date", line)
+            let body = blocks(w, mut st, inner)
+            let title = if head.len() > 0 { "## $head\n\n" } else { "" }
+            return "$title${if about.len() > 0 { "_${about}_\n\n" } else { "" }}$body"
+        }
+        "InlineTOC" | "TOCInline" | "TableOfContents" | "Toc" => return "::toc"
+        "GraphView" => return "::graph"
+        "GithubInfo" | "GitHubInfo" => return "::github[${attr_text(tag, "owner")}/${attr_text(tag, "repo")}]"
+        "Banner" => return block(":::banner", blocks(w, mut st, inner))
+        "Mermaid" => {
+            let chart = if attr_of(tag, "chart") is .Some(one) { plain_value(one) ?? "" } else { unbraced(inner.text) }
+            if chart.trim().len() > 0 { return "```mermaid\n${dedented(part_of(chart, 0), false).text}\n```" }
+        }
+        "include" => return include(w, mut st, tag, inner.text.trim().clone(), line)
+        "Snippet" | "Include" => {
+            let file = attr_text(tag, "file path src")
+            if file.len() > 0 { return include(w, mut st, tag, if w.tool == .Mintlify && !file.starts_with("/") { "/snippets/$file" } else { file }, line) }
+        }
+        "CodeFrame" => {
+            // GitBook's frame around a block of code, whose title it has.
+            let at = bloody.html.find_or_end(inner.text, "```", 0)
+            if at < inner.text.len() {
+                let end = line_end(inner.text, at)
+                let title = attr_text(tag, "title")
+                let more = "${if title.len() > 0 && !inner.text[at..end].contains("title=") { " title=\"${title.replace("\"", "'")}\"" } else { "" }}${if attr_text(tag, "lineNumbers") == "true" { " lineNumbers" } else { "" }}"
+                return blocks(w, mut st, Part { text: "${inner.text[0..end]}$more${inner.text[end..]}", nos: inner.nos.clone() })
+            }
+            return blocks(w, mut st, inner)
+        }
+        "CodeBlock" | "Code" | "DynamicCodeBlock" | "SyntaxHighlighter" | "Pre" => {
+            let code = code_block(w, mut st, tag, inner, line)
+            if code.len() > 0 { return code }
+        }
+        "Image" | "Img" | "ImageZoom" | "ThemedImage" | "Zoom" | "img" | "Picture" | "Screenshot" => {
+            let shown = picture(w, mut st, tag, line)
+            if shown.len() > 0 { return shown }
+            if inner.text.trim().len() > 0 { return blocks(w, mut st, inner) }
+        }
+        "LinkButton" | "Button" | "ButtonLink" => {
+            let to = written_url(w, mut st, tag, "href to link url", line, false)
+            let words = if inner.text.trim().len() > 0 { inline(w, mut st, inner.text.trim().clone(), line) } else { said(w, mut st, tag, "text label title", line) }
+            if to.len() > 0 && words.len() > 0 { return "[$words]($to)" }
+        }
+        "Latex" | "Math" | "BlockMath" => {
+            st.math = true
+            return "$$$$\n${unbraced(inner.text)}\n$$$$"
+        }
+        "DocCardList" | "Overview" | "Index" => {
+            let list = page_cards(w, st)
+            if list.len() > 0 { return list }
+        }
+        // These hold what is in them together, and nothing more.
+        "" | "Fragment" | "Bleed" | "BrowserOnly" | "ClientOnly" | "Translate" | "Wrapper" | "Container" | "Center" | "Suspense" | "Column.Item" | "Visibility" | "Panel" | "NoSSR" | "MDXContent" | "Tabs.List" => {
+            let text = unbraced_call(inner)
+            if text.text.trim().len() > 0 || name.len() == 0 { return blocks(w, mut st, text) }
+        }
+        _ => ()
+    }
+    for one in st.names {
+        if one.0 != name || one.1.starts_with("npm:") { continue }
+        let file = one.1.clone()
+        if file.ends_with(".svg") || file.ends_with(".png") {
+            let to = moved_file(w, mut st, file)
+            return "![${attr_text(tag, "title alt aria-label")}](${if to.starts_with("/") { to } else { seen_from(folder_of(st.to), to) }})"
+        }
+    }
+    let shown = word_only(name)
+    if shown { return inline(w, mut st, source, line) }
+    unknown(w, mut st, tag, inner, source, line)
+}
+
+/// What a link to `url` is called: the title of the page there, or the words of the link in `text`.
+priv fn link_title(w: World, st: Sheet, url: str, text: str) -> str {
+    if target_of(w, st, url) is .Page { page, .. } { return w.pages[page].title.clone() }
+    let from = bloody.html.find_or_end(text, "[", 0)
+    let to = bloody.html.find_or_end(text, "](", from)
+    if to < text.len() { plain_text(text[from + 1..to].clone()) } else { url.clone() }
+}
+
+/// Whether `name` is a component that stands in a line of text, also when it is alone on one.
+priv fn word_only(name: str) -> bool {
+    one_of(name, "Badge Pill Tag Chip Kbd Key Keyboard Icon FontAwesomeIcon Tooltip Abbr Term GlossaryTerm Link A NavLink SmartLink InlineMath Trans Text Bold Small Muted Balancer InlineCode Br")
+}
+
+/// Whether the tag called `name`, in the text of an element of JSX, is code for us: `{...}` around text.
+priv fn unbraced(text: str) -> str {
+    let s = text.trim().clone()
+    if s.starts_with("{") && s.ends_with("}") {
+        if plain_value(Attr { name: "x", value: s[1..s.len() - 1].clone(), code: true }) is .Some(plain) { return dedented(part_of(plain, 0), false).text }
+    }
+    s
+}
+
+/// `inner` without the function around it: `{() => <div/>}` is `<div/>`.
+priv fn unbraced_call(inner: Part) -> Part {
+    let s = inner.text.trim()
+    if !s.starts_with("{") || !s.ends_with("}") || !s[1..].trim().starts_with("(") { return inner.clone() }
+    let open = bloody.html.find_or_end(inner.text, "<", 0)
+    if open >= inner.text.len() { return inner.clone() }
+    dedented(cut(inner, open, element_to(inner.text, open)), true)
+}
+
+/// A callout of the kind `kind`.
+priv fn callout(w: World, mut st: Sheet, kind: str, tag: Tag, inner: Part, line: u64) -> str {
+    let title = said(w, mut st, tag, "title heading label", line)
+    let icon = icon_of(mut st, tag)
+    let body = blocks(w, mut st, unbraced_call(inner))
+    if body.trim().len() == 0 && title.len() == 0 { body = said(w, mut st, tag, "text description content", line) }
+    // Docusaurus and Starlight write the name of the kind above one that has no title.
+    let named = title.len() == 0 && (w.tool == .Docusaurus || w.tool == .Starlight || w.tool == .MkDocs || w.tool == .VitePress)
+    let more: Vec<str> = []
+    if icon.len() > 0 { more.push("icon=$icon") }
+    if title.len() == 0 && !named { more.push("notitle") }
+    block(":::$kind${if title.len() > 0 { "[$title]" } else { "" }}${braces(more)}", body)
+}
+
+/// What the parts of a set of tabs are called.
+priv const TAB_NAMES: str = "Tab TabItem TabsContent TabContent TabPanel CodeBlockTab View Panel"
+
+priv fn tabs(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, line: u64) -> str {
+    let kids = kids_in(inner, st.mdx)
+    // The labels when they are not on the tabs themselves.
+    let values: Vec<str> = []
+    let labels: Vec<str> = []
+    for name in ["items", "values"] {
+        let .Some(one) = attr_of(tag, name) else { continue }
+        let t = new_tree()
+        for item in items_in(t, value_of(mut t, one)) {
+            let words = if kind_of(t, item) == .Object { text_of_any(t, item, "label title value") } else { text_of(t, item) }
+            if kind_of(t, item) == .Markup { words = plain_text(t.nodes[item].text.clone()) }
+            let value = if kind_of(t, item) == .Object { text_of_any(t, item, "value label") } else { words.clone() }
+            labels.push(words)
+            values.push(value)
+        }
+    }
+    let names: Vec<str> = []
+    let bodies: Vec<str> = []
+    let icons: Vec<str> = []
+    let ids: Vec<str> = []
+    let before = ""
+    let open = attr_text(tag, "defaultValue default")
+    let first = std.num.parse_u64(attr_text(tag, "defaultIndex")) ?? 1000
+    let chosen = ""
+    for kid in kids {
+        let kind = last_name(kid.name)
+        if kind == "TabsList" || kind == "List" || kind == "CodeBlockTabsList" {
+            for one in kids_in(kid.part, st.mdx) {
+                if one.name.len() == 0 { continue }
+                let words = plain_text(one.part.text)
+                values.push(attr_text(one.tag, "value"))
+                labels.push(words)
+            }
+            continue
+        }
+        if !one_of(kind, TAB_NAMES) {
+            if before.len() > 0 { before.push("\n\n") }
+            before.push(if kid.name.len() == 0 { blocks(w, mut st, kid.part) } else { component(w, mut st, kid.tag, kid.part, kid.source, kid.line) })
+            continue
+        }
+        let words = said(w, mut st, kid.tag, "title label tab name header", kid.line)
+        let value = attr_text(kid.tag, "value")
+        if words.len() == 0 {
+            for i in 0..values.len() {
+                if value.len() > 0 && values[i] == value { words = label(literal(labels[i])) }
+            }
+        }
+        if words.len() == 0 && names.len() < labels.len() && value.len() == 0 { words = label(literal(labels[names.len()])) }
+        if words.len() == 0 { words = label(literal(value)) }
+        if words.len() == 0 { words = "${names.len() + 1}" }
+        let same: u64 = 1
+        let name = words.clone()
+        while names.contains(name) {
+            same += 1
+            name = "$words ($same)"
+        }
+        if attr_on(kid.tag, "default") || (open.len() > 0 && (open == value || open == words)) || first == names.len() { chosen = name.clone() }
+        names.push(name)
+        icons.push(icon_of(mut st, kid.tag))
+        ids.push(attr_text(kid.tag, "id"))
+        bodies.push(blocks(w, mut st, kid.part))
+    }
+    if names.len() == 0 {
+        // Blocks of code that say themselves which tab they are.
+        if inner.text.contains("tab=\"") || tag.name == "CodeTabs" { return code_group(w, mut st, tag, inner, line) }
+        return unknown(w, mut st, tag, inner, source, line)
+    }
+    let more: Vec<str> = []
+    let group = attr_text(tag, "groupId syncKey group storageKey")
+    if group.len() > 0 { more.push(setting("group", group_name(group))) }
+    if chosen.len() > 0 && chosen != names[0] { more.push(setting("default", chosen)) }
+    let out = std.bytes.Bytes.new()
+    if before.len() > 0 {
+        out.push_str(before)
+        out.push_str("\n\n")
+    }
+    out.push_str(":::tabs${braces(more)}\n")
+    for i in 0..names.len() {
+        let own: Vec<str> = []
+        if ids[i].len() > 0 { own.push("#${ids[i]}") }
+        if icons[i].len() > 0 { own.push("icon=${icons[i]}") }
+        out.push_str("::tab[${names[i]}]${braces(own)}\n\n${bodies[i].trim_end()}\n\n")
+    }
+    out.push_str(":::")
+    out.to_str() ?? ""
+}
+
+/// `group` with letters, digits and dashes alone.
+priv fn group_name(group: str) -> str { github_slug(group.replace(".", "-").replace("/", "-")) }
+
+/// Blocks of code that take each other's place: each of them gets a tab.
+priv fn code_group(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let group = attr_text(tag, "groupId syncKey group storageKey")
+    // `<CodeBlockTab value="npm">` holds each block in Fumadocs.
+    let named: Vec<(str, Part)> = []
+    for kid in kids_in(inner, st.mdx) {
+        if kid.name == "CodeBlockTabsList" { continue }
+        if kid.name == "CodeBlockTab" { named.push((attr_text(kid.tag, "value title"), kid.part.clone())) } else { named.push(("", if kid.name.len() == 0 { kid.part.clone() } else { part_of(kid.source, kid.line) })) }
+    }
+    let used: Vec<str> = []
+    for one in named {
+        let s = one.1.text.clone()
+        let at: u64 = 0
+        while at < s.len() {
+            let end = line_end(s, at)
+            let row = s[at..end].trim()
+            let n = fence_len(row)
+            if n == 0 {
+                if row.len() > 0 {
+                    // Something else between them.
+                    let more = blocks(w, mut st, cut(one.1, at, end))
+                    out.push_str("\n$more\n\n")
+                }
+                at = end + 1
+                continue
+            }
+            let from = at + (end - at - s[at..end].trim_start().len())
+            let close = fence_to(s, from)
+            let info = read_info(w.tool, row[n..].clone())
+            if one.0.len() > 0 { info.tab = one.0.clone() }
+            if info.tab.len() == 0 {
+                info.tab = if info.title.len() > 0 { info.title.clone() } else { info.lang.clone() }
+                if !is_file_name(info.title) { info.title = "" }
+            }
+            if info.tab.len() == 0 { info.tab = "${used.len() + 1}" }
+            let name = info.tab.clone()
+            let same: u64 = 1
+            while used.contains(info.tab) {
+                same += 1
+                info.tab = "$name ($same)"
+            }
+            used.push(info.tab.clone())
+            if info.title == info.tab { info.title = "" }
+            if group.len() > 0 && used.len() == 1 { info.group = group_name(group) }
+            let code = fence_body(cut(one.1, from, close), s[at..from].len())
+            let whole = code_of(w, mut st, code, line_at(one.1, at))
+            out.push_str(fence(w.tool, mut st, info, whole, line_at(one.1, at)))
+            out.push_str("\n\n")
+            at = close + 1
+        }
+    }
+    (out.to_str() ?? "").trim().clone()
+}
+
+/// The code in the block `part`, whose marks were indented by `indent`.
+priv fn fence_body(part: Part, indent: u64) -> str {
+    let s = part.text.clone()
+    let first = line_end(s, 0)
+    if first >= s.len() { return "" }
+    let last = s.rfind("\n") ?? s.len()
+    let marks = run_of(s, 0, s.byte(0))
+    let closed = last > first && s[last + 1..].trim().len() >= marks && s[last + 1..].trim().starts_with(s[0..marks])
+    let body = if closed { s[first + 1..std.num.max(last, first + 1)].clone() } else if last <= first && s[first + 1..].trim() == s[0..marks] { return "" } else { s[first + 1..].clone() }
+    let out = std.bytes.Bytes.with_capacity(body.len())
+    let n: u64 = 0
+    for row in body.split_views("\n") {
+        if n > 0 { out.push_byte('\n') }
+        n += 1
+        out.push_str(without_indent(row.clone(), indent))
+    }
+    out.to_str() ?? body
+}
+
+priv fn cards(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) -> str {
+    let kids = kids_in(inner, st.mdx)
+    let some = false
+    let whole = true
+    for kid in kids {
+        if one_of(last_name(kid.name), "Card LinkCard Tile") { some = true } else { whole = false }
+    }
+    if !some {
+        // Columns of anything else stand under each other.
+        if tag.name != "CardGrid" && kids.len() > 1 { say(mut st, "What stood side by side in `<${tag.name}>` and is no card stands one under the other") }
+        let out: Vec<str> = []
+        for kid in kids {
+            if kid.name == "Column" { out.push(blocks(w, mut st, kid.part)) } else if kid.name.len() == 0 { out.push(blocks(w, mut st, kid.part)) } else { out.push(blocks(w, mut st, part_of(kid.source, kid.line))) }
+        }
+        return joined_with(out, "\n\n")
+    }
+    let out = std.bytes.Bytes.new()
+    let after: Vec<str> = []
+    let cols = std.num.parse_u64(attr_text(tag, "cols num")) ?? 0
+    out.push_str(":::cards${if cols > 0 { "{cols=${std.num.min(cols, 4)}}" } else { "" }}\n")
+    for kid in kids {
+        if !one_of(last_name(kid.name), "Card LinkCard Tile") {
+            after.push(if kid.name.len() == 0 { blocks(w, mut st, kid.part) } else { component(w, mut st, kid.tag, kid.part, kid.source, kid.line) })
+            continue
+        }
+        let to = written_url(w, mut st, kid.tag, "href link to url", kid.line, false)
+        let title = said(w, mut st, kid.tag, "title label name", kid.line)
+        let about = said(w, mut st, kid.tag, "description text", kid.line)
+        let shown = attr_text(kid.tag, "img image")
+        let body = blocks(w, mut st, kid.part)
+        if title.len() == 0 {
+            // The first line of what is in it.
+            let first = body[0..line_end(body, 0)].clone()
+            title = label(plain_text(first.replace("#", "")))
+            body = body[std.num.min(first.len() + 1, body.len())..].clone()
+            if title.len() == 0 { title = if to.len() > 0 { label(to) } else { "Card" } }
+        }
+        let own: Vec<str> = []
+        let icon = icon_of(mut st, kid.tag)
+        if icon.len() > 0 { own.push("icon=$icon") }
+        for name in ["cta", "arrow", "horizontal", "color", "topRightIcon"] {
+            if attr_of(kid.tag, name) is .Some(_) { drop(mut st, "`$name` of a card") }
+        }
+        out.push_str("::card[$title]${if to.len() > 0 { "($to)" } else { "" }}${braces(own)}\n")
+        if shown.len() > 0 { out.push_str("![](${link_to(w, mut st, shown, kid.line, false)})\n\n") }
+        if about.len() > 0 { out.push_str("$about\n") }
+        if body.trim().len() > 0 { out.push_str("${body.trim_end()}\n") }
+        out.push_byte('\n')
+    }
+    let list = "${(out.to_str() ?? "").trim_end()}\n:::"
+    if whole { list } else { "$list\n\n${joined_with(after, "\n\n")}" }
+}
+
+/// The level of the heading that `line` is, or 0.
+priv fn heading_level(line: str) -> u64 {
+    let n = run_of(line, 0, '#')
+    if n > 0 && n < 7 && (byte_at(line, n) == ' ' || n == line.len()) { n } else { 0 }
+}
+
+priv fn steps(w: World, mut st: Sheet, inner: Part, line: u64) -> str {
+    let kids = kids_in(inner, st.mdx)
+    let some = false
+    for kid in kids {
+        if last_name(kid.name) == "Step" { some = true }
+    }
+    if !some {
+        let body = blocks(w, mut st, inner)
+        let made = step_headings(body)
+        if made == body && body.len() > 0 { say(mut st, "Steps that were written as a list with numbers stay such a list: `:::steps` takes headings") }
+        return made
+    }
+    let out: Vec<str> = []
+    let titled = true
+    let bodies: Vec<(str, str)> = []
+    for kid in kids {
+        if last_name(kid.name) != "Step" {
+            let more = if kid.name.len() == 0 { blocks(w, mut st, kid.part) } else { component(w, mut st, kid.tag, kid.part, kid.source, kid.line) }
+            let n = bodies.len()
+            if n == 0 { out.push(more) } else { bodies[n - 1].1.push("\n\n$more") }
+            continue
+        }
+        let title = said(w, mut st, kid.tag, "title label name", kid.line)
+        let body = blocks(w, mut st, kid.part)
+        if title.len() > 0 {
+            title.push(" [!toc]")
+        } else if heading_level(body) > 0 {
+            let end = line_end(body, 0)
+            title = body[heading_level(body)..end].trim().clone()
+            body = body[std.num.min(end + 1, body.len())..].trim_start().clone()
+        } else if !body.starts_with("**") || line_end(body, 0) > 90 || !body[0..line_end(body, 0)].trim().ends_with("**") {
+            titled = false
+        } else {
+            let end = line_end(body, 0)
+            title = "${body[2..end].trim().clone().replace("**", "")} [!toc]"
+            body = body[std.num.min(end + 1, body.len())..].trim_start().clone()
+        }
+        bodies.push((title, body))
+    }
+    if titled {
+        let text = ""
+        for one in bodies { text.push("### ${one.0}\n\n${one.1.trim_end()}\n\n") }
+        out.push(block(":::steps", text))
+        return joined_with(out, "\n\n")
+    }
+    // Steps without a title each are a list.
+    let list = ""
+    let n: u64 = 0
+    for one in bodies {
+        n += 1
+        let mark = "$n. "
+        let body = if one.0.len() > 0 { "**${one.0.replace(" [!toc]", "")}**\n\n${one.1}" } else { one.1.clone() }
+        let text = indented(body.trim_end().clone(), spaces(mark.len()))
+        list.push(mark)
+        list.push(text.trim_start())
+        list.push("\n\n")
+    }
+    out.push(list.trim_end().clone())
+    joined_with(out, "\n\n")
+}
+
+/// `body` as steps: its highest headings get the level that steps have here, and those under them one
+/// below. Without a heading it is what it is: a list with numbers.
+priv fn step_headings(body: str) -> str {
+    let top: u64 = 7
+    let lines: Vec<str> = body.split("\n")
+    let open: u64 = 0
+    for one in lines {
+        let n = fence_len(one.trim())
+        if open > 0 {
+            if one.trim().len() >= open && run_of(one.trim(), 0, one.trim().byte(0)) == one.trim().len() { open = 0 }
+            continue
+        }
+        if n > 0 {
+            open = n
+            continue
+        }
+        let level = heading_level(one)
+        if level > 0 { top = std.num.min(top, level) }
+    }
+    if top == 7 { return body.clone() }
+    let out: Vec<str> = []
+    for one in lines {
+        let n = fence_len(one.trim())
+        let level = if open == 0 { heading_level(one) } else { 0 }
+        if open > 0 {
+            if one.trim().len() >= open && run_of(one.trim(), 0, one.trim().byte(0)) == one.trim().len() { open = 0 }
+        } else if n > 0 {
+            open = n
+        }
+        if level == 0 {
+            out.push(one.clone())
+            continue
+        }
+        let to = std.num.min(level + 3 - std.num.min(top, 3), 6)
+        if top > 3 { to = std.num.max(level - (top - 3), 3) }
+        let marks = ""
+        for _ in 0..to { marks.push("#") }
+        out.push("$marks${one[level..]}")
+    }
+    block(":::steps", joined_with(out, "\n"))
+}
+
+priv fn accordion(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let after: Vec<str> = []
+    let n: u64 = 0
+    out.push_str(if attr_text(tag, "type") == "single" { ":::accordion{single}\n" } else { ":::accordion\n" })
+    for kid in kids_in(inner, st.mdx) {
+        if !one_of(last_name(kid.name), "Accordion AccordionItem Item Expandable details Details") {
+            after.push(if kid.name.len() == 0 { blocks(w, mut st, kid.part) } else { component(w, mut st, kid.tag, kid.part, kid.source, kid.line) })
+            continue
+        }
+        let row = row_of(w, mut st, kid.tag, kid.part, kid.line)
+        n += 1
+        out.push_str("::item[${row.0}]${braces(row.1)}\n\n${row.2.trim_end()}\n\n")
+    }
+    if n == 0 { return joined_with(after, "\n\n") }
+    let list = "${(out.to_str() ?? "").trim_end()}\n:::"
+    if after.len() == 0 { list } else { "$list\n\n${joined_with(after, "\n\n")}" }
+}
+
+/// The title, the settings and the text of a row that opens.
+priv fn row_of(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) -> (str, Vec<str>, str) {
+    let title = said(w, mut st, tag, "title summary label name header question", line)
+    let part = inner.clone()
+    if title.len() == 0 {
+        for kid in kids_in(inner, st.mdx) {
+            if kid.name != "summary" { continue }
+            title = label(inline(w, mut st, html_words(kid.part.text), kid.line))
+            let at = bloody.html.find_or_end(part.text, "</summary>", 0) + 10
+            if at <= part.text.len() { part = dedented(cut(part, at, part.text.len()), true) }
+            break
+        }
+    }
+    if title.len() == 0 { title = "Details" }
+    let more: Vec<str> = []
+    let id = attr_text(tag, "id value")
+    if id.len() > 0 && github_slug(id) == id { more.push("#$id") }
+    if attr_on(tag, "defaultOpen") || attr_on(tag, "open") || attr_on(tag, "default") { more.push("open") }
+    let icon = icon_of(mut st, tag)
+    if icon.len() > 0 { more.push("icon=$icon") }
+    let about = said(w, mut st, tag, "description", line)
+    let body = blocks(w, mut st, part)
+    (title, more, if about.len() > 0 { "$about\n\n$body" } else { body })
+}
+
+/// `text` of a summary: what a tag sets off in it is set off in Markdown.
+priv fn html_words(text: str) -> str {
+    text.trim().clone().replace("<strong>", "").replace("</strong>", "").replace("<b>", "").replace("</b>", "").replace("<code>", "`").replace("</code>", "`").replace("<h2>", "").replace("</h2>", "").replace("<h3>", "").replace("</h3>", "").replace("<em>", "_").replace("</em>", "_")
+}
+
+priv fn details(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) -> str {
+    let row = row_of(w, mut st, tag, inner, line)
+    block(":::details[${row.0}]${braces(row.1)}", "\n${row.2.trim_end()}\n")
+}
+
+/// A tree of files, from elements or from a list.
+priv fn files(mut st: Sheet, inner: Part, line: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    let kids = kids_in(inner, st.mdx)
+    let some = false
+    for kid in kids {
+        if one_of(last_name(kid.name), "File Folder") { some = true }
+    }
+    if some {
+        push_files(mut out, st, kids, 0)
+        return block(":::files", out.to_str() ?? "")
+    }
+    let rows: Vec<str> = inner.text.split("\n")
+    // A tree that was drawn already.
+    if !inner.text.contains("- ") && !inner.text.contains("* ") { return "```text\n${inner.text}\n```" }
+    for i in 0..rows.len() {
+        let row = rows[i].trim()
+        if row.len() == 0 { continue }
+        let depth = indent_of(rows[i])
+        let name = if row.starts_with("- ") || row.starts_with("* ") { row[2..].trim().clone() } else { row.clone() }
+        let next = i + 1
+        while next < rows.len() && rows[next].trim().len() == 0 { next += 1 }
+        let parent = next < rows.len() && indent_of(rows[next]) > depth
+        let on = false
+        let note = ""
+        if name.starts_with("**") {
+            on = true
+            let end = bloody.html.find_or_end(name, "**", 2)
+            note = name[std.num.min(end + 2, name.len())..].trim().clone()
+            name = name[2..end].clone()
+        } else {
+            let space = bloody.html.find_or_end(name, " ", 0)
+            note = name[space..].trim().clone()
+            name = name[0..space].clone()
+        }
+        name = plain_text(name)
+        if name == "…" { name = "..." }
+        if parent && !name.ends_with("/") { name = "$name/" }
+        out.push_str("${spaces(depth)}$name${if note.len() > 0 { "  ${plain_text(note)}" } else { "" }}${if on { " {highlight}" } else { "" }}\n")
+    }
+    block(":::files", out.to_str() ?? "")
+}
+
+priv fn push_files(mut out: std.bytes.Bytes, st: Sheet, kids: Vec<Kid>, depth: u64) {
+    for kid in kids {
+        let kind = last_name(kid.name)
+        if kind != "File" && kind != "Folder" { continue }
+        let name = attr_text(kid.tag, "name title label")
+        if name.len() == 0 { name = plain_text(kid.part.text) }
+        if kind == "Folder" && !name.ends_with("/") { name = "$name/" }
+        let more: Vec<str> = []
+        if kind == "Folder" && kid.part.text.trim().len() > 0 && !attr_on(kid.tag, "defaultOpen") && !attr_on(kid.tag, "open") { more.push("closed") }
+        if attr_on(kid.tag, "active") || attr_on(kid.tag, "highlight") { more.push("highlight") }
+        out.push_str("${spaces(depth * 2)}$name${if more.len() > 0 { " ${braces(more)}" } else { "" }}\n")
+        if kind == "Folder" { push_files(mut out, st, kids_in(kid.part, st.mdx), depth + 1) }
+    }
+}
+
+/// Whether `name` can stand before the colon of a field.
+priv fn is_field_name(name: str) -> bool {
+    let from: u64 = if name.starts_with("--") { 2 } else { 0 }
+    if name.len() <= from { return false }
+    for i in from..name.len() {
+        let b = name.byte(i)
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+        if !letter && !(i > from && (is_digit(b) || b == '-')) { return false }
+    }
+    true
+}
+
+/// One thing with a name, a type and an explanation.
+priv struct Param {
+    name: str
+    kind: str
+    default: str
+    required: bool
+    old: bool
+    about: str
+}
+
+/// `params` as rows that open, or as a list when one of them has more to say than a row can hold.
+priv fn write_params(title: str, params: Vec<Param>, absent: str) -> str {
+    let rows = true
+    for one in params {
+        if !is_field_name(one.name) || one.about.contains(":::") || one.about.contains("```") || one.about.contains("\u{1}") || one.about.contains("::include") || one.kind.contains(" = ") || one.kind.contains("\n") { rows = false }
+    }
+    let out = std.bytes.Bytes.new()
+    if rows {
+        out.push_str(if title.len() > 0 { ":::fields[$title]\n" } else { ":::fields\n" })
+        for one in params {
+            if one.about.trim().len() > 0 {
+                for row in one.about.trim().split("\n") { out.push_str("/// $row\n".replace(" \n", "\n")) }
+            }
+            if one.old { out.push_str("///\n/// Deprecated: not to be used any more\n") }
+            let kind = if one.kind.len() > 0 { one.kind.clone() } else { "any" }
+            let default = if one.default.len() > 0 { one.default.clone() } else if one.required { "" } else { "$absent" }
+            out.push_str("${one.name}: $kind${if default.len() > 0 { " = $default" } else { "" }}\n\n")
+        }
+        return "${(out.to_str() ?? "").trim_end()}\n:::"
+    }
+    for one in params {
+        out.push_str("- `${one.name.replace("`", "'")}`")
+        if one.kind.len() > 0 { out.push_str(" `${one.kind.replace("`", "'")}`") }
+        if one.required { out.push_str(" :badge[required]{tone=important}") }
+        if one.old { out.push_str(" :badge[deprecated]{tone=warning}") }
+        if one.default.len() > 0 { out.push_str(" default `${one.default.replace("`", "'")}`") }
+        out.push_str("\n\n")
+        if one.about.trim().len() > 0 { out.push_str("${indented(one.about.trim_end().clone(), "  ")}\n\n") }
+    }
+    (out.to_str() ?? "").trim_end().clone()
+}
+
+/// `<TypeTable type={{ name: { type: 'string' } }} />`.
+priv fn type_table(w: World, mut st: Sheet, tag: Tag, source: str, line: u64) -> str {
+    let params: Vec<Param> = []
+    if attr_of(tag, "type") is .Some(one) {
+        let t = new_tree()
+        let node = value_of(mut t, one)
+        for item in items_in(t, node) {
+            if kind_of(t, item) != .Object { continue }
+            let default = text_at(t, item, "default")
+            if default.len() == 0 && kind_of(t, child(t, item, "default")) == .Flag { default = t.nodes[child(t, item, "default")].text.clone() }
+            let about = text_at(t, item, "description")
+            let given = child(t, item, "description")
+            if kind_of(t, given) == .Markup { about = inline(w, mut st, t.nodes[given].text.clone(), line) }
+            let kind = text_at(t, item, "type")
+            if kind_of(t, child(t, item, "type")) == .Markup { kind = plain_text(t.nodes[child(t, item, "type")].text.clone()) }
+            params.push(Param {
+                name: t.nodes[item].key.clone(), kind: bloody.html.squash(kind), default: bloody.html.squash(default), about: bloody.html.squash(about),
+                required: flag_at(t, item, "required"), old: flag_at(t, item, "deprecated"),
+            })
+        }
+    }
+    if params.len() == 0 { return unknown(w, mut st, tag, Part { text: "", nos: [line] }, source, line) }
+    write_params("", params, "undefined")
+}
+
+/// Mintlify's `<ParamField>` and `<ResponseField>`, one after the other.
+priv fn fields(w: World, mut st: Sheet, inner: Part, line: u64) -> str {
+    let params: Vec<Param> = []
+    for kid in kids_in(inner, st.mdx) {
+        if kid.name.len() == 0 { continue }
+        let name = attr_text(kid.tag, "name path query body header param")
+        let place = ""
+        for one in ["path", "query", "header"] {
+            if attr_of(kid.tag, one) is .Some(_) { place = one.clone() }
+        }
+        let about = blocks(w, mut st, kid.part)
+        if place.len() > 0 && place != "path" { about = "In the ${if place == "query" { "query" } else { "header" }}. $about" }
+        params.push(Param {
+            name, kind: attr_text(kid.tag, "type"), default: attr_text(kid.tag, "default"), required: attr_on(kid.tag, "required"), old: attr_on(kid.tag, "deprecated"), about,
+        })
+    }
+    write_params("", params, "none")
+}
+
+/// Mintlify's `<Frame>`, which is around a picture.
+priv fn frame(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) -> str {
+    let caption = attr_text(tag, "caption hint")
+    let body = blocks(w, mut st, inner)
+    if caption.len() == 0 { return body }
+    let row = body.trim().clone()
+    if row.starts_with("![") && !row.contains("\n") && !row.contains(" \"") {
+        let close = closing(row, closing(row, 1))
+        if close == row.len() || row[close..].starts_with("{") { return "${row[0..close - 1]} \"${caption.replace("\"", "'")}\")${row[close..]}" }
+    }
+    "$row\n\n_${literal(caption)}_"
+}
+
+/// `<CodeBlock language="js" title="x">` with its code in it, or in a file that was imported.
+priv fn code_block(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) -> str {
+    let info = Info { lang: attr_text(tag, "language lang"), title: attr_text(tag, "title filename") }
+    if info.lang.len() == 0 {
+        let class = attr_text(tag, "className")
+        if class.starts_with("language-") { info.lang = class[9..].clone() }
+    }
+    if attr_on(tag, "showLineNumbers") { info.numbered = true }
+    let marked = attr_text(tag, "metastring mark highlight")
+    if marked.len() > 0 { info.marked = ranges_in(marked.replace("{", "").replace("}", "")) }
+    let code = ""
+    if attr_of(tag, "code") is .Some(one) { code = plain_value(one) ?? "" }
+    let given = if inner.text.trim().len() > 0 { inner.text.trim().clone() } else if attr_of(tag, "code") is .Some(one) { "{${one.value}}" } else { "" }
+    if code.len() == 0 { code = unbraced(given) }
+    if given.starts_with("{") && code == given {
+        // The name of something imported as text.
+        let name = given[1..given.len() - 1].trim().clone()
+        code = ""
+        for one in st.names {
+            if one.0 != name || one.1.starts_with("npm:") { continue }
+            if info.lang.len() == 0 { info.lang = ending_of(one.1) }
+            if text_of_file(w, mut st, one.1) is .Some(text) { code = text.trim_end().clone() }
+        }
+        if code.len() == 0 { return "" }
+    }
+    if code.trim().len() == 0 { return "" }
+    // The block of code can stand in it as Markdown.
+    if fence_len(code) > 0 { return blocks(w, mut st, inner) }
+    fence(w.tool, mut st, info, dedented(part_of(code, 0), false).text, line)
+}
+
+/// The text of `file`, or nothing, in which case it is asked for when it is there.
+priv fn text_of_file(w: World, mut st: Sheet, file: str) -> Option<str> {
+    if w.given.text(file) is .Some(text) {
+        if !st.used.contains(file) { st.used.push(file.clone()) }
+        return .Some(text.replace("\r\n", "\n"))
+    }
+    if w.given.has(file) && !st.wants.contains(file) { st.wants.push(file.clone()) }
+    .None
+}
+
+priv fn ending_of(file: str) -> str {
+    let leaf = leaf_of(file)
+    let dot = leaf.rfind(".") ?? leaf.len()
+    if dot < leaf.len() { leaf[dot + 1..].clone() } else { "" }
+}
+
+/// Cards for the pages beside a page that is the first of its folder.
+priv fn page_cards(w: World, st: Sheet) -> str {
+    let out = std.bytes.Bytes.new()
+    let folder = folder_of(st.to)
+    let all: Vec<u64> = []
+    for i in 0..w.pages.len() {
+        let one = w.pages[i]
+        if one.lang != st.lang || one.to == st.to || one.to.len() == 0 { continue }
+        let near = folder_of(one.to) == folder || (one.to.ends_with("/index.md") && folder_of(folder_of(one.to)) == folder)
+        if near { all.push(i) }
+    }
+    all.sort_by { a, b => if w.pages[a].order == w.pages[b].order { std.text.cmp(w.pages[a].to, w.pages[b].to) } else { w.pages[a].order.cmp(w.pages[b].order) } }
+    if all.len() == 0 { return "" }
+    out.push_str(":::cards\n")
+    for i in all {
+        let one = w.pages[i]
+        out.push_str("::card[${label(literal(if one.title.len() > 0 { one.title } else { leaf_of(without_ending(one.to)) }))}](${seen_from(folder, one.to)})\n")
+        if one.description.len() > 0 { out.push_str("${literal(bloody.html.squash(one.description))}\n") }
+        out.push_byte('\n')
+    }
+    "${(out.to_str() ?? "").trim_end()}\n:::"
+}
+
+/// What is done with a component that nothing here stands for: it stays in the page, where its author
+/// sees it, and is listed.
+priv fn unknown(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, line: u64) -> str {
+    let name = tag.name.clone()
+    let what = if name.starts_with("{") { "Code that ran in the page" } else { "`<$name>` is a component of your own or of a package" }
+    let mark = leave(mut st, line, what)
+    let body = if inner.text.trim().len() > 0 && !inner.text.trim().starts_with("{") { blocks(w, mut st, inner) } else { "" }
+    if body.trim().len() > 0 {
+        // Where the tag ends in `source`, which need not be the text that it was read from.
+        let first = bloody.html.find_or_end(source, "<", 0)
+        let end = if read_tag(source, first) is .Some(one) { one.end } else { std.num.min(bloody.html.find_or_end(source, ">", 0) + 1, source.len()) }
+        let open = source[0..end].clone()
+        return "$mark<!-- Not moved: ${bloody.html.squash(open).replace("--", "- -")} stood around what follows. -->\n\n${body.trim_end()}\n\n<!-- The end of $name. -->"
+    }
+    let marks = "```"
+    while source.contains(marks) { marks.push("`") }
+    let head = if name.starts_with("{") { "code" } else { "`<$name>`" }
+    "$mark:::warning[Not moved: $head]\n${marks}jsx\n${dedented(part_of(source, 0), true).text}\n$marks\n:::"
+}

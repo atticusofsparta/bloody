@@ -1,0 +1,876 @@
+/// A page, line by line: its headings, its code, its lists, and the blocks that each tool writes in its
+/// own way.
+namespace bloody.migrate
+
+/// What has been written of a page, and what is known of the line that comes next.
+priv struct Flow {
+    out: std.bytes.Bytes
+    /// Whether an empty line has to come before anything else.
+    gap: bool = false
+    /// Where the text of the list items that are open starts, outermost first.
+    cols: Vec<u64> = []
+    /// The indent that means nothing, because no list has it.
+    shift: u64 = 0
+    /// Whether the line before was text that this one can go on from.
+    prose: bool = false
+}
+
+priv fn push_gap(mut f: Flow) {
+    let n = f.out.len()
+    if n == 0 || (n > 1 && f.out.view_of()[n - 1] == '\n' && f.out.view_of()[n - 2] == '\n') { return }
+    f.out.push_byte('\n')
+}
+
+/// Writes `text`, which stands alone between empty lines.
+priv fn push_block(mut f: Flow, lead: str, text: str) {
+    if text.trim().len() == 0 {
+        // Its marks have to stay.
+        f.out.push_str(text.trim())
+        return
+    }
+    push_gap(mut f)
+    f.out.push_str(indented(text.trim_end().clone(), lead))
+    f.out.push_byte('\n')
+    f.gap = true
+    f.prose = false
+}
+
+/// How long the mark of a list item is that `text` starts with, with the space after it, or 0.
+priv fn item_mark(text: str) -> u64 {
+    let b = byte_at(text, 0)
+    let n: u64 = 0
+    if b == '-' || b == '*' || b == '+' {
+        n = 1
+    } else {
+        while n < text.len() && n < 9 && is_digit(text.byte(n)) { n += 1 }
+        if n == 0 || (byte_at(text, n) != '.' && byte_at(text, n) != ')') { return 0 }
+        n += 1
+    }
+    if n == text.len() { return n + 1 }
+    let gap: u64 = 0
+    while byte_at(text, n + gap) == ' ' { gap += 1 }
+    if gap == 0 { return 0 }
+    if gap > 4 { n + 1 } else { n + gap }
+}
+
+/// Whether the tag at the start of a line starts a block, and is no word of its text.
+priv fn is_block_tag(name: str) -> bool {
+    let first = byte_at(name, 0)
+    if first >= 'A' && first <= 'Z' || name.len() == 0 { return true }
+    one_of(name, "details include")
+}
+
+/// What HTML shows as it is: nothing in it is Markdown.
+priv const RAW: str = "script style pre svg textarea"
+
+/// Elements of HTML that hold blocks.
+priv const HOLDERS: str = "div section article aside main header footer center figure table thead tbody tr td th ul ol li dl dt dd p nav form fieldset video audio picture blockquote h1 h2 h3 h4 h5 h6"
+
+/// Everything in `part` as it is written here.
+priv fn blocks(w: World, mut st: Sheet, part: Part) -> str {
+    let s = part.text.clone()
+    let f = Flow { out: std.bytes.Bytes.with_capacity(s.len() + 64) }
+    let at: u64 = 0
+    // The line of `part` that `at` is on, and up to where that was counted.
+    let row: u64 = 0
+    let counted: u64 = 0
+    while at < s.len() {
+        row += lines_between(s, counted, at)
+        counted = at
+        let end = line_end(s, at)
+        let line = s[at..end].clone()
+        let text = line.trim_start().clone()
+        let no = if row < part.nos.len() { part.nos[row] } else { 0 }
+        if text.trim().len() == 0 {
+            push_gap(mut f)
+            f.prose = false
+            at = end + 1
+            continue
+        }
+        let indent = indent_of(line)
+        let mark = item_mark(text)
+        if f.cols.len() == 0 || indent < f.shift + f.cols[0] {
+            // What goes on with the text of an item keeps it open.
+            if !(f.prose && f.cols.len() > 0 && mark == 0 && indent > 0) {
+                f.cols = []
+                f.shift = if st.mdx { indent } else { 0 }
+            }
+        }
+        let depth = if indent > f.shift { indent - f.shift } else { 0 }
+        while f.cols.len() > 0 && f.cols[f.cols.len() - 1] > depth && !f.prose { f.cols.truncate(f.cols.len() - 1) }
+        while f.cols.len() > 0 && f.cols[f.cols.len() - 1] > depth && mark > 0 { f.cols.truncate(f.cols.len() - 1) }
+        let base = if f.cols.len() > 0 { std.num.min(f.cols[f.cols.len() - 1], depth) } else { 0 }
+        let from = at + (line.len() - text.len())
+        if !st.mdx && depth >= base + 4 && !f.prose && mark == 0 && !(w.tool == .MkDocs && f.cols.len() > 0) {
+            // Code by its indent.
+            if f.gap { push_gap(mut f) }
+            f.gap = false
+            f.out.push_str(line)
+            f.out.push_byte('\n')
+            at = end + 1
+            continue
+        }
+        let lead = spaces(base)
+        if special(w, mut st, mut f, part, s, from, indent, lead, no) is .Some(next) {
+            at = next
+            continue
+        }
+        if f.gap { push_gap(mut f) }
+        f.gap = false
+        if mark > 0 {
+            let col = depth + mark
+            f.cols.push(col)
+            // A block can start on the line of the item.
+            let inside = from + std.num.min(mark, text.len())
+            let kid = Flow { out: std.bytes.Bytes.new() }
+            let rest = s[std.num.min(inside, s.len())..end].trim()
+            let starts = fence_len(rest) > 0 || (rest.starts_with("<") && read_tag(s, inside) is .Some(_) && !is_word_line(w, st, s, inside))
+            if starts {
+                if special(w, mut st, mut kid, part, s, inside, indent + mark, "", no) is .Some(next) {
+                    let body = indented((kid.out.to_str() ?? "").trim_end().clone(), spaces(col))
+                    f.out.push_str("${spaces(depth)}${text[0..mark]}${body.trim_start()}\n")
+                    f.gap = true
+                    at = next
+                    continue
+                }
+            }
+        }
+        let level = heading_level(text)
+        if level > 0 && mark == 0 {
+            f.out.push_str(lead)
+            f.out.push_str(heading(w, mut st, text.trim().clone(), level, no))
+            f.out.push_byte('\n')
+            f.prose = false
+            f.gap = true
+            at = end + 1
+            continue
+        }
+        // The lines of text that belong together are read as one, since a link can go on over them.
+        let to = end
+        while to < s.len() && !f.cols.contains(100000) {
+            let next = to + 1
+            let stop = line_end(s, next)
+            let more = s[std.num.min(next, s.len())..stop].trim()
+            if more.len() == 0 || item_mark(more) > 0 || heading_level(more) > 0 || fence_len(more) > 0 || more.starts_with(":::") || more.starts_with("!!! ") || more.starts_with("??? ") || more.starts_with("???+") || more.starts_with("=== ") || more.starts_with("$$$$") || more.starts_with("--8<--") || more.starts_with("<<<") || more.starts_with("{/*") { break }
+            if more.starts_with("<") {
+                let place = next + (stop - next - s[next..stop].trim_start().len())
+                if read_tag(s, place) is .Some(tag) {
+                    if is_block_tag(tag.name) && !is_word_line(w, st, s, place) { break }
+                    if one_of(tag.name, RAW) { break }
+                }
+            }
+            to = stop
+        }
+        let lines: Vec<str> = s[from..to].clone().split("\n")
+        let words = std.bytes.Bytes.with_capacity(to - from + 16)
+        for i in 0..lines.len() {
+            if i > 0 { words.push_byte('\n') }
+            let own = if i == 0 { depth } else if indent_of(lines[i]) > f.shift { indent_of(lines[i]) - f.shift } else { 0 }
+            if i > 0 && st.mdx && f.cols.len() == 0 { own = 0 }
+            words.push_str(spaces(own))
+            words.push_str(lines[i].trim_start())
+        }
+        f.out.push_str(inline(w, mut st, words.to_str() ?? "", no))
+        f.out.push_byte('\n')
+        f.prose = true
+        at = to + 1
+    }
+    let text = f.out.to_str() ?? ""
+    text.trim_end().clone()
+}
+
+/// Whether the element at `at`, which starts a line, is a part of the text on it.
+priv fn is_word_line(w: World, st: Sheet, s: str, at: u64) -> bool {
+    let .Some(tag) = read_tag(s, at) else { return true }
+    if one_of(tag.name, "details include") || tag.name.len() == 0 { return false }
+    let end = tag.end
+    if !tag.alone {
+        if content_to(s, tag, st.mdx) is .Some(ends) { end = ends.1 } else { return tag.closing }
+    }
+    if s[at..end].contains("\n") && !word_only(tag.name) { return false }
+    let rest = s[end..line_end(s, end)].trim()
+    if word_only(tag.name) { return true }
+    // Another block after it on the same line.
+    rest.len() > 0 && !rest.starts_with("<") && !rest.starts_with("{/*") && !one_of(tag.name, "Tabs Steps Cards Callout Accordions Files")
+}
+
+/// The heading `text` of the level `level`, with the id it had.
+priv fn heading(w: World, mut st: Sheet, text: str, level: u64, line: u64) -> str {
+    let words = text[level..].trim().clone()
+    // The marks that can close it.
+    let tail = words.len()
+    while tail > 0 && words.byte(tail - 1) == '#' { tail -= 1 }
+    if tail < words.len() && (tail == 0 || words.byte(tail - 1) == ' ') { words = words[0..tail].trim().clone() }
+    let id = ""
+    let marks = ""
+    // Ours, which Fumadocs writes in the same way: `[#id]`, `[!toc]`, `[toc]`, `[step]`.
+    while words.ends_with("]") {
+        let open = words.rfind("[") ?? 0
+        let inner = words[open..].clone()
+        if inner.starts_with("[#") { id = inner[2..inner.len() - 1].clone() } else if inner == "[!toc]" || inner == "[toc]" || inner == "[step]" { marks = " $inner$marks" } else { break }
+        words = words[0..open].trim().clone()
+    }
+    if words.ends_with("}") {
+        let open = words.rfind("{") ?? 0
+        let inner = words[open + 1..words.len() - 1].trim().clone()
+        let comment = inner.starts_with("/*")
+        let bare = if comment { inner.replace("/*", "").replace("*/", "").trim().clone() } else if inner.starts_with(":") { inner[1..].trim().clone() } else { inner }
+        if bare.starts_with("#") || (w.tool != .Other && bare.starts_with(".")) {
+            for one in bare.split(" ") {
+                if one.starts_with("#") { id = one[1..].clone() }
+            }
+            words = words[0..open].trim().clone()
+        }
+    }
+    let plain = plain_text(heading_words(w, st, words))
+    let old = if id.len() > 0 { id.clone() } else { old_id(w.tool, plain, mut st.old_ids) }
+    if id.len() > 0 && !st.old_ids.contains(id) { st.old_ids.insert(id.clone(), 1) }
+    let base = bloody.markdown.slug(plain)
+    let ours = base.clone()
+    let n: u64 = 0
+    while st.new_ids.contains(ours) {
+        n += 1
+        ours = "$base-$n"
+    }
+    let stated = old.len() > 0 && (old != ours || id.len() > 0 && id != base)
+    let used = if stated { old.clone() } else { ours }
+    if !st.new_ids.contains(used) { st.new_ids.insert(used, 1) }
+    let out = "${text[0..level]} ${inline(w, mut st, words, line)}"
+    // A bracket in an id would end it.
+    if stated && !old.contains("]") && !old.contains(" ") { out.push(" [#$old]") }
+    "$out$marks"
+}
+
+/// `words` of a heading without what its components say, which is no part of its id.
+priv fn heading_words(w: World, st: Sheet, words: str) -> str {
+    let out = words.clone()
+    let at = bloody.html.find_or_end(out, "<", 0)
+    while at < out.len() {
+        let next = at + 1
+        if read_tag(out, at) is .Some(tag) {
+            if word_only(tag.name) {
+                let end = tag.end
+                if !tag.alone {
+                    if content_to(out, tag, st.mdx) is .Some(ends) { end = ends.1 }
+                }
+                out = "${out[0..at]}${out[end..]}"
+                next = at
+            }
+        }
+        at = bloody.html.find_or_end(out, "<", next)
+    }
+    if w.tool == .MkDocs || w.tool == .VitePress {
+        // Pictures between colons.
+        for one in EMOJI { out = out.replace(":${one.0}:", "") }
+    }
+    out
+}
+
+/// Reads the block that starts at `from` in `s`, the text of `part`, when it is one that text is not.
+/// Answers where to go on.
+priv fn special(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, from: u64, indent: u64, lead: str, no: u64) -> Option<u64> {
+    let end = line_end(s, from)
+    let text = s[from..end].trim_end().clone()
+    let b = byte_at(text, 0)
+    let marks = fence_len(text)
+    if marks > 0 {
+        let to = fence_to(s, from)
+        let code = fence_body(cut(part, from, to), indent)
+        let after = std.num.min(to + 1, s.len())
+        let info = read_info(w.tool, text[marks..].clone())
+        let whole = code_of(w, mut st, code, no)
+        // Code can follow its line at once.
+        if f.gap { push_gap(mut f) }
+        f.out.push_str(indented(fence(w.tool, mut st, info, whole, no), lead))
+        f.out.push_byte('\n')
+        f.gap = false
+        f.prose = false
+        return .Some(after)
+    }
+    if b == '>' {
+        // A quote with blocks in it: they are read as what stands anywhere, and quoted again.
+        let to = from
+        let rows: Vec<str> = []
+        let nos: Vec<u64> = []
+        while to < s.len() {
+            let row = s[to..line_end(s, to)].trim_start().clone()
+            if !row.starts_with(">") { break }
+            rows.push(if row.starts_with("> ") { row[2..].clone() } else { row[1..].clone() })
+            nos.push(line_at(part, to))
+            to = std.num.min(line_end(s, to) + 1, s.len())
+        }
+        let some = false
+        for row in rows {
+            if fence_len(row) > 0 || row.starts_with(":::") || (row.starts_with("<") && is_block_tag(row[1..std.num.max(word_to(row, 1), 1)].clone()) && row.len() > 1 && row.byte(1) >= 'A' && row.byte(1) <= 'Z') { some = true }
+        }
+        if some {
+            let out: Vec<str> = []
+            for row in blocks(w, mut st, Part { text: joined_with(rows, "\n"), nos }).split("\n") { out.push(if row.len() > 0 { "> $row" } else { ">" }) }
+            push_block(mut f, lead, joined_with(out, "\n"))
+            return .Some(to)
+        }
+    }
+    if text.starts_with("$$$$") && (st.math || w.math) {
+        let close = if text.len() > 2 && text[2..].contains("$$$$") { end } else { std.num.min(line_end(s, bloody.html.find_or_end(s, "$$$$", from + 2)), s.len()) }
+        push_block(mut f, lead, dedented(cut(part, from, close), true).text)
+        return .Some(std.num.min(close + 1, s.len()))
+    }
+    if text.starts_with("<!--") {
+        let to = std.num.min(bloody.html.find_or_end(s, "-->", from) + 3, s.len())
+        let inner = s[from + 4..std.num.max(to, from + 7) - 3].trim().clone()
+        if inner.starts_with("@include:") || inner.starts_with("@include ") {
+            push_block(mut f, lead, include_file(w, mut st, inner[9..].trim().clone(), no))
+            return .Some(after_line(s, to))
+        }
+        if s[to..line_end(s, to)].trim().len() > 0 { return .None }
+        push_block(mut f, lead, s[from..to].clone())
+        return .Some(after_line(s, to))
+    }
+    if b == '{' && st.mdx {
+        let to = bracket_to(s, from)
+        if byte_at(s, to - 1) != '}' || s[to..line_end(s, to)].trim().len() > 0 { return .None }
+        let inner = s[from + 1..to - 1].trim().clone()
+        if inner.starts_with("/*") {
+            push_block(mut f, lead, "<!-- ${inner[2..bloody.html.find_or_end(inner, "*/", 2)].trim().clone().replace("--", "-")} -->")
+            return .Some(after_line(s, to))
+        }
+        let one = Attr { name: "x", value: "($inner)", code: true }
+        let t = new_tree()
+        let node = value_of(mut t, one)
+        if is_leaf(t, node) || kind_of(t, node) == .Null || kind_of(t, node) == .Flag { return .None }
+        if kind_of(t, node) == .Markup {
+            push_block(mut f, lead, blocks(w, mut st, dedented(part_of(t.nodes[node].text, no), true)))
+            return .Some(after_line(s, to))
+        }
+        if value_in_page(w, st, inner) is .Some(_) { return .None }
+        push_block(mut f, lead, unknown(w, mut st, Tag { name: "{", attrs: [] }, Part { text: "", nos: [no] }, s[from..to].clone(), no))
+        return .Some(after_line(s, to))
+    }
+    if b == '<' {
+        if text.starts_with("<<<") {
+            push_block(mut f, lead, code_file_block(w, mut st, text[3..].trim().clone(), no))
+            return .Some(after_line(s, end))
+        }
+        return element_at(w, mut st, mut f, part, s, from, lead, no)
+    }
+    if text.starts_with(":::") { return colons(w, mut st, mut f, part, s, from, lead, no) }
+    if w.tool == .MkDocs {
+        if text.starts_with("!!!") || text.starts_with("???") { return admonition(w, mut st, mut f, part, s, from, indent, lead, no) }
+        if text.starts_with("=== ") || text.starts_with("===! ") || text.starts_with("===+ ") { return python_tabs(w, mut st, mut f, part, s, from, indent, lead, no) }
+        if text.starts_with("--8<--") || text.starts_with("-8<-") {
+            let name = text[bloody.html.find_or_end(text, "<", 0)..].clone().replace("<--", "").replace("<-", "").trim().clone()
+            if name.len() > 1 {
+                push_block(mut f, lead, include_file(w, mut st, unquoted(name), no))
+                return .Some(after_line(s, end))
+            }
+        }
+        if text.starts_with("*[") {
+            let colon = bloody.html.find_or_end(text, "]:", 0)
+            if colon < text.len() {
+                leave_quietly(mut st, no, "The abbreviation `${text[2..colon]}` is explained on hover there: write `:term[${text[2..colon]}]{def=\"...\"}` where it matters")
+                return .Some(after_line(s, end))
+            }
+        }
+        if text == "[TOC]" {
+            push_block(mut f, lead, "::toc")
+            return .Some(after_line(s, end))
+        }
+    }
+    if text == "[[toc]]" || text == "[[_TOC_]]" {
+        push_block(mut f, lead, "::toc")
+        return .Some(after_line(s, end))
+    }
+    .None
+}
+
+/// The start of the line after the one that `at` is on.
+priv fn after_line(s: str, at: u64) -> u64 { std.num.min(line_end(s, at) + 1, s.len()) }
+
+/// Where to go on after an element that ends at `to`: on the next line, or after it on its own.
+priv fn after_element(s: str, to: u64) -> u64 {
+    let end = line_end(s, to)
+    if s[to..end].trim().len() == 0 { std.num.min(end + 1, s.len()) } else { to }
+}
+
+/// The components that belong together when they follow one another, and what holds them.
+priv const SIBLINGS: [(str, str); 7] = [
+    ("Card LinkCard Tile Cards.Card", "Cards"),
+    ("Accordion AccordionItem", "Accordions"),
+    ("Step Steps.Step", "Steps"),
+    ("ParamField ResponseField", "Fields"),
+    ("TabItem Tab View", "Tabs"),
+    ("Folder File FileTree.Folder FileTree.File", "Files"),
+    ("CodeBlockTab", "CodeBlockTabs"),
+]
+
+/// Reads the element at `from`, which starts a line.
+priv fn element_at(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, from: u64, lead: str, no: u64) -> Option<u64> {
+    let .Some(tag) = read_tag(s, from) else { return .None }
+    if tag.closing { return .None }
+    let holder = one_of(tag.name, HOLDERS)
+    if tag.name == "figure" {
+        if content_to(s, tag, st.mdx) is .Some(found) {
+            let shown = figure(w, mut st, s[tag.end..found.0].clone(), no)
+            if shown.len() > 0 {
+                push_block(mut f, lead, shown)
+                return .Some(after_element(s, found.1))
+            }
+        }
+    }
+    if tag.name == "table" && attr_text(tag, "data-view") == "cards" {
+        if content_to(s, tag, st.mdx) is .Some(found) {
+            push_block(mut f, lead, card_table(w, mut st, s[tag.end..found.0].clone(), no))
+            return .Some(after_element(s, found.1))
+        }
+    }
+    if one_of(tag.name, RAW) {
+        let close = bloody.html.find_or_end(s, "</${tag.name}>", from)
+        let to = if tag.alone { tag.end } else { std.num.min(close + tag.name.len() + 3, s.len()) }
+        push_raw(w, mut st, mut f, tag, s, from, to, lead, no)
+        return .Some(after_element(s, to))
+    }
+    if !is_block_tag(tag.name) && !holder { return .None }
+    let marked = holder && w.tool == .MkDocs && (attr_of(tag, "markdown") is .Some(_))
+    if holder && !st.mdx && !marked { return .None }
+    let ends = if tag.alone { Option<(u64, u64)>.Some((tag.end, tag.end)) } else { content_to(s, tag, st.mdx) }
+    let .Some(found) = ends else {
+        if holder { return .None }
+        // It is never closed: what comes after it is read by itself.
+        push_block(mut f, lead, "${leave(mut st, no, "`<${tag.name}>` is opened here and never closed")}")
+        return .Some(after_element(s, tag.end))
+    }
+    if holder {
+        // What is on one line stays there.
+        let inner = dedented(cut(part, tag.end, found.0), true)
+        if marked && attr_text(tag, "class").contains("grid") {
+            push_block(mut f, lead, grid(w, mut st, tag, inner, no))
+            return .Some(after_element(s, found.1))
+        }
+        if !s[from..found.1].contains("\n") || tag.alone { return .None }
+        if !has_markdown(inner.text) {
+            let html = std.bytes.Bytes.new()
+            push_html(w, mut st, mut html, cut(part, from, found.1), no)
+            push_block(mut f, lead, dedented(part_of(html.to_str() ?? "", no), true).text)
+            return .Some(after_element(s, found.1))
+        }
+        let bare = Tag { name: tag.name.clone(), attrs: [], end: tag.end }
+        for one in tag.attrs {
+            if one.name != "markdown" { bare.attrs.push(one.clone()) }
+        }
+        let body = blocks(w, mut st, inner)
+        // Without a class it is there for nothing.
+        let first = if bare.attrs.len() == 0 && one_of(tag.name, "div section article main") { "" } else { html_tag(w, mut st, bare, no) }
+        push_block(mut f, lead, if first.len() == 0 { body } else { "$first\n\n$body\n\n</${tag.name}>" })
+        return .Some(after_element(s, found.1))
+    }
+    if is_word_line(w, st, s, from) { return .None }
+    for group in SIBLINGS {
+        if !one_of(tag.name, group.0) { continue }
+        // The ones that follow it.
+        let to = found.1
+        let count: u64 = 1
+        while true {
+            let next = after_gap_only(s, to)
+            let .Some(more) = read_tag(s, next) else { break }
+            if more.closing || !one_of(more.name, group.0) { break }
+            count += 1
+            if more.alone {
+                to = more.end
+                continue
+            }
+            let .Some(last) = content_to(s, more, st.mdx) else { break }
+            to = last.1
+        }
+        if group.1 == "Accordions" && count == 1 { break }
+        let all = dedented(cut(part, from, to), true)
+        push_block(mut f, lead, component(w, mut st, Tag { name: group.1.clone(), attrs: [] }, all, s[from..to].clone(), no))
+        return .Some(after_element(s, to))
+    }
+    let inner = dedented(cut(part, tag.end, found.0), true)
+    push_block(mut f, lead, component(w, mut st, tag, inner, s[from..found.1].clone(), no))
+    .Some(after_element(s, found.1))
+}
+
+/// The picture in `inner`, what a `<figure>` holds, with its caption, or empty when it holds anything else.
+priv fn figure(w: World, mut st: Sheet, inner: str, no: u64) -> str {
+    let at = bloody.html.find_or_end(inner, "<img", 0)
+    let from = bloody.html.find_or_end(inner, "<figcaption", 0)
+    let to = bloody.html.find_or_end(inner, "</figcaption>", 0)
+    let .Some(tag) = read_tag(inner, at) else { return "" }
+    if bloody.html.find_or_end(inner, "<img", at + 1) < inner.len() { return "" }
+    let words = if from < to && to < inner.len() { words_in(inner[from..to].clone()) } else { "" }
+    let around = words_in("${inner[0..std.num.min(from, inner.len())]}${if to < inner.len() { inner[to..].clone() } else { "" }}")
+    if around.len() > 0 { return "" }
+    let one = Tag { name: tag.name.clone(), attrs: tag.attrs.clone(), end: tag.end }
+    if words.len() > 0 { one.attrs.push(Attr { name: "caption", value: words }) }
+    picture(w, mut st, one, no)
+}
+
+/// The cards of GitBook, which are the rows of a table: `text` is what is in it.
+priv fn card_table(w: World, mut st: Sheet, text: str, no: u64) -> str {
+    // What the head says about a column: where the card leads, a picture, or nothing to show.
+    let heads: Vec<str> = []
+    let out = ":::cards\n"
+    let first = true
+    for row in inside_of(text, "tr") {
+        if first {
+            first = false
+            let at: u64 = 0
+            while at < row.len() {
+                at = bloody.html.find_or_end(row, "<th", at)
+                let .Some(tag) = read_tag(row, at) else { break }
+                heads.push(if attr_of(tag, "data-card-target") is .Some(_) { "to" } else if attr_of(tag, "data-card-cover") is .Some(_) { "cover" } else if attr_of(tag, "data-hidden") is .Some(_) { "hidden" } else { "" })
+                at = tag.end
+            }
+            continue
+        }
+        let title = ""
+        let icon = ""
+        let to = ""
+        let body: Vec<str> = []
+        let cells = inside_of(row, "td")
+        for i in 0..cells.len() {
+            let head = if i < heads.len() { heads[i].clone() } else { "" }
+            let link = bloody.html.find_or_end(cells[i], "<a", 0)
+            if head == "to" || head == "cover" {
+                if read_tag(cells[i], link) is .Some(tag) {
+                    let url = written_url(w, mut st, tag, "href", no, false)
+                    if head == "to" { to = url } else if url.len() > 0 { body.insert(0, "![]($url)") ?? () }
+                }
+                continue
+            }
+            if head == "hidden" { continue }
+            let said = inline(w, mut st, cells[i], no).trim().clone()
+            for name in ["h2", "h3", "h4", "h5", "p", "strong"] { said = said.replace("<$name>", "").replace("</$name>", "").trim().clone() }
+            if said.starts_with(":icon[") {
+                let close = bloody.html.find_or_end(said, "]", 0)
+                icon = said[6..close].clone()
+                said = said[std.num.min(close + 1, said.len())..].trim().clone()
+            }
+            if said.len() == 0 { continue }
+            if title.len() == 0 { title = said.replace("**", "") } else { body.push(said) }
+        }
+        out.push("::card[${label(if title.len() > 0 { title } else { "Card" })}]${if to.len() > 0 { "($to)" } else { "" }}${if icon.len() > 0 { "{icon=$icon}" } else { "" }}\n${joined_with(body, "\n\n")}\n\n")
+    }
+    "${out.trim_end()}\n:::"
+}
+
+/// What is in each element `name` of `text`, in order.
+priv fn inside_of(text: str, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = bloody.html.find_or_end(text, "<$name", 0)
+    while at < text.len() {
+        let .Some(tag) = read_tag(text, at) else { break }
+        let end = bloody.html.find_or_end(text, "</$name>", tag.end)
+        if tag.name == name { out.push(text[tag.end..end].clone()) }
+        at = bloody.html.find_or_end(text, "<$name", if tag.name == name { end } else { tag.end })
+    }
+    out
+}
+
+/// Where the next thing starts after spaces and line ends.
+priv fn after_gap_only(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() && is_space(s.byte(at)) { at += 1 }
+    at
+}
+
+/// Whether `text`, the inside of an element of HTML, has something that Markdown or a component writes.
+priv fn has_markdown(text: str) -> bool {
+    if text.contains("](") || text.contains("**") || text.contains("`") || text.contains("\n\n") || text.contains(":::") { return true }
+    for line in text.split_views("\n") {
+        let row = line.trim_view()
+        if heading_level(row) > 0 || row.starts_with("- ") || row.starts_with("* ") || row.starts_with("1. ") || row.starts_with("{") { return true }
+    }
+    let at = bloody.html.find_or_end(text, "<", 0)
+    while at < text.len() {
+        let c = byte_at(text, at + 1)
+        if c >= 'A' && c <= 'Z' { return true }
+        at = bloody.html.find_or_end(text, "<", at + 1)
+    }
+    false
+}
+
+/// Writes the HTML in `part` with its tags as HTML has them.
+priv fn push_html(w: World, mut st: Sheet, mut out: std.bytes.Bytes, part: Part, no: u64) {
+    let s = part.text.clone()
+    let at: u64 = 0
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '<' && !bloody.html.starts_at(s, at, "<!--") {
+            if read_tag(s, at) is .Some(tag) {
+                out.push_str(html_tag(w, mut st, tag, no))
+                at = tag.end
+                continue
+            }
+        }
+        if b == '{' && st.mdx {
+            at = braces_in_text(w, mut st, mut out, s, at, no)
+            continue
+        }
+        out.push_byte(b)
+        at += 1
+    }
+}
+
+/// Writes a script, a style, a drawing or preformatted text.
+priv fn push_raw(w: World, mut st: Sheet, mut f: Flow, tag: Tag, s: str, from: u64, to: u64, lead: str, no: u64) {
+    if tag.name == "script" && w.tool == .VitePress { return }
+    let inner = s[std.num.min(tag.end, to)..std.num.max(std.num.min(tag.end, to), to - std.num.min(to, if tag.alone { 0 } else { tag.name.len() + 3 }))].clone()
+    if tag.name == "svg" {
+        let html = std.bytes.Bytes.new()
+        push_html(w, mut st, mut html, part_of(s[from..to].clone(), no), no)
+        // An empty line would end it.
+        push_block(mut f, lead, (html.to_str() ?? "").replace("\n\n", "\n"))
+        return
+    }
+    let body = if st.mdx { unbraced(inner) } else { inner }
+    push_block(mut f, "", "${html_tag(w, mut st, tag, no)}${if st.mdx { "\n$body\n" } else { body }}${if tag.alone { "" } else { "</${tag.name}>" }}")
+}
+
+/// Material's grid: a list whose items are cards, or anything beside anything.
+priv fn grid(w: World, mut st: Sheet, tag: Tag, inner: Part, no: u64) -> str {
+    if !attr_text(tag, "class").contains("cards") {
+        say(mut st, "What stood side by side in a grid of Material and is no card stands one under the other")
+        return blocks(w, mut st, inner)
+    }
+    let items: Vec<Part> = []
+    let s = inner.text.clone()
+    let at: u64 = 0
+    let start: u64 = 0
+    let some = false
+    while at <= s.len() {
+        let end = line_end(s, at)
+        let row = s[at..end]
+        let mark = if indent_of(row) == 0 { item_mark(row) } else { 0 }
+        if (mark > 0 || at >= s.len()) && some { items.push(cut(inner, start, std.num.min(at, s.len()))) }
+        if mark > 0 {
+            start = at
+            some = true
+        }
+        if at >= s.len() { break }
+        at = std.num.min(end + 1, s.len())
+    }
+    let out = ":::cards\n"
+    for item in items {
+        // The mark of the item is an indent like any other.
+        let rows: Vec<str> = item.text.split("\n")
+        let first = rows[0].clone()
+        rows[0] = "${spaces(item_mark(first))}${first[std.num.min(item_mark(first), first.len())..]}"
+        let body = dedented(Part { text: joined_with(rows, "\n"), nos: item.nos.clone() }, false)
+        let head = line_end(body.text, 0)
+        let title = inline(w, mut st, body.text[0..head].clone(), no).trim().clone()
+        let icon = ""
+        if title.starts_with(":icon[") {
+            let close = bloody.html.find_or_end(title, "]", 0)
+            icon = title[6..close].clone()
+            title = title[std.num.min(close + 1, title.len())..].trim().clone()
+        }
+        title = title.replace("**", "").replace("__", "").trim().clone()
+        let rest = dedented(cut(body, std.num.min(head + 1, body.text.len()), body.text.len()), false)
+        if rest.text.starts_with("---") { rest = dedented(cut(rest, line_end(rest.text, 0), rest.text.len()), true) }
+        // A card can be one sentence.
+        let more = blocks(w, mut st, rest)
+        if more.trim().len() == 0 && title.contains("](") {
+            let open = bloody.html.find_or_end(title, "[", 0)
+            let close = closing(title, open)
+            if byte_at(title, close) == '(' {
+                let stop = closing(title, close)
+                out.push("::card${title[open..stop]}${if icon.len() > 0 { "{icon=$icon}" } else { "" }}\n${title[stop..].trim()}\n\n")
+                continue
+            }
+        }
+        out.push("::card[${label(if title.len() > 0 { title } else { "Card" })}]${if icon.len() > 0 { "{icon=$icon}" } else { "" }}\n$more\n\n")
+    }
+    "${out.trim_end()}\n:::"
+}
+
+/// Reads `:::name title` and what is in it, up to the colons that close it.
+priv fn colons(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, from: u64, lead: str, no: u64) -> Option<u64> {
+    let end = line_end(s, from)
+    let count = run_of(s, from, ':')
+    let head = s[from + count..end].trim().clone()
+    let n: u64 = 0
+    while n < head.len() && (is_name_part(head.byte(n)) || head.byte(n) == '-') { n += 1 }
+    // Colons with nothing after them close what is not open.
+    if n == 0 { return .Some(after_line(s, end)) }
+    let name = head[0..n].clone()
+    let rest = head[n..].trim().clone()
+    let title = ""
+    let more = ""
+    if rest.starts_with("[") {
+        let close = closing(rest, 0)
+        title = rest[1..std.num.max(close, 2) - 1].clone()
+        more = rest[close..].trim().clone()
+        if !more.starts_with("{") && more.len() > 0 { title = rest.clone() }
+    } else {
+        let brace = if rest.ends_with("}") { rest.rfind("{") ?? rest.len() } else { rest.len() }
+        title = rest[0..brace].trim().clone()
+        more = rest[brace..].clone()
+    }
+    // The line that closes it.
+    let open: Vec<u64> = [count]
+    let at = after_line(s, end)
+    let inner = at
+    let stop = s.len()
+    let after = s.len()
+    while at < s.len() {
+        let to = line_end(s, at)
+        let start = at + (to - at - s[at..to].trim_start().len())
+        if fence_len(s[start..to]) > 0 {
+            at = std.num.min(fence_to(s, start) + 1, s.len())
+            continue
+        }
+        let colon = run_of(s, start, ':')
+        if colon >= 3 {
+            if s[start + colon..to].trim().len() > 0 {
+                open.push(colon)
+            } else {
+                // One with fewer colons than the last closes nothing in it.
+                while open.len() > 1 && open[open.len() - 1] < colon { open.truncate(open.len() - 1) }
+                if colon >= open[open.len() - 1] { open.truncate(open.len() - 1) }
+                if open.len() == 0 {
+                    stop = at
+                    after = std.num.min(to + 1, s.len())
+                    break
+                }
+            }
+        }
+        at = to + 1
+    }
+    let body = dedented(cut(part, std.num.min(inner, s.len()), std.num.max(stop, std.num.min(inner, s.len()))), false)
+    let words = label(inline(w, mut st, title, no))
+    let settings = Tag { name: name.clone(), attrs: [] }
+    if name == "details" {
+        push_block(mut f, lead, block(":::details[${if words.len() > 0 { words } else { "Details" }}]${if more.contains("open") { "{open}" } else { "" }}", "\n${blocks(w, mut st, body)}\n"))
+        return .Some(after)
+    }
+    if name == "code-group" {
+        push_block(mut f, lead, code_group(w, mut st, settings, body, no))
+        return .Some(after)
+    }
+    if name == "tabs" && body.text.contains("== ") {
+        push_block(mut f, lead, line_tabs(w, mut st, body, no))
+        return .Some(after)
+    }
+    if name == "raw" || name == "v-pre" {
+        push_block(mut f, lead, blocks(w, mut st, body))
+        return .Some(after)
+    }
+    let kind = tone_for(name)
+    if kind.len() == 0 {
+        let mark = leave(mut st, no, "`:::$name` is a block of your own or of a plugin")
+        push_block(mut f, lead, "$mark<!-- Not moved: ::: ${head.replace("--", "- -")} stood around what follows. -->\n\n${blocks(w, mut st, body)}\n\n<!-- The end of $name. -->")
+        return .Some(after)
+    }
+    let own: Vec<str> = []
+    if more.contains("icon=") {
+        let icon = icon_for(attr_in(more[1..std.num.max(more.len(), 2) - 1].clone(), "icon"))
+        if icon.len() > 0 { own.push("icon=$icon") }
+    }
+    if words == "no-title" {
+        words = ""
+        own.push("notitle")
+    }
+    push_block(mut f, lead, block(":::$kind${if words.len() > 0 { "[$words]" } else { "" }}${braces(own)}", blocks(w, mut st, body)))
+    .Some(after)
+}
+
+/// The tabs of a plugin of VitePress: `== Name` starts each.
+priv fn line_tabs(w: World, mut st: Sheet, body: Part, no: u64) -> str {
+    let out = ":::tabs\n"
+    let s = body.text.clone()
+    let at: u64 = 0
+    let from: u64 = 0
+    let name = ""
+    while at <= s.len() {
+        let end = line_end(s, at)
+        let row = s[at..end]
+        if row.starts_with("== ") || at >= s.len() {
+            if name.len() > 0 { out.push("::tab[${label(name)}]\n\n${blocks(w, mut st, dedented(cut(body, from, std.num.min(at, s.len())), false))}\n\n") }
+            if at >= s.len() { break }
+            name = row[3..].trim().clone()
+            from = std.num.min(end + 1, s.len())
+        }
+        at = std.num.min(end + 1, s.len())
+    }
+    "${out.trim_end()}\n:::"
+}
+
+/// The lines after the one at `from` that are indented more than it, and where they end.
+priv fn under(part: Part, s: str, from: u64, indent: u64) -> (Part, u64) {
+    let start = after_line(s, from)
+    let at = start
+    let last = start
+    while at < s.len() {
+        let end = line_end(s, at)
+        let row = s[at..end]
+        if row.trim().len() > 0 {
+            if indent_of(row) < indent + 2 { break }
+            last = std.num.min(end + 1, s.len())
+        }
+        at = end + 1
+    }
+    (dedented(cut(part, start, last), false), last)
+}
+
+/// `!!! note "Title"` and `??? note`.
+priv fn admonition(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, from: u64, indent: u64, lead: str, no: u64) -> Option<u64> {
+    let head = s[from..line_end(s, from)].trim().clone()
+    let folds = head.starts_with("???")
+    let open = head.starts_with("???+")
+    let rest = head[if open { 4 } else { 3 }..].trim().clone()
+    let quote = bloody.html.find_or_end(rest, "\"", 0)
+    let stated = quote < rest.len()
+    let title = if stated { rest[quote + 1..bloody.html.find_or_end(rest, "\"", quote + 1)].clone() } else { "" }
+    let name = rest[0..word_to(rest[0..quote].clone(), 0)].clone()
+    let kind = tone_for(name)
+    let (inner, next) = under(part, s, from, indent)
+    let body = blocks(w, mut st, inner)
+    let words = label(inline(w, mut st, title, no))
+    if words.len() == 0 && !stated && name.len() > 0 && (kind.len() == 0 || one_of(name, "abstract summary tldr question help faq failure fail missing bug example quote cite todo")) {
+        // The name of the kind is what Material shows.
+        words = "${std.text.ascii_upper_str(name[0..1].clone())}${name[1..]}"
+    }
+    if folds {
+        push_block(mut f, lead, block(":::details[${if words.len() > 0 { words } else { bloody.html.title_case(name) }}]${if open { "{open}" } else { "" }}", "\n$body\n"))
+        return .Some(next)
+    }
+    push_block(mut f, lead, block(":::${if kind.len() > 0 { kind } else { "note" }}${if words.len() > 0 { "[$words]" } else if stated { "{notitle}" } else { "" }}", body))
+    .Some(next)
+}
+
+/// `=== "Name"`, one after the other.
+priv fn python_tabs(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, from: u64, indent: u64, lead: str, no: u64) -> Option<u64> {
+    let out = ""
+    let at = from
+    let names: Vec<str> = []
+    let chosen = ""
+    while at < s.len() {
+        let end = line_end(s, at)
+        let row = s[at..end].trim().clone()
+        if row.len() == 0 {
+            at = end + 1
+            continue
+        }
+        let fits = row.starts_with("=== ") || row.starts_with("===! ") || row.starts_with("===+ ")
+        if !fits || (names.len() > 0 && indent_of(s[at..end]) != indent) || (row.starts_with("===! ") && names.len() > 0) { break }
+        let quote = bloody.html.find_or_end(row, "\"", 0)
+        let name = label(inline(w, mut st, row[std.num.min(quote + 1, row.len())..bloody.html.find_or_end(row, "\"", quote + 1)].clone(), no))
+        if row.starts_with("===+") { chosen = name.clone() }
+        let same: u64 = 1
+        let bare = name.clone()
+        while names.contains(name) {
+            same += 1
+            name = "$bare ($same)"
+        }
+        let (inner, next) = under(part, s, at, indent)
+        out.push("::tab[$name]\n\n${blocks(w, mut st, inner)}\n\n")
+        names.push(name)
+        at = next
+    }
+    let more: Vec<str> = []
+    if chosen.len() > 0 && names.len() > 0 && names[0] != chosen { more.push(setting("default", chosen)) }
+    push_block(mut f, lead, ":::tabs${braces(more)}\n${out.trim_end()}\n:::")
+    .Some(at)
+}

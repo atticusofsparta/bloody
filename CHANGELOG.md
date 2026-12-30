@@ -5,7 +5,35 @@ its release until you move it to another one.
 
 ## Unreleased
 
-Nothing yet.
+### Added
+
+- **`bloody migrate FOLDER`** moves the docs of another tool to Bloody, into a new folder: Docusaurus, Mintlify, Fumadocs,
+  Nextra, Starlight, VitePress, MkDocs with Material, GitBook, mdBook, and any other folder of Markdown. It translates
+  pages and their components, the sidebar, the settings, versions, languages and redirects, and keeps addresses and the ids
+  of headings. It never changes the old folder. What it cannot translate is marked in the page and listed in a
+  `MIGRATION.md`, with file and line. [The guide](https://bloodydocs.com/docs/migrate) has a part for each tool, and
+  [a page](https://bloodydocs.com/tools/migrate) does the same in the browser, without an upload.
+- Not moved by it: components of your own, in React, Vue or Python. Settings that code works out are named and not run.
+  Pages in AsciiDoc are copied as they are, since Bloody reads them, and a book made with Antora is not moved.
+- **`bloody new my-docs --template NAME`** starts from an example: `library`, `api` for an HTTP API with OpenAPI,
+  `handbook` for a team, or `languages` for a site in English, German and Spanish.
+  [What they look like](https://bloodydocs.com/templates).
+- `short` at the top of a page: its name in the sidebar, when the title is too long there.
+- For sites in Blood: a `Route` with `markdown`, a function that says in Markdown what the page shows, is found by search,
+  after the pages of the docs. It has a `.md` address, and `llms.txt` and the MCP server name it. `updated` is its day in the
+  sitemap.
+- `bloody.markdown.slug`: the id that a heading gets.
+
+### Changed
+
+- The footer of the docs UI lists the links of a menu too, in a list of their own. Before, a page that was only in a menu
+  was in no footer.
+- The program is about 1.4 MB larger, 0.7 MB packed: the part that migrates, and the templates.
+
+### Fixed
+
+- `get_doc` answered that there is no such section for some addresses that `search_docs` had just named, such as those of a
+  type in a reference. If the function of `bloody hosting HOST --mcp` is on your host, write it again.
 
 ## 0.3.1 - 2026-12-30
 

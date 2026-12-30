@@ -1,0 +1,202 @@
+namespace site
+
+priv fn no_pages() -> bloody.Source {
+    bloody.Source { base_url: "/docs", pages: [], tree: [] }
+}
+
+/// Every comparison, in the order of `tools`.
+priv fn comparisons() -> Vec<Written> {
+    [
+        fumadocs_page(), mintlify_page(), docusaurus_page(), starlight_page(), vitepress_page(),
+        nextra_page(), mkdocs_material_page(), gitbook_page(), readme_page(),
+    ]
+}
+
+priv fn all_written() -> Vec<Written> {
+    let all = comparisons()
+    all.push(alternatives_page())
+    all.push(static_site_page())
+    all.push(blood_docs_page())
+    all.push(generators_page())
+    all
+}
+
+/// How often `part` stands in `text`.
+priv fn times(text: str, part: str) -> u64 {
+    text.split(part).len() - 1
+}
+
+test "every page of text renders without problems" {
+    let own = site.site()
+    for page in all_written() {
+        for text in [page.text.clone(), page.lead.clone(), page.note.clone()] {
+            let body = written_body(own, no_pages(), text)
+            assert body.problems.len() == 0
+            assert !body.html.contains("bd-problem")
+        }
+    }
+}
+
+/// The last file called install.md that `text` shows, without its frontmatter: the page in our syntax.
+priv fn shown_page(text: str) -> str {
+    let lines = text.split("\n")
+    let start: u64 = 0
+    for i in 0..lines.len() {
+        if lines[i].ends_with("md title=\"install.md\"") { start = i }
+    }
+    let fence = if lines[start].starts_with("````") { "````" } else { "```" }
+    let marks: u64 = 0
+    let out = ""
+    for i in start + 1..lines.len() {
+        if lines[i] == fence { break }
+        if marks < 2 {
+            if lines[i] == "---" { marks += 1 }
+            continue
+        }
+        out = "$out${lines[i]}\n"
+    }
+    out
+}
+
+test "the page that a comparison shows in our syntax is one that Bloody takes" {
+    let own = site.site()
+    for page in comparisons() {
+        let text = shown_page(page.text)
+        assert text.contains(":::")
+        let body = written_body(own, no_pages(), text)
+        assert body.problems.len() == 0
+        assert body.html.contains("Tidy moves files.") && !body.html.contains(":::")
+    }
+}
+
+test "the comparisons lead to the migrator, and choose the tool there" {
+    for page in comparisons() {
+        let key = page.url["/alternatives/".len()..]
+        assert page.text.contains("](/tools/migrate?from=$key)") == (key != "readme")
+    }
+    assert moving_line("fumadocs", "") == "" && moving_line("readme", "/tools/migrate") == ""
+    assert moving_line("fumadocs", "/tools/migrate").contains("](/tools/migrate?from=fumadocs)")
+}
+
+test "a page has one first heading, and a title, a description and an address of its own" {
+    let own = site.site()
+    let titles: Vec<str> = []
+    let descriptions: Vec<str> = []
+    let urls: Vec<str> = []
+    for page in all_written() {
+        assert times(written_html(own, no_pages(), page), "<h1>") == 1
+        // Longer ones are cut in search results.
+        assert page.title.len() > 20 && page.title.len() <= 60
+        assert page.description.len() > 90 && page.description.len() <= 165
+        assert !titles.contains(page.title) && !descriptions.contains(page.description) && !urls.contains(page.url)
+        titles.push(page.title.clone())
+        descriptions.push(page.description.clone())
+        urls.push(page.url.clone())
+    }
+}
+
+test "every page of text has a route that draws it" {
+    let own = site.site()
+    let routes = written_routes()
+    let pages = all_written()
+    assert routes.len() == pages.len()
+    for page in pages {
+        let found = false
+        for r in own.routes {
+            if r.url != page.url { continue }
+            found = true
+            let draw = r.render
+            assert r.title == page.title && r.description == page.description
+            assert draw(own, no_pages()).contains("<h1>${bloody.html.escape(page.heading)}</h1>")
+        }
+        assert found
+    }
+}
+
+test "every tool has every fact, and a comparison that calls its table" {
+    let pages = comparisons()
+    assert tools().len() == pages.len()
+    for t in tools() {
+        for group in groups() {
+            for row in group.rows {
+                assert t.fact(row).say.len() > 0 && row_name(row).len() > 0
+            }
+        }
+        let found = false
+        for page in pages {
+            if page.url != "/alternatives/${t.key}" { continue }
+            found = true
+            assert page.text.contains("::facts{tool=${t.key}}")
+            // It says when the other tool is the better choice, and what a page looks like in both.
+            assert page.text.contains("better choice when]") && page.text.contains("## The same page in both") && page.text.contains("## How to move")
+            assert page.note.contains(CHECKED) && page.note.contains(t.url)
+        }
+        assert found
+    }
+}
+
+test "a table of facts names both tools, and every row once" {
+    let html = facts(bloody.Props { attrs: [bloody.Attr { name: "tool", value: "fumadocs" }] })
+    assert html.contains("<th role=\"columnheader\" scope=\"col\">Fumadocs</th>") && html.contains("<th role=\"columnheader\" scope=\"col\">Bloody</th>")
+    let rows: u64 = 0
+    for group in groups() { rows += group.rows.len() }
+    assert times(html, "scope=\"row\"") == rows && times(html, "<td ") == rows * 2
+    // A phone shows each cell under the name of its tool.
+    assert times(html, "data-of=\"Fumadocs\"") == rows && times(html, "data-of=\"Bloody\"") == rows
+    assert facts(bloody.Props { attrs: [bloody.Attr { name: "tool", value: "none" }] }).contains("bd-problem")
+}
+
+test "a correction in the facts shows in every table" {
+    let t = tool("mintlify") ?? { assert false; return }
+    let license = bloody.html.escape(t.license.say)
+    assert facts(bloody.Props { attrs: [bloody.Attr { name: "tool", value: "mintlify" }] }).contains(license)
+    assert tools_table(bloody.Props {}).contains(license)
+}
+
+test "code in a fact is code, and the rest is text" {
+    let out = std.bytes.Bytes.new()
+    push_said(mut out, "In `docs.json`, <b>")
+    assert (out.to_str() ?? "") == "In <code>docs.json</code>, &lt;b&gt;"
+}
+
+test "the table of needs puts a tool where its facts put it" {
+    assert having(.Editor, [.Yes]).contains("GitBook") && !having(.Editor, [.Yes]).contains("Bloody")
+    assert having(.Versions, [.Yes]).contains("Bloody") && having(.Versions, [.Plugin]).contains("Starlight")
+    assert having(.Editor, [.Plugin]) == "None of these"
+}
+
+test "addresses follow the site's root" {
+    let own = site.site()
+    own.root = "/preview"
+    for page in all_written() {
+        let html = written_html(own, no_pages(), page)
+        for part in html.split("href=\"/") {
+            assert part.starts_with("preview/") || part.starts_with("<style>")
+        }
+    }
+}
+
+test "no page stands alone" {
+    let own = site.site()
+    let from_menu: Vec<str> = []
+    for link in own.links { for item in link.items { from_menu.push(item.url.clone()) } }
+    assert from_menu.contains("/tools") && from_menu.contains("/templates") && from_menu.contains("/alternatives") && from_menu.contains("/open-source-documentation-generators")
+    let overview = alternatives_page()
+    let list = written_html(own, no_pages(), overview)
+    for page in comparisons() {
+        assert list.contains("href=\"${page.url}\"")
+        assert written_html(own, no_pages(), page).contains("href=\"/alternatives\">Alternatives</a>")
+    }
+    for url in ["/static-site-generator", "/blood-documentation-generator"] {
+        assert generators_page().text.contains("($url)")
+    }
+}
+
+test "the pages say nothing with numbers about speed or popularity" {
+    for page in all_written() {
+        let text = bloody.html.lower("${page.title} ${page.lead} ${page.text}")
+        for word in ["faster", "slower", "seconds", "stars", "downloads per", "/compare)", "best-in"] {
+            assert !text.contains(word)
+        }
+    }
+}

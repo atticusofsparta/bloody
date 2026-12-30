@@ -1,0 +1,689 @@
+/// Text: links and pictures, the components that stand in a line, and the values in braces.
+namespace bloody.migrate
+
+/// `text`, which came from plain words, as Markdown that reads the same.
+priv fn literal(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let stars: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == '*' { stars += 1 }
+    }
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '`' {
+            // Words between backticks were meant as code.
+            let end = span_to(text, i)
+            out.push_str(text[i..end])
+            i = end
+            continue
+        }
+        let edge = i == 0 || i + 1 == text.len() || !is_name_part(text.byte(i - 1)) || !is_name_part(text.byte(i + 1))
+        if (b == '*' && stars > 1) || (b == '_' && edge) || (b == '<' && is_name_start(byte_at(text, i + 1))) || b == '\\' { out.push_byte('\\') }
+        out.push_byte(b)
+        i += 1
+    }
+    out.to_str() ?? text.clone()
+}
+
+/// `text` as a label between brackets, on one line. Brackets that are not in pairs would end it early.
+priv fn label(text: str) -> str {
+    let out = bloody.html.squash(text)
+    let depth: u64 = 0
+    let pairs = for i in 0..out.len() {
+        if out.byte(i) == '[' { depth += 1 }
+        if out.byte(i) == ']' {
+            if depth == 0 { break false }
+            depth -= 1
+        }
+    } else { true }
+    if pairs && depth == 0 { return out }
+    out.replace("[", "(").replace("]", ")")
+}
+
+/// `value` as a setting between braces: in quotes when it needs them.
+priv fn setting(name: str, value: str) -> str {
+    let plain = value.len() > 0
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !(is_name_part(b) || b == '-' || b == '.' || b == '/') || b == '$' { plain = false }
+    }
+    if plain { return "$name=$value" }
+    let clean = bloody.html.squash(value).replace("{", "(").replace("}", ")").replace("`", "'")
+    if clean.contains("\"") { "$name='${clean.replace("'", "’")}'" } else { "$name=\"$clean\"" }
+}
+
+/// The settings `parts` between braces, or nothing when there are none.
+priv fn braces(parts: Vec<str>) -> str {
+    if parts.len() == 0 { "" } else { "{${joined_with(parts, " ")}}" }
+}
+
+/// `text`, which starts on `line` of the page, with what is in it written as it is here.
+priv fn inline(w: World, mut st: Sheet, text: str, line: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() + 32)
+    let at = line
+    let i: u64 = 0
+    // Where the lines are counted up to.
+    let counted: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '<' || b == '{' || b == '[' || b == '!' || b == ':' {
+            at += lines_between(text, counted, i)
+            counted = i
+        }
+        if b == '\\' {
+            out.push_byte(b)
+            if i + 1 < text.len() { out.push_byte(text.byte(i + 1)) }
+            i += 2
+        } else if b == '`' {
+            let end = span_to(text, i)
+            out.push_str(text[i..end])
+            i = end
+        } else if b == '$' && st.math && formula_to(text, i) > i {
+            let end = formula_to(text, i)
+            out.push_str(text[i..end])
+            i = end
+        } else if b == '<' {
+            i = tag_in_text(w, mut st, mut out, text, i, at)
+        } else if b == '{' {
+            i = braces_in_text(w, mut st, mut out, text, i, at)
+        } else if (b == '[' || (b == '!' && byte_at(text, i + 1) == '[')) {
+            i = link_in_text(w, mut st, mut out, text, i, at)
+        } else if b == ':' {
+            i = colon_in_text(w, mut st, mut out, text, i)
+        } else if w.tool == .MkDocs && (b == '=' || b == '^' || b == '+' || b == '~' || b == '(') {
+            i = mark_in_text(mut out, text, i)
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Where the formula ends that opens with the dollar at `at`, or `at` when none does.
+priv fn formula_to(s: str, at: u64) -> u64 {
+    let n = run_of(s, at, '$')
+    if n > 2 { return at }
+    if n == 1 && (is_space(byte_at(s, at + 1)) || byte_at(s, at + 1) == 0) { return at }
+    let i = at + n
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '\\' {
+            i += 2
+            continue
+        }
+        if b == '\n' && n == 1 && s[i + 1..line_end(s, i + 1)].trim().len() == 0 { return at }
+        if b == '$' && run_of(s, i, '$') >= n {
+            if n == 1 && (is_space(s.byte(i - 1)) || is_digit(byte_at(s, i + 1))) { return at }
+            return i + n
+        }
+        i += 1
+    }
+    at
+}
+
+/// Reads the link or the picture at `at` and writes it as it is here. Answers where to go on.
+priv fn link_in_text(w: World, mut st: Sheet, mut out: std.bytes.Bytes, text: str, at: u64, line: u64) -> u64 {
+    let picture = text.byte(at) == '!'
+    let open = if picture { at + 1 } else { at }
+    let close = closing(text, open)
+    let words = text[open + 1..std.num.max(close, open + 2) - 1].clone()
+    // `[x]: address` at the start of a line.
+    if !picture && byte_at(text, close) == ':' && starts_line(text, at) && !words.starts_with("^") && close < text.len() {
+        let end = line_end(text, close)
+        let rest = text[close + 1..end].trim().clone()
+        let to = bloody.html.find_or_end(rest, " ", 0)
+        out.push_str(text[at..close + 1])
+        out.push_byte(' ')
+        out.push_str(link_to(w, mut st, rest[0..to].clone(), line, false))
+        out.push_str(rest[to..])
+        return end
+    }
+    if byte_at(text, close) != '(' || byte_at(text, close - 1) != ']' {
+        out.push_byte(text.byte(at))
+        return at + 1
+    }
+    let end = closing(text, close)
+    if byte_at(text, end - 1) != ')' {
+        out.push_byte(text.byte(at))
+        return at + 1
+    }
+    let inner = text[close + 1..end - 1].trim().clone()
+    let to = if inner.starts_with("<") { std.num.min(bloody.html.find_or_end(inner, ">", 0) + 1, inner.len()) } else { word_to(inner, 0) }
+    let target = inner[0..to].clone()
+    let title = inner[to..].trim().clone()
+    // `=300x200` is the size of a picture in some.
+    let sizes: Vec<str> = []
+    if title.starts_with("=") {
+        let size_end = word_to(title, 0)
+        let x = bloody.html.find_or_end(title, "x", 0)
+        if x < size_end && x > 1 { sizes.push("width=${title[1..x]}") }
+        title = title[size_end..].trim().clone()
+    }
+    let next = end
+    // What Python's Markdown and Kramdown say about it stands behind it in braces.
+    if (w.tool == .MkDocs || w.tool == .VitePress || w.tool == .Docusaurus) && byte_at(text, next) == '{' && !bloody.html.starts_at(text, next, "{{") {
+        let brace = closing(text, next)
+        if picture {
+            let attrs = text[next + 1..brace - 1].trim().clone()
+            for name in ["width", "height"] {
+                let value = attr_in(attrs, name)
+                let number = if value.ends_with("px") { value[0..value.len() - 2].clone() } else { value.clone() }
+                if number.len() > 0 && is_number(number) { sizes.push("$name=$number") } else if number.len() > 0 { drop(mut st, "Sizes of pictures in percent") }
+            }
+        }
+        next = brace
+    }
+    if picture && target.contains("#gh-") { target = target[0..bloody.html.find_or_end(target, "#gh-", 0)].clone() }
+    if picture && target.contains("#only-") { target = target[0..bloody.html.find_or_end(target, "#only-", 0)].clone() }
+    let address = link_to(w, mut st, target, line, false)
+    if picture { out.push_byte('!') }
+    out.push_byte('[')
+    out.push_str(if picture { words } else { inline(w, mut st, words, line) })
+    out.push_str("](")
+    out.push_str(address)
+    if title.len() > 0 {
+        out.push_byte(' ')
+        out.push_str(title)
+    }
+    out.push_byte(')')
+    if sizes.len() > 0 { out.push_str(braces(sizes)) }
+    next
+}
+
+/// The value of `name` in `attrs`, written as `name="value"` or `name=value`.
+priv fn attr_in(attrs: str, name: str) -> str {
+    let at = bloody.html.find_or_end(attrs, "$name=", 0)
+    if at >= attrs.len() || (at > 0 && is_name_part(attrs.byte(at - 1))) { return "" }
+    let from = at + name.len() + 1
+    let c = byte_at(attrs, from)
+    if c == '"' || c == '\'' { return attrs[from + 1..bloody.html.find_or_end(attrs, if c == '"' { "\"" } else { "'" }, from + 1)].clone() }
+    attrs[from..word_to(attrs, from)].clone()
+}
+
+/// Where the word at `from` ends.
+priv fn word_to(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && !is_space(s.byte(i)) { i += 1 }
+    i
+}
+
+/// Reads what the braces at `at` hold. Answers where to go on.
+priv fn braces_in_text(w: World, mut st: Sheet, mut out: std.bytes.Bytes, text: str, at: u64, line: u64) -> u64 {
+    let twice = byte_at(text, at + 1) == '{'
+    if twice && !st.mdx {
+        let end = bloody.html.find_or_end(text, "}}", at)
+        if end >= text.len() || (w.tool != .VitePress && w.tool != .MkDocs) {
+            out.push_str("{{")
+            return at + 2
+        }
+        let code = text[at + 2..end].trim().clone()
+        if value_in_page(w, st, code) is .Some(value) {
+            out.push_str(literal(value))
+            return end + 2
+        }
+        out.push_str("`{{ $code }}`")
+        out.push_str(leave(mut st, line, "`{{ $code }}` is worked out when the site is built, and nothing here does that"))
+        return end + 2
+    }
+    if !st.mdx {
+        out.push_byte('{')
+        return at + 1
+    }
+    let end = bracket_to(text, at)
+    if byte_at(text, end - 1) != '}' {
+        out.push_str("\\{")
+        return at + 1
+    }
+    let code = text[at + 1..end - 1].trim().clone()
+    if code.starts_with("/*") {
+        let note = code[2..bloody.html.find_or_end(code, "*/", 2)].trim().clone()
+        out.push_str("<!-- ${note.replace("--", "-")} -->")
+        return end
+    }
+    if code.len() == 0 { return end }
+    let t = new_tree()
+    let mods = Modules { all: [module_of("", code)] }
+    // The braces of an object would be read as a file of JSON.
+    let node = expression(mut t, mods, 0, 0, 0).node
+    let kind = kind_of(t, node)
+    if is_leaf(t, node) {
+        let value = t.nodes[node].text.clone()
+        out.push_str(if value.trim().len() == 0 { value } else { literal(value) })
+        return end
+    }
+    if kind == .Null || kind == .Flag { return end }
+    if kind == .Markup {
+        out.push_str(inline(w, mut st, t.nodes[node].text.clone(), line))
+        return end
+    }
+    if value_in_page(w, st, code) is .Some(value) {
+        out.push_str(literal(value))
+        return end
+    }
+    let said = bloody.html.squash(code)
+    out.push_str("`{${short_code(said)}}`")
+    out.push_str(leave(mut st, line, "`{${short_code(said)}}` is code that ran in the page"))
+    end
+}
+
+/// The start of `code`, short enough for a line, on one line and without backticks.
+priv fn short_code(code: str) -> str {
+    let one = bloody.html.squash(code).replace("`", "'")
+    if one.len() <= 80 { return one }
+    let end: u64 = 80
+    while end > 0 && one.byte(end) >= 0x80 && one.byte(end) < 0xC0 { end -= 1 }
+    "${one[0..end]}..."
+}
+
+/// The value of `code` when it is a name the page or the site states: `version`, `frontmatter.title`.
+priv fn value_in_page(w: World, st: Sheet, code: str) -> Option<str> {
+    for one in w.vars {
+        if one.0 == code { return .Some(one.1.clone()) }
+    }
+    let name = if code.starts_with("$") { code[1..].clone() } else { code.clone() }
+    let dot = bloody.html.find_or_end(name, ".", 0)
+    let first = name[0..dot].clone()
+    for one in st.values {
+        if one.0 != first && !(one.0 == "frontmatter" && one_of(first, "frontMatter metadata page")) { continue }
+        let node = if dot < name.len() { find(st.tree, one.1, name[dot + 1..].clone()) } else { one.1 }
+        if is_leaf(st.tree, node) { return .Some(st.tree.nodes[node].text.clone()) }
+    }
+    .None
+}
+
+/// Reads the colon at `at`: a picture such as `:tada:`, an icon such as `:material-check:`, or text that
+/// would call a component here.
+priv fn colon_in_text(w: World, mut st: Sheet, mut out: std.bytes.Bytes, text: str, at: u64) -> u64 {
+    let end = at + 1
+    while end < text.len() && (is_name_part(text.byte(end)) || text.byte(end) == '-' || text.byte(end) == '+') && text.byte(end) < 0x80 { end += 1 }
+    let name = text[at + 1..end].clone()
+    let before = if at > 0 { text.byte(at - 1) } else { ' ' }
+    if name.len() > 0 && byte_at(text, end) == ':' && !is_name_part(before) && before != ':' {
+        let seen = emoji_for(name)
+        if seen.len() > 0 {
+            out.push_str(seen)
+            return end + 1
+        }
+        if w.tool == .MkDocs && (name.starts_with("material-") || name.starts_with("fontawesome-") || name.starts_with("octicons-") || name.starts_with("simple-")) {
+            let icon = icon_for(name)
+            if icon.len() > 0 { out.push_str(":icon[$icon]") } else { no_icon(mut st, name) }
+            let next = end + 1
+            // `{ .lg .middle }` behind an icon.
+            if byte_at(text, next) == '{' { next = closing(text, next) }
+            return next
+        }
+    }
+    if name.len() > 0 && byte_at(text, end) == '[' && !is_name_part(before) && before != ':' && one_of(name, "badge kbd icon term var github type") { out.push_byte('\\') }
+    out.push_byte(':')
+    at + 1
+}
+
+/// Reads the marks of Material for MkDocs that Markdown has not: `==set off==`, `^^put in^^`,
+/// `++ctrl+k++`, `H~2~O`, `(1)!`.
+priv fn mark_in_text(mut out: std.bytes.Bytes, text: str, at: u64) -> u64 {
+    let b = text.byte(at)
+    let n = run_of(text, at, b)
+    if b == '(' {
+        let end = at + 1
+        while end < text.len() && is_digit(text.byte(end)) { end += 1 }
+        if end > at + 1 && bloody.html.starts_at(text, end, ")!") {
+            out.push_str(text[at..end + 1])
+            return end + 2
+        }
+        out.push_byte(b)
+        return at + 1
+    }
+    let twice = (b == '=' || b == '^' || b == '+') && n == 2
+    let once = (b == '^' || b == '~') && n == 1
+    if !twice && !once {
+        for _ in 0..n { out.push_byte(b) }
+        return at + n
+    }
+    let mark = text[at..at + n].clone()
+    let end = bloody.html.find_or_end(text, mark, at + n)
+    let inner = if end < text.len() { text[at + n..end].clone() } else { "" }
+    if inner.len() == 0 || inner.contains("\n\n") || is_space(inner.byte(0)) || is_space(inner.byte(inner.len() - 1)) || (once && inner.contains(" ")) {
+        out.push_str(mark)
+        return at + n
+    }
+    if b == '=' {
+        out.push_str("<mark>$inner</mark>")
+    } else if b == '+' {
+        out.push_str(":kbd[${keys_for(inner)}]")
+    } else if b == '~' {
+        out.push_str("<sub>$inner</sub>")
+    } else {
+        out.push_str(if n == 2 { "<ins>$inner</ins>" } else { "<sup>$inner</sup>" })
+    }
+    end + n
+}
+
+/// `ctrl+alt+del` as the names on the keys.
+priv fn keys_for(keys: str) -> str {
+    let out: Vec<str> = []
+    for key in keys.split("+") {
+        let one = key.trim().clone().replace("\"", "")
+        out.push(match one {
+            "ctrl" | "control" => "Ctrl"
+            "cmd" | "command" | "windows" | "win" | "meta" | "super" => if one == "cmd" || one == "command" { "Cmd" } else { "Win" }
+            "del" | "delete" => "Del"
+            "esc" | "escape" => "Esc"
+            "arrow-up" | "up" => "Up"
+            "arrow-down" | "down" => "Down"
+            "arrow-left" | "left" => "Left"
+            "arrow-right" | "right" => "Right"
+            "plus" => "+"
+            "space" | "spacebar" => "Space"
+            "page-up" => "PageUp"
+            "page-down" => "PageDown"
+            _ => if one.len() <= 1 { std.text.ascii_upper_str(one) } else { "${std.text.ascii_upper_str(one[0..1].clone())}${one[1..]}" }
+        })
+    }
+    joined_with(out, "+")
+}
+
+/// The names of attributes that JSX writes in another way than HTML.
+priv fn attr_name(name: str) -> str {
+    match name {
+        "className" => "class"
+        "htmlFor" => "for"
+        "strokeWidth" | "strokeLinecap" | "strokeLinejoin" | "strokeDasharray" | "strokeDashoffset" | "strokeOpacity" | "strokeMiterlimit" | "fillRule" | "fillOpacity" | "clipRule" | "clipPath" | "stopColor" | "stopOpacity" | "textAnchor" | "fontSize" | "fontFamily" | "fontWeight" | "dominantBaseline" => dashed(name)
+        _ => name.clone()
+    }
+}
+
+/// An object of styles as the text of a `style`.
+priv fn style_text(t: Tree, at: u64) -> str {
+    let out = ""
+    for one in items_in(t, at) {
+        let value = t.nodes[one].text.clone()
+        if !is_leaf(t, one) || value.len() == 0 { continue }
+        let name = dashed(t.nodes[one].key.clone())
+        let bare = kind_of(t, one) == .Number && value != "0" && !one_of(name, "line-height opacity z-index flex flex-grow flex-shrink font-weight order zoom grid-row grid-column aspect-ratio")
+        if out.len() > 0 { out.push(";") }
+        out.push("$name:$value${if bare { "px" } else { "" }}")
+    }
+    out
+}
+
+/// Writes the tag of HTML `tag` with its attributes as HTML has them.
+priv fn html_tag(w: World, mut st: Sheet, tag: Tag, line: u64) -> str {
+    if tag.closing { return "</${tag.name}>" }
+    let out = "<${tag.name}"
+    for one in tag.attrs {
+        let name = attr_name(one.name)
+        if one.bare {
+            out.push(" $name")
+            continue
+        }
+        let value = ""
+        if name == "style" && one.code {
+            let t = new_tree()
+            let node = value_of(mut t, Attr { name: "style", value: "(${one.value})", code: true })
+            if kind_of(t, node) != .Object {
+                leave_quietly(mut st, line, "The `style` of `<${tag.name}>` is code")
+                continue
+            }
+            value = style_text(t, node)
+        } else if plain_value(one) is .Some(plain) {
+            if one.code && (plain == "false" || plain == "true") && !name.starts_with("aria-") {
+                if plain == "true" { out.push(" $name") }
+                continue
+            }
+            value = plain
+        } else {
+            let file = file_of_value(w, st, one.value)
+            if file.len() == 0 {
+                leave_quietly(mut st, line, "`${one.name}={${short_code(one.value)}}` of `<${tag.name}>` is code, and was left out")
+                continue
+            }
+            let to = moved_file(w, mut st, file)
+            value = if to.starts_with("/") { to } else { "${w.base}/$to" }
+        }
+        if one_of(name, "href src poster srcset data-src") && !value.contains(",") && value.len() > 0 { value = link_to(w, mut st, value, line, true) }
+        let quoted = std.bytes.Bytes.new()
+        bloody.html.push_escaped(mut quoted, value)
+        out.push(" $name=\"${quoted.to_str() ?? ""}\"")
+        if name == "class" && one.name == "className" { say(mut st, "Classes in `className` are kept, and the stylesheet that they need is not here") }
+    }
+    out.push(if tag.alone && st.mdx && !one_of(tag.name, "br hr img input source track wbr meta link col area embed base") { "></${tag.name}>" } else if tag.alone { " />" } else { ">" })
+    out
+}
+
+/// Notes what was left out where nothing in the text shows it. The place is that of the line.
+priv fn leave_quietly(mut st: Sheet, line: u64, what: str) {
+    st.left.push(Left { file: st.file.clone(), line, what: what.clone() })
+}
+
+/// The file that the code `value` stands for: a name that was imported, `require('./x.png').default` or
+/// `useBaseUrl('/img/x.png')`. Empty when it is none.
+priv fn file_of_value(w: World, st: Sheet, value: str) -> str {
+    let code = value.trim().clone()
+    if code.ends_with(".default") { code = code[0..code.len() - 8].clone() }
+    if code.ends_with(".src") { code = code[0..code.len() - 4].clone() }
+    for one in st.names {
+        if one.0 == code && !one.1.starts_with("npm:") { return one.1.clone() }
+    }
+    let open = bloody.html.find_or_end(code, "(", 0)
+    if open >= code.len() || !one_of(code[0..open], "require useBaseUrl withBase url") { return "" }
+    let quote = after_gap(code, open + 1)
+    if byte_at(code, quote) != '"' && byte_at(code, quote) != '\'' { return "" }
+    match target_of(w, st, unquoted(code[quote..quoted_to(code, quote)].clone())) {
+        Target.File { file, .. } => file
+        _ => ""
+    }
+}
+
+/// The address or the file that the attribute `name` of `tag` gives, as it was written, or empty.
+priv fn written_url(w: World, mut st: Sheet, tag: Tag, names: str, line: u64, html: bool) -> str {
+    for name in names.split(" ") {
+        let .Some(one) = attr_of(tag, name) else { continue }
+        if plain_value(one) is .Some(text) { return link_to(w, mut st, text, line, html) }
+        let file = file_of_value(w, st, one.value)
+        if file.len() > 0 {
+            let to = moved_file(w, mut st, file)
+            return if to.starts_with("/") { to } else if html { "${w.base}/$to" } else { seen_from(folder_of(st.to), to) }
+        }
+        // `useBaseUrl('/docs/x')` of a page.
+        let open = bloody.html.find_or_end(one.value, "('", 0)
+        if one.value.starts_with("useBaseUrl(") || one.value.starts_with("withBase(") {
+            let quote = after_gap(one.value, bloody.html.find_or_end(one.value, "(", 0) + 1)
+            if open < one.value.len() || byte_at(one.value, quote) == '"' { return link_to(w, mut st, unquoted(one.value[quote..quoted_to(one.value, quote)].clone()), line, html) }
+        }
+    }
+    ""
+}
+
+/// The picture `tag` as Markdown, or empty when it cannot be written so.
+priv fn picture(w: World, mut st: Sheet, tag: Tag, line: u64) -> str {
+    let src = written_url(w, mut st, tag, "src srcLight light", line, false)
+    if src.len() == 0 {
+        // `sources={{ light: ..., dark: ... }}` of Docusaurus' ThemedImage.
+        if attr_of(tag, "sources") is .Some(one) {
+            let t = new_tree()
+            let node = value_of(mut t, Attr { name: "sources", value: "(${one.value})", code: true })
+            let light = child(t, node, "light")
+            if light > 0 {
+                let given = Attr { name: "src", value: t.nodes[light].text.clone(), code: true }
+                if kind_of(t, light) == .Call && t.nodes[light].first > 0 { given = Attr { name: "src", value: text_of(t, t.nodes[light].first) } }
+                if is_leaf(t, light) { given = Attr { name: "src", value: text_of(t, light) } }
+                src = written_url(w, mut st, Tag { name: "img", attrs: [given] }, "src", line, false)
+                drop(mut st, "The dark one of two pictures: the light one is shown on both sides")
+            }
+        }
+    }
+    if src.len() == 0 { return "" }
+    let alt = attr_text(tag, "alt").replace("[", "(").replace("]", ")")
+    let title = attr_text(tag, "caption title")
+    let sizes: Vec<str> = []
+    for name in ["width", "height"] {
+        let value = attr_text(tag, name)
+        if value.ends_with("px") { value = value[0..value.len() - 2].clone() }
+        if value.len() > 0 && is_number(value) && !value.contains(".") { sizes.push("$name=$value") }
+    }
+    if attr_of(tag, "style") is .Some(one) {
+        let t = new_tree()
+        let node = value_of(mut t, Attr { name: "style", value: "(${one.value})", code: true })
+        let width = text_at(t, node, "width")
+        if width.ends_with("px") { width = width[0..width.len() - 2].clone() }
+        if sizes.len() == 0 && is_number(width) && !width.contains(".") { sizes.push("width=$width") }
+    }
+    let near = src.replace(" ", "%20")
+    let said = if title.len() > 0 { " \"${title.replace("\"", "'")}\"" } else { "" }
+    "![$alt]($near$said)${braces(sizes)}"
+}
+
+/// Reads the tag at `at` in a line of text. Answers where to go on.
+priv fn tag_in_text(w: World, mut st: Sheet, mut out: std.bytes.Bytes, text: str, at: u64, line: u64) -> u64 {
+    if bloody.html.starts_at(text, at, "<!--") {
+        let end = std.num.min(bloody.html.find_or_end(text, "-->", at) + 3, text.len())
+        out.push_str(text[at..end])
+        return end
+    }
+    let .Some(tag) = read_tag(text, at) else {
+        out.push_byte('<')
+        return at + 1
+    }
+    let first = byte_at(tag.name, 0)
+    let own = (first >= 'A' && first <= 'Z') || tag.name.len() == 0
+    if tag.closing {
+        // The end of a component that was read is gone already.
+        if !own { out.push_str("</${tag.name}>") }
+        return tag.end
+    }
+    if tag.name.len() == 0 { return tag.end }
+    if !own {
+        if tag.name == "img" && !(starts_line(text, at) && !st.mdx && false) {
+            let shown = picture(w, mut st, tag, line)
+            // In the middle of tags it stays one.
+            if shown.len() > 0 && !in_html(text, at) {
+                out.push_str(shown)
+                return tag.end
+            }
+        }
+        if tag.name == "kbd" && !tag.alone {
+            if content_to(text, tag, st.mdx) is .Some(ends) {
+                let keys = text[tag.end..ends.0].trim().clone()
+                if !keys.contains("<") && !keys.contains("[") && !keys.contains("]") && keys.len() > 0 {
+                    out.push_str(":kbd[$keys]")
+                    return ends.1
+                }
+            }
+        }
+        if tag.name == "i" && attr_text(tag, "class").starts_with("fa-") {
+            // GitBook writes an icon with its name in it.
+            if content_to(text, tag, st.mdx) is .Some(ends) {
+                let name = attr_text(tag, "class")[3..].clone()
+                if text[tag.end..ends.0].trim() == ":$name:" {
+                    let icon = icon_for(name)
+                    if icon.len() > 0 { out.push_str(":icon[$icon]") } else { no_icon(mut st, name) }
+                    return ends.1
+                }
+            }
+        }
+        out.push_str(html_tag(w, mut st, tag, line))
+        return tag.end
+    }
+    let inner = ""
+    let end = tag.end
+    if !tag.alone {
+        if content_to(text, tag, st.mdx) is .Some(ends) {
+            inner = text[tag.end..ends.0].clone()
+            end = ends.1
+        }
+    }
+    out.push_str(word_component(w, mut st, tag, inner, text[at..end].clone(), line))
+    end
+}
+
+/// Whether `at` stands in an element of HTML that is open on its line.
+priv fn in_html(text: str, at: u64) -> bool {
+    let from = at
+    while from > 0 && text.byte(from - 1) != '\n' { from -= 1 }
+    let before = text[from..at].trim().clone()
+    before.starts_with("<") && !before.ends_with("/>") && !before.starts_with("<!--") && !before.contains("</")
+}
+
+/// The component `tag` with the words `inner` in a line of text. `source` is all of it.
+priv fn word_component(w: World, mut st: Sheet, tag: Tag, inner: str, source: str, line: u64) -> str {
+    let words = inline(w, mut st, inner.trim().clone(), line)
+    let name = tag.name.clone()
+    if name.contains(".") && name.starts_with("React.") { name = name[6..].clone() }
+    match name {
+        "Badge" | "Pill" | "Tag" | "Chip" => {
+            let text = if words.len() > 0 { words } else { literal(attr_text(tag, "text label")) }
+            if text.len() == 0 { return "" }
+            let tone = badge_tone(attr_text(tag, "type variant color intent"))
+            return ":badge[${label(text)}]${if tone.len() > 0 { "{tone=$tone}" } else { "" }}"
+        }
+        "Kbd" | "Key" | "Keyboard" => return ":kbd[${label(plain_text(if words.len() > 0 { words } else { attr_text(tag, "keys text") }))}]"
+        "Icon" | "FontAwesomeIcon" => {
+            let wanted = attr_text(tag, "icon name")
+            let icon = icon_for(wanted)
+            if icon.len() == 0 {
+                no_icon(mut st, if wanted.len() > 0 { wanted } else { name })
+                return ""
+            }
+            return ":icon[$icon]"
+        }
+        "Tooltip" | "Abbr" | "Term" | "GlossaryTerm" => {
+            let said = attr_text(tag, "tip content text label title definition")
+            if said.len() > 0 && words.len() > 0 { return ":term[${label(plain_text(words))}]${braces([setting("def", said)])}" }
+            if words.len() > 0 {
+                drop(mut st, "What a `<$name>` says")
+                return words
+            }
+        }
+        "Link" | "A" | "a" | "LinkButton" | "Button" | "NavLink" | "SmartLink" => {
+            let to = written_url(w, mut st, tag, "href to link url", line, false)
+            let said = if words.len() > 0 { words } else { literal(attr_text(tag, "text label title")) }
+            if to.len() > 0 { return "[$said]($to)" }
+            if said.len() > 0 && attr_of(tag, "onClick") is .None { return said }
+        }
+        "Image" | "Img" | "ImageZoom" | "ThemedImage" | "Zoom" | "ZoomImage" | "Picture" => {
+            let shown = picture(w, mut st, tag, line)
+            if shown.len() > 0 { return shown }
+            if words.len() > 0 { return words }
+        }
+        "Latex" | "Math" | "InlineMath" => {
+            st.math = true
+            let formula = if inner.trim().len() > 0 { inner.trim().clone() } else { attr_text(tag, "math") }
+            if formula.starts_with("{") {
+                if plain_value(Attr { name: "x", value: formula[1..formula.len() - 1].clone(), code: true }) is .Some(plain) { formula = plain }
+            }
+            return "$$${formula.trim()}$$"
+        }
+        "Translate" | "Fragment" | "Trans" | "Text" | "Bold" | "Small" | "Muted" | "NoSSR" | "Bleed" | "Balancer" | "ClientOnly" => {
+            if words.len() > 0 { return words }
+        }
+        "Code" | "InlineCode" => {
+            if inner.trim().len() > 0 { return "`${bloody.html.unescape(inner.trim()).replace("`", "'")}`" }
+            let code = attr_text(tag, "code")
+            if code.len() > 0 { return "`$code`" }
+        }
+        "Br" => return "<br>"
+        _ => ()
+    }
+    // An icon of a package, such as `<RocketIcon />`.
+    if inner.trim().len() == 0 && is_icon(st, name) {
+        let icon = icon_for(name)
+        if icon.len() == 0 {
+            no_icon(mut st, name)
+            return ""
+        }
+        return ":icon[$icon]"
+    }
+    let mark = leave(mut st, line, "`<$name>` is a component of your own or of a package")
+    if words.len() > 0 { return "$words$mark" }
+    "`${short_code(source)}`$mark"
+}
+
+/// Whether the component `name` comes from a package of icons, or is called like one of them.
+priv fn is_icon(st: Sheet, name: str) -> bool {
+    for one in st.names {
+        if one.0 == name { return one.1.starts_with("npm:") && (one.1.contains("icon") || one.1.contains("lucide")) }
+    }
+    name.ends_with("Icon")
+}

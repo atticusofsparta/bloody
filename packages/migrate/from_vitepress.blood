@@ -1,0 +1,306 @@
+/// Reading VitePress: `.vitepress/config`, its sidebars and its languages.
+namespace bloody.migrate
+
+priv fn read_vitepress(given: Given, root: str) -> Plan {
+    let p = new_plan(.VitePress, root)
+    let file = first_file(given, joined(root, ".vitepress"), "config.ts config.mts config.js config.mjs config/index.ts config/index.mts config/index.js config/index.mjs")
+    p.done.push(file.clone())
+    let read = read_code(mut p.tree, given, file)
+    let at = opened(p.tree, read)
+    if at == 0 || kind_of(p.tree, at) != .Object { p.left.push(Left { file: file.clone(), line: 1, what: "The settings are worked out by code there, which is not run" }) }
+    p.title = told(mut p, at, "title")
+    p.description = told(mut p, at, "description")
+    p.under = split_origin(told(mut p, at, "base")).1
+    let host = text_at(p.tree, at, "sitemap.hostname")
+    if host.len() > 0 { p.origin = split_origin(host).0 }
+    if flag_at(p.tree, at, "markdown.math") { p.math = true }
+    let folder = joined(root, text_at(p.tree, at, "srcDir"))
+    p.statics = [(joined(folder, "public"), "/")]
+    p.content = [folder.clone()]
+    p.places = [""]
+
+    let locales = find(p.tree, at, "locales")
+    for one in items_in(p.tree, locales) {
+        let key = p.tree.nodes[one].key.clone()
+        let code = if key == "root" { text_at(p.tree, one, "lang") } else { key.replace("/", "") }
+        if key == "root" && code.len() == 0 { code = "en" }
+        if key == "root" { p.langs = joined_langs(short_code_of(code), p.langs) } else { add_lang(mut p, code, "") }
+        add_name(mut p, if key == "root" { short_code_of(code) } else { code }, text_at(p.tree, one, "label"))
+    }
+    if p.langs.len() == 0 {
+        let lang = text_at(p.tree, at, "lang")
+        if lang.len() > 0 { add_lang(mut p, short_code_of(lang), "") }
+    }
+
+    // Which files are none of its pages, and where it moves others.
+    let not: Vec<str> = []
+    for one in texts_at(p.tree, at, "srcExclude") { not.push(one.replace("/**", "").replace("**/", "").replace("*", "")) }
+    let moved: Vec<(str, str)> = []
+    let rewrites = find(p.tree, at, "rewrites")
+    if kind_of(p.tree, rewrites) == .Unread { not_read(mut p, rewrites, "`rewrites`") }
+    for one in items_in(p.tree, rewrites) {
+        let key = p.tree.nodes[one].key.clone()
+        moved.push((key, text_of(p.tree, one)))
+    }
+    let clean = flag_at(p.tree, at, "cleanUrls")
+    for name in files_under(given, folder) {
+        let path = if folder.len() > 0 { name[folder.len() + 1..].clone() } else { name.clone() }
+        if !is_shown(path) || path.starts_with("public/") || (folder.len() == 0 && is_project_file(path)) { continue }
+        let skip = path == "README.md"
+        for one in not {
+            if one.len() > 0 && (path.starts_with(one) || path.ends_with(one)) { skip = true }
+        }
+        if skip { continue }
+        if path.contains("[") {
+            p.left.push(Left { file: name.clone(), line: 0, what: "One page for each of a list that code makes. Bloody takes such pages from `Site.files`, in a site that is a program" })
+            continue
+        }
+        let url = path.clone()
+        for one in moved {
+            if one.0 == path { url = one.1.clone() } else if one.0.contains(":") {
+                if rewritten(path, one.0, one.1) is .Some(to) {
+                    url = to
+                    break
+                }
+            }
+        }
+        let (lang, near) = lang_of(p, url)
+        let front = add_page(mut p, given, name, lang, "/${url_path(near)}")
+        let last = p.pages.len() - 1
+        if text_at(p.tree, front, "layout") == "home" {
+            let name = text_at(p.tree, front, "hero.name")
+            if name.len() > 0 && text_at(p.tree, front, "title").len() == 0 { p.pages[last].title = plain_text(words_in(name)) }
+            p.pages[last].hidden = true
+        }
+        if !clean && p.pages[last].url != "/" && !p.pages[last].folder {
+            let start = if lang.len() > 0 { "/$lang" } else { "" }
+            add_move(mut p, "$start${p.pages[last].url}.html", "$start${p.pages[last].url}", false)
+        }
+    }
+    if !clean { note(mut p, "Its addresses ended in `.html`. Here they do not, and each old one leads to the new one") }
+
+    let theme = find(p.tree, at, "themeConfig")
+    // Since version 2 a folder can have settings of its own beside its pages.
+    let added: Vec<(str, u64)> = []
+    for file in given.files {
+        if !file.path.starts_with(if folder.len() > 0 { "$folder/" } else { "" }) || file.path.contains(".vitepress/") || !leaf_of(file.path).starts_with("config.") || !file.text.contains("defineAdditionalConfig") { continue }
+        let dir = folder_of(if folder.len() > 0 { file.path[folder.len() + 1..].clone() } else { file.path.clone() })
+        for one in moved {
+            if one.0.contains(":") && (rewritten("$dir/x", one.0, one.1) is .Some(to)) {
+                dir = folder_of(to)
+                break
+            }
+        }
+        let more = opened(p.tree, read_code(mut p.tree, given, file.path))
+        p.done.push(file.path.clone())
+        if dir.len() == 0 && p.description.len() == 0 { p.description = told(mut p, more, "description") }
+        added.push((dir, more))
+    }
+    let langs: Vec<str> = [""]
+    for i in 1..p.langs.len() { langs.push(p.langs[i].0.clone()) }
+    for i in 1..langs.len() {
+        if has_lang(p, langs[i]) { stand_ins(mut p, langs[i], folder, joined(folder, langs[i]), false) }
+    }
+    for lang in langs {
+        let own = if lang.len() > 0 { find(p.tree, child(p.tree, locales, lang), "themeConfig") } else { find(p.tree, locales, "root.themeConfig") }
+        if lang.len() > 0 && own == 0 { own = find(p.tree, child(p.tree, locales, "/$lang/"), "themeConfig") }
+        for one in added {
+            if one.0 == lang && find(p.tree, one.1, "themeConfig") > 0 { own = find(p.tree, one.1, "themeConfig") }
+        }
+        let look = if find(p.tree, own, "sidebar") > 0 || lang.len() > 0 { own } else { theme }
+        let items = vitepress_bars(mut p, look, lang, if find(p.tree, own, "nav") > 0 { own } else { theme })
+        if items.len() == 0 && lang.len() == 0 { items = without_shell(by_folders(p, lang, folder, false)) }
+        if items.len() > 0 { p.navs.push(Nav { lang: lang.clone(), items }) }
+        if lang.len() == 0 { vitepress_look(mut p, theme, own) }
+    }
+    for f in given.files {
+        if !f.path.ends_with(".css") || !f.path.contains(".vitepress/") { continue }
+        let light = css_value(f.text, "--vp-c-brand-1:", 0)
+        if light.len() == 0 || p.color.len() > 0 { continue }
+        p.color = light
+        let dark = bloody.html.find_or_end(f.text, ".dark", 0)
+        if dark < f.text.len() { p.dark = css_value(f.text, "--vp-c-brand-1:", dark) }
+        note(mut p, "The styles in `${f.path}`: the color is in `theme.accent`, and the rest was written for VitePress")
+    }
+    for one in list_at(p.tree, at, "head") {
+        let parts = items_in(p.tree, one)
+        if parts.len() < 2 { continue }
+        let href = text_at(p.tree, parts[1], "href")
+        if text_at(p.tree, parts[1], "rel").contains("icon") && p.favicon.len() == 0 {
+            p.favicon = if p.under.len() > 0 && href.starts_with("${p.under}/") { href[p.under.len()..].clone() } else { href }
+        } else if text_of(p.tree, parts[0]) == "script" {
+            note(mut p, "The scripts in `head`: the setting of the same name takes them as HTML")
+        }
+    }
+    if p.title.len() == 0 { read_package(mut p, given) }
+    p
+}
+
+/// `en-US` as `en`, which is what languages are called here.
+priv fn short_code_of(code: str) -> str { bloody.html.lower(code[0..bloody.html.find_or_end(code, "-", 0)].clone()) }
+
+/// The sidebars at `look`: a list, or one for each folder of addresses. `names` has the header, whose
+/// links say what the folders are called.
+priv fn vitepress_bars(mut p: Plan, look: u64, lang: str, names: u64) -> Vec<Item> {
+    let at = find(p.tree, look, "sidebar")
+    let kind = kind_of(p.tree, at)
+    if kind == .Unread || kind == .Call {
+        not_read(mut p, at, "`sidebar`")
+        return []
+    }
+    let out: Vec<Item> = []
+    if kind == .List {
+        for one in told_list(mut p, look, "sidebar") { vitepress_item(mut p, one, lang, "", true, mut out) }
+        return out
+    }
+    // The same list can stand under several addresses.
+    let seen: Vec<str> = []
+    for bar in items_in(p.tree, at) {
+        let key = p.tree.nodes[bar].key.clone()
+        let base = text_at(p.tree, bar, "base")
+        let inner: Vec<Item> = []
+        for one in told_list(mut p, bar, if kind_of(p.tree, bar) == .Object { "items" } else { "" }) { vitepress_item(mut p, one, lang, base, true, mut inner) }
+        let pages: Vec<u64> = []
+        for one in inner { pages_in(one, mut pages) }
+        if pages.len() == 0 { continue }
+        let mark = "${pages[0]}-${pages.len()}"
+        if seen.contains(mark) { continue }
+        seen.push(mark)
+        // The first link in the header that leads into it has its name.
+        let name = ""
+        for link in list_at(p.tree, names, "nav") {
+            if name.len() == 0 && under_url(p, text_at(p.tree, link, "link"), key, lang) { name = text_at(p.tree, link, "text") }
+            for more in list_at(p.tree, link, "items") {
+                if name.len() == 0 && under_url(p, text_at(p.tree, more, "link"), key, lang) { name = text_at(p.tree, more, "text") }
+            }
+        }
+        if name.len() == 0 {
+            let bare = bare_url(key)
+            name = if bare == "/" { "Docs" } else { bloody.html.title_case(leaf_of(bare)) }
+        }
+        // A single group of that name is the part itself.
+        if inner.len() == 1 && inner[0].sort == .Group { inner = inner[0].items.clone() }
+        out.push(Item { sort: .Folder, text: name, root: "true", items: inner })
+    }
+    if out.len() == 1 { return out[0].items.clone() }
+    out
+}
+
+/// Whether `url` is under the folder of addresses `key`.
+priv fn under_url(p: Plan, url: str, key: str, lang: str) -> bool {
+    if url.len() == 0 || is_outside(url) { return false }
+    let start = bare_url(key)
+    let bare = bare_url(url)
+    let _ = p
+    let _ = lang
+    start != "/" && (bare == start || bare.starts_with("$start/"))
+}
+
+priv fn vitepress_item(mut p: Plan, at: u64, lang: str, base: str, top: bool, mut out: Vec<Item>) {
+    let text = words_in(told(mut p, at, "text"))
+    let link = text_at(p.tree, at, "link")
+    let start = text_at(p.tree, at, "base")
+    if start.len() == 0 { start = base.clone() }
+    let url = if link.len() > 0 && start.len() > 0 && !is_outside(link) { "$start$link" } else { link.clone() }
+    if child(p.tree, at, "items") == 0 {
+        if url.len() == 0 {
+            if text.len() > 0 { out.push(Item { sort: .Label, text }) }
+            return
+        }
+        let item = url_item(p, lang, text, url)
+        if item.page == 0 && !is_outside(url) { missing_page(mut p, at, url) } else { out.push(item) }
+        return
+    }
+    let items: Vec<Item> = []
+    for one in told_list(mut p, at, "items") { vitepress_item(mut p, one, lang, start, false, mut items) }
+    // One that can be closed is a folder, and the others are labels at the top.
+    let folds = child(p.tree, at, "collapsed") > 0
+    let item = Item { sort: if top && !folds { .Group } else { .Folder }, text, items, open: !flag_at(p.tree, at, "collapsed") }
+    if url.len() > 0 { item.page = page_of_url(p, lang, url) }
+    if item.sort == .Group && item.page > 0 {
+        let first = page_item(item.page, "", "")
+        let all: Vec<Item> = [first]
+        all.append_cloned(item.items)
+        item.items = all
+        item.page = 0
+    }
+    if item.items.len() > 0 || item.page > 0 { out.push(item) }
+}
+
+/// Reads the header, the footer and the logo from `theme`, and first from `own`, that of a language.
+priv fn vitepress_look(mut p: Plan, theme: u64, own: u64) {
+    p.logo = text_of_any(p.tree, theme, "logo.light logo.src logo")
+    let title = text_at(p.tree, theme, "siteTitle")
+    if title.len() > 0 { p.title = title }
+    let from = if list_at(p.tree, own, "nav").len() > 0 { own } else { theme }
+    for one in told_list(mut p, from, "nav") {
+        let text = words_in(text_at(p.tree, one, "text"))
+        let items = list_at(p.tree, one, "items")
+        if items.len() == 0 {
+            let url = text_at(p.tree, one, "link")
+            if url.len() > 0 && !has_part(p, text) { add_link(mut p, text, url, "") }
+            continue
+        }
+        let menu = Named { text }
+        for inner in items {
+            let url = text_at(p.tree, inner, "link")
+            if url.len() > 0 { menu.items.push(Named { text: words_in(text_at(p.tree, inner, "text")), url }) }
+            for last in list_at(p.tree, inner, "items") {
+                let to = text_at(p.tree, last, "link")
+                if to.len() > 0 { menu.items.push(Named { text: words_in(text_at(p.tree, last, "text")), url: to }) }
+            }
+        }
+        if menu.items.len() > 0 { p.links.push(menu) }
+    }
+    for one in list_at(p.tree, theme, "socialLinks") {
+        let icon = text_at(p.tree, one, "icon")
+        let url = text_at(p.tree, one, "link")
+        if icon == "github" && p.github.len() == 0 { p.github = repository_of(url) } else { add_link(mut p, bloody.html.title_case(icon), url, icon) }
+    }
+    if p.github.len() == 0 { p.github = repository_of(text_at(p.tree, theme, "editLink.pattern")) }
+    let foot: Vec<str> = []
+    for path in ["footer.message", "footer.copyright"] {
+        let words = words_in(text_at(p.tree, theme, path))
+        if words.len() > 0 { foot.push(words) }
+    }
+    p.footer = joined_with(foot, " ")
+}
+
+/// Whether a part of the site is called `name` already.
+priv fn has_part(p: Plan, name: str) -> bool {
+    for nav in p.navs {
+        for item in nav.items {
+            if item.root.len() > 0 && item.text == name { return true }
+        }
+    }
+    false
+}
+
+/// `path` moved as the pattern `from` and its target `to` say, such as `en/:rest*` and `:rest*`: `:name`
+/// is a part between slashes, and `:name*` is all that is left.
+priv fn rewritten(path: str, from: str, to: str) -> Option<str> {
+    let parts: Vec<str> = path.split("/")
+    let out = to.clone()
+    let i: u64 = 0
+    for sign in from.split("/") {
+        if sign.starts_with(":") && (sign.ends_with("*") || sign.ends_with("(.*)")) {
+            if i >= parts.len() { return .None }
+            let rest: Vec<str> = []
+            for n in i..parts.len() { rest.push(parts[n].clone()) }
+            let name = sign.replace("(.*)", "").replace("*", "")
+            return .Some(out.replace(sign, joined_with(rest, "/")).replace("$name*", joined_with(rest, "/")).replace(name, joined_with(rest, "/")))
+        }
+        if i >= parts.len() { return .None }
+        if sign.starts_with(":") {
+            // `:slug.md` keeps its ending.
+            let end = bloody.html.find_or_end(sign, ".", 0)
+            let tail = sign[end..].clone()
+            if !parts[i].ends_with(tail) { return .None }
+            out = out.replace(sign[0..end], parts[i][0..parts[i].len() - tail.len()])
+        } else if sign != parts[i] {
+            return .None
+        }
+        i += 1
+    }
+    if i == parts.len() { .Some(out) } else { .None }
+}

@@ -2,7 +2,7 @@
 namespace site
 
 /// What the site is about, for search engines and link previews.
-priv const ABOUT: str = "Write about your project in Markdown and publish a static site, with navigation, search and components. Use our UI, or bring your own."
+priv const ABOUT: str = "An open-source static site generator for docs. Write Markdown, and get navigation, search and components. Use our UI, or bring your own."
 
 /// The program that the home page is about, for search engines. The page says each of these to readers too.
 priv const PROGRAM: str = r#"{
@@ -14,19 +14,20 @@ priv const PROGRAM: str = r#"{
     "operatingSystem": "Linux on x86-64, macOS on Apple silicon, Windows in WSL",
     "license": "https://opensource.org/license/mit",
     "isAccessibleForFree": true,
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
     "sameAs": ["https://github.com/madster456/bloody"]
 }"#
 
 /// This site.
 pub fn site() -> bloody.Site {
-    bloody.Site {
+    let whole = bloody.Site {
         title: "Bloody",
         theme: bloody.ui.with(bloody.ui.Options {
             sans: bloody.ui.Face.geist("/fonts/Geist.woff2"),
             mono: bloody.ui.Face.geist_mono("/fonts/GeistMono.woff2"),
         }),
         description: ABOUT.clone(),
-        origin: "https://bloodydocs.com",
+        origin: ORIGIN.clone(),
         // The card other sites show for a link, 1200 by 630.
         image: "/card.png",
         image_alt: "Bloody. The docs framework built on Blood.",
@@ -42,6 +43,13 @@ pub fn site() -> bloody.Site {
             bloody.Link { text: "Components", url: "/docs/ui/components", icon: "grid", on: .Home },
             bloody.Link { text: "API", url: "/docs/api", icon: "code", on: .Home },
             bloody.Link { text: "Showcase", url: "/showcase", icon: "window", on: .Home },
+            bloody.Link { text: "Resources", icon: "folder", on: .Home, items: [
+                bloody.Link { text: "Alternatives", url: "/alternatives", description: "Bloody next to other docs tools" },
+                bloody.Link { text: "Docs generators", url: "/open-source-documentation-generators", description: "How to choose an open-source one" },
+                bloody.Link { text: "Templates", url: "/templates", description: "Start from a site like yours" },
+                bloody.Link { text: "Free tools", url: "/tools", description: "Test your docs, or move them here" },
+                // The footer lists what is here too.
+            ] },
         ],
         footer: "Built with Bloody.",
         // Who comes here for an agent wants to write docs, and that skill says how to read these too.
@@ -50,18 +58,27 @@ pub fn site() -> bloody.Site {
         serve: bloody.Serve { online: true },
         components: site.components(),
         style: "${site.PREVIEW_STYLE}${site.FRAME_STYLE}${site.PALETTES_STYLE}${site.STRESS_STYLE}",
-        routes: [bloody.Route {
-            url: "/",
-            title: "The docs framework built on Blood",
-            description: ABOUT.clone(),
-            render: site.home,
-        }, bloody.Route {
-            url: "/showcase",
-            title: "Showcase",
-            description: "Docs that are made with Bloody.",
-            render: site.showcase_page,
-        }],
+        routes: site.routes(),
     }
+    whole.routes.append_cloned(site.tools_routes())
+    whole
+}
+
+/// Its pages outside the docs.
+priv fn routes() -> Vec<bloody.Route> {
+    let all: Vec<bloody.Route> = [bloody.Route {
+        url: "/",
+        title: "Open-source documentation framework built on Blood",
+        description: ABOUT.clone(),
+        render: site.home,
+    }, bloody.Route {
+        url: "/showcase",
+        title: "Showcase",
+        description: "Docs that are made with Bloody.",
+        render: site.showcase_page,
+    }]
+    all.append_cloned(written_routes())
+    all
 }
 
 pub fn main() -> u8 needs { bloody.System } {
@@ -76,6 +93,8 @@ pub fn main() -> u8 needs { bloody.System } {
     whole.theme.script.push(bloody.ui.in_place(site.PALETTES_SCRIPT))
     whole.theme.script.push(bloody.ui.in_place(site.STRESS_SCRIPT))
     site.add_stress(mut whole)
+    site.add_migrate(mut whole)
+    whole.routes.push(site.templates_route())
     whole.style.push(bloody.reference.STYLE)
     bloody.openapi.add(mut whole, "openapi/shelter.yaml", "(guide)/openapi/shelter", bloody.openapi.Options { icon: "", tags: ["reference"], publish: false })
     bloody.openapi.add(mut whole, "openapi/site.yaml", "(guide)/openapi/this-site", bloody.openapi.Options { per: .Tag, icon: "", playground: true })

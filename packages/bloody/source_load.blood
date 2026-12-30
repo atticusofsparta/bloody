@@ -768,7 +768,7 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
     out.title = meta.title.clone()
     if index_path.len() > 0 && ld.parsed_at.lookup(index_path) is .Some(at) {
         let page = ld.parsed[at].page
-        if out.title.len() == 0 { out.title = page.title.clone() }
+        if out.title.len() == 0 { out.title = short_title(page) }
         if out.icon.len() == 0 { out.icon = page.icon.clone() }
         if out.description.len() == 0 { out.description = page.description.clone() }
     }
@@ -785,7 +785,7 @@ priv fn load_folder(mut ld: Loader, rel: str, around: Place) -> Loaded fails { E
         ld.placed.insert(index_path.clone(), true)
         if add_page(mut ld, index_path, place)? is .Some(at) {
             out.url = ld.pages[at].url.clone()
-            out.index_title = ld.pages[at].title.clone()
+            out.index_title = short_title(ld.pages[at])
             out.index_icon = ld.pages[at].icon.clone()
         }
     }
@@ -927,13 +927,19 @@ priv fn take(mut ld: Loader, key: str, file: str) fails { Error } {
     ld.placed.insert(key.clone(), true)
 }
 
+/// What the sidebar calls `page`: its `short`, for a title that is long there, or its title.
+priv fn short_title(page: Page) -> str {
+    let short = attr_in(page.extra, "short")
+    if short.len() > 0 { short } else { page.title.clone() }
+}
+
 /// Adds the page `key`, or the folder when it ends in `/`, to `nodes`.
 priv fn place_entry(mut ld: Loader, key: str, file: str, place: Place, mut nodes: Vec<Node>) fails { Error } {
     take(mut ld, key, file)?
     if !key.ends_with("/") {
         if add_page(mut ld, key, place)? is .Some(at) {
             let page = ld.pages[at]
-            nodes.push(Node.Page { name: page.title.clone(), url: page.url.clone(), icon: page.icon.clone(), external: false, badge: attr_in(page.extra, "badge") })
+            nodes.push(Node.Page { name: short_title(page), url: page.url.clone(), icon: page.icon.clone(), external: false, badge: attr_in(page.extra, "badge") })
         }
         return
     }
@@ -944,7 +950,7 @@ priv fn place_entry(mut ld: Loader, key: str, file: str, place: Place, mut nodes
         // A folder with an index and nothing else is a page.
         if add_page(mut ld, "$folder/index", place)? is .Some(index) {
             let page = ld.pages[index]
-            nodes.push(Node.Page { name: page.title.clone(), url: page.url.clone(), icon: page.icon.clone(), external: false, badge: attr_in(page.extra, "badge") })
+            nodes.push(Node.Page { name: short_title(page), url: page.url.clone(), icon: page.icon.clone(), external: false, badge: attr_in(page.extra, "badge") })
         }
         return
     }

@@ -12,6 +12,8 @@ usage: bloody <command> [options]
 
 commands:
   new FOLDER  start a site in a new folder
+  migrate FOLDER
+              make a site of docs that were written for another tool, in a new folder
   dev         serve the site and show in the open pages what you save
   build       write the site as static files
   check       look for content errors, broken links and wrong components, and write nothing
@@ -40,8 +42,8 @@ options:
   --mcp            with `hosting`: write the function and not the rules
   --version        show which release this is
 
-`new` and `eject` have options of their own: see `bloody new --help` and `bloody eject --help`.
-Every command but `new` and `serve FOLDER` runs in the folder that holds bloody.json.
+`new`, `migrate` and `eject` have options of their own: see `bloody new --help` and so on. Every
+command but `new`, `migrate` and `serve FOLDER` runs in the folder that holds bloody.json.
 ```
 
 ## In a site written in Blood [#in-blood]
@@ -190,7 +192,21 @@ Writes a site to a folder that is new or empty: `bloody.json`, three pages, a `R
 | Option | What it does |
 |---|---|
 | `--title TEXT` | The site's title. Without it, one is made of the folder's name |
+| `--template NAME` | Starts with the pages of an example in place of those three: `library`, `api` for an HTTP API, `handbook` for a team, or `languages` for a site in more than one. [What they look like](/templates) |
 | `--blood` | Writes a program in Blood in place of `bloody.json`, as [`new.blood`](#newblood) does. It takes the options `--repository` and `--from` of that one |
+
+## migrate
+
+Reads docs that were written for another tool, and writes them as a site into a new folder: `bloody migrate my-docs` writes to `my-docs-bloody`, and
+`bloody migrate my-docs elsewhere` to a folder that you name, which has to be new or empty. It changes nothing in the old folder and needs no network.
+[Move to Bloody](../migrate.md) says what it does for each tool.
+
+| Option | What it does |
+|---|---|
+| `--from TOOL` | The tool, when it is not found out: `fumadocs`, `docusaurus`, `mintlify`, `nextra`, `starlight`, `vitepress`, `mkdocs`, `gitbook` or `markdown` |
+| `--title TEXT` | The site's title, in place of the one it has |
+
+The exit status is `0` also when places are left to do. They are in the `MIGRATION.md` that it writes, and marked in the pages.
 
 ## eject
 

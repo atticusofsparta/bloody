@@ -24,6 +24,8 @@ That needs `wasm-ld` too, which comes with LLVM's linker, `lld`. The other pages
 | `packages/reference` | API pages from Blood code |
 | `packages/openapi` | API pages from an OpenAPI file |
 | `packages/otel` | Traces, metrics and logs of a site at work, for an OpenTelemetry collector |
+| `packages/migrate` | `bloody migrate`: reads the docs of other tools and writes ours. `site/migrate` runs it in the browser |
+| `packages/templates` | The sites that `bloody new --template` starts with |
 | `packages/cli` | `new.blood`, the program that starts a site, and the files it writes |
 | `new.blood` | A copy of `packages/cli/new.blood`, at a short address |
 | `site` | bloodydocs.com: `main.blood`, the home page, its own components |
@@ -68,7 +70,10 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `scripts/reference.sh --check site` | That the captured API files match the code |
 | `python3 scripts/serve-test.py PROGRAM site/out` | `serve` over the network: with callers that are slow, broken or up to no good, with few open files, and alone in an empty system. Needs Python 3 |
 | `node scripts/hosting-test.mjs site/out RULES` | What `hosting` writes for Vercel, Cloudflare Pages and Netlify, with stand-ins for the hosts. With the address of a site in place of both, that site |
+| `scripts/templates.sh FOLDER` | A site of every template, built. `node scripts/template-pictures.mjs FOLDER` takes the pictures on `/templates` from there, and needs Chrome |
+| `node scripts/migrate-test.mjs` | What is behind `/tools/migrate`, which `scripts/migrate.sh` compiles first. With the folder of a project, how long that one takes |
 | `node scripts/search-test.mjs` | The part of search that runs in the browser |
+| `node --test site/functions/tests/*.test.mjs` | The server function behind the tools under `/tools`: which addresses it may ask, its limits, and what it finds. All of it on your own computer |
 | `node scripts/dev-test.mjs http://localhost:3000/docs [<its file>]` | How a running dev server treats slow and idle connections and, with the file of the page, how it tells an open page of edits |
 
 Only the last three need Node.js. One workflow runs on a server: `.github/workflows/program-mac.yml` builds and tries the program for the

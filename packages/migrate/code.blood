@@ -1,0 +1,872 @@
+/// Settings written as JavaScript or TypeScript, read without running them: texts, numbers, lists and
+/// objects, the constants and the files beside them that they name, and what a function answers when
+/// that is written out. Everything else stays a node that says what could not be read. JSON, with
+/// comments or without, is read the same way.
+namespace bloody.migrate
+
+/// A file of code, and where its values are.
+priv struct Module {
+    path: str
+    text: str
+    /// The names stated at the top of the file, and where the value of each starts.
+    names: Vec<(str, u64)>
+    /// The names that come from another file: the name here, its name there and the file. The name there
+    /// is `default` for what the file exports as such.
+    from: Vec<(str, str, str)>
+    /// Where the value starts that the file exports, or the length of its text.
+    out: u64
+    /// Where its lines start.
+    lines: Vec<u64>
+}
+
+/// The files of code that one names, itself first.
+priv struct Modules {
+    all: Vec<Module>
+}
+
+/// A value and where it ends.
+@derive(Copy)
+priv struct Got {
+    node: u64
+    end: u64
+}
+
+priv fn is_name_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_' || b == '$' || b >= 0x80
+}
+
+priv fn is_name_part(b: u8) -> bool { is_name_start(b) || is_digit(b) }
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn is_space(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' || b == '\r' }
+
+/// The byte of `s` at `at`, or 0 after its end.
+priv fn byte_at(s: str, at: u64) -> u8 {
+    if at < s.len() { s.byte(at) } else { 0 }
+}
+
+/// Where the next thing in `s` starts at or after `from`: after spaces, line ends and comments.
+priv fn after_gap(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() {
+        if is_space(s.byte(at)) {
+            at += 1
+        } else if bloody.html.starts_at(s, at, "//") {
+            at = bloody.html.find_or_end(s, "\n", at)
+        } else if bloody.html.starts_at(s, at, "/*") {
+            at = std.num.min(bloody.html.find_or_end(s, "*/", at) + 2, s.len())
+        } else {
+            break
+        }
+    }
+    at
+}
+
+priv fn name_to(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() && is_name_part(s.byte(at)) { at += 1 }
+    at
+}
+
+/// Where the text that opens with the quote at `from` ends, after its last quote. One that is not
+/// closed on its line is an apostrophe, and ends at once.
+priv fn quoted_to(s: str, from: u64) -> u64 {
+    let quote = s.byte(from)
+    let at = from + 1
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '\\' {
+            at += 2
+            continue
+        }
+        if b == quote { return at + 1 }
+        if b == '\n' && quote != '`' { return from + 1 }
+        if quote == '`' && b == '$' && byte_at(s, at + 1) == '{' {
+            at = bracket_to(s, at + 1)
+            continue
+        }
+        at += 1
+    }
+    from + 1
+}
+
+/// Where what opens with the bracket at `from` ends, after the bracket that closes it.
+priv fn bracket_to(s: str, from: u64) -> u64 {
+    let depth: u64 = 0
+    let at = from
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '"' || b == '\'' || b == '`' {
+            at = quoted_to(s, at)
+            continue
+        }
+        if b == '/' && (byte_at(s, at + 1) == '/' || byte_at(s, at + 1) == '*') {
+            // The `//` of an address in the text of an element is no comment.
+            if at > 0 && s.byte(at - 1) == ':' {
+                at += 2
+                continue
+            }
+            at = after_gap(s, at)
+            continue
+        }
+        if b == '(' || b == '[' || b == '{' { depth += 1 }
+        if b == ')' || b == ']' || b == '}' {
+            depth -= 1
+            if depth == 0 { return at + 1 }
+        }
+        at += 1
+    }
+    s.len()
+}
+
+/// Where the expression ends that goes on at `from`: at a comma, a semicolon or a bracket that it did
+/// not open.
+priv fn rest_to(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '"' || b == '\'' || b == '`' {
+            at = quoted_to(s, at)
+        } else if b == '(' || b == '[' || b == '{' {
+            at = bracket_to(s, at)
+        } else if b == ',' || b == ';' || b == ')' || b == ']' || b == '}' {
+            return at
+        } else if b == '/' && (byte_at(s, at + 1) == '/' || byte_at(s, at + 1) == '*') {
+            at = after_gap(s, at)
+        } else {
+            at += 1
+        }
+    }
+    s.len()
+}
+
+/// What the quoted text `text`, quotes included, says.
+priv fn unquoted(text: str) -> str {
+    if text.len() < 2 { return "" }
+    let inner = text[1..text.len() - 1]
+    if !inner.contains("\\") { return inner.clone() }
+    let out = std.bytes.Bytes.with_capacity(inner.len())
+    let i: u64 = 0
+    while i < inner.len() {
+        let b = inner.byte(i)
+        if b != '\\' || i + 1 >= inner.len() {
+            out.push_byte(b)
+            i += 1
+            continue
+        }
+        let c = inner.byte(i + 1)
+        i += 2
+        if c == 'n' {
+            out.push_byte('\n')
+        } else if c == 't' {
+            out.push_byte('\t')
+        } else if c == 'r' || c == '\n' {
+            continue
+        } else if c == 'u' {
+            let braced = byte_at(inner, i) == '{'
+            let from = if braced { i + 1 } else { i }
+            let to = if braced { bloody.html.find_or_end(inner, "}", i) } else { std.num.min(i + 4, inner.len()) }
+            push_char(mut out, hex_value(inner[std.num.min(from, to)..to]))
+            i = if braced { to + 1 } else { to }
+        } else {
+            out.push_byte(c)
+        }
+    }
+    out.to_str() ?? inner.clone()
+}
+
+priv fn hex_value(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..std.num.min(text.len(), 8) {
+        let b = text.byte(i)
+        let d: u8 = if is_digit(b) { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { 0 }
+        n = n * 16 + d.to_u64()
+    }
+    n
+}
+
+/// Appends the character with the number `c`.
+priv fn push_char(mut out: std.bytes.Bytes, c: u64) {
+    if c < 0x80 {
+        out.push_byte(c.to_u8())
+    } else if c < 0x800 {
+        out.push_byte((0xC0 + c / 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    } else if c < 0x10000 {
+        // Half of a pair is no character.
+        if c >= 0xD800 && c < 0xE000 { return }
+        out.push_byte((0xE0 + c / 4096).to_u8())
+        out.push_byte((0x80 + c / 64 % 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    } else if c < 0x110000 {
+        out.push_byte((0xF0 + c / 262144).to_u8())
+        out.push_byte((0x80 + c / 4096 % 64).to_u8())
+        out.push_byte((0x80 + c / 64 % 64).to_u8())
+        out.push_byte((0x80 + c % 64).to_u8())
+    }
+}
+
+/// The line of `m` that `at` is on.
+priv fn line_in(m: Module, at: u64) -> u64 {
+    let low: u64 = 0
+    let high = m.lines.len()
+    while low + 1 < high {
+        let mid = (low + high) / 2
+        if m.lines[mid] <= at { low = mid } else { high = mid }
+    }
+    low + 1
+}
+
+/// Reads where the values of the file `path` are.
+priv fn module_of(path: str, text: str) -> Module {
+    let m = Module { path: path.clone(), text: text.clone(), names: [], from: [], out: text.len(), lines: [0] }
+    for i in 0..text.len() {
+        if text.byte(i) == '\n' { m.lines.push(i + 1) }
+    }
+    let at = after_gap(text, 0)
+    // JSON is one value.
+    if byte_at(text, at) == '{' || byte_at(text, at) == '[' {
+        m.out = at
+        return m
+    }
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '"' || b == '\'' || b == '`' {
+            at = quoted_to(text, at)
+        } else if b == '(' || b == '[' || b == '{' {
+            at = bracket_to(text, at)
+        } else if is_name_start(b) {
+            let end = name_to(text, at)
+            at = read_statement(mut m, text, text[at..end], end)
+        } else {
+            at += 1
+        }
+        at = after_gap(text, at)
+    }
+    m
+}
+
+/// Reads what `word`, which ends at `end`, says at the top of a file. Answers where to go on.
+priv fn read_statement(mut m: Module, text: str, word: str, end: u64) -> u64 {
+    let at = after_gap(text, end)
+    if word == "import" { return read_import(mut m, text, at) }
+    if word == "const" || word == "let" || word == "var" {
+        if byte_at(text, at) == '{' {
+            let close = bracket_to(text, at)
+            let value = after_equals(text, close)
+            let file = required(text, value)
+            if file.len() > 0 { add_names(mut m, text[at + 1..close - 1], file, ":") }
+            return value
+        }
+        let to = name_to(text, at)
+        let value = after_equals(text, to)
+        let file = required(text, value)
+        if file.len() > 0 { m.from.push((text[at..to].clone(), "default", file)) }
+        m.names.push((text[at..to].clone(), value))
+        return value
+    }
+    if word == "function" {
+        let to = name_to(text, at)
+        m.names.push((text[at..to].clone(), end - word.len()))
+        let open = bloody.html.find_or_end(text, "(", to)
+        let body = bloody.html.find_or_end(text, "{", bracket_to(text, open))
+        return if body < text.len() { bracket_to(text, body) } else { body }
+    }
+    if word == "export" {
+        let to = name_to(text, at)
+        if text[at..to] == "default" {
+            m.out = after_gap(text, to)
+            return if bloody.html.starts_at(text, m.out, "function") || bloody.html.starts_at(text, m.out, "async") { rest_to(text, m.out) } else { m.out }
+        }
+        return at
+    }
+    if word == "module" && bloody.html.starts_at(text, end, ".exports") {
+        let after = after_gap(text, end + 8)
+        if byte_at(text, after) == '=' && byte_at(text, after + 1) != '=' { m.out = after_gap(text, after + 1) }
+        return end + 8
+    }
+    end
+}
+
+/// Where the value starts after the `=` that follows `from`, past the type before it.
+priv fn after_equals(text: str, from: u64) -> u64 {
+    let at = from
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '=' && byte_at(text, at + 1) != '>' { return after_gap(text, at + 1) }
+        if b == ';' { return at }
+        at = if b == '{' || b == '(' || b == '[' { bracket_to(text, at) } else if b == '"' || b == '\'' { quoted_to(text, at) } else { at + 1 }
+    }
+    text.len()
+}
+
+/// The file in `require('file')` at `at`, or empty.
+priv fn required(text: str, at: u64) -> str {
+    let from = if bloody.html.starts_at(text, at, "await import(") { at + 13 } else if bloody.html.starts_at(text, at, "require(") { at + 8 } else { return "" }
+    let quote = after_gap(text, from)
+    if byte_at(text, quote) != '"' && byte_at(text, quote) != '\'' { return "" }
+    unquoted(text[quote..quoted_to(text, quote)].clone())
+}
+
+/// Adds the names in `list`, such as `a, b as c`, which come from `file`. `renames` stands between a
+/// name there and the one it has here.
+priv fn add_names(mut m: Module, list: str, file: str, renames: str) {
+    for part in list.split(",") {
+        let one = part.trim()
+        let bare = if one.starts_with("type ") { one[5..].trim() } else { one }
+        if bare.len() == 0 { continue }
+        let at = bloody.html.find_or_end(bare, renames, 0)
+        let there = bare[0..at].trim()
+        let here = if at < bare.len() { bare[at + renames.len()..].trim() } else { there }
+        m.from.push((here.clone(), there.clone(), file.clone()))
+    }
+}
+
+/// Reads `X, { a, b as c } from 'file'` or `* as x from 'file'` at `at`. Answers where it ends.
+priv fn read_import(mut m: Module, text: str, from: u64) -> u64 {
+    let at = from
+    if bloody.html.starts_at(text, at, "type ") { at = after_gap(text, at + 5) }
+    let start = at
+    while at < text.len() && text.byte(at) != '"' && text.byte(at) != '\'' && text.byte(at) != ';' { at += 1 }
+    if at >= text.len() || text.byte(at) == ';' { return at }
+    let end = quoted_to(text, at)
+    let file = unquoted(text[at..end].clone())
+    let words = text[start..at].trim()
+    if !words.ends_with("from") { return end }
+    let what = words[0..words.len() - 4].trim()
+    let open = bloody.html.find_or_end(what, "{", 0)
+    if open < what.len() { add_names(mut m, what[open + 1..bloody.html.find_or_end(what, "}", open)], file, " as ") }
+    let first = what[0..open].trim()
+    let name = first[0..bloody.html.find_or_end(first, ",", 0)].trim()
+    if name.starts_with("*") {
+        let to = bloody.html.find_or_end(name, " as ", 0)
+        if to < name.len() { m.from.push((name[to + 4..].trim().clone(), "*", file)) }
+    } else if name.len() > 0 {
+        m.from.push((name.clone(), "default", file))
+    }
+    end
+}
+
+/// Reads the file of code `path` and those it takes values from, which are among `given`.
+priv fn read_modules(given: Given, path: str) -> Modules {
+    let mods = Modules { all: [] }
+    let waiting: Vec<str> = [path.clone()]
+    let at: u64 = 0
+    while at < waiting.len() && at < 40 {
+        let file = waiting[at].clone()
+        at += 1
+        if given.text(file) is .Some(text) {
+            let m = module_of(file, text)
+            for one in mut m.from {
+                let there = code_file(given, folder_of(file), one.2)
+                one.2 = there.clone()
+                if there.len() > 0 && !waiting.contains(there) { waiting.push(there) }
+            }
+            mods.all.push(m)
+        }
+    }
+    mods
+}
+
+/// The file of code that `name` stands for in one of the folder `folder`, or empty.
+priv fn code_file(given: Given, folder: str, name: str) -> str {
+    if !name.starts_with(".") { return "" }
+    let path = joined(folder, name)
+    for ending in ["", ".js", ".ts", ".mjs", ".mts", ".cjs", ".cts", ".tsx", ".jsx", ".json", "/index.js", "/index.ts", "/index.mjs", "/index.mts"] {
+        let file = "$path$ending"
+        if given.has(file) { return file }
+    }
+    ""
+}
+
+/// The value that the file `path` exports, or `0`.
+priv fn read_code(mut t: Tree, given: Given, path: str) -> u64 {
+    let mods = read_modules(given, path)
+    if mods.all.len() == 0 { return 0 }
+    exported(mut t, mods, 0, 0)
+}
+
+/// The value of `name` at the top of the file `path`, or `0`.
+priv fn read_named(mut t: Tree, given: Given, path: str, name: str) -> u64 {
+    let mods = read_modules(given, path)
+    if mods.all.len() == 0 { return 0 }
+    named_value(mut t, mods, 0, name, 0)
+}
+
+/// Every call of the function `name` in the file `path`, wherever it stands.
+priv fn read_calls(mut t: Tree, given: Given, path: str, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let mods = read_modules(given, path)
+    if mods.all.len() == 0 { return out }
+    let text = mods.all[0].text.clone()
+    let at = bloody.html.find_or_end(text, "$name(", 0)
+    while at < text.len() {
+        if at == 0 || !is_name_part(text.byte(at - 1)) {
+            let node = expression(mut t, mods, 0, at, 1).node
+            if kind_of(t, node) == .Call { out.push(node) }
+        }
+        at = bloody.html.find_or_end(text, "$name(", at + 1)
+    }
+    out
+}
+
+/// The value that the module `m` exports, or `0`.
+priv fn exported(mut t: Tree, mods: Modules, m: u64, depth: u64) -> u64 {
+    let at = mods.all[m].out
+    if at >= mods.all[m].text.len() { return 0 }
+    expression(mut t, mods, m, at, depth + 1).node
+}
+
+/// The value of `name` in the module `m`, or `0` when nothing there has that name.
+priv fn named_value(mut t: Tree, mods: Modules, m: u64, name: str, depth: u64) -> u64 {
+    if depth > DEEPEST { return 0 }
+    for one in mods.all[m].from {
+        if one.0 != name { continue }
+        for i in 0..mods.all.len() {
+            if mods.all[i].path != one.2 { continue }
+            if one.1 == "default" { return exported(mut t, mods, i, depth) }
+            if one.1 == "*" {
+                let all = add(mut t, .Object, "", 0, 0)
+                for given in mods.all[i].names {
+                    let value = expression(mut t, mods, i, given.1, depth + 1).node
+                    put(mut t, all, given.0, value)
+                }
+                return all
+            }
+            return named_value(mut t, mods, i, one.1, depth + 1)
+        }
+        return 0
+    }
+    for one in mods.all[m].names {
+        if one.0 == name { return expression(mut t, mods, m, one.1, depth + 1).node }
+    }
+    0
+}
+
+/// A node that says that the code from `from` to `to` was not read.
+priv fn unread(mut t: Tree, m: Module, from: u64, to: u64) -> u64 {
+    let file = file_in(mut t, m.path)
+    add(mut t, .Unread, bloody.html.squash(m.text[from..std.num.max(from, to)]), file, line_in(m, from))
+}
+
+/// Reads the expression at `from` in the module `m`.
+priv fn expression(mut t: Tree, mods: Modules, m: u64, from: u64, depth: u64) -> Got {
+    let s: view str = mods.all[m].text
+    let start = after_gap(s, from)
+    if depth > DEEPEST { return Got { node: unread(mut t, mods.all[m], start, rest_to(s, start)), end: rest_to(s, start) } }
+    let got = operand(mut t, mods, m, start, depth)
+    while true {
+        let at = after_gap(s, got.end)
+        let b = byte_at(s, at)
+        let next = byte_at(s, at + 1)
+        if b == '+' && next != '+' && next != '=' {
+            let right = operand(mut t, mods, m, after_gap(s, at + 1), depth + 1)
+            let joined = is_leaf(t, got.node) && is_leaf(t, right.node)
+            if joined {
+                t.nodes[got.node].kind = .Text
+                let more = t.nodes[right.node].text.clone()
+                t.nodes[got.node].text.push(more)
+                got.end = right.end
+                continue
+            }
+            return Got { node: unread(mut t, mods.all[m], start, right.end), end: right.end }
+        }
+        if (b == '|' && next == '|') || (b == '?' && next == '?') {
+            let right = expression(mut t, mods, m, at + 2, depth + 1)
+            let kind = kind_of(t, got.node)
+            let empty = kind == .Unread || kind == .Null || kind == .Nothing || (kind == .Text && t.nodes[got.node].text.len() == 0) || (kind == .Flag && t.nodes[got.node].text == "false")
+            return Got { node: if empty { right.node } else { got.node }, end: right.end }
+        }
+        if (b == '&' && next == '&') || (b == '?' && next != '.') {
+            let kind = kind_of(t, got.node)
+            let on = kind == .Flag && t.nodes[got.node].text == "true"
+            let off = kind == .Null || (kind == .Flag && !on)
+            let first = expression(mut t, mods, m, if b == '&' { at + 2 } else { at + 1 }, depth + 1)
+            if b == '&' {
+                if on || off { return Got { node: if on { first.node } else { got.node }, end: first.end } }
+                return Got { node: unread(mut t, mods.all[m], start, first.end), end: first.end }
+            }
+            let colon = after_gap(s, first.end)
+            if byte_at(s, colon) != ':' { return first }
+            let second = expression(mut t, mods, m, colon + 1, depth + 1)
+            if on || off { return Got { node: if on { first.node } else { second.node }, end: second.end } }
+            return Got { node: unread(mut t, mods.all[m], start, second.end), end: second.end }
+        }
+        let word = s[at..name_to(s, at)]
+        if word == "as" || word == "satisfies" { return Got { node: got.node, end: rest_to(s, at) } }
+        if b == '!' && next != '=' {
+            got.end = at + 1
+            continue
+        }
+        if b == '=' || b == '!' || b == '<' || b == '>' || b == '-' || b == '*' || b == '%' || b == '&' || b == '|' {
+            // Something is compared or counted.
+            let end = at
+            while end < s.len() && (s.byte(end) == '=' || s.byte(end) == '!' || s.byte(end) == '<' || s.byte(end) == '>' || s.byte(end) == '-' || s.byte(end) == '*' || s.byte(end) == '%' || s.byte(end) == '&' || s.byte(end) == '|') { end += 1 }
+            let right = operand(mut t, mods, m, after_gap(s, end), depth + 1)
+            got = Got { node: unread(mut t, mods.all[m], start, right.end), end: std.num.max(right.end, end) }
+            continue
+        }
+        break
+    }
+    got
+}
+
+priv fn is_leaf(t: Tree, at: u64) -> bool { t.nodes[at].kind == .Text || t.nodes[at].kind == .Number }
+
+/// Reads the value at `at`, with what is taken from it and called on it.
+priv fn operand(mut t: Tree, mods: Modules, m: u64, at: u64, depth: u64) -> Got {
+    let s: view str = mods.all[m].text
+    let file = file_in(mut t, mods.all[m].path)
+    let line = line_in(mods.all[m], at)
+    let b = byte_at(s, at)
+    if at >= s.len() { return Got { node: 0, end: at } }
+    let got = Got { node: 0, end: at }
+    if b == '"' || b == '\'' {
+        let end = quoted_to(s, at)
+        got = Got { node: add(mut t, .Text, unquoted(s[at..end].clone()), file, line), end }
+    } else if b == '`' {
+        got = template(mut t, mods, m, at, depth)
+    } else if is_digit(b) || ((b == '-' || b == '.') && is_digit(byte_at(s, at + 1))) {
+        let end = at + 1
+        while end < s.len() && (is_name_part(s.byte(end)) || s.byte(end) == '.') { end += 1 }
+        return Got { node: add(mut t, .Number, s[at..end].clone().replace("_", ""), file, line), end }
+    } else if b == '[' {
+        got = list(mut t, mods, m, at, depth)
+    } else if b == '{' {
+        got = object(mut t, mods, m, at, depth)
+    } else if b == '(' {
+        let close = bracket_to(s, at)
+        if arrow_after(s, close) > 0 { return function(mut t, mods, m, at, close, depth) }
+        got = Got { node: expression(mut t, mods, m, at + 1, depth + 1).node, end: close }
+    } else if b == '<' {
+        let end = element_to(s, at)
+        return Got { node: add(mut t, .Markup, s[at..end].clone(), file, line), end }
+    } else if b == '!' {
+        let inner = operand(mut t, mods, m, after_gap(s, at + 1), depth + 1)
+        if kind_of(t, inner.node) == .Flag {
+            let on = t.nodes[inner.node].text == "true"
+            return Got { node: add(mut t, .Flag, if on { "false" } else { "true" }, file, line), end: inner.end }
+        }
+        return Got { node: unread(mut t, mods.all[m], at, inner.end), end: inner.end }
+    } else if b == '/' {
+        // A pattern.
+        let end = at + 1
+        while end < s.len() && s.byte(end) != '/' && s.byte(end) != '\n' { end += if s.byte(end) == '\\' { 2 } else { 1 } }
+        end = name_to(s, end + 1)
+        return Got { node: unread(mut t, mods.all[m], at, std.num.min(end, s.len())), end: std.num.min(end, s.len()) }
+    } else if is_name_start(b) {
+        let end = name_to(s, at)
+        let word = s[at..end].clone()
+        match word {
+            "true" | "false" => return Got { node: add(mut t, .Flag, word, file, line), end }
+            "null" | "undefined" => return Got { node: add(mut t, .Null, "", file, line), end }
+            "await" | "new" | "typeof" | "async" => {
+                let after = after_gap(s, end)
+                if word == "async" && byte_at(s, after) == '(' { return function(mut t, mods, m, after, bracket_to(s, after), depth) }
+                return operand(mut t, mods, m, after, depth + 1)
+            }
+            "function" => {
+                let open = bloody.html.find_or_end(s, "(", end)
+                return function(mut t, mods, m, open, bracket_to(s, open), depth)
+            }
+            _ => ()
+        }
+        if arrow_after(s, end) > 0 { return function(mut t, mods, m, at, end, depth) }
+        // The end of `require('./x')` is the value of that file.
+        let node: u64 = 0
+        if word == "require" && byte_at(s, end) == '(' {
+            let name = required(s, at)
+            let close = bracket_to(s, end)
+            for i in 0..mods.all.len() {
+                if name.len() > 0 && name.starts_with(".") && same_file(mods.all[i].path, joined(folder_of(mods.all[m].path), name)) { node = exported(mut t, mods, i, depth + 1) }
+            }
+            if node == 0 {
+                node = add(mut t, .Call, "require", file, line)
+                let arg = add(mut t, .Text, name, file, line)
+                put(mut t, node, "", arg)
+            }
+            got = Got { node, end: close }
+        } else {
+            node = named_value(mut t, mods, m, word, depth + 1)
+            if node > 0 { node = copy_of(mut t, node) }
+            got = Got { node, end }
+            if node == 0 { got = outside(mut t, mods, m, at, end, depth) }
+        }
+    } else {
+        let end = rest_to(s, at + 1)
+        return Got { node: unread(mut t, mods.all[m], at, end), end }
+    }
+    taken(mut t, mods, m, at, got, depth)
+}
+
+/// Whether `path` is `name`, which may lack its ending.
+priv fn same_file(path: str, name: str) -> bool {
+    path == name || (path.starts_with(name) && (path[name.len()..].starts_with(".") || path[name.len()..].starts_with("/index.")))
+}
+
+/// Reads a name that nothing here has: `defineConfig(...)` is a call, and `process.env.X` is not read.
+priv fn outside(mut t: Tree, mods: Modules, m: u64, at: u64, from: u64, depth: u64) -> Got {
+    let s: view str = mods.all[m].text
+    let end = from
+    while end < s.len() {
+        if s.byte(end) == '.' && is_name_start(byte_at(s, end + 1)) {
+            end = name_to(s, end + 1)
+        } else if s.byte(end) == '?' && byte_at(s, end + 1) == '.' && is_name_start(byte_at(s, end + 2)) {
+            end = name_to(s, end + 2)
+        } else {
+            break
+        }
+    }
+    // What its types are called stands between the name and the bracket.
+    let open = end
+    if byte_at(s, open) == '<' {
+        let close = bloody.html.find_or_end(s, ">(", open)
+        if close < s.len() && close < open + 200 { open = close + 1 }
+    }
+    if byte_at(s, open) != '(' { return Got { node: unread(mut t, mods.all[m], at, end), end } }
+    let name = s[at..end].clone()
+    // What is worked out from a list that is not here cannot be read.
+    if name.contains(".") && one_of(name[(name.rfind(".") ?? 0) + 1..], "map filter flatMap reduce sort join split slice replace find") {
+        let close = bracket_to(s, open)
+        return Got { node: unread(mut t, mods.all[m], at, close), end: close }
+    }
+    call(mut t, mods, m, name, open, line_in(mods.all[m], at), depth)
+}
+
+/// Reads the call of `name` whose arguments open at `open`.
+priv fn call(mut t: Tree, mods: Modules, m: u64, name: str, open: u64, line: u64, depth: u64) -> Got {
+    let file = file_in(mut t, mods.all[m].path)
+    let node = add(mut t, .Call, name, file, line)
+    let end = arguments(mut t, mods, m, node, open, ')', depth)
+    Got { node, end }
+}
+
+/// Adds what stands between the bracket at `open` and `close` to `node`, and answers where that ends.
+priv fn arguments(mut t: Tree, mods: Modules, m: u64, node: u64, open: u64, close: u8, depth: u64) -> u64 {
+    let s: view str = mods.all[m].text
+    let at = after_gap(s, open + 1)
+    while at < s.len() && s.byte(at) != close {
+        if s.byte(at) == ',' {
+            at = after_gap(s, at + 1)
+            continue
+        }
+        let spread = bloody.html.starts_at(s, at, "...")
+        let from = if spread { at + 3 } else { at }
+        let got = expression(mut t, mods, m, from, depth + 1)
+        if spread && kind_of(t, got.node) == .List {
+            for item in items_in(t, got.node) {
+                let one = copy_of(mut t, item)
+                put(mut t, node, "", one)
+            }
+        } else {
+            put(mut t, node, "", got.node)
+        }
+        let next = after_gap(s, got.end)
+        // What is there besides is part of an expression that was not understood.
+        if next < s.len() && s.byte(next) != ',' && s.byte(next) != close { next = rest_to(s, std.num.max(next, at + 1)) }
+        if next < s.len() && (s.byte(next) == ')' || s.byte(next) == ']' || s.byte(next) == '}') && s.byte(next) != close { return next + 1 }
+        if next < s.len() && s.byte(next) == ';' { return next }
+        at = next
+    }
+    std.num.min(at + 1, s.len())
+}
+
+priv fn list(mut t: Tree, mods: Modules, m: u64, at: u64, depth: u64) -> Got {
+    let file = file_in(mut t, mods.all[m].path)
+    let node = add(mut t, .List, "", file, line_in(mods.all[m], at))
+    let end = arguments(mut t, mods, m, node, at, ']', depth)
+    Got { node, end }
+}
+
+priv fn object(mut t: Tree, mods: Modules, m: u64, open: u64, depth: u64) -> Got {
+    let s: view str = mods.all[m].text
+    let file = file_in(mut t, mods.all[m].path)
+    let node = add(mut t, .Object, "", file, line_in(mods.all[m], open))
+    let at = after_gap(s, open + 1)
+    while at < s.len() && s.byte(at) != '}' {
+        let b = s.byte(at)
+        if b == ',' {
+            at = after_gap(s, at + 1)
+            continue
+        }
+        let start = at
+        if bloody.html.starts_at(s, at, "...") {
+            let got = expression(mut t, mods, m, at + 3, depth + 1)
+            if kind_of(t, got.node) == .Object {
+                for item in items_in(t, got.node) {
+                    let key = t.nodes[item].key.clone()
+                    let one = copy_of(mut t, item)
+                    put(mut t, node, key, one)
+                }
+            } else if kind_of(t, got.node) != .Null {
+                let one = unread(mut t, mods.all[m], start, got.end)
+                put(mut t, node, "...", one)
+            }
+            at = after_gap(s, std.num.max(got.end, start + 3))
+            continue
+        }
+        let key = ""
+        let end = at
+        if b == '"' || b == '\'' {
+            end = quoted_to(s, at)
+            key = unquoted(s[at..end].clone())
+        } else if b == '[' {
+            end = bracket_to(s, at)
+            let name = expression(mut t, mods, m, at + 1, depth + 1).node
+            key = text_of(t, name)
+        } else {
+            end = name_to(s, at)
+            key = s[at..end].clone()
+        }
+        if end == at {
+            // Not an object after all.
+            return Got { node, end: bracket_to(s, open) }
+        }
+        let colon = after_gap(s, end)
+        if (key == "async" || key == "get" || key == "set") && is_name_start(byte_at(s, colon)) {
+            end = name_to(s, colon)
+            key = s[colon..end].clone()
+            colon = after_gap(s, end)
+        }
+        let next = byte_at(s, colon)
+        if next == ':' {
+            let got = expression(mut t, mods, m, colon + 1, depth + 1)
+            let value = if got.node == 0 { unread(mut t, mods.all[m], colon + 1, rest_to(s, colon + 1)) } else { got.node }
+            t.nodes[value].line = line_in(mods.all[m], start)
+            put(mut t, node, key, value)
+            at = after_gap(s, got.end)
+            if at < s.len() && s.byte(at) != ',' && s.byte(at) != '}' { at = rest_to(s, std.num.max(at, colon + 1)) }
+        } else if next == '(' {
+            let got = function(mut t, mods, m, colon, bracket_to(s, colon), depth)
+            put(mut t, node, key, got.node)
+            at = after_gap(s, got.end)
+        } else {
+            let value = named_value(mut t, mods, m, key, depth + 1)
+            let one = if value > 0 { copy_of(mut t, value) } else { unread(mut t, mods.all[m], start, end) }
+            put(mut t, node, key, one)
+            at = colon
+        }
+        if at < s.len() && (s.byte(at) == ')' || s.byte(at) == ']' || s.byte(at) == ';') { return Got { node, end: at } }
+    }
+    Got { node, end: std.num.min(at + 1, s.len()) }
+}
+
+/// Reads the text between backticks at `at`, with the values in it that can be read.
+priv fn template(mut t: Tree, mods: Modules, m: u64, from: u64, depth: u64) -> Got {
+    let s: view str = mods.all[m].text
+    let end = quoted_to(s, from)
+    let file = file_in(mut t, mods.all[m].path)
+    let line = line_in(mods.all[m], from)
+    let text = ""
+    let at = from + 1
+    while at + 1 < end {
+        let open = std.num.min(bloody.html.find_or_end(s, "$${", at), end - 1)
+        text.push(unquoted("`${s[at..open]}`"))
+        if open + 1 >= end { break }
+        let got = expression(mut t, mods, m, open + 2, depth + 1)
+        if !is_leaf(t, got.node) { return Got { node: unread(mut t, mods.all[m], from, end), end } }
+        text.push(t.nodes[got.node].text)
+        at = bracket_to(s, open + 1)
+    }
+    Got { node: add(mut t, .Text, text, file, line), end }
+}
+
+/// Where the body of an arrow function starts when `=>` comes after `from`, or 0.
+priv fn arrow_after(s: str, from: u64) -> u64 {
+    let at = after_gap(s, from)
+    if byte_at(s, at) == ':' {
+        // The type it answers.
+        let to = bloody.html.find_or_end(s, "=>", at)
+        if to >= s.len() || s[at..to].contains(",") || s[at..to].contains("\n") || s[at..to].contains("?") || s[at..to].contains("'") { return 0 }
+        return after_gap(s, to + 2)
+    }
+    if bloody.html.starts_at(s, at, "=>") { after_gap(s, at + 2) } else { 0 }
+}
+
+/// Reads what the function answers whose parameters stand from `from` to `to`.
+priv fn function(mut t: Tree, mods: Modules, m: u64, from: u64, to: u64, depth: u64) -> Got {
+    let s: view str = mods.all[m].text
+    let arrow = arrow_after(s, to)
+    let body = if arrow > 0 { arrow } else { bloody.html.find_or_end(s, "{", to) }
+    if byte_at(s, body) != '{' {
+        let got = expression(mut t, mods, m, body, depth + 1)
+        return got
+    }
+    let end = bracket_to(s, body)
+    let at = body + 1
+    while at < end {
+        let b = s.byte(at)
+        if b == '"' || b == '\'' || b == '`' {
+            at = quoted_to(s, at)
+        } else if b == '{' || b == '(' || b == '[' {
+            at = bracket_to(s, at)
+        } else if is_name_start(b) {
+            let stop = name_to(s, at)
+            if s[at..stop] == "return" { return Got { node: expression(mut t, mods, m, stop, depth + 1).node, end } }
+            at = stop
+        } else {
+            at += 1
+        }
+        at = after_gap(s, at)
+    }
+    Got { node: unread(mut t, mods.all[m], from, to), end }
+}
+
+/// Reads `.name`, `['name']` and `(...)` after the value `got`.
+priv fn taken(mut t: Tree, mods: Modules, m: u64, start: u64, given: Got, depth: u64) -> Got {
+    let s: view str = mods.all[m].text
+    let got = given
+    while true {
+        let at = after_gap(s, got.end)
+        let b = byte_at(s, at)
+        let next = byte_at(s, at + 1)
+        if b == '(' && got.end == at {
+            // Called again, as `nextra({ ... })({ ... })`, or a function that was read is.
+            let node = got.node
+            if kind_of(t, node) == .Call {
+                let end = arguments(mut t, mods, m, node, at, ')', depth)
+                got = Got { node, end }
+            } else {
+                got = Got { node, end: bracket_to(s, at) }
+            }
+            continue
+        }
+        let dot = (b == '.' && next != '.') || (b == '?' && next == '.')
+        if !dot && !(b == '[' && got.end == at) { return got }
+        let from = if b == '?' { at + 2 } else if b == '.' { at + 1 } else { at }
+        if byte_at(s, from) == '[' {
+            let key = expression(mut t, mods, m, from + 1, depth + 1).node
+            let name = text_of(t, key)
+            let found = child(t, got.node, name)
+            let end = bracket_to(s, from)
+            got = Got { node: if found > 0 { copy_of(mut t, found) } else { unread(mut t, mods.all[m], start, end) }, end }
+            continue
+        }
+        let to = name_to(s, from)
+        let name = s[from..to]
+        if byte_at(s, to) == '(' {
+            let end = bracket_to(s, to)
+            if name == "filter" && s[to..end].contains("Boolean") {
+                got.end = end
+            } else if name == "concat" && kind_of(t, got.node) == .List {
+                got.end = arguments(mut t, mods, m, got.node, to, ')', depth)
+            } else if name == "trim" || name == "toString" {
+                got.end = end
+            } else if kind_of(t, got.node) == .Call {
+                // `z.object(...).optional()`.
+                got.end = end
+            } else {
+                got = Got { node: unread(mut t, mods.all[m], start, end), end }
+            }
+            continue
+        }
+        let found = child(t, got.node, name)
+        if found == 0 && name == "default" {
+            got.end = to
+            continue
+        }
+        got = Got { node: if found > 0 { copy_of(mut t, found) } else { unread(mut t, mods.all[m], start, to) }, end: to }
+    }
+    got
+}

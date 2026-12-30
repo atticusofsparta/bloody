@@ -1,0 +1,699 @@
+namespace bloody.migrate
+
+priv fn moved(tool: Tool, text: str) -> str {
+    page("page.mdx", text, tool).text
+}
+
+test "callouts, tabs and steps of Fumadocs" {
+    let out = moved(.Fumadocs, r##"---
+title: Install
+description: Get it
+icon: Rocket
+---
+
+import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+
+## Hello & welcome
+
+<Callout type="warn" title="Careful">
+  This **moves** files. See [the CLI](/docs/cli).
+</Callout>
+
+<Callout>No title.</Callout>
+
+<Tabs groupId="os" items={['Mac', 'Linux']} defaultIndex={1}>
+  <Tab value="Mac">
+    ```bash title="x.sh"
+    brew install tidy
+    ```
+  </Tab>
+  <Tab value="Linux">Use `apt`.</Tab>
+</Tabs>
+
+<Steps>
+  <Step>
+    ### First
+
+    Do it.
+  </Step>
+  <Step>
+    ### Second
+
+    1. One
+
+       <Callout type="error">Inside a list.</Callout>
+  </Step>
+</Steps>
+
+Press <kbd>Ctrl</kbd> and {"braces"} {/* a note */} here.
+"##)
+    assert out == r##"---
+title: Install
+description: Get it
+icon: rocket
+---
+
+## Hello & welcome [#hello--welcome]
+
+:::warning[Careful]
+This **moves** files. See [the CLI](/docs/cli).
+:::
+
+:::note{notitle}
+No title.
+:::
+
+:::tabs{group=os default=Linux}
+::tab[Mac]
+
+```bash title="x.sh"
+brew install tidy
+```
+
+::tab[Linux]
+
+Use `apt`.
+
+:::
+
+:::steps
+### First
+
+Do it.
+
+### Second
+
+1. One
+
+   :::danger{notitle}
+   Inside a list.
+   :::
+:::
+
+Press :kbd[Ctrl] and braces <!-- a note --> here.
+"##
+}
+
+test "cards, accordions, files and types" {
+    let out = moved(.Fumadocs, r##"<Cards>
+  <Card title="Install" href="/docs/install" icon={<Rocket />}>
+    Get it.
+  </Card>
+  <Card title="Learn" href="https://x.y" description="More" />
+</Cards>
+
+<Accordions type="single">
+  <Accordion title="Is it free?" id="free">Yes.</Accordion>
+  <Accordion title="Why?">
+    Because.
+  </Accordion>
+</Accordions>
+
+<Files>
+  <Folder name="app" defaultOpen>
+    <File name="page.tsx" />
+  </Folder>
+  <File name="package.json" />
+</Files>
+
+<TypeTable
+  type={{
+    name: { type: 'string', description: 'Its name.', required: true },
+    size: { type: 'number', default: '3' },
+  }}
+/>
+"##)
+    assert out == r##":::cards
+::card[Install](/docs/install){icon=rocket}
+Get it.
+
+::card[Learn](https://x.y)
+More
+:::
+
+:::accordion{single}
+::item[Is it free?]{#free}
+
+Yes.
+
+::item[Why?]
+
+Because.
+:::
+
+:::files
+app/
+  page.tsx
+package.json
+:::
+
+:::fields
+/// Its name.
+name: string
+
+size: number = 3
+:::
+"##
+}
+
+test "Docusaurus: colons, tabs, comments in code, heading ids and imports" {
+    let made = page("intro.md", r##"---
+id: intro
+sidebar_position: 2
+---
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+import Chart from '@site/src/components/Chart';
+
+export const version = '2.0';
+
+# Welcome to Tidy
+
+:::note[Read **this**]
+Version {version}.
+
+:::tip
+Nested.
+:::
+
+:::
+
+::::danger Look out
+Text
+::::
+
+<Tabs groupId="os" defaultValue="win" values={[{label: 'macOS', value: 'mac'}, {label: 'Windows', value: 'win'}]}>
+<TabItem value="mac">
+
+Mac
+
+</TabItem>
+<TabItem value="win">Win</TabItem>
+</Tabs>
+
+## Custom {#my-id}
+
+```js title="a.js" {1} showLineNumbers
+const a = 1
+// highlight-next-line
+const b = 2
+```
+
+<Chart data={[1, 2]} />
+
+<details>
+  <summary>More</summary>
+
+  Hidden.
+</details>
+"##, .Docusaurus)
+    assert made.text == r##"---
+title: Welcome to Tidy
+---
+
+:::note[Read **this**]
+Version 2.0.
+
+:::tip
+Nested.
+:::
+:::
+
+:::danger[Look out]
+Text
+:::
+
+:::tabs{group=os default=Windows}
+::tab[macOS]
+
+Mac
+
+::tab[Windows]
+
+Win
+
+:::
+
+## Custom [#my-id]
+
+```js title="a.js" {1,2} lineNumbers
+const a = 1
+const b = 2
+```
+
+:::warning[Not moved: `<Chart>`]
+```jsx
+<Chart data={[1, 2]} />
+```
+:::
+
+:::details[More]
+
+Hidden.
+:::
+"##
+    assert made.left.len() == 1
+    assert made.left[0].line == 43 && made.left[0].to_line == 35
+    assert made.left[0].what.contains("`<Chart>`")
+}
+
+test "Mintlify: groups of code, fields, frames and titles in the marks" {
+    let out = moved(.Mintlify, r##"---
+title: "Quickstart"
+sidebarTitle: "Start"
+---
+
+<CodeGroup>
+```js app.js {1}
+run()
+```
+
+```bash npm
+npm i x
+```
+</CodeGroup>
+
+<ParamField path="id" type="string" required>
+  The id.
+</ParamField>
+<ParamField query="limit" type="number" default="10">
+  How many.
+</ParamField>
+
+<Frame caption="The window">
+  <img src="/images/a.png" alt="A" width="300" />
+</Frame>
+
+<CardGroup cols={2}>
+  <Card title="One" icon="bolt" href="/one">Text</Card>
+</CardGroup>
+
+A <Tooltip tip="Says what">word</Tooltip>.
+"##)
+    assert out == r##"---
+title: Quickstart
+---
+
+```js tab="app.js" {1}
+run()
+```
+
+```bash tab="npm"
+npm i x
+```
+
+:::fields
+/// The id.
+id: string
+
+/// In the query. How many.
+limit: number = 10
+:::
+
+![A](/images/a.png "The window"){width=300}
+
+:::cards{cols=2}
+::card[One](/one){icon=zap}
+Text
+:::
+
+A :term[word]{def="Says what"}.
+"##
+}
+
+test "Material for MkDocs" {
+    let out = page("index.md", r##"# Welcome
+
+!!! note "A *title*"
+
+    Text in it.
+
+    ``` py hl_lines="2" linenums="1" title="a.py"
+    a = 1  # (1)!
+    b = 2
+    ```
+
+    1. A note.
+
+??? question
+
+    Folded.
+
+=== "C"
+
+    ``` c
+    int x;
+    ```
+
+=== "C++"
+
+    Text
+
+Press ++ctrl+alt+del++, ==marked==, H~2~O and :tada:. [Button](a.md){ .md-button }
+
+- one
+
+    More of one.
+
+    - two
+
+## Café & co.
+"##, .MkDocs).text
+    assert out == r##"---
+title: Welcome
+---
+
+:::note[A *title*]
+Text in it.
+
+```py title="a.py" {2} lineNumbers
+a = 1  # (1)
+b = 2
+```
+
+1. A note.
+:::
+
+:::details[Question]
+
+Folded.
+:::
+
+:::tabs
+::tab[C]
+
+```c
+int x;
+```
+
+::tab[C++]
+
+Text
+:::
+
+Press :kbd[Ctrl+Alt+Del], <mark>marked</mark>, H<sub>2</sub>O and 🎉. [Button](a.md)
+
+- one
+
+    More of one.
+
+    - two
+
+## Café & co. [#cafe-co]
+"##
+}
+
+test "VitePress" {
+    let out = page("guide.md", r##"<script setup>
+import Demo from './Demo.vue'
+const answer = 42
+</script>
+
+# Guide <Badge type="tip" text="^1.9" />
+
+::: tip Nice to know
+It is {{ answer }}.
+:::
+
+::: details Click
+Hidden
+:::
+
+::: code-group
+
+```js [config.js]
+export default {}
+```
+
+```ts{1,3-4}:line-numbers [config.ts]
+export default {}
+```
+
+:::
+
+[[toc]]
+
+<Demo />
+"##, .VitePress).text
+    assert out == r##"---
+title: Guide
+badge: "^1.9"
+---
+
+:::tip[Nice to know]
+It is 42.
+:::
+
+:::details[Click]
+
+Hidden
+:::
+
+```js tab="config.js"
+export default {}
+```
+
+```ts tab="config.ts" {1,3-4} lineNumbers
+export default {}
+```
+
+::toc
+
+:::warning[Not moved: `<Demo>`]
+```jsx
+<Demo />
+```
+:::
+"##
+}
+
+test "Starlight and Nextra" {
+    let out = moved(.Starlight, r##"import { Steps, FileTree, Icon } from '@astrojs/starlight/components';
+
+:::caution[Hot]
+Careful.
+:::
+
+<Steps>
+
+1. First
+
+2. Second
+
+</Steps>
+
+<FileTree>
+
+- src/
+  - **index.md** the page
+  - …
+- package.json
+
+</FileTree>
+
+```js
+// src/a.js
+
+const a = 1
+```
+
+```diff lang="js"
++a
+```
+
+```js del={1} ins={2}
+a
+b
+```
+"##)
+    assert out == r##":::caution[Hot]
+Careful.
+:::
+
+1. First
+
+2. Second
+
+:::files
+src/
+  index.md  the page {highlight}
+  ...
+package.json
+:::
+
+```js title="src/a.js"
+const a = 1
+```
+
+```diff
++a
+```
+
+```js
+a // [!code --]
+b // [!code ++]
+```
+"##
+    let nextra = moved(.Nextra, r##"import { Callout, Tabs } from 'nextra/components'
+
+<Tabs items={['pnpm', 'npm']}>
+  <Tabs.Tab>One</Tabs.Tab>
+  <Tabs.Tab>Two</Tabs.Tab>
+</Tabs>
+
+```js filename="a.js" {1} copy=false
+x
+```
+"##)
+    assert nextra == r##":::tabs
+::tab[pnpm]
+
+One
+
+::tab[npm]
+
+Two
+
+:::
+
+```js title="a.js" {1} noCopy
+x
+```
+"##
+}
+
+test "GitBook" {
+    let out = page("a.md", r##"# Start
+
+{% hint style="info" %}
+Text
+{% endhint %}
+
+{% tabs %}
+{% tab title="Mac" %}
+One
+{% endtab %}
+{% tab title="Linux" %}
+Two
+{% endtab %}
+{% endtabs %}
+"##, .GitBook).text
+    assert out == r##"---
+title: Start
+---
+
+:::info{notitle}
+Text
+:::
+
+:::tabs
+::tab[Mac]
+
+One
+
+::tab[Linux]
+
+Two
+
+:::
+"##
+}
+
+test "the tool of a page is guessed" {
+    assert guess("a.mdx", "import Tabs from '@theme/Tabs'") == .Docusaurus
+    assert guess("a.md", "::: tip\nx\n:::") == .VitePress
+    assert guess("a.md", "!!! note\n    x") == .MkDocs
+    assert guess("a.mdx", "<Note>x</Note>") == .Mintlify
+    assert guess("a.md", "Plain") == .Other
+}
+
+test "blocks in a quote, fences that say no Markdown, and own components around a tree" {
+    let out = page("a.mdx", r##"# Notes
+
+> Read this first.
+>
+> ```js filename="a.js"
+> run()
+> ```
+
+> [!TIP]
+> Short.
+
+```mdx-code-block
+import Tabs from '@theme/Tabs';
+import TabItem from '@theme/TabItem';
+
+<Tabs>
+<TabItem value="a" label="A">
+```
+
+One
+
+```mdx-code-block
+</TabItem>
+</Tabs>
+```
+
+<Window url="https://a.b/<x>">
+
+Text in it.
+
+</Window>
+"##, .Docusaurus)
+    assert out.text == r##"---
+title: Notes
+---
+
+> Read this first.
+>
+> ```js title="a.js"
+> run()
+> ```
+
+> [!TIP]
+> Short.
+
+:::tabs
+::tab[A]
+
+One
+
+:::
+
+<!-- Not moved: <Window url="https://a.b/<x>"> stood around what follows. -->
+
+Text in it.
+
+<!-- The end of Window. -->
+"##
+    assert out.left.len() == 1
+}
+
+test "GitBook: a frame around code, and cards that are a table" {
+    let out = page("a.md", r##"# Start
+
+{% code title="run.sh" lineNumbers="true" %}
+```bash
+./run
+```
+{% endcode %}
+
+<table data-view="cards"><thead><tr><th></th><th></th><th data-hidden data-card-target data-type="content-ref"></th></tr></thead><tbody><tr><td><h4><i class="fa-globe">:globe:</i></h4></td><td><h4>Sites</h4></td><td><a href="https://a.b">Sites</a></td></tr><tr><td><strong>Files</strong></td><td>All of them.</td><td></td></tr></tbody></table>
+"##, .GitBook).text
+    assert out == r##"---
+title: Start
+---
+
+```bash title="run.sh" lineNumbers
+./run
+```
+
+:::cards
+::card[Sites](https://a.b){icon=globe}
+
+
+::card[Files]
+All of them.
+:::
+"##
+}

@@ -1,0 +1,244 @@
+/// What stands below each of the tools: what it checks, why that matters for docs, and how to fix it
+/// with any docs tool. In Markdown.
+namespace site
+
+/// Below the speed test.
+priv const SPEED_TEXT: str = r#"## What the test measures
+
+It loads your page once, as a browser does for a reader who has never been there, and then the files that the HTML and the stylesheets name. Each number is measured on what really arrives, compressed and unpacked.
+
+| What | When the test speaks up, and why |
+| --- | --- |
+| Time until the first byte | Above 400 ms. Nothing can begin before it |
+| Redirects | From the first one. Each costs at least one more trip to the server |
+| Text without JavaScript | Below 40 words. Until a script has run, the reader looks at an empty page |
+| Scripts in the head | Without `defer` or `async`. The browser stops there and shows nothing below |
+| CSS before the first paint | Above 50 kB, or from another host. The page stays empty until all of it is there |
+| JavaScript | Above 150 kB. A phone has to read and run it before menus answer |
+| HTML | Above 60 kB. The start of the page waits behind menus and data |
+| Typefaces | More than four files, or above 150 kB. Text is drawn twice, or late |
+| Pictures | Above 150 kB for one, or without a size. They compete with the text and move it |
+| Compression and caching | When they are missing. The same bytes travel again and again |
+
+Sizes are as sent, so after compression. The limits are our judgement for pages of text and not a standard. There is no score, because one number would hide which of these it is about.
+
+## Why docs are a case of their own
+
+People come to docs from a search, with a question, and often read a single page. So the first visit is the one that counts, before anything is in the browser's cache. The page is the same for everybody, so it can lie ready as a file, close to the reader. And it is text: a page of a thousand words fits into 15 kB with all of its markup.
+
+What makes docs slow is rarely the text. It is what a site gathers around it over the years: a search index that loads with every page, a highlighter for code that runs in the browser, diagrams, a chat window, three kinds of statistics, a sidebar with every page of the project in it.
+
+## How to fix what is found most often
+
+### The text comes only with a script
+
+Let the docs tool write the text into the HTML when it builds the site. The setting is called static generation, prerendering or server rendering. API references drawn from an OpenAPI file are the usual exception: look for a way to build them ahead of time too. This also decides whether coding agents can read the page, since most of them run no scripts.
+
+### Too much JavaScript
+
+Open the network panel of your browser, sort by size, and ask of each file what the reader would miss without it. Search, diagrams and playgrounds can load when somebody uses them. For scripts from elsewhere, ask who looked at their numbers in the last month.
+
+### Something holds up the first paint
+
+Put `defer` on scripts in the head. Serve typefaces and stylesheets from your own site instead of another host, since each new host costs three trips before the first byte. Join stylesheets that load each other with `@import`.
+
+```html
+<script src="/menu.js" defer></script>
+```
+
+### Files are loaded again on every page
+
+Files whose names change with their content can stay in the browser for a year. The HTML should be asked for each time, which costs almost nothing when the server can answer that nothing has changed.
+
+```http
+# Files with a hash in their name
+Cache-Control: public, max-age=31536000, immutable
+
+# HTML
+Cache-Control: public, max-age=0, must-revalidate
+```
+
+### The HTML is larger than the text
+
+Look at the page's source. When the sidebar holds hundreds of links, send the open part only. When there is a long block of data at the end, a framework sends the text a second time in order to build the page again in the browser.
+
+## What the test cannot tell you
+
+It runs on a server in one place and does not draw the page. So it shows no Core Web Vitals: when the largest part was visible (LCP), how quickly the page answers a tap (INP) and whether it jumps (CLS) can only be seen in a browser, best in those of your readers. Files that a script loads later are not seen either. The figure for a phone is arithmetic with a slow connection, and says so.
+
+These tools measure the rest:
+
+- [PageSpeed Insights](https://pagespeed.web.dev) runs Lighthouse and shows what Chrome's users saw, when enough of them were there.
+- [WebPageTest](https://www.webpagetest.org) loads the page in real browsers in many places, and shows it as a film.
+- Lighthouse and the performance panel in Chrome's developer tools do it on your own computer, also for pages that are not public.
+"#
+
+/// Below the SEO checker.
+priv const SEO_TEXT: str = r#"## What the check looks at
+
+It reads one page the way a search engine does, without running scripts, and some of what lies around it.
+
+- **What people see in a search result:** the title and the description, and whether other pages have the same ones.
+- **Whether the page can be found:** `robots.txt`, `noindex` in the page and in the server's headers, the sitemap, and whether the text is in the HTML.
+- **Whether it has one address:** the canonical address, redirects, http and https, and what the server says about a page that does not exist.
+- **How the page is built:** headings, the words of its links, descriptions of pictures, languages and structured data.
+- **How a link to it looks:** the title, text and picture that chats and social networks show.
+- **Where its links lead:** up to eight of them, and only where your `robots.txt` lets us look.
+- **What coding agents find:** in short here, and at length in the [llms.txt checker](/tools/llms-txt-checker).
+
+There is no score. A page with two hundred green marks and `noindex` is in no search result, so what weighs most stands first.
+
+## What goes wrong in docs in particular
+
+### Every page is called "Introduction"
+
+Titles come from file names and headings, and each part of the docs begins with an introduction, a quick start and an overview. In a search result nobody can tell them apart. Say what is introduced, and let the docs tool add the name of the project: "Install the Shelter command line - Shelter" and not "Installation".
+
+### Old versions win over the new one
+
+The page for version 2 has been there for years and has all the links. Let the old versions name the page of the current one as their canonical address when it says the same, or keep them out with `noindex`. Do not block them in `robots.txt`: a page that may not be read cannot say either of the two.
+
+### The docs are there twice
+
+Previews, a second domain, addresses with and without a slash at the end. Choose one, redirect the others to it, and write that one into the canonical address and the sitemap. Previews should carry `noindex`, which many hosts add by themselves.
+
+### Pages move, and links break
+
+Docs are sorted anew more often than other sites, and the old addresses live on in issues, in answers on forums and in code. Redirect each old address to the page that answers the same question, not to the start. Let the build fail when a link inside the docs leads nowhere.
+
+### A missing page looks like a found one
+
+Some docs are one app that answers every address with 200. An engine then finds endless pages that all say the same. Send your page for missing addresses with the status 404.
+
+## A page's head, complete
+
+This is all that most pages of docs need. Docs tools write it by themselves once they know the address of the site.
+
+```html
+<html lang="en">
+<title>Install the Shelter command line - Shelter</title>
+<meta name="description" content="Install the command line on macOS, Windows and Linux, sign in, and update it later.">
+<link rel="canonical" href="https://docs.example.com/install">
+<meta property="og:title" content="Install the Shelter command line">
+<meta property="og:description" content="On macOS, Windows and Linux.">
+<meta property="og:image" content="https://docs.example.com/card.png">
+<meta property="og:url" content="https://docs.example.com/install">
+```
+
+## What the check cannot tell you
+
+It does not know where you rank, what people search for or who links to you, and passing it promises no place in any result. It looks at one page at a time, so try a guide, a page of the API reference and the start page. For the rest:
+
+- [Google Search Console](https://search.google.com/search-console) and [Bing Webmaster Tools](https://www.bing.com/webmasters) show which of your pages are in the index and what people searched for. They are the only places that know.
+- Google's [Rich Results Test](https://search.google.com/test/rich-results) and the [Schema Markup Validator](https://validator.schema.org) read structured data in full.
+- The [docs speed test](/tools/docs-speed-test) says what readers wait for.
+"#
+
+/// Below the llms.txt checker.
+priv const AGENTS_TEXT: str = r#"## What llms.txt is, and what it is not
+
+`llms.txt` is a list of your pages for programs: one Markdown file at the root of the site, with the name of the project, a sentence about it, and links with a few words each. It was [proposed in 2024](https://llmstxt.org) and is no official standard.
+
+It does nothing for your place in search results. Google says that its search [does not use the file](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide), and none of the large AI companies says that its crawler reads it. What it helps are coding agents that were sent to your docs, by a person or by a line in a project. Instead of guessing addresses, they have a list to choose from.
+
+```md
+# Shelter
+
+> A command line for booking and managing animal shelters.
+
+## Guides
+
+- [Install](https://docs.example.com/install.md): On macOS, Windows and Linux.
+- [Take in an animal](https://docs.example.com/intake.md): From the first form to the kennel card.
+
+## Reference
+
+- [Commands](https://docs.example.com/commands.md): Every command with its options.
+```
+
+## What the check looks at
+
+- **The list:** whether it is there, is written in this form and is short enough, and whether up to eight of its links lead to a page.
+- **Markdown:** whether the page can be had with `.md` at the end of its address, and by programs that ask with `Accept: text/markdown`. Also whether the Markdown says as much as the page does.
+- **The page itself:** how much of its text is there without scripts, how long it is, and how much menu comes before it.
+- **Wrong addresses:** whether a page that does not exist gets a clear 404.
+- **Who may read:** what your `robots.txt` says to the programs of the large AI companies, sorted by what they come for.
+- **Extras:** `llms-full.txt`, a skill, and an MCP server that the site announces.
+
+There is no score. Checkers of this kind give the same site very different scores, depending on which proposals they count. We name what a reader is known for, and say of the rest that it is optional.
+
+## What helps agents most, in this order
+
+### 1. Text without scripts
+
+Most tools with which agents open a page take the HTML and run nothing. If the text comes only with a script, they see an empty page, and no list makes up for it.
+
+### 2. Clear answers to wrong addresses
+
+Agents guess addresses, and often wrongly. A 404 tells them so. An app that answers every address with 200 and its start page lets them believe that they have read your docs.
+
+### 3. Markdown for every page
+
+HTML turned into text loses tabs, tables and the language of code blocks, and carries the menus along. The same page as Markdown is a small part of the size. Serve it at the page's address with `.md` at the end, which is what agents try most. If your host can choose by the `Accept` header, serve it there too, with `Vary: Accept`.
+
+### 4. A list that is short enough
+
+Tools cut long files off without saying so, some after 5,000 characters and the most patient ones after about 100,000. Keep `llms.txt` below 50,000. With hundreds of pages, give each part of the docs a list of its own and let the first list lead to those.
+
+### 5. A way to the list from every page
+
+Agents mostly arrive on a single page from a search and do not know that there is a list. Put one line at the top of each page's Markdown that says where it is.
+
+## Search, answers and training are three things
+
+The large companies use different names for programs that collect text to train a model, that build a search index, and that fetch a page because a person has just asked something. You can allow one and refuse another in `robots.txt`. Shutting all of them out also removes you from the answers that name you as a source. This keeps your docs in search and answers, and asks two companies not to train on them:
+
+```txt
+User-agent: GPTBot
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: *
+Allow: /
+```
+
+`robots.txt` is a request. Some programs that act for a person say openly that they do not follow it.
+
+## What we leave out
+
+New files for agents are proposed every few months. We do not report it as a fault when a site has no agent card, no payment file and no signals in `robots.txt`, because docs need none of them and nobody says that they are read. The rules of this check follow the [Agent-Friendly Documentation Spec](https://agentdocsspec.com) where we could find a reason for them.
+
+Whether an answer about your project is right, no checker can say. Ask a coding agent to do a small task with your docs and look at which pages it opens. Then check the page for people too, with the [docs SEO checker](/tools/docs-seo-checker).
+"#
+
+/// Below every tool that tests a site: what happens to the address.
+priv const PRIVATE_TEXT: str = r#"
+## What happens with the address you type [#privacy]
+
+Your browser sends it to a small program on our server, which loads the page and measures it. We keep no list of addresses, results or visitors, and send none of it to anybody else.
+
+- For five minutes the result stays in the memory of that program, so that the same test twice asks the site once. To count how many tests come from one place, it also remembers a scrambled form of your network address, for an hour at most and never on a disk.
+- A shared link holds the tested address behind a `#`. Browsers do not send that part to a server. Whoever opens the link runs the test again.
+- The picture in a link's preview is loaded by your own browser, from the place that the tested page names.
+
+Our program calls itself `BloodyDocsTools`. [How it behaves, and how to keep it out](/tools#robot).
+"#
+
+/// At the end of the overview: who asks, for people who find us in the log of their server.
+priv const ROBOT_TEXT: str = r#"## The program that visits your site [#robot]
+
+If you found `BloodyDocsTools` in the log of your server, somebody typed the address of your site into one of these tools. Nothing here runs by itself.
+
+- One test makes at most 70 requests, most of them for the files of a single page. A site gets a limited number of tests a minute, no matter how many people ask.
+- It loads the page that was typed in as a browser would. Other pages it tries only where `robots.txt` allows it.
+- It says who it is, sends no cookies and never fills in a form. Nothing that it loads is kept or shown to anybody. The person who asked gets measurements, and short texts such as the title.
+
+To keep it from following links on your site, add this to `robots.txt`:
+
+```txt
+User-agent: BloodyDocsTools
+Disallow: /
+```
+
+To keep it out altogether, refuse requests whose `User-Agent` holds that name.
+"#

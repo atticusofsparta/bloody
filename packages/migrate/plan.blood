@@ -1,0 +1,452 @@
+/// What the files of a tool say of a site: its name, its pages with their addresses, and its sidebar.
+/// Each tool has a file of its own that fills this in, and the rest is the same for all.
+namespace bloody.migrate
+
+/// An entry of a sidebar.
+@derive(Copy, Eq)
+priv enum Sort {
+    Page
+    Folder
+    /// A group without a name to click on: its pages stand under a label.
+    Group
+    Link
+    Label
+}
+
+priv struct Item {
+    sort: Sort
+    /// The page's place in `Plan.pages`, or a folder's own page, plus one. 0 for none.
+    page: u64 = 0
+    text: str = ""
+    url: str = ""
+    icon: str = ""
+    description: str = ""
+    items: Vec<Item> = []
+    open: bool = false
+    /// `true` or `version` for a part of the site with a sidebar of its own, or empty.
+    root: str = ""
+    /// The folder here that it is in any case, when pages of another folder stand in it too.
+    place: str = ""
+    /// What a sidebar is called in the settings, which its reader does not see.
+    bar: str = ""
+}
+
+/// What a tool says of a folder of its content.
+priv struct FolderAt {
+    label: str = ""
+    order: i64 = LAST
+    icon: str = ""
+    open: bool = false
+    hidden: bool = false
+    description: str = ""
+    /// Whether it had a page that lists what is in it, and the address of that.
+    made: bool = false
+    slug: str = ""
+}
+
+/// A link of the header or the footer.
+priv struct Named {
+    text: str
+    url: str = ""
+    icon: str = ""
+    items: Vec<Named> = []
+    button: bool = false
+}
+
+/// The sidebar of a language.
+priv struct Nav {
+    lang: str
+    items: Vec<Item>
+}
+
+priv struct Plan {
+    tool: Tool
+    /// The folder of the project that the tool's settings are in.
+    root: str
+    /// Everything that was read of its settings.
+    tree: Tree
+    title: str = ""
+    description: str = ""
+    origin: str = ""
+    under: str = ""
+    /// Files of the old site, or addresses.
+    logo: str = ""
+    favicon: str = ""
+    image: str = ""
+    /// Its color, and that of its dark side.
+    color: str = ""
+    dark: str = ""
+    github: str = ""
+    links: Vec<Named> = []
+    footer: str = ""
+    banner: str = ""
+    /// Its languages, the first being the one without a code in its addresses.
+    langs: Vec<(str, str)> = []
+    pages: Vec<PageAt> = []
+    folders: Map<str, FolderAt>
+    /// Its content folders, and the folder here that each goes to.
+    content: Vec<str> = []
+    places: Vec<str> = []
+    statics: Vec<(str, str)> = []
+    loose: bool = false
+    navs: Vec<Nav> = []
+    moved: Vec<Moved> = []
+    vars: Vec<(str, str)> = []
+    math: bool = false
+    /// Files of an OpenAPI description, with the folder of the site for their pages.
+    apis: Vec<(str, str)> = []
+    /// The folders of those that a sidebar has.
+    listed: Vec<str> = []
+    feeds: Vec<(str, str)> = []
+    left: Vec<Left> = []
+    notes: Vec<str> = []
+    /// Files that say nothing about pages and are done with, such as its settings.
+    done: Vec<str> = []
+    /// Files of the content folder that are done, for a tool whose sidebar is written as ours is.
+    made: Vec<bloody.File> = []
+}
+
+priv fn new_plan(tool: Tool, root: str) -> Plan {
+    Plan { tool, root: root.clone(), tree: new_tree(), folders: Map.new() }
+}
+
+/// Says once that something about the site is worth knowing.
+priv fn note(mut p: Plan, text: str) {
+    if !p.notes.contains(text) { p.notes.push(text.clone()) }
+}
+
+/// Reports that the setting `what`, which the node `at` has, was not read.
+priv fn not_read(mut p: Plan, at: u64, what: str) {
+    let n = p.tree.nodes[at].clone()
+    let file = p.tree.files[n.file].clone()
+    let said = "$what is worked out by code there, which is not run"
+    for one in p.left {
+        if one.file == file && one.line == n.line && one.what == said { return }
+    }
+    p.left.push(Left { file, line: n.line, what: said })
+}
+
+/// The text at `path` in the settings `at`. One that code works out is reported under the name `path`.
+priv fn told(mut p: Plan, at: u64, path: str) -> str {
+    let n = find(p.tree, at, path)
+    let kind = kind_of(p.tree, n)
+    if kind == .Unread || kind == .Call { not_read(mut p, n, "`$path`") }
+    text_of(p.tree, n)
+}
+
+/// What the list at `path` in the settings `at` holds, without what cannot be read, which is reported.
+priv fn told_list(mut p: Plan, at: u64, path: str) -> Vec<u64> {
+    let n = if path.len() > 0 { find(p.tree, at, path) } else { at }
+    let kind = kind_of(p.tree, n)
+    if kind == .Unread || kind == .Call {
+        not_read(mut p, n, "`${if path.len() > 0 { path } else { "It" }}`")
+        return []
+    }
+    let out: Vec<u64> = []
+    for one in items_in(p.tree, n) {
+        let sort = kind_of(p.tree, one)
+        if sort == .Unread || sort == .Call { not_read(mut p, one, "A part of `$path`") } else { out.push(one) }
+    }
+    out
+}
+
+/// The words in `text`, HTML or the markup of a component, without its tags.
+priv fn words_in(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < text.len() {
+        let b = text.byte(at)
+        if b == '<' {
+            if read_tag(text, at) is .Some(tag) {
+                at = tag.end
+                out.push_byte(' ')
+                continue
+            }
+        }
+        if b == '{' {
+            at = bracket_to(text, at)
+            continue
+        }
+        out.push_byte(b)
+        at += 1
+    }
+    bloody.html.unescape(bloody.html.squash(out.to_str() ?? ""))
+}
+
+/// A name in the settings that can be text or a component: its words.
+priv fn words_at(mut p: Plan, at: u64, path: str) -> str {
+    let n = find(p.tree, at, path)
+    if kind_of(p.tree, n) == .Markup { return words_in(p.tree.nodes[n].text.clone()) }
+    told(mut p, at, path)
+}
+
+/// The names of the files of `given` that are in `folder`, however deep, read or not.
+priv fn files_under(given: Given, folder: str) -> Vec<str> {
+    let start = if folder.len() > 0 { "$folder/" } else { "" }
+    let out: Vec<str> = []
+    for f in given.files {
+        if f.path.starts_with(start) { out.push(f.path.clone()) }
+    }
+    out
+}
+
+/// The first of the files `names`, which spaces divide, that is in `folder`.
+priv fn first_file(given: Given, folder: str, names: str) -> str {
+    for name in names.split(" ") {
+        let path = joined(folder, name)
+        if given.has(path) { return path }
+    }
+    ""
+}
+
+/// Adds the page `file` with what its front matter says, and answers the place of that in the tree.
+priv fn add_page(mut p: Plan, given: Given, file: str, lang: str, url: str) -> u64 {
+    let text = given.text(file) ?? ""
+    let doc = front_of(text)
+    let wrong = ""
+    let at = read_yaml(mut p.tree, file, doc.0, mut wrong)
+    let page = PageAt { file: file.clone(), lang: lang.clone(), url: bare_url(url) }
+    page.title = plain_text(text_at(p.tree, at, "title"))
+    if page.title.len() == 0 {
+        let head = first_heading(without_code(doc.1))
+        if head.0 > 0 { page.title = plain_text(heading_title(doc_heading(doc.1))) }
+    }
+    if page.title.len() == 0 {
+        // A page that has no name of its own has the one of its folder.
+        let leaf = leaf_of(without_ending(file))
+        let folder = leaf_of(folder_of(file))
+        if one_of(bloody.html.lower(leaf), "index readme page") && folder.len() > 0 && !folder.starts_with("(") { leaf = folder }
+        page.title = bloody.html.title_case(without_number(leaf))
+    }
+    page.description = bloody.html.squash(text_at(p.tree, at, "description"))
+    page.icon = text_at(p.tree, at, "icon")
+    page.folder = one_of(bloody.html.lower(leaf_of(without_ending(file))), "index readme")
+    p.pages.push(page)
+    at
+}
+
+/// Whether a page of `p` is in the language `lang`.
+priv fn has_lang(p: Plan, lang: str) -> bool {
+    for one in p.pages {
+        if one.lang == lang { return true }
+    }
+    false
+}
+
+/// Adds the pages of the first language that `lang` lacks, since they are shown in their place. The files
+/// of the first language are in `from`, and those of `lang` in `folder`. `shown` says that the tool shows
+/// them too; otherwise the sidebar leaves them out.
+priv fn stand_ins(mut p: Plan, lang: str, from: str, folder: str, shown: bool) {
+    let known: Map<str, bool> = Map.new()
+    let more: Vec<PageAt> = []
+    for one in p.pages {
+        if one.lang == lang { known.insert(one.url.clone(), true) }
+    }
+    let start = if from.len() > 0 { "$from/" } else { "" }
+    for one in p.pages {
+        if one.lang.len() > 0 || known.contains(one.url) || !one.file.starts_with(start) { continue }
+        let page = one.clone()
+        page.file = joined(folder, one.file[start.len()..])
+        page.lang = lang.clone()
+        page.standin = true
+        if !shown { page.hidden = true }
+        more.push(page)
+    }
+    p.pages.append_cloned(more)
+    // Its folders are called what they are there.
+    for path in p.folders.keys() {
+        if !path.starts_with(start) { continue }
+        let own = joined(folder, path[start.len()..])
+        if p.folders.contains(own) { continue }
+        if p.folders.lookup(path) is .Some(about) { p.folders.insert(own, about) }
+    }
+}
+
+/// `text` without the imports at its start, so that its first heading comes first.
+priv fn without_code(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        if line.starts_with("import ") || line.starts_with("export ") || line.starts_with("<!--") { continue }
+        out.push(line.clone())
+        if line.starts_with("# ") { break }
+    }
+    joined_with(out, "\n")
+}
+
+/// The words of the first heading of the first level in `text`.
+priv fn doc_heading(text: str) -> str {
+    for line in text.split("\n") {
+        if line.starts_with("# ") { return line[2..].trim().clone() }
+    }
+    ""
+}
+
+/// Whether `path` is a page that a tool shows: Markdown, and neither it nor a folder of it starts with
+/// `_` or a point.
+priv fn is_shown(path: str) -> bool {
+    if !is_page_file(path) { return false }
+    for part in path.split_views("/") {
+        if part.starts_with("_") || part.starts_with(".") { return false }
+    }
+    true
+}
+
+/// The language that `path` starts with, one of `p.langs` but the first, and the rest of it.
+priv fn lang_of(p: Plan, path: str) -> (str, str) {
+    for i in 1..p.langs.len() {
+        let code = p.langs[i].0
+        if path == code { return (code.clone(), "") }
+        if path.starts_with("$code/") { return (code.clone(), path[code.len() + 1..].clone()) }
+    }
+    ("", path.clone())
+}
+
+/// The place in `p.pages`, plus one, of the page with the file `file`, or 0.
+priv fn page_of_file(p: Plan, file: str) -> u64 {
+    for i in 0..p.pages.len() {
+        if p.pages[i].file == file { return i + 1 }
+    }
+    0
+}
+
+/// The place, plus one, of the page at the address `url` in the language `lang`, or 0.
+priv fn page_of_url(p: Plan, lang: str, url: str) -> u64 {
+    let bare = bare_url(url[0..std.num.min(bloody.html.find_or_end(url, "#", 0), bloody.html.find_or_end(url, "?", 0))].clone())
+    if lang.len() > 0 && (bare == "/$lang" || bare.starts_with("/$lang/")) { bare = bare_url(bare[lang.len() + 1..].clone()) }
+    for i in 0..p.pages.len() {
+        if p.pages[i].url == bare && p.pages[i].lang == lang { return i + 1 }
+    }
+    0
+}
+
+/// An entry for the page at that place, plus one, called `text` when that is said.
+priv fn page_item(page: u64, text: str, icon: str) -> Item { Item { sort: .Page, page, text: text.clone(), icon: icon.clone() } }
+
+/// An entry for `url`: a page of the site, or a link.
+priv fn url_item(p: Plan, lang: str, text: str, url: str) -> Item {
+    if !is_outside(url) && !url.contains("#") {
+        let page = page_of_url(p, lang, url)
+        if page > 0 { return page_item(page, text, "") }
+    }
+    Item { sort: .Link, text: text.clone(), url: url.clone() }
+}
+
+/// The sidebar that follows the folders: the pages of `lang` in `folder` of the old site and in those
+/// under it. `mixed` puts pages and folders in one order, and not the pages first.
+priv fn by_folders(p: Plan, lang: str, folder: str, mixed: bool) -> Vec<Item> {
+    // Each with its place, what it is sorted by and its item.
+    let found: Vec<(i64, str, Item)> = []
+    let start = if folder.len() > 0 { "$folder/" } else { "" }
+    let inner: Vec<str> = []
+    for i in 0..p.pages.len() {
+        let one = p.pages[i]
+        if one.lang != lang || one.hidden || !one.file.starts_with(start) { continue }
+        let rest = one.file[start.len()..].clone()
+        let slash = bloody.html.find_or_end(rest, "/", 0)
+        if slash < rest.len() {
+            let name = rest[0..slash].clone()
+            if !inner.contains(name) { inner.push(name) }
+            continue
+        }
+        let first = one.folder && one.order == LAST
+        found.push((if first { 0 - LAST } else { one.order }, "${if mixed { "" } else { "0" }}${bloody.html.lower(without_ending(rest))}", page_item(i + 1, one.short, "")))
+    }
+    for name in inner {
+        let path = "$start$name"
+        let about = p.folders.lookup(path) ?? FolderAt {}
+        if about.hidden { continue }
+        let items = by_folders(p, lang, path, mixed)
+        if items.len() == 0 { continue }
+        let label = if about.label.len() > 0 { about.label.clone() } else { bloody.html.title_case(without_number(name)) }
+        let item = Item { sort: .Folder, text: label, icon: about.icon.clone(), description: about.description.clone(), open: about.open, items }
+        // Its first page is what its name leads to.
+        if item.items[0].sort == .Page && p.pages[item.items[0].page - 1].folder {
+            item.page = item.items[0].page
+            let rest: Vec<Item> = []
+            for i in 1..item.items.len() { rest.push(item.items[i].clone()) }
+            item.items = rest
+            if about.label.len() == 0 { item.text = named_page(p, item.page) }
+            if about.order == LAST { about.order = p.pages[item.page - 1].order }
+            // A folder with nothing else in it is a page.
+            if item.items.len() == 0 {
+                item.sort = .Page
+                item.text = p.pages[item.page - 1].short.clone()
+            }
+        }
+        let order = if about.order == LAST { leading_number(name) } else { about.order }
+        found.push((order, "${if mixed { "" } else { "1" }}${bloody.html.lower(name)}", item))
+    }
+    found.sort_by { a, b => if a.0 == b.0 { std.text.cmp(a.1, b.1) } else { a.0.cmp(b.0) } }
+    let out: Vec<Item> = []
+    for one in found { out.push(one.2.clone()) }
+    out
+}
+
+/// `items`, or what is in the only folder there when nothing stands beside it: a folder around everything
+/// says nothing.
+priv fn without_shell(items: Vec<Item>) -> Vec<Item> {
+    let all = items.clone()
+    while all.len() == 1 && all[0].sort == .Folder && all[0].items.len() > 0 {
+        let one = all[0].clone()
+        all = if one.page > 0 { [page_item(one.page, "", "")] } else { [] }
+        all.append_cloned(one.items)
+    }
+    all
+}
+
+/// What the page at that place, plus one, is called in a sidebar.
+priv fn named_page(p: Plan, page: u64) -> str {
+    let one = p.pages[page - 1]
+    if one.short.len() > 0 { one.short.clone() } else { one.title.clone() }
+}
+
+/// The repository in `url`, an address on GitHub that can lead deeper into it.
+priv fn repository_of(url: str) -> str {
+    let at = bloody.html.find_or_end(url, "github.com/", 0)
+    if at >= url.len() { return "" }
+    let parts = url[at + 11..].clone().split("/")
+    if parts.len() < 2 || parts[0].len() == 0 || parts[1].len() == 0 { return "" }
+    let name = parts[1][0..std.num.min(bloody.html.find_or_end(parts[1], "?", 0), bloody.html.find_or_end(parts[1], "#", 0))].clone()
+    if name.ends_with(".git") { name = name[0..name.len() - 4].clone() }
+    "https://github.com/${parts[0]}/$name"
+}
+
+/// Divides `url` into its host and the folder in it.
+priv fn split_origin(url: str) -> (str, str) {
+    let at = bloody.html.find_or_end(url, "://", 0)
+    if at >= url.len() { return ("", if url == "/" { "" } else { url.clone() }) }
+    let slash = bloody.html.find_or_end(url, "/", at + 3)
+    let folder = url[slash..].clone()
+    while folder.ends_with("/") { folder = folder[0..folder.len() - 1].clone() }
+    (url[0..slash].clone(), folder)
+}
+
+/// Adds a link of the header. One to the repository is a setting of its own here.
+priv fn add_link(mut p: Plan, text: str, url: str, icon: str) {
+    let repo = repository_of(url)
+    if repo.len() > 0 && p.github.len() == 0 && (bloody.html.lower(text).contains("github") || text.len() == 0 || one_of(icon, "github")) {
+        p.github = repo
+        return
+    }
+    if repo.len() > 0 && repo == p.github && (bloody.html.lower(text) == "github" || text.len() == 0) { return }
+    if url.len() == 0 { return }
+    let name = if text.len() > 0 { text.clone() } else if icon.len() > 0 { bloody.html.title_case(icon) } else {
+        note(mut p, "The link to `$url` in the header: its text could not be read")
+        return
+    }
+    p.links.push(Named { text: name, url: url.clone(), icon: icon.clone() })
+}
+
+/// The folder of the languages of `p`, and their names. The first is the one without a code.
+priv fn add_lang(mut p: Plan, code: str, name: str) {
+    for one in p.langs {
+        if one.0 == code { return }
+    }
+    p.langs.push((code.clone(), name.clone()))
+}
+
+/// Says that only one of two logos in the settings `at` is used.
+priv fn two_logos(mut p: Plan, at: u64) {
+    let dark = text_at(p.tree, at, "logo.dark")
+    if dark.len() > 0 && dark != p.logo { note(mut p, "The site had a logo for its dark side, `$dark`. There is one logo here, and what is drawn with `currentColor` in it follows the text") }
+}

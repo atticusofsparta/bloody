@@ -1,0 +1,261 @@
+/// Reading Nextra: the folder `pages` or `content`, its `_meta` files, and the settings of the theme.
+namespace bloody.migrate
+
+priv fn read_nextra(given: Given, root: str) -> Plan {
+    let p = new_plan(.Nextra, root)
+    p.statics = [(joined(root, "public"), "/")]
+    let config = first_file(given, root, "next.config.js next.config.mjs next.config.ts next.config.cjs")
+    let next: u64 = 0
+    let options: u64 = 0
+    if config.len() > 0 {
+        p.done.push(config.clone())
+        let read = read_code(mut p.tree, given, config)
+        next = opened(p.tree, read)
+        for call in read_calls(mut p.tree, given, config, "nextra") {
+            let one = call_object(p.tree, call)
+            if one > 0 { options = one }
+        }
+        // `withNextra({ ... })` holds the settings of Next.js.
+        for call in read_calls(mut p.tree, given, config, "withNextra") {
+            let one = call_object(p.tree, call)
+            if one > 0 && kind_of(p.tree, next) != .Object { next = one }
+        }
+    }
+    p.under = split_origin(text_at(p.tree, next, "basePath")).1
+    if flag_at(p.tree, options, "latex") || find(p.tree, options, "latex.renderer") > 0 { p.math = true }
+    let usual = text_at(p.tree, next, "i18n.defaultLocale")
+    if usual.len() > 0 {
+        add_lang(mut p, usual, "")
+        for code in texts_at(p.tree, next, "i18n.locales") { add_lang(mut p, code, "") }
+    }
+    let in_folders = false
+
+    // The folder of the pages, and the address it is at.
+    let folder = ""
+    let base = ""
+    let own = text_at(p.tree, options, "contentDirBasePath")
+    if own.len() > 0 { base = bare_url(own) }
+    for name in ["content", "src/content", "pages", "src/pages", "app", "src/app"] {
+        if folder.len() == 0 && count_pages(given, joined(root, name)) > 0 { folder = joined(root, name) }
+    }
+    let routes = leaf_of(folder) == "app"
+    if folder.len() > 0 && p.langs.len() > 0 && count_pages(given, joined(folder, p.langs[0].0)) > 0 { in_folders = true }
+    if leaf_of(folder) == "content" && base.len() == 0 {
+        // The route that shows them says where: `app/docs/[[...mdxPath]]/page.jsx`.
+        for file in files_under(given, root) {
+            let at = bloody.html.find_or_end(file, "/[[...", 0)
+            if at >= file.len() || !file.contains("app/") { continue }
+            let start = bloody.html.find_or_end(file, "app/", 0) + 4
+            if start > at { continue }
+            let route = without_groups(file[start..at].clone())
+            let parts: Vec<str> = []
+            for part in route.split("/") {
+                if !part.starts_with("[") && part.len() > 0 { parts.push(part.clone()) }
+            }
+            if parts.len() > 0 { base = "/${joined_with(parts, "/")}" }
+        }
+    }
+    p.content = [folder.clone()]
+    p.places = [base.clone()]
+    for file in files_under(given, folder) {
+        let path = file[folder.len() + 1..].clone()
+        if !is_shown(path) || path.starts_with("api/") { continue }
+        if routes {
+            if !leaf_of(path).starts_with("page.") { continue }
+            let at = folder_of(path)
+            let _ = add_page(mut p, given, file, "", "/${without_groups(at)}")
+            let last = p.pages.len() - 1
+            p.pages[last].folder = true
+            continue
+        }
+        let (lang, near) = fumadocs_lang(p, path, in_folders)
+        let at = add_page(mut p, given, file, lang, "$base/${url_path(near)}")
+        let last = p.pages.len() - 1
+        p.pages[last].short = text_at(p.tree, at, "sidebarTitle")
+    }
+    if usual.len() > 0 { add_move(mut p, "/$usual/*", "/*", false) }
+
+    let langs: Vec<str> = [""]
+    for i in 1..p.langs.len() { langs.push(p.langs[i].0.clone()) }
+    for i in 1..langs.len() {
+        if has_lang(p, langs[i]) { stand_ins(mut p, langs[i], if in_folders { joined(folder, p.langs[0].0) } else { folder.clone() }, if in_folders { joined(folder, langs[i]) } else { folder.clone() }, false) }
+    }
+    for lang in langs {
+        let from = if !in_folders { folder.clone() } else if lang.len() == 0 { joined(folder, p.langs[0].0) } else { joined(folder, lang) }
+        // One file in `app` can say it for all folders, one in another, from the top of the site.
+        let all = nextra_meta(mut p, given, joined(root, "app"), lang, "_meta.global")
+        if all == 0 { all = nextra_meta(mut p, given, joined(root, "src/app"), lang, "_meta.global") }
+        for part in base.split("/") {
+            if part.len() > 0 && all > 0 { all = child(p.tree, child(p.tree, all, part), "items") }
+        }
+        let items = without_shell(nextra_items(mut p, given, from, "$base", lang, 0, all))
+        if items.len() > 0 { p.navs.push(Nav { lang: lang.clone(), items }) }
+    }
+    read_nextra_look(mut p, given, root)
+    p
+}
+
+/// What the file `name`, which is `_meta`, says in the folder `folder`, or 0.
+priv fn nextra_meta(mut p: Plan, given: Given, folder: str, lang: str, name: str) -> u64 {
+    let ends: Vec<str> = if lang.len() > 0 { [".$lang", ""] } else if p.langs.len() > 0 { [".${p.langs[0].0}", ""] } else { [""] }
+    for end in ends {
+        let file = first_file(given, folder, "$name$end.js $name$end.ts $name$end.tsx $name$end.jsx $name$end.json $name$end.mjs")
+        if file.len() == 0 { continue }
+        let read = if file.ends_with(".json") { read_json(mut p.tree, file, given.text(file) ?? "{}") } else { read_code(mut p.tree, given, file) }
+        let at = opened(p.tree, read)
+        if kind_of(p.tree, at) != .Object { p.left.push(Left { file, line: 1, what: "The order of the sidebar is worked out by code there, which is not run" }) }
+        return at
+    }
+    0
+}
+
+/// The sidebar of `folder`, whose pages are under `url`. `told` is what a file for all folders says about
+/// it, or 0.
+priv fn nextra_items(mut p: Plan, given: Given, folder: str, url: str, lang: str, depth: u64, told: u64) -> Vec<Item> {
+    let out: Vec<Item> = []
+    if depth > 20 { return out }
+    let meta = nextra_meta(mut p, given, folder, lang, "_meta")
+    if meta == 0 { meta = told }
+    // What there is, by its name: pages, and folders.
+    let names: Vec<str> = []
+    let dirs: Vec<str> = []
+    for one in p.pages {
+        if one.lang != lang || one.standin || !one.file.starts_with("$folder/") { continue }
+        let rest = one.file[folder.len() + 1..].clone()
+        let slash = bloody.html.find_or_end(rest, "/", 0)
+        let name = if slash < rest.len() { rest[0..slash].clone() } else { without_ending(fumadocs_lang(p, rest, false).1) }
+        if slash < rest.len() && !dirs.contains(name) { dirs.push(name.clone()) }
+        if name == "page" { name = "index" }
+        if !names.contains(name) { names.push(name) }
+    }
+    names.sort()
+    let order: Vec<str> = []
+    let said: Map<str, u64> = Map.new()
+    for one in items_in(p.tree, meta) {
+        let key = p.tree.nodes[one].key.clone()
+        if key == "*" { continue }
+        order.push(key.clone())
+        said.insert(key, one)
+    }
+    // Those that it does not name come after, the first page before all.
+    if !order.contains("index") && names.contains("index") {
+        let all: Vec<str> = ["index"]
+        all.append_cloned(order)
+        order = all
+    }
+    for name in names {
+        if !order.contains(name) { order.push(name.clone()) }
+    }
+    for name in order {
+        let at = said.lookup(name) ?? 0
+        let title = if is_leaf(p.tree, at) { text_of(p.tree, at) } else { words_at(mut p, at, "title") }
+        let kind = text_at(p.tree, at, "type")
+        if kind == "separator" || name.starts_with("---") || name.starts_with("--") {
+            if title.len() > 0 { out.push(Item { sort: .Label, text: title }) }
+            continue
+        }
+        let href = text_at(p.tree, at, "href")
+        if href.len() > 0 && !names.contains(name) {
+            // At the top these stand in the header.
+            if kind == "page" && depth == 0 { add_link(mut p, title, href, "") } else { out.push(url_item(p, lang, title, href)) }
+            continue
+        }
+        if kind == "menu" && !dirs.contains(name) {
+            let menu = Named { text: title }
+            for one in items_in(p.tree, find(p.tree, at, "items")) {
+                let to = text_at(p.tree, one, "href")
+                if to.len() > 0 { menu.items.push(Named { text: words_at(mut p, one, "title"), url: to }) }
+            }
+            if menu.items.len() > 0 { p.links.push(menu) }
+            continue
+        }
+        if !names.contains(name) {
+            if at > 0 { missing_page(mut p, at, name) }
+            continue
+        }
+        let hidden = text_at(p.tree, at, "display") == "hidden"
+        let here = if name == "index" { bare_url(url) } else { "$url/$name" }
+        let page = page_of_url(p, lang, here)
+        if hidden && page > 0 { p.pages[page - 1].hidden = true }
+        if !dirs.contains(name) {
+            if hidden || page == 0 { continue }
+            // A page at the top of the header has no sidebar there.
+            if kind == "page" && depth == 0 && name != "index" { add_link(mut p, if title.len() > 0 { title } else { named_page(p, page) }, here, "") }
+            out.push(page_item(page, title, ""))
+            continue
+        }
+        let items = nextra_items(mut p, given, "$folder/$name", "$url/$name", lang, depth + 1, if kind == "menu" { 0 } else { child(p.tree, at, "items") })
+        if hidden { continue }
+        // The page of a folder is its `index`, or the file of its name beside it.
+        if items.len() > 0 && items[0].sort == .Page && items[0].page == page {
+            let rest: Vec<Item> = []
+            for i in 1..items.len() { rest.push(items[i].clone()) }
+            items = rest
+        }
+        let label = if title.len() > 0 { title } else if page > 0 { named_page(p, page) } else { bloody.html.title_case(name) }
+        if text_at(p.tree, at, "display") == "children" {
+            out.append_cloned(items)
+            continue
+        }
+        out.push(Item { sort: .Folder, text: label, page, items, root: if kind == "page" && depth == 0 { "true" } else { "" } })
+    }
+    out
+}
+
+/// What the theme is given: in `theme.config`, or in the layout since version 4.
+priv fn read_nextra_look(mut p: Plan, given: Given, root: str) {
+    let file = first_file(given, root, "theme.config.js theme.config.jsx theme.config.ts theme.config.tsx theme.config.mjs")
+    if file.len() > 0 {
+        p.done.push(file.clone())
+        let read = read_code(mut p.tree, given, file)
+        let at = opened(p.tree, read)
+        p.title = words_at(mut p, at, "logo")
+        let repo = text_at(p.tree, at, "project.link")
+        p.github = repository_of(repo)
+        if p.github.len() == 0 { p.github = repository_of(text_at(p.tree, at, "docsRepositoryBase")) }
+        let chat = text_at(p.tree, at, "chat.link")
+        if chat.len() > 0 { add_link(mut p, "Chat", chat, "") }
+        p.footer = words_at(mut p, at, "footer.content")
+        if p.footer.len() == 0 { p.footer = words_at(mut p, at, "footer.text") }
+        p.banner = words_at(mut p, at, "banner.content")
+        for one in list_at(p.tree, at, "i18n") { add_name(mut p, text_at(p.tree, one, "locale"), text_of_any(p.tree, one, "name text")) }
+        if find(p.tree, at, "head") > 0 || find(p.tree, at, "useNextSeoProps") > 0 { note(mut p, "What the theme put into the head of pages: titles, descriptions and link previews are made from the pages here, and the setting `head` takes other HTML") }
+    }
+    for name in ["app/layout.jsx", "app/layout.tsx", "src/app/layout.jsx", "src/app/layout.tsx", "app/[lang]/layout.jsx", "app/[lang]/layout.tsx"] {
+        let layout = joined(root, name)
+        let .Some(text) = given.text(layout) else { continue }
+        let at = read_named(mut p.tree, given, layout, "metadata")
+        if p.title.len() == 0 { p.title = text_of_any(p.tree, at, "title.default title") }
+        if p.description.len() == 0 { p.description = text_at(p.tree, at, "description") }
+        for one in ["projectLink", "docsRepositoryBase"] {
+            let from = bloody.html.find_or_end(text, "$one=", 0)
+            if from < text.len() && p.github.len() == 0 {
+                let part = text[from..line_end(text, from)].clone()
+                p.github = repository_of(part.replace("\"", "?").replace("'", "?"))
+            }
+        }
+        let nav = bloody.html.find_or_end(text, "<Navbar", 0)
+        if nav < text.len() {
+            if read_tag(text, nav) is .Some(tag) {
+                if attr_of(tag, "logo") is .Some(one) {
+                    let words = words_in(one.value)
+                    if words.len() > 0 { p.title = words }
+                }
+            }
+        }
+        let foot = bloody.html.find_or_end(text, "<Footer", 0)
+        if foot < text.len() && p.footer.len() == 0 {
+            if read_tag(text, foot) is .Some(tag) {
+                if content_to(text, tag, true) is .Some(ends) { p.footer = words_in(text[std.num.min(tag.end, ends.0)..ends.0].clone()) }
+            }
+        }
+    }
+    read_package(mut p, given)
+}
+
+/// Gives the language `code` its name.
+priv fn add_name(mut p: Plan, code: str, name: str) {
+    for one in mut p.langs {
+        if one.0 == code { one.1 = name.clone() }
+    }
+}

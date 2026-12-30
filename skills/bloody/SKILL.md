@@ -19,7 +19,8 @@ out/                     What `bloody build` writes. Never edit it
 
 ## Work in this order
 
-1. Look for `bloody.json`. Without one there is either no site yet, and `bloody new FOLDER --title "NAME"` starts one, or a `main.blood`: then
+1. Look for `bloody.json`. Without one there is either no site yet, and `bloody new FOLDER --title "NAME"` starts one, or the docs of another tool, which
+   `bloody migrate FOLDER` moves, or a `main.blood`: then
    the site is [a program in Blood](https://bloodydocs.com/docs/site-in-blood.md), its settings are in that file, and each command below is
    `blood run -- COMMAND`.
 2. Read `content/docs/meta.json` and the pages near what you will change, for their tone and their words.
@@ -34,7 +35,8 @@ If `bloody` is not there: `curl -fsSL https://bloodydocs.com/install.sh | sh` pu
 
 | Command | What it does |
 |---|---|
-| `bloody new FOLDER` | Starts a site in a new or empty folder |
+| `bloody new FOLDER` | Starts a site in a new or empty folder. With `--template`, from an example: `library`, `api`, `handbook` or `languages` |
+| `bloody migrate FOLDER` | Moves docs from Docusaurus, Mintlify, Fumadocs, Nextra, Starlight, VitePress, MkDocs or GitBook to a new folder. What is left to do is in the `MIGRATION.md` there |
 | `bloody check --json` | Finds what is wrong, and writes nothing |
 | `bloody build` | Checks, then writes the site to `out` |
 | `bloody dev` | Serves the site on port 3000 and shows what is saved. It runs until it is stopped, so start it in the background |

@@ -1,0 +1,325 @@
+/// What a page says about itself at its top, there and here.
+namespace bloody.migrate
+
+/// Divides `text` at the front matter: that, the rest, and the line the rest starts on.
+priv fn front_of(text: str) -> (str, str, u64) {
+    let from: u64 = if text.starts_with("\u{FEFF}") { 3 } else { 0 }
+    let first = line_end(text, from)
+    if text[from..first].trim() != "---" { return ("", text[from..].clone(), 1) }
+    let at = std.num.min(first + 1, text.len())
+    let line: u64 = 1
+    while at < text.len() {
+        let end = line_end(text, at)
+        line += 1
+        let row = text[at..end]
+        if row.trim_end() == "---" { return (text[std.num.min(first + 1, at)..at].clone(), text[std.num.min(end + 1, text.len())..].clone(), line + 1) }
+        at = end + 1
+    }
+    ("", text[from..].clone(), 1)
+}
+
+/// `text` as a value of front matter: in quotes when it needs them.
+priv fn quoted(text: str) -> str {
+    let one = bloody.html.squash(text)
+    let plain = one.len() > 0 && (is_name_start(one.byte(0)) || is_digit(one.byte(0))) && !one.contains(": ") && !one.contains(" #") && !one.ends_with(":")
+    if plain && !one_of(bloody.html.lower(one), "true false yes no null on off") { return one }
+    if !one.contains("\"") && !one.contains("\\") { return "\"$one\"" }
+    "'${one.replace("'", "''")}'"
+}
+
+/// The day in `text`, as `2026-12-28`, or empty.
+priv fn day_of(text: str) -> str {
+    if text.len() < 10 { return "" }
+    for i in 0..10 {
+        let b = text.byte(i)
+        let dash = i == 4 || i == 7
+        if (dash && b != '-' && b != '/') || (!dash && !is_digit(b)) { return "" }
+    }
+    text[0..10].clone().replace("/", "-")
+}
+
+/// Names of settings that say how the page looked or worked there, which nothing here asks for.
+priv const NO_LONGER: str = "layout id slug sidebar_position sidebar_label sidebar_class_name sidebar_custom_props displayed_sidebar hide_title hide_table_of_contents toc_min_heading_level toc_max_heading_level pagination_label pagination_next pagination_prev custom_edit_url unlisted title_meta sidebarTitle mode sidebar outline editLink lastUpdated aside navbar footer pageClass prev next template tableOfContents pagefind banner hero hide status theme asIndexPage searchable markdown nav order category categoryOrder section date last_update parse_number_prefixes url openapi api authors head features cover coverY exclude isHomeLayout titleTemplate editUrl truncate hideApiMarker public deprecated tag groups boost"
+
+/// The front matter of a page: `front` is what it had, already read into `st.tree` at `at`.
+priv fn new_front(w: World, mut st: Sheet, page: PageAt, at: u64, title: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let t = st.tree.clone()
+    let seen: Vec<str> = []
+    push_setting(mut out, mut seen, "title", title)
+    let elsewhere = text_of_any(t, at, "title_meta og:title")
+    if elsewhere != title { push_setting(mut out, mut seen, "searchTitle", elsewhere) }
+    push_setting(mut out, mut seen, "description", if page.description.len() > 0 { page.description.clone() } else { text_at(t, at, "description") })
+    if page.short.len() > 0 && page.short != title { push_setting(mut out, mut seen, "short", page.short) }
+    let sign = if page.icon.len() > 0 { page.icon.clone() } else { text_at(t, at, "icon") }
+    if sign.len() > 0 {
+        let icon = icon_for(sign)
+        if icon.len() > 0 { push_setting(mut out, mut seen, "icon", icon) } else { no_icon(mut st, short_code(sign)) }
+    }
+    let day = day_of(text_of_any(t, at, "last_update.date lastUpdated updated lastmod"))
+    if day.len() > 0 { push_setting(mut out, mut seen, "updated", day) }
+    for list in ["keywords", "tags"] {
+        let words: Vec<str> = []
+        for word in texts_at(t, at, list) { words.push(quoted(word.replace(",", " "))) }
+        if words.len() > 0 && !seen.contains(list) {
+            out.push_str("$list: [${joined_with(words, ", ")}]\n")
+            seen.push(list.clone())
+        }
+    }
+    if flag_at(t, at, "hide_table_of_contents") || off_at(t, at, "tableOfContents") || off_at(t, at, "outline") || off_at(t, at, "toc") || text_of_any(t, at, "layout") == "page" { out.push_str("toc: false\n") }
+    if flag_at(t, at, "full") || text_at(t, at, "mode") == "wide" { out.push_str("full: true\n") }
+    if flag_at(t, at, "draft") { out.push_str("draft: true\n") }
+    if flag_at(t, at, "unlisted") || flag_at(t, at, "noindex") || off_at(t, at, "search") || off_at(t, at, "pagefind") || off_at(t, at, "searchable") { out.push_str("index: false\n") }
+    let image = text_of_any(t, at, "image cover og:image")
+    if image.len() > 0 {
+        let to = link_to(w, mut st, image, 1, false)
+        push_setting(mut out, mut seen, "image", to)
+    }
+    for one in page.extra {
+        if !seen.contains(one.0) { push_setting(mut out, mut seen, one.0, one.1) }
+    }
+    // What is left is kept when it is one word or a list, since a theme can ask for it.
+    for item in items_in(t, at) {
+        let key = t.nodes[item].key.clone()
+        if seen.contains(key) || one_of(key, NO_LONGER) || one_of(key, "toc full draft noindex image search icon updated lastmod index tags keywords short iconType ") || key.contains(":") || key.contains(" ") { continue }
+        let kind = kind_of(t, item)
+        if is_leaf(t, item) && t.nodes[item].text.len() < 300 {
+            push_setting(mut out, mut seen, key, t.nodes[item].text.clone())
+        } else if kind == .Flag {
+            out.push_str("$key: ${t.nodes[item].text}\n")
+        } else if kind == .Object || kind == .List {
+            drop(mut st, "`$key` at the top of pages")
+        }
+    }
+    let text = out.to_str() ?? ""
+    if text.len() == 0 { "" } else { "---\n$text---\n\n" }
+}
+
+priv fn push_setting(mut out: std.bytes.Bytes, mut seen: Vec<str>, name: str, value: str) {
+    if value.trim().len() == 0 || seen.contains(name) { return }
+    seen.push(name.clone())
+    out.push_str("$name: ${quoted(value)}\n")
+}
+
+/// A page or a part as it is here.
+priv struct Written {
+    text: str
+    left: Vec<Left>
+}
+
+/// Moves the page or the part `text`, what is known of which is in `st`. `page` is what the site says
+/// of it; a part has no address.
+priv fn write_page(w: World, mut st: Sheet, page: PageAt, text: str, is_part: bool) -> Written {
+    let doc = front_of(text.replace("\r\n", "\n"))
+    let wrong = ""
+    let at = read_yaml(mut st.tree, st.file, doc.0, mut wrong)
+    if wrong.len() > 0 { leave_quietly(mut st, 1, "The settings at its top cannot be read: $wrong") }
+    st.values.push(("frontmatter", at))
+    let body = doc.1
+    let first = doc.2
+    // Vue's code in a page of VitePress, and Markdoc's and GitBook's tags, which are elements like others.
+    if body.contains("{%") { body = tags_as_elements(body) }
+    if body.contains("```mdx-code-block") { body = without_mdx_fences(body) }
+    let part = take_code(w, mut st, part_of(body, first))
+    let title = text_at(st.tree, at, "title")
+    // Its first heading is the title when nothing else is, and stands twice when both say the same.
+    let head = first_heading(part.text)
+    let badge = ""
+    if head.0 > 0 && !is_part {
+        let words = part.text[head.1..head.2].trim().clone()
+        words = heading_title(words[1..].trim().clone())
+        let plain = plain_text(words)
+        let at_badge = bloody.html.find_or_end(words, "<Badge", 0)
+        if read_tag(words, at_badge) is .Some(tag) {
+            // Behind the title it is a setting of the page, which the sidebar shows too.
+            let said = attr_text(tag, "text")
+            if said.len() == 0 { said = plain_text(words[tag.end..].clone()) }
+            words = words[0..at_badge].trim().clone()
+            plain = plain_text(words)
+            if said.len() > 0 { badge = said }
+        }
+        let _ = old_id(w.tool, plain, mut st.old_ids)
+        if title.len() == 0 || title == plain || w.tool == .Docusaurus || w.tool == .MkDocs || w.tool == .VitePress || w.tool == .Nextra {
+            title = plain
+            let empty = spaces(head.2 - head.1)
+            part = Part { text: "${part.text[0..head.1]}$empty${part.text[head.2..]}", nos: part.nos.clone() }
+        }
+    }
+    if title.len() == 0 { title = page.title.clone() }
+    let hero = home_of(w, mut st, at)
+    let out = blocks(w, mut st, part)
+    if hero.len() > 0 { out = "$hero\n\n$out" }
+    let own = page.clone()
+    if badge.len() > 0 { own.extra.push(("badge", badge)) }
+    let front = if is_part { "" } else { new_front(w, mut st, own, at, title) }
+    let whole = "$front${out.trim()}\n"
+    Written { text: without_marks(whole, mut st.left, 1), left: std.mem.take(mut st.left) }
+}
+
+/// `text` without the fences of `mdx-code-block`, which say to other tools that what is in them is no
+/// Markdown: an element can start in one and end in another.
+priv fn without_mdx_fences(text: str) -> str {
+    let out: Vec<str> = []
+    // The marks of the fence that is open, and whether it is one of these.
+    let open: u64 = 0
+    let ours = false
+    for row in text.split("\n") {
+        let bare = row.trim().clone()
+        let marks = fence_len(bare)
+        if open > 0 {
+            if marks >= open && run_of(bare, 0, bare.byte(0)) == bare.len() {
+                open = 0
+                out.push(if ours { "" } else { row.clone() })
+                continue
+            }
+            out.push(row.clone())
+            continue
+        }
+        if marks > 0 {
+            open = marks
+            ours = bare[marks..].trim() == "mdx-code-block"
+            out.push(if ours { "" } else { row.clone() })
+            continue
+        }
+        out.push(row.clone())
+    }
+    joined_with(out, "\n")
+}
+
+/// The words of a title that was written as a heading, without the marks behind them.
+priv fn heading_title(words: str) -> str {
+    let out = words.clone()
+    if out.ends_with("}") { out = out[0..out.rfind("{") ?? out.len()].trim().clone() }
+    if out.ends_with("]") && out.contains(" [#") { out = out[0..out.rfind(" [#") ?? out.len()].trim().clone() }
+    out
+}
+
+/// Where the first heading of `text` stands when it is of the first level and nothing comes before it:
+/// 1, where it starts and where it ends.
+priv fn first_heading(text: str) -> (u64, u64, u64) {
+    let at: u64 = 0
+    while at < text.len() {
+        let end = line_end(text, at)
+        let row = text[at..end].trim()
+        if row.starts_with("# ") { return (1, at, end) }
+        let comment = row.starts_with("<!--") || row.starts_with("{/*")
+        if row.len() > 0 && !comment { break }
+        if comment {
+            let close = std.num.min(bloody.html.find_or_end(text, "-->", at), bloody.html.find_or_end(text, "*/}", at))
+            end = line_end(text, close)
+        }
+        at = end + 1
+    }
+    (0, 0, 0)
+}
+
+/// `{% hint style="info" %}` as `<Callout type="info">`: the tags of GitBook and of Markdoc.
+priv fn tags_as_elements(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let open: u64 = 0
+    let rows: Vec<str> = text.split("\n")
+    for n in 0..rows.len() {
+        if n > 0 { out.push_byte('\n') }
+        let row = rows[n].clone()
+        let marks = fence_len(row.trim())
+        if open > 0 {
+            if row.trim().len() >= open && run_of(row.trim(), 0, row.trim().byte(0)) == row.trim().len() { open = 0 }
+            out.push_str(row)
+            continue
+        }
+        if marks > 0 {
+            open = marks
+            out.push_str(row)
+            continue
+        }
+        let at: u64 = 0
+        while at < row.len() {
+            let from = bloody.html.find_or_end(row, "{%", at)
+            out.push_str(row[at..from])
+            if from >= row.len() { break }
+            let to = bloody.html.find_or_end(row, "%}", from)
+            if to >= row.len() {
+                out.push_str(row[from..])
+                break
+            }
+            out.push_str(element_for(row[from + 2..to].trim().clone()))
+            at = to + 2
+        }
+    }
+    out.to_str() ?? text.clone()
+}
+
+priv fn element_for(said: str) -> str {
+    let alone = said.ends_with("/")
+    let text = if alone { said[0..said.len() - 1].trim().clone() } else { said.clone() }
+    let to = word_to(text, 0)
+    let name = text[0..to].clone()
+    let rest = text[to..].trim().clone()
+    let closes = name.starts_with("/") || name.starts_with("end")
+    if name.starts_with("/") { name = name[1..].clone() } else if name.starts_with("end") { name = name[3..].clone() }
+    let made = match name {
+        "hint" | "callout" | "aside" | "admonition" => "Callout"
+        "tabs" => "Tabs"
+        "tab" | "tabitem" => "Tab"
+        "stepper" | "steps" => "Steps"
+        "step" => "Step"
+        "code" => "CodeFrame"
+        "cardgrid" | "cards" => "Cards"
+        "card" => "Card"
+        "linkcard" => "LinkCard"
+        "linkbutton" => "LinkButton"
+        "content-ref" => "ContentRef"
+        "embed" => "Embed"
+        "file" => "FileLink"
+        "filetree" => "FileTree"
+        "accordion" => "Accordion"
+        "accordions" => "Accordions"
+        "badge" => "Badge"
+        "icon" => "Icon"
+        "columns" => "Columns"
+        "column" => "Column"
+        _ => std.text.ascii_upper_str(name[0..std.num.min(1, name.len())].clone())
+    }
+    if made.len() == 1 && name.len() > 1 { made = "$made${name[1..].clone().replace("-", "")}" }
+    if closes { return "</$made>" }
+    let attrs = rest.replace("style=\"", "type=\"")
+    let single = alone || one_of(name, "embed file include")
+    "<$made${if attrs.len() > 0 { " $attrs" } else { "" }}${if single { " />" } else { ">" }}"
+}
+
+/// The first page of VitePress and Starlight says what it shows at its top: a name, a line, buttons and
+/// features. They are a title, a paragraph, links and cards here.
+priv fn home_of(w: World, mut st: Sheet, at: u64) -> str {
+    let t = st.tree.clone()
+    let hero = child(t, at, "hero")
+    let features = list_at(t, at, "features")
+    if hero == 0 && features.len() == 0 { return "" }
+    let out: Vec<str> = []
+    let words = text_at(t, hero, "text")
+    let line = text_at(t, hero, "tagline")
+    if words.len() > 0 { out.push("**${literal(words)}**") }
+    if line.len() > 0 { out.push(literal(line)) }
+    let links: Vec<str> = []
+    for one in list_at(t, hero, "actions") {
+        let to = text_of_any(t, one, "link href")
+        if to.len() == 0 { continue }
+        links.push("[${label(literal(text_at(t, one, "text")))}](${link_to(w, mut st, to, 1, false)})")
+    }
+    if links.len() > 0 { out.push(joined_with(links, " · ")) }
+    let image = text_of_any(t, hero, "image.src image.file image.light image")
+    if image.len() > 0 { out.push("![${text_of_any(t, hero, "image.alt")}](${link_to(w, mut st, image, 1, false)}){zoom=off}") }
+    if features.len() > 0 {
+        let cards = ":::cards\n"
+        for one in features {
+            let to = text_at(t, one, "link")
+            let near = if to.len() > 0 { "(${link_to(w, mut st, to, 1, false)})" } else { "" }
+            let icon = icon_for(text_at(t, one, "icon"))
+            // A picture of one letter stays in front of the title.
+            let sign = text_at(t, one, "icon")
+            let before = if icon.len() == 0 && sign.len() > 0 && sign.byte(0) >= 0xE2 { "$sign " } else { "" }
+            cards.push("::card[$before${label(literal(text_at(t, one, "title")))}]$near${if icon.len() > 0 { "{icon=$icon}" } else { "" }}\n${literal(text_of_any(t, one, "details description"))}\n\n")
+        }
+        out.push("${cards.trim_end()}\n:::")
+    }
+    joined_with(out, "\n\n")
+}

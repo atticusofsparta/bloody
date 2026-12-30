@@ -1,0 +1,116 @@
+/// Where the pages go: files here that have the addresses they had there.
+namespace bloody.migrate
+
+/// The address that all pages of `p` are under, such as `/docs`, or empty when they have none in common.
+priv fn base_of(p: Plan) -> str {
+    let first = ""
+    for i in 0..p.pages.len() {
+        let url = p.pages[i].url
+        let end = bloody.html.find_or_end(url, "/", 1)
+        let part = url[0..end].clone()
+        if part == "/" || (i > 0 && part != first) { return "" }
+        first = part
+    }
+    // One page alone, or a single folder of a site that has its docs at the top.
+    if first == "/docs" || first == "/documentation" || first == "/guide" { first } else { "" }
+}
+
+/// The folder of the content here.
+priv fn content_of(p: Plan) -> str {
+    if base_of(p).len() > 0 { "content${base_of(p)}" } else { "content" }
+}
+
+/// Gives each page of `p` its file, and each content folder the place that its files go to.
+priv fn place_pages(mut p: Plan) {
+    let base = base_of(p)
+    // The places are addresses until now, and what all are under is no folder of the content.
+    let under = base[std.num.min(1, base.len())..].clone()
+    for i in 0..p.places.len() {
+        let (lang, place) = lang_of(p, joined("", p.places[i]))
+        if under.len() > 0 && place == under { place = "" } else if under.len() > 0 && place.starts_with("$under/") { place = place[under.len() + 1..].clone() }
+        p.places[i] = joined(lang, place)
+    }
+    // The addresses that others are under.
+    let above: Map<str, bool> = Map.new()
+    for page in p.pages {
+        let url = folder_of(page.url)
+        while url.len() > 0 {
+            above.insert("${page.lang}:$url", true)
+            url = folder_of(url)
+        }
+    }
+    let taken: Map<str, bool> = Map.new()
+    for i in 0..p.pages.len() {
+        let one = p.pages[i].clone()
+        if one.to.len() == 0 {
+            let path = decoded(one.url[std.num.min(base.len(), one.url.len())..].clone())
+            if path.starts_with("/") { path = path[1..].clone() }
+            path = file_name(path)
+            // The first page of a folder, if that has others, or pictures of its own.
+            if path.len() == 0 { path = "index" } else if above.contains("${one.lang}:${one.url}") { path = "$path/index" }
+            one.to = "$path.md"
+        }
+        let n: u64 = 1
+        let bare = without_ending(one.to)
+        while taken.contains("${one.lang}:${bloody.html.lower(one.to)}") {
+            n += 1
+            one.to = "$bare-$n.md"
+        }
+        if n > 1 { p.left.push(Left { file: one.file.clone(), line: 0, to: one.to.clone(), what: "Another page has the address `${one.url}` too" }) }
+        taken.insert("${one.lang}:${bloody.html.lower(one.to)}", true)
+        p.pages[i] = one
+    }
+}
+
+/// `path` as the name of a file that every system takes, and that this one takes for a page.
+priv fn file_name(path: str) -> str {
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        let name = part.clone()
+        for sign in [":", "*", "?", "\"", "<", ">", "|", "\\"] { name = name.replace(sign, "-") }
+        while name.starts_with("_") || name.starts_with(".") { name = name[1..].clone() }
+        if name.len() > 0 { parts.push(name) }
+    }
+    joined_with(parts, "/")
+}
+
+/// `url` with its `%20` parts read.
+priv fn decoded(url: str) -> str {
+    if !url.contains("%") { return url.clone() }
+    let out = std.bytes.Bytes.with_capacity(url.len())
+    let i: u64 = 0
+    while i < url.len() {
+        if url.byte(i) == '%' && i + 2 < url.len() {
+            let n = hex_value(url[i + 1..i + 3].clone())
+            if n > 31 && n < 256 {
+                out.push_byte(n.to_u8())
+                i += 3
+                continue
+            }
+        }
+        out.push_byte(url.byte(i))
+        i += 1
+    }
+    out.to_str() ?? url.clone()
+}
+
+/// Notes a redirect for each page of `w` whose address changed.
+priv fn note_moves(mut p: Plan, w: World) {
+    for i in 0..w.pages.len() {
+        let one = w.pages[i]
+        if one.standin && one.hidden { continue }
+        let old = if one.lang.len() > 0 { "/${one.lang}${if one.url == "/" { "" } else { one.url.clone() }}" } else { one.url.clone() }
+        let new = new_url(w, i)
+        if decoded(old) != decoded(new) { add_move(mut p, old, new, false) }
+    }
+}
+
+/// Notes that the address `from` leads to `to` now.
+priv fn add_move(mut p: Plan, from: str, to: str, temporary: bool) {
+    let old = if from.starts_with("/") { from.clone() } else { "/$from" }
+    if old == to || old.len() < 2 { return }
+    for one in p.moved {
+        if one.from == old { return }
+    }
+    p.moved.push(Moved { from: old, to: to.clone(), temporary })
+}

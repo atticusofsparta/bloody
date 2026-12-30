@@ -1,0 +1,214 @@
+/// The ids that each tool gives to headings, so that links to them can be kept.
+namespace bloody.migrate
+
+/// The text of a heading written as `text`, without the marks of Markdown and without tags.
+priv fn plain_text(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\\' && i + 1 < text.len() && !is_name_part(text.byte(i + 1)) && text.byte(i + 1) != ' ' {
+            out.push_byte(text.byte(i + 1))
+            i += 2
+        } else if b == '`' {
+            let n = run_of(text, i, '`')
+            let end = span_to(text, i)
+            if end > i + n { out.push_str(text[i + n..end - n].trim()) }
+            i = end
+        } else if b == '!' && byte_at(text, i + 1) == '[' {
+            // A picture has no text.
+            let close = closing(text, i + 1)
+            i = if byte_at(text, close) == '(' { closing(text, close) } else { close }
+        } else if b == '[' {
+            let close = closing(text, i)
+            if byte_at(text, close) != '(' {
+                out.push_byte(b)
+                i += 1
+                continue
+            }
+            out.push_str(plain_text(text[i + 1..close - 1].clone()))
+            i = closing(text, close)
+        } else if b == '<' {
+            if read_tag(text, i) is .Some(tag) {
+                i = tag.end
+            } else {
+                out.push_byte(b)
+                i += 1
+            }
+        } else if b == '*' || b == '~' {
+            i += 1
+        } else if b == '_' {
+            // Inside a word it is a letter.
+            let before = i > 0 && is_name_part(text.byte(i - 1)) && text.byte(i - 1) != '_'
+            let after = i + 1 < text.len() && is_name_part(text.byte(i + 1)) && text.byte(i + 1) != '_'
+            if before && after { out.push_byte(b) }
+            i += 1
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    (out.to_str() ?? "").trim().clone()
+}
+
+/// Where the bracket at `from` is closed, after the one that closes it, or the end of `s`. What a
+/// backslash stands before does not count.
+priv fn closing(s: str, from: u64) -> u64 {
+    let open = byte_at(s, from)
+    let close: u8 = if open == '[' { ']' } else if open == '(' { ')' } else { '}' }
+    let depth: u64 = 0
+    let i = from
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '\\' {
+            i += 2
+            continue
+        }
+        if b == '`' && open == '[' {
+            i = span_to(s, i)
+            continue
+        }
+        if b == open { depth += 1 }
+        if b == close {
+            depth -= 1
+            if depth == 0 { return i + 1 }
+        }
+        i += 1
+    }
+    s.len()
+}
+
+/// Whether the character of several bytes at `at` is a letter, and not punctuation or a picture.
+priv fn is_wide_letter(s: str, at: u64) -> bool {
+    let b = s.byte(at)
+    let next = byte_at(s, at + 1)
+    if b == 0xC2 { return next == 0xAA || next == 0xB5 || next == 0xBA }
+    if b == 0xE2 { return next >= 0xB0 }
+    if b == 0xE3 && next == 0x80 { return byte_at(s, at + 2) >= 0x85 && byte_at(s, at + 2) < 0x88 }
+    if b == 0xEF { return next < 0xBC }
+    b < 0xF0
+}
+
+priv fn wide_len(b: u8) -> u64 { if b >= 0xF0 { 4 } else if b >= 0xE0 { 3 } else { 2 } }
+
+/// The id that `github-slugger` makes of `text`, which most tools use.
+priv fn github_slug(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b >= 0x80 {
+            let end = std.num.min(i + wide_len(b), text.len())
+            if is_wide_letter(text, i) { out.push_str(lower_wide(text[i..end].clone())) }
+            i = end
+            continue
+        }
+        if is_digit(b) || b == '-' || b == '_' || (b >= 'a' && b <= 'z') {
+            out.push_byte(b)
+        } else if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else if b == ' ' {
+            out.push_byte('-')
+        }
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// The capital letter `c` of Latin, Greek or Cyrillic as a small one.
+priv fn lower_wide(c: str) -> str {
+    if c.len() != 2 { return c.clone() }
+    let n = (c.byte(0).to_u64() - 0xC0) * 64 + (c.byte(1).to_u64() - 0x80)
+    let small = if (n >= 0xC0 && n <= 0xDE && n != 0xD7) || (n >= 0x391 && n <= 0x3A9) || (n >= 0x410 && n <= 0x42F) { n + 32 } else if n >= 0x400 && n <= 0x40F { n + 80 } else if n >= 0x100 && n < 0x138 && n % 2 == 0 { n + 1 } else { n }
+    if small == n { return c.clone() }
+    let out = std.bytes.Bytes.new()
+    push_char(mut out, small)
+    out.to_str() ?? c.clone()
+}
+
+/// The letter of ASCII under the accent of `c`, or empty.
+priv fn bare_letter(c: str) -> str {
+    if c.len() != 2 { return "" }
+    let n = (c.byte(0).to_u64() - 0xC0) * 64 + (c.byte(1).to_u64() - 0x80)
+    if n < 0xC0 || n > 0x17F { return "" }
+    let first = "AAAAAA?CEEEEIIII?NOOOOO??UUUUY??aaaaaa?ceeeeiiii?nooooo??uuuuy?yAaAaAaCcCcCcCcDd??EeEeEeEeEeGgGgGgGgHh??IiIiIiIiI???JjKk?LlLlLlLl??NnNnNn???OoOoOo??RrRrRrSsSsSsSsTtTt??UuUuUuUuUuUuWwYyYZzZzZz?"
+    let at = n - 0xC0
+    if at >= first.len() || first.byte(at) == '?' { return "" }
+    first[at..at + 1].clone()
+}
+
+/// The id that Python's Markdown makes of `text`: letters of ASCII alone, one dash for any gap.
+priv fn python_slug(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let gap = false
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        let end = if b >= 0x80 { std.num.min(i + wide_len(b), text.len()) } else { i + 1 }
+        let one = if b >= 0x80 { bare_letter(text[i..end].clone()) } else { text[i..end].clone() }
+        i = end
+        if one.len() == 0 { continue }
+        let c = one.byte(0)
+        if is_space(c) || c == '-' {
+            gap = out.len() > 0
+        } else if is_name_part(c) && c != '$' {
+            if gap { out.push_byte('-') }
+            gap = false
+            out.push_byte(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// The id that VitePress makes of `text`: a dash for each run of spaces and punctuation, no accents.
+priv fn vite_slug(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let gap = false
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b >= 0x80 {
+            let end = std.num.min(i + wide_len(b), text.len())
+            let c = text[i..end].clone()
+            i = end
+            let bare = bare_letter(c)
+            // Curly quotes are marks as the straight ones are.
+            if b == 0xE2 && byte_at(c, 1) == 0x80 && byte_at(c, 2) >= 0x98 && byte_at(c, 2) <= 0x9D {
+                gap = out.len() > 0
+                continue
+            }
+            if gap { out.push_byte('-') }
+            gap = false
+            out.push_str(if bare.len() > 0 { bloody.html.lower(bare) } else { lower_wide(c) })
+            continue
+        }
+        i += 1
+        if is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') {
+            if gap { out.push_byte('-') }
+            gap = false
+            out.push_byte(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+        } else {
+            gap = out.len() > 0
+        }
+    }
+    let id = out.to_str() ?? ""
+    if id.len() > 0 && is_digit(id.byte(0)) { "_$id" } else { id }
+}
+
+/// The id that `tool` gives to the heading `text`, the headings before which have those in `taken`.
+priv fn old_id(tool: Tool, text: str, mut taken: Map<str, u64>) -> str {
+    let base = match tool {
+        .MkDocs => python_slug(text)
+        .VitePress => vite_slug(text)
+        _ => github_slug(text)
+    }
+    let between = if tool == .MkDocs { "_" } else { "-" }
+    let id = base.clone()
+    let n: u64 = 0
+    while taken.contains(id) {
+        n += 1
+        id = "$base$between$n"
+    }
+    taken.insert(id.clone(), 1)
+    id
+}

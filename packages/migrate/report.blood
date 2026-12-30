@@ -1,0 +1,121 @@
+/// What was moved and what is left, for the one who moves the site: `MIGRATION.md`.
+namespace bloody.migrate
+
+/// How many names of files a list in the report has at most.
+priv const LISTED: u64 = 60
+
+/// With more places than this the report says first what there is most of.
+priv const MANY: u64 = 12
+
+/// `n` things, each a `word`.
+priv fn count_of(n: u64, word: str) -> str {
+    if n == 1 { "1 $word" } else if word.ends_with("s") { "$n ${word}es" } else { "$n ${word}s" }
+}
+
+priv fn report(p: Plan, w: World, given: Given, made: Made, parts: Vec<str>, options: Options) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("# Moved from ${p.tool.name()}\n\n")
+    let files = made.copies.len()
+    out.push_str("${count_of(made.pages, "page")}${if files > 0 { ", ${count_of(files, "other file")}" } else { "" }} and the settings were moved. ")
+    let places = made.left.len()
+    out.push_str(if places == 0 { "Nothing was left over in them." } else { "${count_of(places, "place")} ${if places == 1 { "needs a look: it is" } else { "need a look: they are" }} listed below." })
+    out.push_str(" This file is for you, and the site does not need it.\n\nRun `bloody check` to see what is wrong, and `bloody dev` to look at the site.\n")
+
+    // What there is most of, which is worth doing first.
+    let kinds: Vec<(u64, str)> = []
+    for one in made.left {
+        if one.to.len() == 0 { continue }
+        let known = false
+        for kind in mut kinds {
+            if kind.1 == one.what {
+                kind.0 += 1
+                known = true
+            }
+        }
+        if !known { kinds.push((1, one.what.clone())) }
+    }
+    if made.left.len() > MANY && kinds.len() > 1 && kinds.len() < made.left.len() {
+        kinds.sort_by { a, b => if a.0 == b.0 { std.text.cmp(a.1, b.1) } else { b.0.cmp(a.0) } }
+        out.push_str("\n## What there is most of\n\n| Places | What |\n|---:|---|\n")
+        for i in 0..std.num.min(kinds.len(), 20) { out.push_str("| ${kinds[i].0} | ${kinds[i].1.replace("|", "\\|")} |\n") }
+        if kinds.len() > 20 { out.push_str("\nThe other ${count_of(kinds.len() - 20, "kind")} are in the list of the pages.\n") }
+    }
+    for kind in kinds {
+        if !kind.1.ends_with("of a package") { continue }
+        out.push_str("\nA component of your own can be one here too, written in Blood: https://bloodydocs.com/docs/customize/components\n")
+        break
+    }
+
+    // The pages first, each with its places in order.
+    let seen: Vec<str> = []
+    for one in made.left {
+        if one.to.len() == 0 || seen.contains(one.to) { continue }
+        if seen.len() == 0 { out.push_str("\n## Places in pages\n") }
+        seen.push(one.to.clone())
+        out.push_str("\n### ${one.to}\n\n")
+        for other in made.left {
+            if other.to == one.to { out.push_str("- Line ${other.to_line}: ${other.what} (`${other.file}:${other.line}`)\n") }
+        }
+    }
+    let first = true
+    for one in made.left {
+        if one.to.len() > 0 { continue }
+        if first { out.push_str("\n## What else was not moved\n\n") }
+        first = false
+        out.push_str("- `${one.file}${if one.line > 0 { ":${one.line}" } else { "" }}`: ${one.what}\n")
+    }
+    if made.lost.len() > 0 {
+        out.push_str("\n## Links that led nowhere\n\nNo page or file of the docs has these addresses.${if w.origin.len() > 0 { " Those that start with a slash are written in full now, with `${w.origin}` before them, and lead to what is there." } else { "" }} `bloody check` names the others, and the site is built once they lead somewhere.\n\n")
+        for one in made.lost { out.push_str("- `${one.what}` in `${one.to}` (`${one.file}:${one.line}`)\n") }
+    }
+    if made.dropped.len() + made.icons.len() > 0 {
+        out.push_str("\n## Left out\n\nPages had these, and there is no counterpart here.\n\n")
+        for one in made.dropped { out.push_str("- $one\n") }
+        let names = made.icons.clone()
+        names.sort()
+        for one in mut names { one = "`$one`" }
+        if names.len() > 0 { out.push_str("- ${if names.len() == 1 { "The icon" } else { "The icons" }} ${joined_with(names, ", ")}\n") }
+    }
+    if made.notes.len() > 0 {
+        out.push_str("\n## Good to know\n\n")
+        for one in made.notes { out.push_str("- $one\n") }
+    }
+    if p.moved.len() > 0 {
+        out.push_str("\n## Addresses\n\n")
+        out.push_str("${count_of(p.moved.len(), "address")} ${if p.moved.len() == 1 { "leads" } else { "lead" }} elsewhere now, by ${if options.redirects { "`redirects` in `bloody.json`" } else { "`public/_redirects`, which Netlify and Cloudflare Pages read" }}. All other pages have the address they had.\n")
+    }
+    let idle = idle_files(p, w, given, made, parts)
+    if idle.len() > 0 {
+        out.push_str("\n## Files that were not moved\n\nThey stood among the pages, and no page shows them or links to them.\n\n")
+        for i in 0..std.num.min(idle.len(), LISTED) { out.push_str("- `${idle[i]}`\n") }
+        if idle.len() > LISTED { out.push_str("- and ${idle.len() - LISTED} more\n") }
+    }
+    out.to_str() ?? ""
+}
+
+/// The files in the content folders that nothing was made of.
+priv fn idle_files(p: Plan, w: World, given: Given, made: Made, parts: Vec<str>) -> Vec<str> {
+    let used: Map<str, bool> = Map.new()
+    for one in made.copies { used.insert(one.from.clone(), true) }
+    for one in parts { used.insert(one.clone(), true) }
+    for one in p.done { used.insert(one.clone(), true) }
+    for one in p.tree.files { used.insert(one.clone(), true) }
+    for one in made.used { used.insert(one.clone(), true) }
+    let out: Vec<str> = []
+    let names: Vec<str> = []
+    for f in given.files { names.push(f.path.clone()) }
+    for name in given.others { names.push(name.clone()) }
+    for name in names {
+        if used.contains(name) || w.by_file.contains(name) { continue }
+        let leaf = leaf_of(name)
+        if leaf.starts_with("_category_.") || leaf.starts_with("_meta.") || leaf.starts_with("meta.") || leaf.starts_with(".") || one_of(leaf, "README.md LICENSE LICENSE.md CONTRIBUTING.md package.json package-lock.json pnpm-lock.yaml yarn.lock tsconfig.json") { continue }
+        for folder in p.content {
+            // The top of a project holds much that is none of the docs.
+            if folder.len() == 0 && !is_page_file(name) { continue }
+            if folder.len() > 0 && !name.starts_with("$folder/") { continue }
+            out.push(name.clone())
+            break
+        }
+    }
+    out
+}

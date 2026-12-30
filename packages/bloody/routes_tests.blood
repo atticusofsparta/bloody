@@ -1,0 +1,71 @@
+/// A route with Markdown is a page for whatever does not read HTML.
+namespace bloody
+
+priv fn prices(_site: Site, _src: Source) -> str { "<h1>Prices</h1><h2 id=\"for-teams\">For teams</h2><p>Nine kopecks.</p>" }
+/// A component with a heading that search finds and that is none in Markdown.
+priv fn plan(p: Props) -> str { "<section><h3 id=\"plan-solo\">Solo</h3>${p.body}</section>" }
+
+priv fn prices_told(site: Site, _src: Source) -> str { "It costs little${if site.lang == "de" { " (Deutsch)" } else { "" }}, see [the guide](/docs/guide/install).\n\n## For teams\n\nNine kopecks a head.\n\n:::plan\nOne rouble for one.\n:::\n" }
+
+priv fn shop(root: str) -> Site {
+    Site {
+        components: [Component { name: "plan", render: plan }],
+        routes: [
+            Route { url: "/prices", title: "Prices", description: "What it\ncosts to install.", updated: "2026-12-30", render: prices, markdown: .Some(bloody.prices_told) },
+            Route { url: "/plans/old", title: "Old plans", robots: "noindex", render: prices, markdown: .Some(bloody.prices_told) },
+            Route { url: "/map", title: "Map", render: empty_page },
+        ], ..tidy(root)
+    }
+}
+
+test "a route with Markdown is searched, listed, served as Markdown and in the sitemap with its day" {
+    provide { std.sys.MemFs } {
+        let h = hosted(shop(""))?
+        let twin = std.sys.Fs.read_text("/w/out/prices.md")?
+        assert twin.starts_with("# Prices\n\nSource: https://tidy.example/prices\nAll pages: https://tidy.example/llms.txt\n\n> What it costs to install.\n\nIt costs little, see [the guide](https://tidy.example/docs/guide/install.md).\n\n## For teams\n")
+        assert !std.sys.Fs.exists("/w/out/map.md")?
+
+        // Who asks for Markdown gets it at the address of the page.
+        let (status, head, body) = had(mut h, "/prices", [("accept", "text/markdown")])
+        assert status == 200 && head.contains("text/markdown") && body == twin
+        assert had(mut h, "/prices").2.contains("Nine kopecks.")
+        assert had(mut h, "/prices").2.contains("<link rel=\"alternate\" type=\"text/markdown\" href=\"/prices.md\">")
+        assert !had(mut h, "/map").2.contains("text/markdown\" href=\"/map.md")
+
+        // Search and the MCP server have it, down to its headings, but for the one that is not to be found.
+        let found = had(mut h, "/api/search?q=kopecks").2
+        assert found.contains("/prices#for-teams") && !found.contains("/plans/old")
+        assert used(mut h, "get_doc", "{\"path\":\"/prices\"}").1.contains("Nine kopecks a head.")
+        // What search finds and is no heading in the Markdown: the page has it.
+        assert had(mut h, "/api/search?q=rouble").2.contains("/prices#plan-solo")
+        let (gone, whole) = used(mut h, "get_doc", "{\"path\":\"/prices#plan-solo\"}")
+        assert !gone && whole == twin && used(mut h, "get_doc", "{\"path\":\"/prices#plan-duo\"}").0
+        // The docs come first.
+        let both = had(mut h, "/api/search?q=install").2
+        assert both.contains("/prices") && (both.find("/docs/guide/install") ?? both.len()) < (both.find("/prices") ?? 0)
+
+        let list = std.sys.Fs.read_text("/w/out/llms.txt")?
+        assert list.contains("- [Prices](https://tidy.example/prices.md): What it costs to install.\n") && list.contains("- [Map](https://tidy.example/map)\n")
+        let map = std.sys.Fs.read_text("/w/out/sitemap.xml")?
+        assert map.contains("<loc>https://tidy.example/prices</loc><lastmod>2026-12-30</lastmod>") && !map.contains("/plans/old")
+        assert std.sys.Fs.read_text("/w/out/_headers")?.contains("/plans/old.md\n  X-Robots-Tag: noindex\n")
+    }
+}
+
+test "`dev` answers with the Markdown of a route, in each language" {
+    provide { std.sys.MemFs } {
+        let site = Site { locales: [Locale { code: "en", name: "English" }, Locale { code: "de", name: "Deutsch" }], base_url: "/docs", ..shop("/x") }
+        std.sys.Fs.make_dir_all("/w/docs")?
+        std.sys.write_text("/w/docs/index.md", "# Tidy\n")?
+        assert std.text.from_utf8_lossy(site.respond("/x/prices.md").body).starts_with("# Prices\n\nSource: https://tidy.example/x/prices\n")
+        assert std.text.from_utf8_lossy(site.respond("/x/de/prices.md").body).contains("(Deutsch)")
+        assert site.respond("/x/map.md").status == 404
+    }
+}
+
+test "the rules for hosts lead to the Markdown of routes that have some, and a wrong day is named" {
+    let site = shop("")
+    assert page_pattern(site) == "(?!(?:map)$$)((?:docs)(?:/(?:[^/]+/)*(?:[^/.]|\\.(?=\\d))+)?|prices|plans/old)"
+    site.routes[0].updated = "30 December"
+    assert setting_problems(site).any(|p| p.path == "Site.routes, `/prices`" && p.message.contains("not `30 December`"))
+}

@@ -69,7 +69,7 @@ priv fn literally(text: str) -> str {
 }
 
 /// The addresses that have Markdown beside them, as a pattern without the first slash: the docs in each
-/// language, but for what the program draws among them. The address of a page has no dot at its end but in
+/// language, but for what the program draws among them without Markdown, and the routes that have some. The address of a page has no dot at its end but in
 /// a number, such as that of a version, `v1.2`: other dots are those of files.
 priv fn page_pattern(site: Site) -> str {
     let bases: Vec<str> = []
@@ -81,16 +81,20 @@ priv fn page_pattern(site: Site) -> str {
         bases.push(if local.len() <= 1 { "" } else { literally(local[1..]) })
     }
     let drawn: Vec<str> = []
+    let told: Vec<str> = []
     for code in codes {
         let here = site.in_language(code)
         for route in site.routes {
             let local = here.local_path(here.route_url(route.url))
-            if local.len() > 1 { drawn.push(literally(local[1..])) }
+            if local.len() <= 1 { continue }
+            if route.markdown is .Some(_) { told.push(literally(local[1..])) } else { drawn.push(literally(local[1..])) }
         }
     }
     let not_drawn = if drawn.len() == 0 { "" } else { "(?!(?:${std.text.join(drawn, "|")})$$)" }
     if bases.contains("") { return "$not_drawn((?:[^/]+/)*$NO_FILE+)" }
-    "$not_drawn((?:${std.text.join(bases, "|")})(?:/(?:[^/]+/)*$NO_FILE+)?)"
+    let more = if told.len() == 0 { "" } else { "|${std.text.join(told, "|")}" }
+    let pages = "(?:${std.text.join(bases, "|")})(?:/(?:[^/]+/)*$NO_FILE+)?"
+    if more.len() == 0 { "$not_drawn($pages)" } else { "$not_drawn($pages$more)" }
 }
 
 priv const NO_FILE: str = "(?:[^/.]|\\.(?=\\d))"

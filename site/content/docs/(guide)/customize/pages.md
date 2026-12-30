@@ -54,6 +54,30 @@ like those of any page. [This site's home page](/) is a route.
 
 To write a part of it in Markdown, call `bloody.markdown.render` and use the `html` it answers.
 
+## For search and for programs
+
+A page of the docs is in search, and programs can read it as Markdown. The site cannot know what a function draws, so a route says it in a second
+one:
+
+```blood nocheck
+bloody.Route {
+    url: "/pricing",
+    title: "Pricing",
+    description: "What each plan has.",
+    updated: "2026-12-30",
+    render: docs.pricing,
+    markdown: .Some(docs.pricing_text),
+}
+```
+
+`docs.pricing_text` takes the same two arguments and answers Markdown. Search then finds the page and its headings, `/pricing.md` has the text,
+`llms.txt` leads there, and [the MCP server](../language-models.md) can read it. A heading in the Markdown leads to the `id` that these words have
+as a heading of a page, such as `#for-teams` for "For teams".
+
+In search such a page comes after those of the docs, since that is where a reader searches.
+
+`updated` is the day for the sitemap. When both functions should say the same, write the text once and draw it with `bloody.markdown.render`.
+
 ## Pages from data
 
 A route has one address. For many pages that your program makes, such as one for each release, write Markdown in the program

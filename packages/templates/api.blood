@@ -1,0 +1,356 @@
+/// The docs of a product with an HTTP API.
+namespace bloody.templates
+
+priv const API: str = r##"=== bloody.json
+{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "@TITLE@",
+  "description": "Make short links from your own programs, and see how often they are opened.",
+  "links": [
+    { "text": "Docs", "url": "/docs" },
+    { "text": "API", "url": "/docs/api" }
+  ],
+  "openapi": "openapi.yaml",
+  "theme": { "palette": "violet" }
+}
+=== content/docs/meta.json
+{
+  "pages": [
+    "index",
+    "quick-start",
+    "---Using the API---",
+    "authentication",
+    "errors",
+    "lists",
+    "---Reference---",
+    "api"
+  ]
+}
+=== content/docs/index.md
+---
+title: Introduction
+description: What you can do with the @TITLE@ API, and what every request has in common.
+icon: book
+---
+
+Make a short link, change where it leads, and read how often it was opened. All of it is JSON over HTTPS.
+
+:::cards
+::card[Quick start](./quick-start.md){icon=rocket}
+From a key to your first link.
+::card[Keys](./authentication.md){icon=lock}
+Make one for each program that you run.
+::card[All requests](/docs/api){icon=code}
+Parameters, answers and examples.
+:::
+
+## Every request
+
+- The address starts with `https://api.example.com/v1`.
+- A key goes [into a header](./authentication.md).
+- Bodies are JSON, with `Content-Type: application/json`.
+- Times are in UTC, such as `2026-12-28T09:30:00Z`.
+
+What is added to an answer later does not change the version, so ignore fields that you do not know.
+=== content/docs/quick-start.md
+---
+title: Quick start
+description: Get a key, make a short link and open it.
+icon: rocket
+---
+
+:::steps
+### Get a key
+
+Open **Settings → Keys** in your account, and make one. Put it into a variable, so that it stays out of your code:
+
+```sh
+export LINKS_KEY="your key"
+```
+
+### Make a link
+
+```sh tab="curl"
+curl https://api.example.com/v1/links \
+  -H "Authorization: Bearer $LINKS_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{ "target": "https://example.com/spring-sale" }'
+```
+
+```js tab="JavaScript"
+const answer = await fetch("https://api.example.com/v1/links", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.LINKS_KEY}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ target: "https://example.com/spring-sale" }),
+})
+const link = await answer.json()
+```
+
+```python tab="Python"
+import os
+import requests
+
+answer = requests.post(
+    "https://api.example.com/v1/links",
+    headers={"Authorization": f"Bearer {os.environ['LINKS_KEY']}"},
+    json={"target": "https://example.com/spring-sale"},
+)
+link = answer.json()
+```
+
+### Open it
+
+The answer has the short address:
+
+```json {3}
+{
+  "id": "k7f2",
+  "url": "https://example.com/k7f2",
+  "target": "https://example.com/spring-sale",
+  "opened": 0
+}
+```
+:::
+
+`opened` counts each visit. Ask for it with [`GET /links/{id}`](/docs/api).
+=== content/docs/authentication.md
+---
+title: Keys
+description: How a request says who sends it, and how to keep keys safe.
+icon: lock
+---
+
+Send your key with each request:
+
+```text
+Authorization: Bearer your-key
+```
+
+A request without a key, or with one that was deleted, is answered with `401`.
+
+## What a key may do
+
+| Kind | May do |
+|---|---|
+| Read | List links and read how often they were opened |
+| Write | That, and make, change and delete links |
+
+Give each program a key of its own. Then you can delete one without stopping the others.
+
+:::warning[Keep keys on your server]
+Whoever has a key can use it. Do not put one into a web page, an app or a public repository. If it happened, delete the key and make another.
+:::
+=== content/docs/errors.md
+---
+title: Errors
+description: What the status of an answer means, and when to try again.
+icon: warning
+---
+
+An answer that is not `2xx` has a body that says what went wrong:
+
+```json
+{
+  "error": "target_invalid",
+  "message": "`target` has to be an address that starts with https://."
+}
+```
+
+`error` stays the same, so check for that. `message` is for people and can change.
+
+| Status | Means | Try again |
+|---|---|---|
+| `400` | The request is not right. `message` says why | No |
+| `401` | The key is missing or was deleted | No |
+| `403` | The key may only read | No |
+| `404` | There is no such link | No |
+| `429` | Too many requests: more than 100 in a minute | After the seconds in `Retry-After` |
+| `500` | Something broke on our side | Yes, after a pause |
+
+Wait longer after each time that you try again: one second, then two, then four.
+=== content/docs/lists.md
+---
+title: Long lists
+description: Read a list page by page.
+icon: list
+---
+
+A list answers 50 entries, and `next` when there are more:
+
+```json
+{
+  "items": [],
+  "next": "bGluay01MA"
+}
+```
+
+Send it back as `after` to get the entries that follow. The last page has no `next`.
+
+```js
+let after = ""
+do {
+  const page = await get(`/links?limit=100&after=${after}`)
+  for (const link of page.items) console.log(link.url)
+  after = page.next
+} while (after)
+```
+
+Links that are made in the meantime do not move the others, so none is skipped and none comes twice.
+=== openapi.yaml
+openapi: 3.1.0
+info:
+  title: "@TITLE@ API"
+  version: 1.0.0
+  description: Every request of the API. Send your key in the header `Authorization`.
+servers:
+  - url: https://api.example.com/v1
+security:
+  - key: []
+tags:
+  - name: Links
+    description: Make short links, change them and see how often they were opened.
+paths:
+  /links:
+    get:
+      operationId: listLinks
+      tags: [Links]
+      summary: List links
+      description: The newest link comes first.
+      parameters:
+        - name: limit
+          in: query
+          description: How many to answer.
+          schema: { type: integer, default: 50, minimum: 1, maximum: 100 }
+        - name: after
+          in: query
+          description: The `next` of the page before.
+          schema: { type: string }
+      responses:
+        "200":
+          description: One page of links.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LinkList" }
+        "401": { $ref: "#/components/responses/NoKey" }
+    post:
+      operationId: createLink
+      tags: [Links]
+      summary: Make a link
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewLink" }
+      responses:
+        "201":
+          description: The new link.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Link" }
+        "400": { $ref: "#/components/responses/NotRight" }
+        "401": { $ref: "#/components/responses/NoKey" }
+  /links/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: What stands at the end of the short address.
+        schema: { type: string }
+        example: k7f2
+    get:
+      operationId: getLink
+      tags: [Links]
+      summary: Read a link
+      responses:
+        "200":
+          description: The link, and how often it was opened.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Link" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    patch:
+      operationId: changeLink
+      tags: [Links]
+      summary: Change where a link leads
+      description: The short address stays the same.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              properties:
+                target: { type: string, format: uri, description: The new address, example: "https://example.com/summer-sale" }
+      responses:
+        "200":
+          description: The changed link.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Link" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      operationId: deleteLink
+      tags: [Links]
+      summary: Delete a link
+      description: Its short address leads nowhere afterwards, and is not given to another link.
+      responses:
+        "204":
+          description: It is deleted.
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  securitySchemes:
+    key: { type: http, scheme: bearer }
+  schemas:
+    NewLink:
+      type: object
+      required: [target]
+      properties:
+        target: { type: string, format: uri, description: Where the link leads, example: "https://example.com/spring-sale" }
+        id: { type: string, description: What stands at the end of the short address. Without it one is made up, example: k7f2 }
+    Link:
+      type: object
+      required: [id, url, target, opened, created]
+      properties:
+        id: { type: string, description: What stands at the end of the short address, example: k7f2 }
+        url: { type: string, format: uri, description: The short address, example: "https://example.com/k7f2" }
+        target: { type: string, format: uri, description: Where the link leads, example: "https://example.com/spring-sale" }
+        opened: { type: integer, description: How often it was opened, example: 0 }
+        created: { type: string, format: date-time, description: When it was made, example: "2026-12-28T09:30:00Z" }
+    LinkList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Link" }
+        next: { type: string, description: Send it as `after` for the entries that follow, example: bGluay01MA }
+    Error:
+      type: object
+      required: [error, message]
+      properties:
+        error: { type: string, description: What went wrong, in a word that stays the same }
+        message: { type: string, description: The same for people }
+  responses:
+    NotRight:
+      description: The request is not right.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: target_invalid, message: "`target` has to be an address that starts with https://." }
+    NoKey:
+      description: The key is missing or was deleted.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: key_missing, message: "Send your key in the header `Authorization`." }
+    NotFound:
+      description: There is no such link.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: link_not_found, message: "There is no link `k7f2`." }
+"##

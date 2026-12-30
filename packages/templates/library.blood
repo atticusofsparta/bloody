@@ -1,0 +1,259 @@
+/// The docs of a library.
+namespace bloody.templates
+
+priv const LIBRARY: str = r##"=== bloody.json
+{
+  "$schema": "https://bloodydocs.com/bloody.schema.json",
+  "title": "@TITLE@",
+  "description": "Reads lengths of time that people write, and writes them back.",
+  "links": [
+    { "text": "Docs", "url": "/docs" },
+    { "text": "Changelog", "url": "/docs/changelog" }
+  ],
+  "theme": { "palette": "blue" }
+}
+=== content/docs/meta.json
+{
+  "pages": [
+    "index",
+    "install",
+    "---Guides---",
+    "...guides",
+    "---Reference---",
+    "...reference",
+    "---Project---",
+    "changelog"
+  ]
+}
+=== content/docs/index.md
+---
+title: Introduction
+description: What @TITLE@ does, and when to use something else.
+icon: book
+---
+
+@TITLE@ turns `1h 30m` into a number of seconds, and a number of seconds back into `1h 30m`.
+
+```js
+import { format, parse } from "@example/durations"
+
+parse("1h 30m") // 5400
+format(5400) // "1h 30m"
+```
+
+It is one file without dependencies, and runs in Node.js and in browsers.
+
+:::cards
+::card[Install it](./install.md){icon=download}
+One command, or one line in a page.
+::card[Read what people type](./guides/reading.md){icon=pencil}
+Accept more than one way to write it.
+::card[Reference](./reference/parse.md){icon=code}
+Every function and option.
+:::
+
+## When to use it
+
+For settings such as `timeout: 30s`, for forms where people type how long something took, and for timers.
+
+It knows nothing of dates, time zones or months, whose length differs. `Intl` and `Temporal` in the language itself are made for those.
+=== content/docs/install.md
+---
+title: Install
+description: Add @TITLE@ to a project or to a single page.
+icon: download
+---
+
+```npm
+npm install @example/durations
+```
+
+It needs Node.js 20 or newer, or a browser of the last three years. Types for TypeScript are part of the package.
+
+## In a page without a bundler
+
+Copy `durations.js` from the package to your site, and load it as a module:
+
+```html title="index.html"
+<script type="module">
+  import { format } from "./durations.js"
+
+  document.querySelector("#left").textContent = format(5400)
+</script>
+```
+
+## See that it works
+
+```js title="try.js"
+import { parse } from "@example/durations"
+
+console.log(parse("2m"))
+```
+
+```console
+$ node try.js
+120
+```
+
+Next, [read what people type](./guides/reading.md).
+=== content/docs/guides/reading.md
+---
+title: Read what people type
+description: Accept a duration in a form or a settings file, and say what is wrong with one that cannot be read.
+---
+
+`parse` takes the ways that most people write a duration:
+
+| Written | Seconds |
+|---|---|
+| `90` | 90 |
+| `90s`, `90 sec` | 90 |
+| `1h 30m`, `1h30m` | 5400 |
+| `1.5 hours` | 5400 |
+
+Capital letters and spaces make no difference.
+
+## Say what is wrong
+
+What cannot be read throws a [`DurationError`](../reference/errors.md), which knows where the mistake is:
+
+```js {4-6}
+try {
+  save(parse(field.value))
+} catch (error) {
+  if (error instanceof DurationError) {
+    field.setCustomValidity(`Write it like 1h 30m. This is not a unit: ${error.unit}`)
+  }
+}
+```
+
+## Set limits
+
+A typing error can turn minutes into days. Name the shortest and the longest duration that make sense:
+
+```js
+parse("400h", { min: "1m", max: "24h" }) // DurationError: longer than 24h
+```
+
+:::tip
+Show the result next to the field with [`format`](./showing.md). People notice a wrong number faster than a wrong unit.
+:::
+=== content/docs/guides/showing.md
+---
+title: Show a duration
+description: Choose between short and long words, and round to what matters.
+---
+
+:::tabs
+::tab[Short]
+```js
+format(5400) // "1h 30m"
+```
+::tab[Long]
+```js
+format(5400, { style: "long" }) // "1 hour 30 minutes"
+```
+::tab[Clock]
+```js
+format(5400, { style: "clock" }) // "1:30:00"
+```
+:::
+
+## Round it
+
+Seconds are noise in a duration of several hours. `units` says how many units to show, from the largest one down:
+
+```js
+format(7384) // "2h 3m 4s"
+format(7384, { units: 2 }) // "2h 3m"
+format(7384, { units: 1 }) // "2h"
+```
+
+It rounds down, so that a timer never shows more time than there is left.
+=== content/docs/reference/meta.json
+{ "title": "Reference", "pages": ["parse", "format", "errors"] }
+=== content/docs/reference/parse.md
+---
+title: parse
+description: Reads a duration and answers its length in seconds.
+tags: [reference]
+---
+
+```ts
+function parse(text: string, options?: ParseOptions): number
+```
+
+It throws a [`DurationError`](./errors.md) when the text cannot be read.
+
+## Options
+
+:::fields[ParseOptions]
+/// The shortest duration that is allowed, as a text or in seconds.
+min: string | number = 0
+/// The longest duration that is allowed.
+max: string | number = Infinity
+/// The unit of a number that has none.
+unit: "s" | "m" | "h" = "s"
+:::
+=== content/docs/reference/format.md
+---
+title: format
+description: Writes a number of seconds as a duration.
+tags: [reference]
+---
+
+```ts
+function format(seconds: number, options?: FormatOptions): string
+```
+
+Negative numbers get a minus sign in front: `format(-60)` is `-1m`.
+
+## Options
+
+:::fields[FormatOptions]
+/// `short` for `1h 30m`, `long` for `1 hour 30 minutes`, `clock` for `1:30:00`.
+style: "short" | "long" | "clock" = "short"
+/// How many units to show, from the largest one down.
+units: number = 4
+:::
+=== content/docs/reference/errors.md
+---
+title: DurationError
+description: What parse throws, and what it says about the mistake.
+tags: [reference]
+---
+
+```js
+try {
+  parse("3 parsecs")
+} catch (error) {
+  error.message // "`parsecs` is not a unit of time"
+  error.unit // "parsecs"
+  error.at // 2
+}
+```
+
+:::fields[DurationError]
+/// What is wrong, in a sentence for developers.
+message: string
+/// Where in the text the mistake starts, counted from 0.
+at: number
+/// The word that is not a unit, when that is the mistake.
+unit: string | undefined
+:::
+=== content/docs/changelog.md
+---
+title: Changelog
+description: What changed in each version.
+icon: clock
+---
+
+## 1.1.0
+
+- `format` has the style `clock`.
+- `parse` takes `min` and `max`.
+
+## 1.0.0
+
+The first version, with `parse` and `format`.
+"##

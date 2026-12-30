@@ -1,0 +1,110 @@
+/// `/alternatives`: Bloody next to other docs tools, and a page for each of them. The facts are in
+/// `alternatives_facts.blood`, and what is said of one tool in a file of its own.
+namespace site
+
+/// The text of one comparison.
+pub struct Compared {
+    title: str,
+    description: str,
+    heading: str,
+    lead: str,
+    text: str,
+}
+
+/// The address of the page that moves docs over from other tools. Empty, the comparisons say nothing of it.
+pub const MOVER: str = "/tools/migrate"
+
+/// What "How to move" starts with about `mover`, for the tool called `key`.
+pub fn moving_line(key: str, mover: str) -> str {
+    // The migrator does not know ReadMe's pages.
+    if mover.len() == 0 || key == "readme" { return "" }
+    "With the pages in a folder on your computer, `bloody migrate` does most of this and names what is left. [It runs in your browser too]($mover?from=$key). [The guide](/docs/migrate) says what comes out, and these are the steps by hand:\n\n"
+}
+
+/// A comparison as a page: with the day of the check, the tool's own address, and the way to the
+/// other comparisons at its end.
+pub fn compared(key: str, own: Compared) -> Written {
+    let t = tool(key) ?? bloody_tool()
+    let name = t.name
+    let address = t.url
+    let text = own.text.replace("## How to move\n\n", "## How to move\n\n${moving_line(key, MOVER)}")
+    Written {
+        url: "/alternatives/$key",
+        title: own.title.clone(),
+        description: own.description.clone(),
+        heading: own.heading.clone(),
+        lead: own.lead.clone(),
+        under: "Alternatives",
+        under_url: "/alternatives",
+        updated: CHECKED_ON.clone(),
+        note: "What this page says about [$name]($address) was checked on $CHECKED in its own docs, price page, license or repository. If something has changed since, [tell us](https://github.com/madster456/bloody/issues).",
+        text: "$text\n## Other comparisons\n\n::others{tool=$key}\n\nOr see [all of them in one table](/alternatives), and [which open-source generators there are](/open-source-documentation-generators).\n",
+    }
+}
+
+pub fn alternatives_page() -> Written {
+    Written {
+        url: "/alternatives",
+        title: "Docs tools side by side, and how to choose",
+        description: "Bloody next to Fumadocs, Mintlify, Docusaurus, Starlight, VitePress, Nextra, Material for MkDocs, GitBook and ReadMe: features, licenses and what each needs.",
+        heading: "Bloody next to other docs tools",
+        lead: "Which tool fits your docs depends on who writes them, what a page has to hold, and who should run the site. Each page here says when Bloody is the better choice, and when the other one is.",
+        updated: CHECKED_ON.clone(),
+        note: "Checked on $CHECKED in the docs, price pages, licenses and repositories of each tool. If something is wrong, [tell us](https://github.com/madster456/bloody/issues).",
+        text: r#"## The tools
+
+::tools
+
+## When Bloody fits
+
+Bloody is [a static site generator for docs](/static-site-generator), and one program. It suits docs that live in a repository, are written in Markdown or [AsciiDoc](/docs/writing/asciidoc), and should be a folder of files at the end. Search, versions, languages, pages from OpenAPI, redirects, link previews, `llms.txt` and an MCP server are part of it, without plugins. There is no Node.js project to keep, and nothing to pay.
+
+## When it doesn't
+
+- **You want React, Vue or Svelte in your pages.** Fumadocs, Docusaurus, Nextra, VitePress and Starlight are made for that.
+- **People should write in the browser.** That is what GitBook, Mintlify and ReadMe are for.
+- **Readers should get answers from an assistant, or sign in.** The hosted tools have both. Fumadocs can have them, if you run a server.
+- **You need a plugin for something unusual.** Docusaurus, Starlight and MkDocs have many. Bloody has none, and anything beyond its settings is written in Blood.
+- **You want something settled.** Blood is a young language, and Bloody is at version 0.3. Names can still change between versions, and few people have used either for long.
+
+## Which tool brings what
+
+"In part" means that some of it is there, or that you finish it yourself. What stands behind each name is in the table on that tool's page.
+
+::needs
+
+## Still looking?
+
+These are tools that make a site from pages you write. [The overview of open-source generators](/open-source-documentation-generators) also has those that read source code, and others for AsciiDoc and books.
+"#,
+    }
+}
+
+pub fn draw_alternatives(site: bloody.Site, src: bloody.Source) -> str { written_html(site, src, alternatives_page()) }
+pub fn tell_alternatives(site: bloody.Site, _src: bloody.Source) -> str { written_told(site, alternatives_page()) }
+
+priv fn written_route(page: Written, render: fn(bloody.Site, bloody.Source) -> str, tell: fn(bloody.Site, bloody.Source) -> str) -> bloody.Route {
+    bloody.Route {
+        url: page.url.clone(), title: page.title.clone(), description: page.description.clone(), render, markdown: .Some(tell), updated: page.updated.clone(),
+        structured_data: if page.under.len() > 0 { way_to(page.under, page.under_url, page.heading) } else { "" },
+    }
+}
+
+/// The routes of all pages of text, for `Site.routes`.
+pub fn written_routes() -> Vec<bloody.Route> {
+    [
+        written_route(alternatives_page(), site.draw_alternatives, site.tell_alternatives),
+        written_route(fumadocs_page(), site.draw_fumadocs, site.tell_fumadocs),
+        written_route(mintlify_page(), site.draw_mintlify, site.tell_mintlify),
+        written_route(docusaurus_page(), site.draw_docusaurus, site.tell_docusaurus),
+        written_route(starlight_page(), site.draw_starlight, site.tell_starlight),
+        written_route(vitepress_page(), site.draw_vitepress, site.tell_vitepress),
+        written_route(nextra_page(), site.draw_nextra, site.tell_nextra),
+        written_route(mkdocs_material_page(), site.draw_mkdocs_material, site.tell_mkdocs_material),
+        written_route(gitbook_page(), site.draw_gitbook, site.tell_gitbook),
+        written_route(readme_page(), site.draw_readme, site.tell_readme),
+        written_route(static_site_page(), site.draw_static_site, site.tell_static_site),
+        written_route(blood_docs_page(), site.draw_blood_docs, site.tell_blood_docs),
+        written_route(generators_page(), site.draw_generators, site.tell_generators),
+    ]
+}

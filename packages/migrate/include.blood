@@ -1,0 +1,379 @@
+/// Texts that stand in more than one page, and code that stands in a file of its own.
+namespace bloody.migrate
+
+/// Where the part `file`, which pages include, goes in the content folder.
+priv fn part_to(w: World, file: str) -> str {
+    let path = place_in(w, file)
+    if path.len() == 0 { path = file.replace("../", "") }
+    path = without_ending(path)
+    let hidden = false
+    for one in path.split("/") {
+        if one.starts_with("_") { hidden = true }
+    }
+    if hidden { return "$path.md" }
+    let folder = folder_of(path)
+    // `snippets/x` is the folder `_snippets` here, which is no part of the site.
+    if one_of(folder, "snippets partials includes _includes parts shared") { return "_$path.md" }
+    if folder.len() > 0 { "$folder/_${leaf_of(path)}.md" } else { "_$path.md" }
+}
+
+/// Finds the file that `name` stands for, seen from the page.
+priv fn file_named(w: World, st: Sheet, name: str) -> str {
+    if name.starts_with("@site/") { return joined(w.root, name[6..]) }
+    if name.starts_with("@/") || name.starts_with("~/") {
+        for folder in w.content {
+            if w.given.has(joined(folder, name[2..])) { return joined(folder, name[2..]) }
+        }
+        return joined(w.root, name[2..])
+    }
+    if name.starts_with("/") {
+        if w.given.has(joined(w.root, name[1..])) { return joined(w.root, name[1..]) }
+        for folder in w.content {
+            if w.given.has(joined(folder, name[1..])) { return joined(folder, name[1..]) }
+        }
+        return joined(w.root, name[1..])
+    }
+    let near = joined(folder_of(st.file), name)
+    if w.given.has(near) { return near }
+    for folder in w.content {
+        if w.given.has(joined(folder, name)) { return joined(folder, name) }
+    }
+    for folder in ["includes", "snippets", "docs/snippets", "docs/includes", "overrides", "docs_src"] {
+        if w.given.has(joined(joined(w.root, folder), name)) { return joined(joined(w.root, folder), name) }
+    }
+    if w.given.has(joined(w.root, name)) { return joined(w.root, name) }
+    near
+}
+
+/// Whether `file` holds Markdown.
+priv fn is_page_file(file: str) -> bool {
+    file.ends_with(".md") || file.ends_with(".mdx") || file.ends_with(".mdoc") || file.ends_with(".markdown")
+}
+
+/// Fumadocs' `<include lang="ts">./file.ts#region</include>`, or a snippet of Mintlify.
+priv fn include(w: World, mut st: Sheet, tag: Tag, name: str, line: u64) -> str {
+    let file = name.clone()
+    // The words that a snippet is given take the place of names in it.
+    let given: Vec<(str, str)> = []
+    for one in tag.attrs {
+        if one_of(one.name, "file path src cwd lang meta") { continue }
+        if plain_value(one) is .Some(text) { given.push((one.name.clone(), text)) }
+    }
+    if given.len() > 0 {
+        let whole = file_named(w, st, file)
+        return with_values(w, mut st, whole, given, "", line)
+    }
+    if attr_on(tag, "cwd") { file = "/$name" }
+    let lang = attr_text(tag, "lang")
+    let bare = file[0..bloody.html.find_or_end(file, "#", 0)].clone()
+    if is_page_file(bare) && lang.len() == 0 { return include_file(w, mut st, file, line) }
+    code_file_block(w, mut st, "$file{}${if lang.len() > 0 { " lang=$lang" } else { "" }} ${attr_text(tag, "meta")}", line)
+}
+
+/// The Markdown file `named`, which can end with `#part` or with lines in braces, included in the page.
+priv fn include_file(w: World, mut st: Sheet, named: str, line: u64) -> str {
+    let brace = bloody.html.find_or_end(named, "{", 0)
+    let lines = named[brace..].clone()
+    let bare = named[0..brace].trim().clone()
+    let hash = bloody.html.find_or_end(bare, "#", 0)
+    let part = bare[hash..].clone()
+    let name = bare[0..hash].clone()
+    // MkDocs writes a part, or lines, behind a colon.
+    let colon = name.rfind(":") ?? name.len()
+    if w.tool == .MkDocs && colon > 0 && colon < name.len() {
+        let after = name[colon + 1..].clone()
+        if is_digit(byte_at(after, 0)) { lines = "{$after}" } else { part = "#$after" }
+        name = name[0..colon].clone()
+        // `file:3:5`.
+        let first = name.rfind(":") ?? name.len()
+        if first > 0 && first < name.len() && is_number(name[first + 1..].clone()) {
+            lines = "{${name[first + 1..]}-$after}"
+            name = name[0..first].clone()
+        }
+    }
+    let file = file_named(w, st, name)
+    if !w.given.has(file) {
+        return "`$named`${leave(mut st, line, "`$named` is included here, and there is no such file")}"
+    }
+    if !is_page_file(file) && !file.ends_with(".txt") && !file.ends_with(".html") { return code_file_block(w, mut st, "$name$part$lines", line) }
+    if lines.len() > 2 {
+        // Lines are counted, so they are put here as they are.
+        let .Some(text) = text_of_file(w, mut st, file) else { return "" }
+        return blocks_of(w, mut st, file, some_lines(text, lines))
+    }
+    let to = ""
+    if page_in(w, file) is .Some(page) { to = joined(w.pages[page].lang, w.pages[page].to) }
+    if to.len() == 0 {
+        to = part_to(w, file)
+        ask(mut st, file)
+    }
+    "::include(${seen_from(folder_here(st), to)}$part)"
+}
+
+/// Asks for `file` to be moved as a part.
+priv fn ask(mut st: Sheet, file: str) {
+    let mark = "part:$file"
+    if !st.wants.contains(mark) { st.wants.push(mark) }
+}
+
+/// The lines of `text` that `named` names, such as `{3,10}` or `{5,}`.
+priv fn some_lines(text: str, named: str) -> str {
+    let inner = named.replace("{", "").replace("}", "").trim().clone()
+    let at = std.num.min(bloody.html.find_or_end(inner, ",", 0), bloody.html.find_or_end(inner, "-", 0))
+    let first = std.num.parse_u64(inner[0..at].trim()) ?? 1
+    let last = if at < inner.len() { std.num.parse_u64(inner[at + 1..].trim()) ?? 1000000 } else { first }
+    let out: Vec<str> = []
+    let n: u64 = 0
+    for row in text.split_views("\n") {
+        n += 1
+        if n >= first && n <= last { out.push(row.to_owned()) }
+    }
+    joined_with(out, "\n")
+}
+
+/// `text`, Markdown of `file`, moved as if it stood in the page.
+priv fn blocks_of(w: World, mut st: Sheet, file: str, text: str) -> str {
+    if st.within.contains(file) || st.within.len() > 20 { return "" }
+    let from = std.mem.replace(mut st.file, file.clone())
+    let seen = st.seen.clone()
+    if w.tool == .MkDocs && seen.len() == 0 { st.seen = from.clone() }
+    st.within.push(file.clone())
+    let doc = front_of(text)
+    let part = take_code(w, mut st, part_of(doc.1, doc.2))
+    let out = blocks(w, mut st, part)
+    st.within.truncate(st.within.len() - 1)
+    st.file = from
+    st.seen = seen
+    out
+}
+
+/// The part `file`, which is called with values: its text with them in it.
+priv fn with_values(w: World, mut st: Sheet, file: str, given: Vec<(str, str)>, children: str, line: u64) -> str {
+    let .Some(text) = text_of_file(w, mut st, file) else {
+        return if w.given.has(file) { "" } else { "`$file`${leave(mut st, line, "`$file` is included here, and there is no such file")}" }
+    }
+    let out = text
+    for one in given {
+        for name in ["{props.${one.0}}", "{${one.0}}", "{ props.${one.0} }", "{ ${one.0} }", "{vars.${one.0}}"] { out = out.replace(name, one.1) }
+    }
+    for name in ["{props.children}", "{children}"] { out = out.replace(name, children) }
+    blocks_of(w, mut st, file, out)
+}
+
+/// An imported part that is used as a component: `<Install os="mac" />`.
+priv fn part_use(w: World, mut st: Sheet, tag: Tag, inner: Part, file: str, line: u64) -> str {
+    let given: Vec<(str, str)> = []
+    for one in tag.attrs {
+        if one.name == "components" || one.name == "..." { continue }
+        if plain_value(one) is .Some(text) { given.push((one.name.clone(), text)) }
+    }
+    if given.len() > 0 || inner.text.trim().len() > 0 { return with_values(w, mut st, file, given, inner.text, line) }
+    let to = if page_in(w, file) is .Some(page) { joined(w.pages[page].lang, w.pages[page].to) } else { "" }
+    if to.len() == 0 {
+        to = part_to(w, file)
+        ask(mut st, file)
+    }
+    "::include(${seen_from(folder_here(st), to)})"
+}
+
+/// `<<< @/file.ts#part{1,3 ts:line-numbers} [title]` of VitePress and the like: the code itself. The
+/// files that it comes from stay where they are, which need not be near the new site.
+priv fn code_file_block(w: World, mut st: Sheet, named: str, line: u64) -> str {
+    let end = std.num.min(bloody.html.find_or_end(named, "{", 0), bloody.html.find_or_end(named, " ", 0))
+    let bare = named[0..end].clone()
+    let rest = named[end..].trim().clone()
+    let hash = bloody.html.find_or_end(bare, "#", 0)
+    let part = if hash < bare.len() { bare[hash + 1..].clone() } else { "" }
+    let file = file_named(w, st, bare[0..hash].clone())
+    let info = Info {}
+    // In braces: lines to mark, then a language.
+    if rest.starts_with("{") {
+        let close = closing(rest, 0)
+        let inner = rest[1..std.num.max(close, 2) - 1].trim().clone()
+        let space = word_to(inner, 0)
+        info = read_info(w.tool, "${if are_ranges(inner[0..space].clone()) { inner[space..].trim().clone() } else { inner.clone() }} ${rest[close..]}")
+        if are_ranges(inner[0..space].clone()) { info.marked = ranges_in(inner[0..space].clone()) }
+    } else if rest.len() > 0 {
+        info = read_info(w.tool, "x $rest")
+        info.lang = ""
+    }
+    let lang = attr_in(rest, "lang")
+    if lang.len() > 0 { info.lang = lang }
+    info.unknown = []
+    if info.lang.len() == 0 { info.lang = ending_of(file) }
+    if info.title.len() == 0 { info.title = leaf_of(file) }
+    let .Some(text) = text_of_file(w, mut st, file) else {
+        if w.given.has(file) { return "" }
+        return "`$bare`${leave(mut st, line, "The code in `$bare` is shown here, and there is no such file")}"
+    }
+    let code = if part.len() > 0 { region_of(text, part) } else { without_regions(text) }
+    if part.len() > 0 && code.len() == 0 { return "`$bare`${leave(mut st, line, "`$file` has no part `$part`")}" }
+    say(mut st, "Code that was read from a file of the project: it is in the pages now, so a change there has to be made here too")
+    fence(w.tool, mut st, info, dedented(part_of(code, 0), false).text, line)
+}
+
+/// The name of the part that `line` opens, or `/` when it closes one, or empty.
+priv fn region_mark(line: str) -> str {
+    for word in ["#region", "#pragma region", "--8<-- [start:", "[!region"] {
+        let at = bloody.html.find_or_end(line, word, 0)
+        if at >= line.len() { continue }
+        let rest = line[at + word.len()..].trim().clone()
+        return rest[0..word_to(rest, 0)].clone().replace("]", "").replace("*/", "").replace("-->", "").trim().clone()
+    }
+    if line.contains("#endregion") || line.contains("#pragma endregion") || line.contains("--8<-- [end:") { return "/" }
+    ""
+}
+
+/// The lines of `text` in its part `name`.
+priv fn region_of(text: str, name: str) -> str {
+    let out: Vec<str> = []
+    let depth: u64 = 0
+    for line in text.split_views("\n") {
+        let mark = region_mark(line)
+        if depth == 0 {
+            if mark == name { depth = 1 }
+            continue
+        }
+        if mark == "/" {
+            depth -= 1
+            if depth == 0 { break }
+        } else if mark.len() > 0 {
+            depth += 1
+        } else {
+            out.push(line.to_owned())
+        }
+    }
+    joined_with(out, "\n")
+}
+
+priv fn without_regions(text: str) -> str {
+    let out: Vec<str> = []
+    for line in text.trim_end().split("\n") {
+        if region_mark(line).len() == 0 { out.push(line.clone()) }
+    }
+    joined_with(out, "\n")
+}
+
+/// `code` of a block, with the files in it that Material for MkDocs reads into it.
+priv fn code_of(w: World, mut st: Sheet, code: str, line: u64) -> str {
+    if w.tool != .MkDocs || !code.contains("8<-") { return code.clone() }
+    let out: Vec<str> = []
+    for row in code.split("\n") {
+        let said = row.trim()
+        if !(said.starts_with("--8<--") || said.starts_with("-8<-")) || !said.contains("\"") {
+            out.push(row.clone())
+            continue
+        }
+        let quote = bloody.html.find_or_end(said, "\"", 0)
+        let named = said[quote + 1..bloody.html.find_or_end(said, "\"", quote + 1)].clone()
+        let colon = bloody.html.find_or_end(named, ":", 0)
+        let file = file_named(w, st, named[0..colon].clone())
+        let part = if colon < named.len() { named[colon + 1..].clone() } else { "" }
+        if text_of_file(w, mut st, file) is .Some(text) {
+            let piece = if part.len() == 0 { without_regions(text) } else if is_digit(part.byte(0)) || part.starts_with(":") { some_lines(text, part.replace(":", ",")) } else { region_of(text, part) }
+            out.push(indented(piece, spaces(indent_of(row))))
+            say(mut st, "Code that was read from a file of the project: it is in the pages now, so a change there has to be made here too")
+        } else {
+            out.push(row.clone())
+            if !w.given.has(file) { leave_quietly(mut st, line, "The code in `$named` is shown here, and there is no such file") }
+        }
+    }
+    joined_with(out, "\n")
+}
+
+/// Takes the `import` and `export` lines of MDX out of `part`, and notes what they name.
+priv fn take_code(w: World, mut st: Sheet, part: Part) -> Part {
+    if !st.mdx && !part.text.contains("<script") { return part.clone() }
+    let s = part.text.clone()
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let at: u64 = 0
+    let free = true
+    while at < s.len() {
+        let end = line_end(s, at)
+        let row = s[at..end]
+        if fence_len(row.trim_start()) > 0 {
+            let to = fence_to(s, at + (row.len() - row.trim_start().len()))
+            out.push_str(s[at..std.num.min(to + 1, s.len())])
+            at = to + 1
+            free = false
+            continue
+        }
+        let script = !st.mdx && row.starts_with("<script")
+        let code = st.mdx && free && (row.starts_with("import ") || row.starts_with("export ") || row.starts_with("import{"))
+        if !script && !code {
+            out.push_str(s[at..std.num.min(end + 1, s.len())])
+            free = row.trim().len() == 0
+            at = end + 1
+            continue
+        }
+        let from = at
+        let to = end
+        if script {
+            from = std.num.min(bloody.html.find_or_end(s, ">", at) + 1, s.len())
+            to = bloody.html.find_or_end(s, "</script>", at)
+        } else {
+            to = statement_to(s, at)
+        }
+        read_names(w, mut st, s[from..to].clone(), line_at(part, at))
+        if script { to = line_end(s, to) }
+        // The lines stay, empty, so that they are counted as they were.
+        for _ in 0..lines_between(s, at, to) { out.push_byte('\n') }
+        if to < s.len() { out.push_byte('\n') }
+        at = to + 1
+        free = true
+    }
+    Part { text: out.to_str() ?? "", nos: part.nos.clone() }
+}
+
+/// Where the statement of JavaScript that starts at `from` ends: at the end of a line on which nothing
+/// is open.
+priv fn statement_to(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '"' || b == '\'' || b == '`' {
+            at = quoted_to(s, at)
+        } else if b == '{' || b == '(' || b == '[' {
+            at = bracket_to(s, at)
+        } else if b == '\n' {
+            let before = s[from..at].trim_end()
+            let next = s[at + 1..line_end(s, at + 1)].trim()
+            if !before.ends_with("=") && !before.ends_with("=>") && !before.ends_with(",") && !next.starts_with(".") && !next.starts_with("from ") { return at }
+            at += 1
+        } else {
+            at += 1
+        }
+    }
+    s.len()
+}
+
+/// Notes the names that `code`, which stands in the page from `line` on, imports and states.
+priv fn read_names(w: World, mut st: Sheet, code: str, line: u64) {
+    let m = module_of(st.file, code)
+    for one in m.from {
+        let name = one.2.clone()
+        // `!!raw-loader!./file.ts` and `./file.ts?raw` are the text of the file.
+        let bang = name.rfind("!") ?? 0
+        if name.contains("!") { name = name[bang + 1..].clone() }
+        name = name[0..bloody.html.find_or_end(name, "?", 0)].clone()
+        let local = name.starts_with(".") || name.starts_with("@site/") || name.starts_with("/") || name.starts_with("@/") || name.starts_with("~/")
+        let file = if local { file_named(w, st, name) } else { "npm:$name" }
+        st.names.push((one.0.clone(), file))
+    }
+    let mods = Modules { all: [m] }
+    for i in 0..mods.all[0].names.len() {
+        let one = mods.all[0].names[i].clone()
+        let known = false
+        for from in mods.all[0].from {
+            if from.0 == one.0 { known = true }
+        }
+        if known { continue }
+        let node = expression(mut st.tree, mods, 0, one.1, 0).node
+        let kind = kind_of(st.tree, node)
+        if kind == .Unread || kind == .Nothing || kind == .Call || kind == .Markup {
+            let at = line + line_in(mods.all[0], one.1) - 1
+            leave_quietly(mut st, at, "`${one.0}` is code of the page, and was left out")
+        }
+        st.values.push((one.0, node))
+    }
+}

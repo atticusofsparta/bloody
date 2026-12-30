@@ -1,0 +1,347 @@
+/// Blocks of code: what stands behind their marks, and the notes in their comments.
+namespace bloody.migrate
+
+/// What a block of code says about itself.
+priv struct Info {
+    lang: str = ""
+    title: str = ""
+    icon: str = ""
+    tab: str = ""
+    group: str = ""
+    marked: Vec<(u64, u64)> = []
+    added: Vec<(u64, u64)> = []
+    removed: Vec<(u64, u64)> = []
+    words: Vec<str> = []
+    numbered: bool = false
+    first: u64 = 1
+    no_copy: bool = false
+    /// The words that name nothing here.
+    unknown: Vec<str> = []
+}
+
+/// Reads `1,3-5` as ranges of lines, with commas or spaces between them.
+priv fn ranges_in(text: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for part in text.replace("[", "").replace("]", "").replace(" ", ",").split(",") {
+        let one = part.trim()
+        if one.len() == 0 { continue }
+        let dash = bloody.html.find_or_end(one, "-", 0)
+        let first = std.num.parse_u64(one[0..dash]) ?? 0
+        let last = if dash < one.len() { std.num.parse_u64(one[dash + 1..]) ?? 0 } else { first }
+        if first > 0 && last >= first { out.push((first, last)) }
+    }
+    out
+}
+
+priv fn are_ranges(text: str) -> bool {
+    let digits: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if is_digit(b) { digits += 1 } else if !(b == ',' || b == '-' || b == ' ' || b == '[' || b == ']') { return false }
+    }
+    digits > 0
+}
+
+/// Reads what stands behind the marks of a block of code.
+priv fn read_info(tool: Tool, text: str) -> Info {
+    let info = Info {}
+    let s = text.trim().clone()
+    let i: u64 = 0
+    // Python's Markdown can hold it all in braces: `{ .py title="x" }`.
+    if s.starts_with("{") && s.ends_with("}") && (s.contains(".") || s.contains("=")) && !are_ranges(s[1..s.len() - 1].clone()) {
+        s = s[1..s.len() - 1].trim().clone()
+    }
+    while i < s.len() && s.byte(i) != ' ' && s.byte(i) != '{' && s.byte(i) != '=' && s.byte(i) != '[' && !bloody.html.starts_at(s, i, ":line-numbers") && !bloody.html.starts_at(s, i, ":no-line-numbers") { i += 1 }
+    if byte_at(s, i) == '=' { i = 0 }
+    info.lang = s[0..i].clone()
+    if info.lang.starts_with(".") { info.lang = info.lang[1..].clone() }
+    if info.lang.ends_with(",") { info.lang = info.lang[0..info.lang.len() - 1].clone() }
+    let loose: Vec<str> = []
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == ' ' || b == ',' || b == '\t' {
+            i += 1
+        } else if b == '{' {
+            let end = closing(s, i)
+            let inner = s[i + 1..std.num.max(end, i + 2) - 1].clone()
+            if are_ranges(inner) {
+                info.marked.append_cloned(ranges_in(inner))
+            } else if tool == .Starlight {
+                // `{"Label":1-3}`.
+                let colon = inner.rfind(":") ?? inner.len()
+                if colon < inner.len() { info.marked.append_cloned(ranges_in(inner[colon + 1..].clone())) }
+            } else {
+                info.unknown.push("{$inner}")
+            }
+            i = end
+        } else if b == '[' {
+            let end = closing(s, i)
+            let inner = s[i + 1..std.num.max(end, i + 2) - 1].trim().clone()
+            // `[~vscode-icons:x~]` names a picture of VitePress' plugin for them.
+            let icon = bloody.html.find_or_end(inner, "~", 0)
+            info.title = inner[0..icon].trim().clone()
+            i = end
+        } else if b == '/' && bloody.html.find_or_end(s, "/", i + 1) < s.len() {
+            let end = bloody.html.find_or_end(s, "/", i + 1)
+            info.words.push(s[i + 1..end].clone())
+            i = end + 1
+            while i < s.len() && s.byte(i) != ' ' { i += 1 }
+        } else if b == '"' || b == '\'' {
+            let end = bloody.html.find_or_end(s, if b == '"' { "\"" } else { "'" }, i + 1)
+            // Mintlify lets a title stand in quotes; Expressive Code marks a word so.
+            let inner = s[i + 1..end].clone()
+            if tool == .Mintlify { info.title = inner } else { info.words.push(inner) }
+            i = end + 1
+        } else {
+            let start = i
+            while i < s.len() && s.byte(i) != ' ' && s.byte(i) != '=' && s.byte(i) != '{' && s.byte(i) != '[' { i += 1 }
+            let name = s[start..i].clone()
+            if byte_at(s, i) != '=' {
+                read_word(mut info, tool, name, mut loose)
+                if i == start { i += 1 }
+                continue
+            }
+            i += 1
+            let value = ""
+            let c = byte_at(s, i)
+            if c == '"' || c == '\'' {
+                let end = i + 1
+                while end < s.len() && s.byte(end) != c { end += 1 }
+                value = s[i + 1..end].clone()
+                i = end + 1
+            } else if c == '{' {
+                let end = closing(s, i)
+                value = s[i + 1..std.num.max(end, i + 2) - 1].clone()
+                i = end
+            } else if c == '/' && bloody.html.find_or_end(s, "/", i + 1) < s.len() {
+                let end = bloody.html.find_or_end(s, "/", i + 1)
+                value = s[i + 1..end].clone()
+                i = end + 1
+            } else {
+                let from = i
+                while i < s.len() && s.byte(i) != ' ' { i += 1 }
+                value = s[from..i].clone()
+            }
+            read_setting(mut info, name, value, c == '{')
+        }
+    }
+    // Mintlify's title is what is left: ```js app.js.
+    if tool == .Mintlify && info.title.len() == 0 && loose.len() > 0 {
+        info.title = joined_with(loose, " ")
+    } else {
+        for one in loose { info.unknown.push(one.clone()) }
+    }
+    info
+}
+
+/// Reads a word that stands alone behind the marks.
+priv fn read_word(mut info: Info, tool: Tool, name: str, mut loose: Vec<str>) {
+    if name.starts_with(":line-numbers") {
+        info.numbered = true
+        return
+    }
+    match name {
+        "" | ":no-line-numbers" | "wrap" | "expandable" | "noInline" | "live" | "theme" | "nocollapse" | "collapse" | "filename" | "copy" | "annotate" | ".annotate" | "nowrap" | "pretty" | "example" => {
+            if name == "live" { info.unknown.push(name.clone()) }
+        }
+        "showLineNumbers" | "lineNumbers" | "lines" | "numberLines" => { info.numbered = true }
+        "npm2yarn" => { info.lang = "npm" }
+        "twoslash" => info.unknown.push(name.clone())
+        _ => {
+            if name.starts_with(".") || name.starts_with("#") { return }
+            loose.push(name.clone())
+        }
+    }
+}
+
+/// Reads `name=value` behind the marks. `braced` says that braces stood around the value.
+priv fn read_setting(mut info: Info, name: str, value: str, braced: bool) {
+    match name {
+        "title" | "filename" | "file" | "caption" => { info.title = value.clone() }
+        "tab" => { info.tab = value.clone() }
+        "tab-group" | "groupId" => { info.group = value.clone() }
+        "icon" => { info.icon = icon_for(value) }
+        "hl_lines" | "highlight" | "mark" | "focus" => {
+            if are_ranges(value) { info.marked.append_cloned(ranges_in(value)) } else { info.words.push(value.replace("\"", "")) }
+        }
+        "ins" | "added" => {
+            if are_ranges(value) { info.added.append_cloned(ranges_in(value)) } else { info.words.push(value.replace("\"", "")) }
+        }
+        "del" | "removed" => {
+            if are_ranges(value) { info.removed.append_cloned(ranges_in(value)) } else { info.words.push(value.replace("\"", "")) }
+        }
+        "showLineNumbers" | "lineNumbers" | "linenums" | "startLineNumber" | ":line-numbers" | "lines" | "startLine" => {
+            if value == "false" { return }
+            info.numbered = true
+            info.first = std.num.parse_u64(value) ?? 1
+        }
+        "copy" => { info.no_copy = value == "false" }
+        "theme" | "frame" | "wrap" | "collapse" | "preserveIndent" | "expandable" | "linenostart" | "collapseStyle" | "hangingIndent" => ()
+        _ => info.unknown.push(if braced { "$name={$value}" } else { "$name=$value" })
+    }
+}
+
+/// Whether the line `at`, counted from 1, is in one of `ranges`.
+priv fn in_ranges(ranges: Vec<(u64, u64)>, at: u64) -> bool {
+    for one in ranges {
+        if at >= one.0 && at <= one.1 { return true }
+    }
+    false
+}
+
+/// The comment that `line` is, without its marks, or empty when it has code.
+priv fn comment_in(line: str) -> str {
+    let s = line.trim()
+    if s.starts_with("//") { return s[2..].trim().clone() }
+    if s.starts_with("#") { return s[1..].trim().clone() }
+    if s.starts_with("--") { return s[2..].trim().clone() }
+    if s.starts_with("/*") && s.ends_with("*/") && s.len() > 3 { return s[2..s.len() - 2].trim().clone() }
+    if s.starts_with("{/*") && s.ends_with("*/}") && s.len() > 5 { return s[3..s.len() - 3].trim().clone() }
+    if s.starts_with("<!--") && s.ends_with("-->") && s.len() > 6 { return s[4..s.len() - 3].trim().clone() }
+    if s.starts_with("%") || s.starts_with(";") { return s[1..].trim().clone() }
+    ""
+}
+
+/// Whether `text` looks like the place of a file: `src/app.ts`.
+priv fn is_file_name(text: str) -> bool {
+    if text.len() == 0 || text.len() > 100 || text.contains(" ") || text.contains("(") { return false }
+    let dot = text.rfind(".") ?? text.len()
+    dot + 1 < text.len() && text.len() - dot < 12 && !text.ends_with(".") && !text.contains("://") && (dot > 0 || text.starts_with("."))
+}
+
+/// How a block of code is written here.
+priv fn fence(tool: Tool, mut st: Sheet, info: Info, code: str, line: u64) -> str {
+    let lines: Vec<str> = code.split("\n")
+    let kept: Vec<str> = []
+    let marked = info.marked.clone()
+    let title = info.title.clone()
+    // What the comments of Docusaurus mark: the next line, or all until the end.
+    let next: u8 = 0
+    let open: u8 = 0
+    let magic: Vec<(u64, u8)> = []
+    for i in 0..lines.len() {
+        let comment = if lines[i].len() < 200 { comment_in(lines[i]) } else { "" }
+        if tool == .Docusaurus && (comment.starts_with("highlight-") || comment.starts_with("error-") || comment.starts_with("success-") || comment.starts_with("This will error")) {
+            let kind: u8 = if comment.starts_with("error-") { 'e' } else if comment.starts_with("success-") { '+' } else { 'h' }
+            if comment.ends_with("next-line") {
+                next = kind
+                continue
+            }
+            if comment.ends_with("-start") {
+                open = kind
+                continue
+            }
+            if comment.ends_with("-end") {
+                open = 0
+                continue
+            }
+        }
+        if tool == .Starlight && kept.len() == 0 && title.len() == 0 && i < 4 && is_file_name(comment) && info.lang.len() > 0 {
+            title = comment.clone()
+            // The empty line after it goes with it.
+            continue
+        }
+        if tool == .Starlight && kept.len() == 0 && lines[i].trim().len() == 0 && title.len() > 0 && info.title.len() == 0 { continue }
+        let row = if tool == .MkDocs { without_annotation(lines[i]) } else { lines[i].clone() }
+        kept.push(row)
+        let kind = if next > 0 { next } else { open }
+        if kind > 0 { magic.push((kept.len(), kind)) }
+        next = 0
+    }
+    for one in magic {
+        if one.1 == 'h' { marked.push((one.0, one.0)) }
+    }
+    let lang = lang_for(info.lang)
+    let out = std.bytes.Bytes.with_capacity(code.len() + 64)
+    let marks: u64 = 3
+    for row in kept {
+        let run = run_of(row.trim(), 0, '`')
+        if run >= marks { marks = run + 1 }
+    }
+    for _ in 0..marks { out.push_byte('`') }
+    out.push_str(lang)
+    if title.len() > 0 { push_quoted(mut out, "title", title) }
+    if info.tab.len() > 0 { push_quoted(mut out, "tab", info.tab) }
+    if info.group.len() > 0 { push_quoted(mut out, "tab-group", info.group) }
+    if info.icon.len() > 0 { push_quoted(mut out, "icon", info.icon) }
+    if marked.len() > 0 {
+        out.push_str(" {")
+        for i in 0..marked.len() {
+            if i > 0 { out.push_byte(',') }
+            out.push_u64(marked[i].0)
+            if marked[i].1 > marked[i].0 {
+                out.push_byte('-')
+                out.push_u64(marked[i].1)
+            }
+        }
+        out.push_byte('}')
+    }
+    if info.numbered {
+        out.push_str(" lineNumbers")
+        if info.first != 1 {
+            out.push_byte('=')
+            out.push_u64(info.first)
+        }
+    }
+    if info.no_copy { out.push_str(" noCopy") }
+    // A bare language of none would start with a space.
+    let head = out.to_str() ?? ""
+    out = std.bytes.Bytes.with_capacity(code.len() + 64)
+    out.push_str(if lang.len() == 0 && head.len() > marks { "${head[0..marks]}text${head[marks..]}" } else { head })
+    out.push_byte('\n')
+    for word in info.words {
+        if word.trim().len() == 0 { continue }
+        out.push_str("// [!code word:${word.replace(":", "\\:")}]\n")
+    }
+    for i in 0..kept.len() {
+        out.push_str(kept[i])
+        if in_ranges(info.added, i + 1) { out.push_str(" // [!code ++]") }
+        if in_ranges(info.removed, i + 1) { out.push_str(" // [!code --]") }
+        for one in magic {
+            if one.0 == i + 1 && one.1 == 'e' { out.push_str(" // [!code error]") }
+            if one.0 == i + 1 && one.1 == '+' { out.push_str(" // [!code ++]") }
+        }
+        out.push_byte('\n')
+    }
+    for _ in 0..marks { out.push_byte('`') }
+    for one in info.unknown {
+        if one == "twoslash" {
+            drop(mut st, "Type hovers in code (Twoslash)")
+        } else if one == "live" {
+            out.push_str(leave(mut st, line, "Code that ran in the page (`live`) is shown as it is"))
+        } else {
+            drop(mut st, "`$one` behind the marks of a block of code")
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Appends ` name="value"`.
+priv fn push_quoted(mut out: std.bytes.Bytes, name: str, value: str) {
+    out.push_byte(' ')
+    out.push_str(name)
+    out.push_str("=\"")
+    out.push_str(value.replace("\"", "'").replace("`", "'"))
+    out.push_byte('"')
+}
+
+/// What a language is called here.
+priv fn lang_for(lang: str) -> str {
+    match lang {
+        "plaintext" | "txt" | "none" | "no-highlight" => "text"
+        "zsh" | "shellsession" | "shell-session" => if lang == "zsh" { "sh" } else { "console" }
+        "jsonc" | "json5" => "json"
+        "pycon" | "python-repl" => "python"
+        "package-install" => "npm"
+        "mermaid2" => "mermaid"
+        _ => lang.clone()
+    }
+}
+
+/// `line` without the `!` of Material's notes in code: `# (1)!` stays `# (1)`.
+priv fn without_annotation(line: str) -> str {
+    if !line.contains(")!") { return line.clone() }
+    let out = line.clone()
+    for n in 1..20 { out = out.replace("($n)!", "($n)") }
+    out
+}

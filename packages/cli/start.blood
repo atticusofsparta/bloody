@@ -8,6 +8,9 @@ first pages.
 
 options:
   --title TEXT  the site's title (default: the folder's name)
+  --template NAME
+                start with the pages of an example that is like yours: `library`, `api` for an
+                HTTP API, `handbook` for a team, or `languages` for a site in more than one
   --blood       write a program in Blood in place of bloody.json, for a site with components or
                 pages of its own. It needs Blood, and `bloody eject` makes one later too
 
@@ -26,22 +29,42 @@ priv const SETTINGS: str = r#"{
 }
 "#
 
-priv const README: str = r#"# @TITLE@ docs
+/// The value of `--template` in `words`, if it is there, and the other words.
+priv fn take_template(words: Vec<str>) -> (Option<str>, Vec<str>) {
+    let rest: Vec<str> = []
+    let out: Option<str> = .None
+    let i: u64 = 0
+    while i < words.len() {
+        let word = words[i].clone()
+        i += 1
+        if word.starts_with("--template=") {
+            out = .Some(word[11..].clone())
+        } else if word == "--template" {
+            let next = i < words.len() && !words[i].starts_with("-")
+            out = .Some(if next { words[i].clone() } else { "" })
+            if next { i += 1 }
+        } else {
+            rest.push(word)
+        }
+    }
+    (out, rest)
+}
 
-A site made with [Bloody](https://bloodydocs.com).
-
-```console
-$ bloody dev
-```
-
-`bloody check` looks for broken links, `bloody build` writes the site to `out`, and `bloody preview`
-serves what `build` wrote. The pages are in `content/docs`, and the site's settings in `bloody.json`.
-"#
+/// What is wrong with the template `name`, or empty.
+priv fn no_template(name: str, in_blood: bool) -> str {
+    let names = bloody.templates.names()
+    if in_blood { return "a template is a site with ${bloody.settings.FILE}: leave out `--blood`, and run `bloody eject` in it afterwards" }
+    if names.contains(name) { return "" }
+    if name.len() == 0 { return "--template needs a name: ${std.text.join(names, ", ")}" }
+    let meant = bloody.nearest(name, names)
+    "there is no template `$name`${if meant.len() > 0 { "; did you mean `$meant`?" } else { ": ${std.text.join(names, ", ")}" }}"
+}
 
 /// Writes the site that `words`, what follows `new`, ask for.
 priv fn start(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let args = bloody.cli.starter.parse_args(words.filter { word => word != "--blood" })
-    let in_blood = words.contains("--blood")
+    let (template, rest) = take_template(words)
+    let args = bloody.cli.starter.parse_args(rest.filter { word => word != "--blood" })
+    let in_blood = rest.contains("--blood")
     if args.help {
         std.sys.Stdio.write_out("$NEW_USAGE\n") ?? ()
         return 0
@@ -49,12 +72,14 @@ priv fn start(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sy
     if args.bad.len() == 0 && !in_blood && args.repository.len() + args.from.len() > 0 {
         args.bad = "`${if args.from.len() > 0 { "--from" } else { "--repository" }}` is for a site in Blood: add `--blood`"
     }
+    if args.bad.len() == 0 && template is .Some(name) { args.bad = no_template(name, in_blood) }
     if args.bad.len() > 0 {
         std.sys.Stdio.eprintln("bloody: ${args.bad}\n\n$NEW_USAGE")
         return 2
     }
-    if in_blood { return bloody.cli.starter.run(words.filter { word => word != "--blood" }) }
-    try { write_site(args)? } catch {
+    if in_blood { return bloody.cli.starter.run(rest.filter { word => word != "--blood" }) }
+    let from: Option<bloody.templates.Template> = if template is .Some(name) { bloody.templates.find(name) } else { .None }
+    try { if from is .Some(one) { write_template(args, one)? } else { write_site(args)? } } catch {
         bloody.cli.starter.Trouble { path, why } => {
             std.sys.Stdio.eprintln("bloody: $path: $why")
             return 1
@@ -66,8 +91,23 @@ priv fn start(words: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Process, std.sy
   cd $folder
   bloody dev
 
-Its pages are in $folder/content/docs, and its settings in $folder/${bloody.settings.FILE}.")
+${if from is .Some(one) { "Its pages are about ${one.example}, as an example. Write yours over them in $folder/content" } else { "Its pages are in $folder/content/docs" }}, and its settings in $folder/${bloody.settings.FILE}.")
     0
+}
+
+/// Writes the site of the template `one`.
+priv fn write_template(args: bloody.cli.starter.Args, one: bloody.templates.Template) needs { std.sys.Fs } fails { bloody.cli.starter.Trouble } {
+    bloody.cli.starter.needs_room(args.folder)?
+    let title = bloody.cli.starter.title_for(args)?
+    for file in template_files(one, title) { bloody.cli.starter.write(args.folder, file.path, file.text)? }
+}
+
+/// The files of a site called `title` that starts with `one`: its own, and those that every new site has.
+priv fn template_files(one: bloody.templates.Template, title: str) -> Vec<bloody.File> {
+    let made = bloody.migrate.Made { tool: .Other, title: title.clone(), files: one.files(title), copies: [], wants: [], pages: 0, left: [], lost: [], dropped: [], notes: [], moved: 0 }
+    let out = made.files.clone()
+    for file in made.beside() { out.push(file.clone()) }
+    out
 }
 
 priv fn write_site(args: bloody.cli.starter.Args) needs { std.sys.Fs } fails { bloody.cli.starter.Trouble } {
@@ -77,7 +117,7 @@ priv fn write_site(args: bloody.cli.starter.Args) needs { std.sys.Fs } fails { b
     for (name, text) in [
         (bloody.settings.FILE, SETTINGS),
         (".gitignore", "/out/\n"),
-        ("README.md", README),
+        ("README.md", bloody.migrate.README),
         ("AGENTS.md", bloody.cli.starter.AGENTS),
         ("content/docs/meta.json", bloody.cli.starter.META),
         ("content/docs/index.md", bloody.cli.starter.INDEX),

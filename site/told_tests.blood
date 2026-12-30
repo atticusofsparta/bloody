@@ -1,0 +1,48 @@
+namespace site
+
+priv fn nothing_loaded() -> bloody.Source { bloody.Source { base_url: "/docs", pages: [], tree: [] } }
+
+/// The routes that programs can read.
+priv fn told_routes() -> Vec<bloody.Route> {
+    let out = tools_routes()
+    out.append_cloned(written_routes())
+    out.push(templates_route())
+    out
+}
+
+test "every page outside the docs says its text in Markdown, and when it changed" {
+    let own = site.site()
+    for route in told_routes() {
+        let .Some(tell) = route.markdown else { assert false; continue }
+        let text = tell(own, nothing_loaded())
+        assert text.len() > 500 && route.updated.len() == 10
+        // Nothing in it is left to draw, but for what the engine writes out like that of the docs.
+        let twin = bloody.markdown.to_markdown(text, bloody.markdown.Options { components: own.all_components() })
+        let fenced = false
+        for line in twin.split("\n") {
+            if line.starts_with("```") || line.starts_with("````") { fenced = !fenced }
+            assert fenced || !line.starts_with("::")
+        }
+        assert !twin.contains("<table") && !twin.contains("bd-problem")
+    }
+}
+
+test "a page in a folder says the way to it, which it shows" {
+    let own = site.site()
+    for route in told_routes() {
+        let above = if route.url.starts_with("/alternatives/") { "/alternatives" } else if route.url.starts_with("/tools/") { "/tools" } else { "" }
+        assert route.structured_data.contains("\"item\":\"https://bloodydocs.com$above\"") == (above.len() > 0)
+        if above.len() == 0 { continue }
+        let draw = route.render
+        assert draw(own, nothing_loaded()).contains("<nav aria-label=\"Breadcrumb\"><a href=\"$above\">")
+    }
+}
+
+test "the tables of the comparisons are tables in Markdown too" {
+    let text = tell_docusaurus(site.site(), nothing_loaded())
+    assert text.contains("| Feature | Docusaurus | Bloody |\n| --- | --- | --- |\n")
+    assert text.contains("| Search | In part: ") && text.contains("- [Fumadocs](/alternatives/fumadocs)")
+    let all = tell_alternatives(site.site(), nothing_loaded())
+    assert all.contains("| [Mintlify](/alternatives/mintlify) |") && all.contains("| If you need | It comes with |")
+    assert tell_generators(site.site(), nothing_loaded()).contains("[next to Bloody](/alternatives/starlight)")
+}

@@ -1,0 +1,94 @@
+/// What the pages outside the docs say to programs: their text as Markdown for search, `llms.txt` and the MCP
+/// server, the way to them for search engines, and the day they changed.
+namespace site
+
+/// Where this site is.
+pub const ORIGIN: str = "https://bloodydocs.com"
+
+/// The day on which the text of the pages outside the docs last changed, for the sitemap. The comparisons
+/// have the day on which they were checked. Move it with a change that a reader would notice.
+pub const TOLD_ON: str = "2026-12-30"
+
+/// The way to a page for search engines: the page above it, which it links to, and its own name.
+pub fn way_to(above: str, above_url: str, name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"@type\":\"BreadcrumbList\",\"itemListElement\":[{\"@type\":\"ListItem\",\"position\":1,\"name\":")
+    bloody.html.push_json(mut out, above)
+    out.push_str(",\"item\":")
+    bloody.html.push_json(mut out, "$ORIGIN$above_url")
+    out.push_str("},{\"@type\":\"ListItem\",\"position\":2,\"name\":")
+    bloody.html.push_json(mut out, name)
+    out.push_str("}]}")
+    out.to_str() ?? ""
+}
+
+/// A page of text as Markdown, with its tables written out.
+pub fn written_told(site: bloody.Site, page: Written) -> str {
+    let components = site.all_components()
+    components.append_cloned(written_components())
+    let note = if page.note.len() > 0 { "${page.note}\n\n" } else { "" }
+    bloody.markdown.to_markdown("${page.lead}\n\n$note${page.text}", bloody.markdown.Options { components, vars: site.vars.clone() })
+}
+
+/// A row of a table in Markdown.
+priv fn told_row(cells: Vec<str>) -> str {
+    let safe = [one.replace("|", "\\|") for one in cells]
+    "| ${std.text.join(safe, " | ")} |\n"
+}
+
+/// The head of a table in Markdown.
+priv fn told_head(columns: Vec<str>) -> str {
+    let lines: Vec<str> = []
+    for _ in columns { lines.push("---") }
+    "${told_row(columns)}${told_row(lines)}"
+}
+
+priv fn told_fact(fact: Fact) -> str {
+    let word = has_name(fact.has)
+    if word.len() == 0 { fact.say.clone() } else { "$word: ${fact.say}" }
+}
+
+/// `::facts` in Markdown.
+pub fn facts_told(p: bloody.Props) -> str {
+    let other = tool(p.attr("tool")) ?? { return "" }
+    let own = bloody_tool()
+    let out = told_head(["Feature", other.name.clone(), own.name.clone()])
+    for group in groups() {
+        for row in group.rows { out.push(told_row([row_name(row), told_fact(other.fact(row)), told_fact(own.fact(row))])) }
+    }
+    out
+}
+
+/// `::tools` in Markdown.
+pub fn tools_told(_p: bloody.Props) -> str {
+    let out = told_head(["Tool", "What it is", "Pages are written in", "What you need", "License"])
+    for t in tools() { out.push(told_row(["[${t.name}](/alternatives/${t.key})", t.what.clone(), told_fact(t.pages), told_fact(t.needs), told_fact(t.license)])) }
+    out
+}
+
+/// `::needs` in Markdown.
+pub fn needs_told(_p: bloody.Props) -> str {
+    let out = told_head(["If you need", "It comes with", "In part, by plugin or in a paid plan"])
+    for row in needed() { out.push(told_row([row_name(row), having(row, [.Yes]), having(row, [.Part, .Plugin, .Paid])])) }
+    out
+}
+
+/// `::generators` in Markdown.
+pub fn generators_told(p: bloody.Props) -> str {
+    let from_code = p.attr("from") == "code"
+    let out = told_head(["Generator", if from_code { "It reads" } else { "Pages are written in" }, "What you need", "License"])
+    for g in generators() {
+        if g.from_code != from_code { continue }
+        let beside = if g.compared.len() > 0 { ", [next to Bloody](/alternatives/${g.compared})" } else { "" }
+        out.push(told_row(["[${g.name}](${g.url})$beside", g.reads.clone(), g.needs.clone(), g.license.clone()]))
+    }
+    out
+}
+
+/// `::others` in Markdown.
+pub fn others_told(p: bloody.Props) -> str {
+    let own = p.attr("tool")
+    let out = ""
+    for t in tools() { if t.key != own { out.push("- [${t.name}](/alternatives/${t.key})\n") } }
+    out
+}
