@@ -244,6 +244,95 @@ test "a picture is a PNG of 1200 by 630 with a table of its colors" {
     assert noted(png, "abc").len() == png.len() + 23
 }
 
+/// The colors of all pixels in `file`: red, green and blue of each.
+priv fn colors_in(file: [u8]) -> Vec<u8> fails { std.compress.deflate.Error } {
+    let rows = rows_in(file)?
+    let table = 41 + if note_in(file).len() > 0 { 12 + u32_at(file, 33) } else { 0 }
+    let deep: u64 = if file[25] == 3 { 1 } else { 3 }
+    assert rows.len() == HIGH * (WIDE * deep + 1)
+    let out: Vec<u8> = Vec.with_capacity(HIGH * WIDE * 3)
+    for y in 0..HIGH {
+        let from = y * (WIDE * deep + 1) + 1
+        if deep == 3 {
+            out.append_copy(rows[from..from + WIDE * 3].to_vec())
+            continue
+        }
+        for x in from..from + WIDE {
+            let at = table + rows[x].to_u64() * 3
+            for i in 0..3 { out.push(file[at + i]) }
+        }
+    }
+    out
+}
+
+/// What a picture with these words has to look like: all of them written on an empty sheet at once.
+priv fn drawn_plainly(sheet: Sheet, title: str, section: str) -> Vec<u8> {
+    let canvas = svg.Canvas { width: WIDE, height: HIGH, pixels: sheet.pixels.clone() }
+    let scratch = svg.raster_scratch_new(WIDE, HIGH)
+    let _ = write(mut canvas, mut scratch, sheet.font, section, sheet.after, TOP + sheet.font.capital / sheet.font.em * NAME / 2.0, NAME, -0.02, sheet.muted)
+    let (size, lines) = set_title(sheet.font, title)
+    for i in 0..lines.len() {
+        let _ = write(mut canvas, mut scratch, sheet.font, lines[i], MARGIN - size * 0.05, HIGH.to_f64() - MARGIN - (lines.len() - 1 - i).to_f64() * size * LEADING, size, TIGHT, sheet.ink)
+    }
+    let out: Vec<u8> = Vec.with_capacity(HIGH * WIDE * 3)
+    for i in 0..HIGH * WIDE {
+        for part in 0..3 { out.push(canvas.pixels[i * 4 + part]) }
+    }
+    out
+}
+
+/// By how much two pictures differ where they do most.
+priv fn apart(a: Vec<u8>, b: Vec<u8>) -> u64 {
+    assert a.len() == b.len()
+    let most: u64 = 0
+    for i in 0..a.len() {
+        if a[i] != b[i] { most = std.num.max(most, if a[i] > b[i] { (a[i] - b[i]).to_u64() } else { (b[i] - a[i]).to_u64() }) }
+    }
+    most
+}
+
+test "a picture made of kept parts is the one with all words written at once" {
+    let titles = ["Install", "How a page finds its place in the sidebar", "Everything that the settings of a site can say about its pages in a search engine"]
+    let shapes = "<svg viewBox=\"0 0 1200 630\"><circle cx=\"800\" cy=\"400\" r=\"200\" fill=\"#444\"/><path d=\"M300 0h700v90z\" fill=\"#222\"/></svg>"
+    for look in [Look { name: "Acme" }, Look { name: "Acme", ground: "#ffffff", ink: "#101010", muted: "" }, Look { name: "Acme", art: shapes }] {
+        let sheet = Sheet.new(letters()?, look)?
+        for i in 0..titles.len() {
+            assert set_title(sheet.font, titles[i]).1.len() == i + 1
+            for section in ["Guides", ""] {
+                let file = sheet.picture(titles[i], section)
+                assert file[25] == 3 && apart(colors_in(file)?, drawn_plainly(sheet, titles[i], section)) == 0
+            }
+        }
+        // What was drawn before leaves no trace.
+        let alone = Sheet.new(letters()?, look)?
+        assert alone.picture(titles[0], "Guides") == sheet.picture(titles[0], "Guides")
+        assert sheet.picture("快速入门", "Guides").len() == 0
+        assert alone.picture(titles[1], "") == sheet.picture(titles[1], "快速入门")
+    }
+}
+
+test "pictures with letters of a font of the site" {
+    for file in [file_with(small_face()), small_woff2()] {
+        let sheet = Sheet.new(Font.read(file, 500.0)?, Look { name: "A" })?
+        for title in ["AB", "AAAA BBBB AAAA BBBB", "AAAAAAAA BBBBBBBB AAAAAAAA BBBBBBBB AAAAAAAA"] {
+            assert apart(colors_in(sheet.picture(title, "BA"))?, drawn_plainly(sheet, title, "BA")) == 0
+        }
+        assert sheet.picture("ABC", "BA").len() == 0
+        assert sheet.picture("AB", "C") == sheet.picture("AB", "")
+    }
+}
+
+test "a picture with many colors has the nearest of a table, or all as they are" {
+    for one in [("#080828", "#080848", 3u8, 8u64), ("#ff4000", "#40c0ff", 2, 1)] {
+        let art = "<svg viewBox=\"0 0 1200 630\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"1\" y2=\"1\"><stop offset=\"0\" stop-color=\"#080808\"/><stop offset=\".5\" stop-color=\"${one.0}\"/><stop offset=\"1\" stop-color=\"${one.1}\"/></linearGradient></defs><rect width=\"1200\" height=\"630\" fill=\"url(#g)\"/></svg>"
+        let sheet = Sheet.new(letters()?, Look { name: "Acme", art })?
+        for title in ["Install", "Quick start"] {
+            let file = sheet.picture(title, "Guides")
+            assert file[25] == one.2 && apart(colors_in(file)?, drawn_plainly(sheet, title, "Guides")) < one.3
+        }
+    }
+}
+
 test "one side of a color for two schemes" {
     assert one_side("a light-dark(#fff, #000) b light-dark(rgb(1, 2, 3), light-dark(red, blue))", true) == "a #000 b blue"
     assert one_side("light-dark(rgb(1, 2, 3), #000)", false) == "rgb(1, 2, 3)"
