@@ -75,16 +75,16 @@ export function allow(url) {
   if (url.href.length > LONGEST) throw new Refused('address', 'This address is too long.');
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Refused('address', 'Only addresses that start with https:// or http:// can be tested.');
   if (url.username || url.password) throw new Refused('address', 'This address holds a user name or a password. Leave them out: only public pages can be tested.');
-  if (url.port) throw new Refused('port', 'This address names a port. Only the usual ones, 443 and 80, can be tested.');
   const host = nameOf(url);
   if (isIP(host)) {
     if (!isPublic(host)) throw new Refused('private', 'This address leads into a private network. Only public pages can be tested.');
-    return url;
+  } else {
+    const labels = host.split('.');
+    if (labels.length < 2 || CLOSED_NAMES.includes(labels.at(-1))) {
+      throw new Refused('private', 'This name is not one of the public internet. A page on your own computer cannot be tested from here: publish it first, a preview is enough.');
+    }
   }
-  const labels = host.split('.');
-  if (labels.length < 2 || CLOSED_NAMES.includes(labels.at(-1))) {
-    throw new Refused('private', 'This name is not one of the public internet. A page on your own computer cannot be tested from here: publish it first, a preview is enough.');
-  }
+  if (url.port) throw new Refused('port', 'This address names a port. Only the usual ones, 443 and 80, can be tested.');
   return url;
 }
 

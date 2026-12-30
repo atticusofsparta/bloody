@@ -15,7 +15,9 @@ test('what people type becomes an address', () => {
 
 test('only http and https, on their own ports, without a name and a password', () => {
   for (const text of ['ftp://example.com', 'file:///etc/passwd', 'gopher://example.com', 'data://text/plain,x', 'ws://example.com']) assert.equal(code(text), 'address', text);
-  for (const text of ['example.com:22', 'https://example.com:8443', 'http://example.com:443', 'https://example.com:80', 'http://example.com:6379/']) assert.equal(code(text), 'port', text);
+  for (const text of ['example.com:22', 'https://example.com:8443', 'http://example.com:443', 'https://example.com:80', 'http://example.com:6379/', 'http://1.1.1.1:8080/', 'http://[2606:4700::1111]:22/']) assert.equal(code(text), 'port', text);
+  // Whoever tries the page on their own computer learns why that cannot work.
+  for (const text of ['localhost:3000', 'http://127.0.0.1:8080/']) assert.equal(code(text), 'private', text);
   for (const text of ['https://user:word@example.com', 'https://user@example.com', 'https://example.com@127.0.0.1/']) assert.equal(code(text), 'address', text);
   for (const text of ['', '   ', 'https://', 'not an address', 'https://exa mple.com', 'javascript:alert(1)', 'https://example.com/' + 'a'.repeat(3000)]) assert.equal(code(text), 'address', text.slice(0, 40));
 });
