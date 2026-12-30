@@ -1,0 +1,25 @@
+namespace site
+
+priv fn templates_at(root: str) -> str {
+    let own = site.site()
+    own.root = root.clone()
+    site.templates_page(own, bloody.Source { base_url: "/docs", pages: [], tree: [] })
+}
+
+test "every template is shown with both pictures, its pages and the command" {
+    let html = templates_at("")
+    for one in bloody.templates.all() {
+        for theme in ["light", "dark"] { assert html.contains("src=\"/templates/${one.name}-$theme.webp\"") }
+        assert html.contains("<h2 id=\"${one.name}\">${one.title}</h2>")
+        assert html.contains("--template</span> ${one.name}")
+    }
+    assert html.contains("Introduction, Quick start, Keys, Errors, Long lists, and one for each request</p>")
+    // A page counts once, in the first language.
+    assert html.contains("</b> Welcome, Make a list, Share a list, Questions</p>")
+}
+
+test "the templates follow the site's root" {
+    let html = templates_at("/preview")
+    assert html.contains("src=\"/preview/templates/library-light.webp\"") && html.contains("href=\"/preview/docs/quick-start\"")
+    assert !html.contains("src=\"/templates/") && !html.contains("href=\"/docs")
+}

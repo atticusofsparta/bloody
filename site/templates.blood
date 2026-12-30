@@ -1,0 +1,113 @@
+/// `/templates`: the sites that `bloody new --template` starts with, each with a picture of it. The pictures are made
+/// by `scripts/templates.sh` and `scripts/template-pictures.mjs`.
+namespace site
+
+/// The page, for `Site.routes`.
+pub fn templates_route() -> bloody.Route {
+    bloody.Route {
+        url: "/templates",
+        title: "Documentation templates",
+        description: "Start a docs site from an example that is like yours: a library, an HTTP API with OpenAPI, a team handbook or a manual in several languages. One command, no npm.",
+        render: site.templates_page,
+    }
+}
+
+/// The titles of the pages in `files`, in the first language, as far as they are written there.
+priv fn titles_in(files: Vec<bloody.File>, own: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for file in files {
+        if !file.path.ends_with(".md") || !file.path.starts_with("content/") { continue }
+        let other = false
+        for lang in own { if file.path.contains("/$lang/") { other = true } }
+        if other { continue }
+        for row in file.text.split("\n") {
+            if row.starts_with("title: ") {
+                out.push(row[7..].clone())
+                break
+            }
+        }
+    }
+    out
+}
+
+priv fn push_template(mut out: std.bytes.Bytes, root: str, one: bloody.templates.Template, components: Vec<bloody.Component>) {
+    out.push_str("<article class=\"bd-e-one\" aria-labelledby=\"${one.name}\">\n<div class=\"bd-e-seen\">")
+    for theme in ["light", "dark"] {
+        out.push_str("<img class=\"bd-e-$theme\" loading=\"lazy\" src=\"$root/templates/${one.name}-$theme.webp\" width=\"1920\" height=\"1200\" alt=\"A page of the template ${bloody.html.escape(one.title)}\">")
+    }
+    out.push_str("</div>\n<div class=\"bd-e-say\">\n<h2 id=\"${one.name}\">${bloody.html.escape(one.title)}</h2>\n<p>${bloody.html.escape(one.about)}</p>\n")
+    let files = one.files("your project")
+    let more = ""
+    for file in files { if file.path == "openapi.yaml" { more = ", and one for each request" } }
+    out.push_str("<p class=\"bd-e-pages\"><b>Pages:</b> ${bloody.html.escape(std.text.join(titles_in(files, ["de", "es"]), ", "))}$more</p>\n")
+    out.push_str(bloody.markdown.render("```sh\nbloody new my-docs --template ${one.name}\n```\n", bloody.markdown.Options { components: components.clone() }).html)
+    out.push_str("</div>\n</article>\n")
+}
+
+/// The page's HTML.
+pub fn templates_page(site: bloody.Site, _src: bloody.Source) -> str {
+    let root = bloody.html.escape(site.root)
+    let out = std.bytes.Bytes.with_capacity(32768)
+    out.push_str("<style>")
+    out.push_str(TEMPLATES_STYLE)
+    out.push_str("</style>\n<div class=\"bd-e\">\n<header class=\"bd-e-head\">\n<h1>Start from a template</h1>\n<p>Each is a whole site with an example in it. Write your own pages over that one, and keep the order they are in.</p>\n</header>\n<div class=\"bd-e-all\">\n")
+    for one in bloody.templates.all() { push_template(mut out, root, one, site.components) }
+    out.push_str("</div>\n<div class=\"bd-e-text bd-prose\">\n")
+    out.push_str(bloody.markdown.render(TEMPLATES_TEXT, bloody.markdown.Options { components: site.components.clone() }).html.replace("href=\"/", "href=\"$root/"))
+    out.push_str("</div>\n</div>\n")
+    out.to_str() ?? ""
+}
+
+priv const TEMPLATES_TEXT: str = r#"## How to use one
+
+[Get the program](/docs/quick-start), which is one file and holds the templates, too. Then start a site, and look at it while you write:
+
+```console
+$ bloody new my-docs --template library --title "My project"
+$ cd my-docs
+$ bloody dev
+```
+
+Change the title in `bloody.json`, and the page that is open changes with it. `bloody check` names each link that your changes have broken. All
+templates are the same underneath: Markdown in folders, and [one file with settings](/docs/reference/settings). So you can start with one and take a
+page from another.
+
+## Which one to take
+
+- For something that people build into their own code, take **Library**. Its reference has [tables of options](/docs/ui/components/fields) that you write yourself.
+- For something that they reach over the network, take **HTTP API**. Put your own OpenAPI file in place of `openapi.yaml`, and [the pages of the reference](/docs/openapi) are made from it.
+- For what only your team reads, take **Handbook**. It asks search engines to leave it out. That does not keep anybody from opening it, so publish it where people have to sign in.
+- For readers in more than one country, take **Several languages**, also when there is only one to begin with. [Languages](/docs/writing/languages) says how to add another.
+
+Without `--template`, `bloody new` writes three short pages to begin with. When you have docs already, [move them](/tools/migrate) instead.
+"#
+
+pub const TEMPLATES_STYLE: str = r#".bd-e { max-width: 90rem; margin: 0 auto; padding: 0 clamp(1rem, 3.4vw, 3rem) 4rem; font-family: var(--bd-font-sans); font-size: 1rem; line-height: 1.55; color: var(--bd-ink); }
+:is(.bd-e-head, .bd-e-say) > :where(h1, h2, p) { margin: 0; }
+.bd-e-head { padding: clamp(2rem, 5vw, 4.5rem) 0 clamp(1.5rem, 3vw, 2.25rem); }
+.bd-e h1 { font-weight: 500; font-size: clamp(2.25rem, 5.4vw, 4rem); line-height: 1.04; letter-spacing: -0.04em; text-wrap: balance; }
+.bd-e-head p { max-width: 38rem; margin-top: 1rem; font-size: 1.125rem; color: var(--bd-muted); text-wrap: pretty; }
+.bd-e-all { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(1rem, 2vw, 1.75rem); }
+.bd-e-one { display: flex; flex-direction: column; overflow: clip; border-radius: var(--bd-radius-window); background: var(--bd-panel); box-shadow: 0 0 0 1px var(--bd-line); }
+.bd-e-seen { padding: clamp(0.75rem, 2.4vw, 2rem) clamp(0.75rem, 2.4vw, 2rem) 0; border-bottom: 1px solid var(--bd-line); background: var(--bd-raised); }
+.bd-e-seen img { display: block; width: 100%; height: auto; aspect-ratio: 8 / 5; border-radius: 0.625rem 0.625rem 0 0; box-shadow: 0 0 0 1px var(--bd-line-strong); }
+.bd-e-say { display: flex; flex: 1; flex-direction: column; padding: clamp(1.25rem, 2.2vw, 1.875rem); }
+.bd-e-say h2 { font-weight: 500; font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.025em; scroll-margin-top: calc(var(--bd-top, 3.5rem) + 1rem); }
+.bd-e-say p { margin-top: 0.625rem; text-wrap: pretty; }
+.bd-e-say .bd-e-pages { margin-bottom: 1.25rem; font-size: 0.875rem; color: var(--bd-muted); }
+.bd-e-pages b { font-weight: 500; }
+.bd-e-say > :last-child { margin: auto 0 0; }
+.bd-e-say pre code { width: auto; white-space: pre-wrap; }
+.bd-e-say pre code * { white-space: inherit; }
+.bd-e img.bd-e-dark { display: none; }
+:root[data-theme="dark"] .bd-e img.bd-e-dark { display: block; }
+:root[data-theme="dark"] .bd-e img.bd-e-light { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .bd-e img.bd-e-dark { display: block; }
+  :root:not([data-theme="light"]) .bd-e img.bd-e-light { display: none; }
+}
+.bd-e-text { margin-top: clamp(2.5rem, 6vw, 4.5rem); }
+.bd-e-text > * { max-width: 44rem; }
+.bd-e-text > :first-child { margin-top: 0; }
+@media (max-width: 900px) { .bd-e-all { grid-template-columns: minmax(0, 1fr); } }
+"#
