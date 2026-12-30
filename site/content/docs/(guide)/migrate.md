@@ -1,5 +1,6 @@
 ---
 title: Move to Bloody
+searchTitle: Migrate docs from Docusaurus, Mintlify and more - Bloody
 description: Bring docs from Docusaurus, Mintlify, Fumadocs, Nextra, Starlight, VitePress, MkDocs or GitBook over with one command, and finish the rest by hand.
 short: Move your docs
 icon: import
