@@ -199,7 +199,7 @@ priv fn adoc_block_with(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i:
             a.st.out.push_str(if c == '<' { "<div style=\"break-after: page\"></div>\n" } else { "<hr>\n" })
             return i + 1
         }
-        if line.byte(line.len() - 1) == ']' && line.contains("::") && adoc_block_macro(mut a, opts, line, m) { return i + 1 }
+        if line.byte(line.len() - 1) == ']' && line.contains("::") && !adoc_is_escaped(src, rows[i]) && adoc_block_macro(mut a, opts, line, m) { return i + 1 }
     }
     let item = adoc_item(line)
     if item.kind != .Nothing { return adoc_list_block(mut a, opts, src, rows, i, to, m, item) }
@@ -1026,6 +1026,9 @@ priv fn adoc_take_callouts(mut a: Adoc, m: AdocAttrs, text: str) -> str {
     out.into_str() ?? ""
 }
 
+/// Whether a backslash stands before `row`, which keeps a line such as `include::a.adoc[]` as text.
+priv fn adoc_is_escaped(src: str, row: Row) -> bool { row.start > 0 && src.byte(row.start - 1) == '\\' }
+
 /// Reads `line` when it is a macro that stands alone: `image::cat.png[A cat]`, `toc::[]` or one of the
 /// site's components. Answers whether it is one.
 priv fn adoc_block_macro(mut a: Adoc, opts: Options, line: str, m: AdocAttrs) -> bool {
@@ -1055,7 +1058,7 @@ priv fn adoc_block_macro(mut a: Adoc, opts: Options, line: str, m: AdocAttrs) ->
     if found >= opts.components.len() || opts.components[found].inline {
         if name == "toc" { return true }
         if name == "include" {
-            report_at(mut a.st, row, "`include::$target[]` was not read: this page was rendered without its files.")
+            report_at(mut a.st, row, "`include::$target[]` is only read at the start of a line. In a table, write it on the line after the `|`.")
             return true
         }
         let hint = if found < opts.components.len() { "; `$name` stands in a line of text, and is written with one colon: `$name:$target[...]`." } else { meant(name, block_names(opts)) }

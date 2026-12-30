@@ -155,9 +155,9 @@ different than from Asciidoctor, it is this:
 - **A titled admonition** shows its title in the place of the word "Tip".
 - **Titles of code blocks** are plain text.
 - **Sections in a block** become headings that are not in the list beside the page. `check` notes them.
-- **Indexes**, `[index]`, are not made. Index terms are read, and leave out what a reader is not meant to see.
-- **Not read:** documents of the type `manpage`, `inline` and `book` with parts, bibliographies made by an extension, converters and
-  extensions written for Asciidoctor, and `docinfo` files.
+- **Every document is an article.** With `:doctype: book`, a part is a section like the chapters after it.
+- **Extensions and converters** written for Asciidoctor, its templates and `docinfo` files have no effect. A `[mermaid]` block is
+  [drawn here](../../ui/components/mermaid.md). Other diagrams are shown as their source.
 
 `check` notes a macro, a style or an attribute that is not known, with its line, and the page shows it as it is written:
 
