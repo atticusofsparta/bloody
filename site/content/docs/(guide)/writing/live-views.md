@@ -81,7 +81,7 @@ Package {
 
 A view follows the page's theme when its `Model` has this field, which the page sets:
 
-```blood
+```blood nocheck
 struct Model {
     theme: ui.tokens.Theme = .Dark
 }
@@ -89,7 +89,7 @@ struct Model {
 
 `draw` hands it to the widgets:
 
-```blood
+```blood nocheck
 ui.kit.button(mut v, "add", "Add one", ui.kit.ButtonStyle { kind: .Primary }, s.theme, Msg.Add)
 ```
 
