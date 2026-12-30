@@ -3,13 +3,8 @@ namespace bloody.migrate
 
 /// Where the part `file`, which pages include, goes in the content folder.
 priv fn part_to(w: World, file: str) -> str {
-    let path = file.replace("../", "")
-    for folder in w.content {
-        if folder.len() == 0 || file.starts_with("$folder/") {
-            path = clean_folder(w.tool, if folder.len() == 0 { file.clone() } else { file[folder.len() + 1..].clone() })
-            break
-        }
-    }
+    let path = place_in(w, file)
+    if path.len() == 0 { path = file.replace("../", "") }
     path = without_ending(path)
     let hidden = false
     for one in path.split("/") {
@@ -107,12 +102,12 @@ priv fn include_file(w: World, mut st: Sheet, named: str, line: u64) -> str {
         return blocks_of(w, mut st, file, some_lines(text, lines))
     }
     let to = ""
-    if page_in(w, file) is .Some(page) { to = w.pages[page].to.clone() }
+    if page_in(w, file) is .Some(page) { to = joined(w.pages[page].lang, w.pages[page].to) }
     if to.len() == 0 {
         to = part_to(w, file)
         ask(mut st, file)
     }
-    "::include(${seen_from(folder_of(st.to), to)}$part)"
+    "::include(${seen_from(folder_here(st), to)}$part)"
 }
 
 /// Asks for `file` to be moved as a part.
@@ -140,12 +135,15 @@ priv fn some_lines(text: str, named: str) -> str {
 priv fn blocks_of(w: World, mut st: Sheet, file: str, text: str) -> str {
     if st.within.contains(file) || st.within.len() > 20 { return "" }
     let from = std.mem.replace(mut st.file, file.clone())
+    let seen = st.seen.clone()
+    if w.tool == .MkDocs && seen.len() == 0 { st.seen = from.clone() }
     st.within.push(file.clone())
     let doc = front_of(text)
     let part = take_code(w, mut st, part_of(doc.1, doc.2))
     let out = blocks(w, mut st, part)
     st.within.truncate(st.within.len() - 1)
     st.file = from
+    st.seen = seen
     out
 }
 
@@ -170,12 +168,12 @@ priv fn part_use(w: World, mut st: Sheet, tag: Tag, inner: Part, file: str, line
         if plain_value(one) is .Some(text) { given.push((one.name.clone(), text)) }
     }
     if given.len() > 0 || inner.text.trim().len() > 0 { return with_values(w, mut st, file, given, inner.text, line) }
-    let to = if page_in(w, file) is .Some(page) { w.pages[page].to.clone() } else { "" }
+    let to = if page_in(w, file) is .Some(page) { joined(w.pages[page].lang, w.pages[page].to) } else { "" }
     if to.len() == 0 {
         to = part_to(w, file)
         ask(mut st, file)
     }
-    "::include(${seen_from(folder_of(st.to), to)})"
+    "::include(${seen_from(folder_here(st), to)})"
 }
 
 /// `<<< @/file.ts#part{1,3 ts:line-numbers} [title]` of VitePress and the like: the code itself. The
@@ -210,7 +208,7 @@ priv fn code_file_block(w: World, mut st: Sheet, named: str, line: u64) -> str {
     }
     let code = if part.len() > 0 { region_of(text, part) } else { without_regions(text) }
     if part.len() > 0 && code.len() == 0 { return "`$bare`${leave(mut st, line, "`$file` has no part `$part`")}" }
-    drop(mut st, "Code that was read from a file of the project: it is in the pages now, so a change there has to be made here too")
+    say(mut st, "Code that was read from a file of the project: it is in the pages now, so a change there has to be made here too")
     fence(w.tool, mut st, info, dedented(part_of(code, 0), false).text, line)
 }
 
@@ -274,7 +272,7 @@ priv fn code_of(w: World, mut st: Sheet, code: str, line: u64) -> str {
         if text_of_file(w, mut st, file) is .Some(text) {
             let piece = if part.len() == 0 { without_regions(text) } else if is_digit(part.byte(0)) || part.starts_with(":") { some_lines(text, part.replace(":", ",")) } else { region_of(text, part) }
             out.push(indented(piece, spaces(indent_of(row))))
-            drop(mut st, "Code that was read from a file of the project: it is in the pages now, so a change there has to be made here too")
+            say(mut st, "Code that was read from a file of the project: it is in the pages now, so a change there has to be made here too")
         } else {
             out.push(row.clone())
             if !w.given.has(file) { leave_quietly(mut st, line, "The code in `$named` is shown here, and there is no such file") }

@@ -121,10 +121,20 @@ priv fn write_page(w: World, mut st: Sheet, page: PageAt, text: str, is_part: bo
     let title = text_at(st.tree, at, "title")
     // Its first heading is the title when nothing else is, and stands twice when both say the same.
     let head = first_heading(part.text)
+    let badge = ""
     if head.0 > 0 && !is_part {
         let words = part.text[head.1..head.2].trim().clone()
         words = heading_title(words[1..].trim().clone())
         let plain = plain_text(words)
+        let at_badge = bloody.html.find_or_end(words, "<Badge", 0)
+        if read_tag(words, at_badge) is .Some(tag) {
+            // Behind the title it is a setting of the page, which the sidebar shows too.
+            let said = attr_text(tag, "text")
+            if said.len() == 0 { said = plain_text(words[tag.end..].clone()) }
+            words = words[0..at_badge].trim().clone()
+            plain = plain_text(words)
+            if said.len() > 0 { badge = said }
+        }
         let _ = old_id(w.tool, plain, mut st.old_ids)
         if title.len() == 0 || title == plain || w.tool == .Docusaurus || w.tool == .MkDocs || w.tool == .VitePress || w.tool == .Nextra {
             title = plain
@@ -136,7 +146,9 @@ priv fn write_page(w: World, mut st: Sheet, page: PageAt, text: str, is_part: bo
     let hero = home_of(w, mut st, at)
     let out = blocks(w, mut st, part)
     if hero.len() > 0 { out = "$hero\n\n$out" }
-    let front = if is_part { "" } else { new_front(w, mut st, page, at, title) }
+    let own = page.clone()
+    if badge.len() > 0 { own.extra.push(("badge", badge)) }
+    let front = if is_part { "" } else { new_front(w, mut st, own, at, title) }
     let whole = "$front${out.trim()}\n"
     Written { text: without_marks(whole, mut st.left, 1), left: std.mem.take(mut st.left) }
 }

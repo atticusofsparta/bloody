@@ -389,6 +389,15 @@ priv fn element_at(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, fro
     let .Some(tag) = read_tag(s, from) else { return .None }
     if tag.closing { return .None }
     let holder = one_of(tag.name, HOLDERS)
+    if tag.name == "figure" {
+        if content_to(s, tag, st.mdx) is .Some(found) {
+            let shown = figure(w, mut st, s[tag.end..found.0].clone(), no)
+            if shown.len() > 0 {
+                push_block(mut f, lead, shown)
+                return .Some(after_element(s, found.1))
+            }
+        }
+    }
     if one_of(tag.name, RAW) {
         let close = bloody.html.find_or_end(s, "</${tag.name}>", from)
         let to = if tag.alone { tag.end } else { std.num.min(close + tag.name.len() + 3, s.len()) }
@@ -457,6 +466,21 @@ priv fn element_at(w: World, mut st: Sheet, mut f: Flow, part: Part, s: str, fro
     .Some(after_element(s, found.1))
 }
 
+/// The picture in `inner`, what a `<figure>` holds, with its caption, or empty when it holds anything else.
+priv fn figure(w: World, mut st: Sheet, inner: str, no: u64) -> str {
+    let at = bloody.html.find_or_end(inner, "<img", 0)
+    let from = bloody.html.find_or_end(inner, "<figcaption", 0)
+    let to = bloody.html.find_or_end(inner, "</figcaption>", 0)
+    let .Some(tag) = read_tag(inner, at) else { return "" }
+    if bloody.html.find_or_end(inner, "<img", at + 1) < inner.len() { return "" }
+    let words = if from < to && to < inner.len() { words_in(inner[from..to].clone()) } else { "" }
+    let around = words_in("${inner[0..std.num.min(from, inner.len())]}${if to < inner.len() { inner[to..].clone() } else { "" }}")
+    if around.len() > 0 { return "" }
+    let one = Tag { name: tag.name.clone(), attrs: tag.attrs.clone(), end: tag.end }
+    if words.len() > 0 { one.attrs.push(Attr { name: "caption", value: words }) }
+    picture(w, mut st, one, no)
+}
+
 /// Where the next thing starts after spaces and line ends.
 priv fn after_gap_only(s: str, from: u64) -> u64 {
     let at = from
@@ -520,7 +544,7 @@ priv fn push_raw(w: World, mut st: Sheet, mut f: Flow, tag: Tag, s: str, from: u
 /// Material's grid: a list whose items are cards, or anything beside anything.
 priv fn grid(w: World, mut st: Sheet, tag: Tag, inner: Part, no: u64) -> str {
     if !attr_text(tag, "class").contains("cards") {
-        drop(mut st, "A grid of Material around what is no card: it stands one under the other")
+        say(mut st, "What stood side by side in a grid of Material and is no card stands one under the other")
         return blocks(w, mut st, inner)
     }
     let items: Vec<Part> = []

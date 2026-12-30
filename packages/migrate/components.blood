@@ -117,6 +117,13 @@ priv fn block(first: str, body: str) -> str {
 /// The component `tag` that stands on `line`, with `inner` in it. `source` is all of it.
 priv fn component(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, line: u64) -> str {
     let name = tag.name.clone()
+    // What the page imports from a file of its own comes before what a tool calls so.
+    for one in st.names {
+        if one.0 == name && is_page_file(one.1) && !one.1.starts_with("npm:") {
+            let file = one.1.clone()
+            return part_use(w, mut st, tag, inner, file, line)
+        }
+    }
     match name {
         "Callout" | "Admonition" | "Aside" | "Alert" | "Notice" => {
             let kind = tone_for(attr_text(tag, "type variant intent kind tone"))
@@ -133,6 +140,10 @@ priv fn component(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, l
         "TypeTable" | "PropsTable" => return type_table(w, mut st, tag, source, line)
         "Fields" | "ParamFields" => return fields(w, mut st, inner, line)
         "Frame" => return frame(w, mut st, tag, inner, line)
+        "ContentRef" => {
+            let to = written_url(w, mut st, tag, "url", line, false)
+            if to.len() > 0 { return ":::cards\n::card[${label(link_title(w, st, attr_text(tag, "url"), inner.text))}]($to)\n:::" }
+        }
         "Update" => {
             let head = said(w, mut st, tag, "label title", line)
             let about = said(w, mut st, tag, "description date", line)
@@ -185,7 +196,6 @@ priv fn component(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, l
     for one in st.names {
         if one.0 != name || one.1.starts_with("npm:") { continue }
         let file = one.1.clone()
-        if file.ends_with(".mdx") || file.ends_with(".md") { return part_use(w, mut st, tag, inner, file, line) }
         if file.ends_with(".svg") || file.ends_with(".png") {
             let to = moved_file(w, mut st, file)
             return "![${attr_text(tag, "title alt aria-label")}](${if to.starts_with("/") { to } else { seen_from(folder_of(st.to), to) }})"
@@ -194,6 +204,14 @@ priv fn component(w: World, mut st: Sheet, tag: Tag, inner: Part, source: str, l
     let shown = word_only(name)
     if shown { return inline(w, mut st, source, line) }
     unknown(w, mut st, tag, inner, source, line)
+}
+
+/// What a link to `url` is called: the title of the page there, or the words of the link in `text`.
+priv fn link_title(w: World, st: Sheet, url: str, text: str) -> str {
+    if target_of(w, st, url) is .Page { page, .. } { return w.pages[page].title.clone() }
+    let from = bloody.html.find_or_end(text, "[", 0)
+    let to = bloody.html.find_or_end(text, "](", from)
+    if to < text.len() { plain_text(text[from + 1..to].clone()) } else { url.clone() }
 }
 
 /// Whether `name` is a component that stands in a line of text, also when it is alone on one.
@@ -409,7 +427,7 @@ priv fn cards(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) -> str 
     }
     if !some {
         // Columns of anything else stand under each other.
-        if tag.name != "CardGrid" && kids.len() > 1 { drop(mut st, "`<${tag.name}>` around what is no card: it stands one under the other") }
+        if tag.name != "CardGrid" && kids.len() > 1 { say(mut st, "What stood side by side in `<${tag.name}>` and is no card stands one under the other") }
         let out: Vec<str> = []
         for kid in kids {
             if kid.name == "Column" { out.push(blocks(w, mut st, kid.part)) } else if kid.name.len() == 0 { out.push(blocks(w, mut st, kid.part)) } else { out.push(blocks(w, mut st, part_of(kid.source, kid.line))) }
@@ -816,7 +834,10 @@ priv fn code_block(w: World, mut st: Sheet, tag: Tag, inner: Part, line: u64) ->
 
 /// The text of `file`, or nothing, in which case it is asked for when it is there.
 priv fn text_of_file(w: World, mut st: Sheet, file: str) -> Option<str> {
-    if w.given.text(file) is .Some(text) { return .Some(text.replace("\r\n", "\n")) }
+    if w.given.text(file) is .Some(text) {
+        if !st.used.contains(file) { st.used.push(file.clone()) }
+        return .Some(text.replace("\r\n", "\n"))
+    }
     if w.given.has(file) && !st.wants.contains(file) { st.wants.push(file.clone()) }
     .None
 }
