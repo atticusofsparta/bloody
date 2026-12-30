@@ -145,8 +145,8 @@ Blocks take a title, an id, roles and options, as `.Title` and `[#id.role%option
 
 ## What is different
 
-The language is that of [docs.asciidoctor.org](https://docs.asciidoctor.org/asciidoc/latest/). Where a page comes out
-different than from Asciidoctor, it is this:
+The language is that of [docs.asciidoctor.org](https://docs.asciidoctor.org/asciidoc/latest/). These are the
+differences from what Asciidoctor makes of a page, as far as we know them:
 
 - **The page is one of this site.** The title is drawn by the theme, admonitions are [callouts](../../ui/components/callout.md), and the HTML
   has the classes of Bloody.
@@ -154,6 +154,7 @@ different than from Asciidoctor, it is this:
 - **Tables lose no cells.** When the last row has too few, it is shown, and `check` says so. Asciidoctor leaves it out.
 - **A titled admonition** shows its title in the place of the word "Tip".
 - **Titles of code blocks** are plain text.
+- **An attribute** holds 16 KB at most.
 - **Sections in a block** become headings that are not in the list beside the page. `check` notes them.
 - **Every document is an article.** With `:doctype: book`, a part is a section like the chapters after it.
 - **Extensions and converters** written for Asciidoctor, its templates and `docinfo` files have no effect. A `[mermaid]` block is
