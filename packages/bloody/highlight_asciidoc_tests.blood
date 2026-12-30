@@ -1,0 +1,53 @@
+/// AsciiDoc in blocks of code.
+namespace bloody.highlight
+
+/// `text` as AsciiDoc with each colored part as `kind(part)`.
+priv fn adoc_tones(text: str) -> str {
+    let html = lines(text, "adoc").replace("<span class=\"bd-line\">", "").replace("</span></span>", "</span>")
+    let out = std.bytes.Bytes.new()
+    let open: Vec<bool> = []
+    let i: u64 = 0
+    while i < html.len() {
+        if bloody.html.starts_at(html, i, "<span class=\"tk-") {
+            out.push_str(html[i + 16..i + 17])
+            out.push_byte('(')
+            i += 19
+            open.push(true)
+        } else if bloody.html.starts_at(html, i, "</span>") {
+            if open.len() > 0 {
+                out.push_byte(')')
+                open.truncate(open.len() - 1)
+            }
+            i += 7
+        } else {
+            out.push_byte(html.byte(i))
+            i += 1
+        }
+    }
+    bloody.html.unescape(out.to_str() ?? "")
+}
+
+test "AsciiDoc is highlighted" {
+    let cases = [
+        ("= Title", "k(=) Title"),
+        ("=== A `b`", "k(===) A s(`b`)"),
+        (":name: a {b}", "p(:name:) a o({b})"),
+        ("// said", "c(// said)"),
+        ("////\n= x\n////\n= y", "c(////)\nc(= x)\nc(////)\nk(=) y"),
+        ("[source,ruby]\n----\n= x\n---\n----\n= y", "u([)k(source)u(,)rubyu(])\nu(----)\n= x\n---\nu(----)\nk(=) y"),
+        ("[NOTE]\n====\na\n====", "u([)k(NOTE)u(])\nu(====)\na\nu(====)"),
+        (".Title\n. one\n** two", "u(.)t(Title)\nu(.) one\nu(**) two"),
+        ("NOTE: See <<a,b>>.", "k(NOTE:) See u(<<)p(a,b)u(>>)."),
+        ("include::a/b.adoc[tag=x]", "k(include::)p(a/b.adoc)u([)tagu(=)xu(])"),
+        ("See https://a.b/c[C] and xref:d.adoc[D].", "See p(https://a.b/c)u([)Cu(]) and k(xref:)p(d.adoc)u([)Du(])."),
+        ("|===\n|a |b\n|===", "u(|===)\nu(|)a u(|)b\nu(|===)"),
+        ("a: b, c :: d", "a: b, c :: d"),
+        ("puts x <1>", "puts x n(<1>)"),
+        ("```ruby\nx\n```", "u(```)k(ruby)\nx\nu(```)"),
+        ("[", "u([)"),
+        ("]", "u(])"),
+        ("image::", "image::"),
+    ]
+    for (text, want) in cases { assert adoc_tones(text) == want }
+    assert knows("asciidoc") && knows("adoc")
+}
