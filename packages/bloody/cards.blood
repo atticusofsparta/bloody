@@ -162,42 +162,44 @@ priv fn card_at(site: Site, sources: Vec<Source>, path: str) -> Option<Vec<u8>> 
 /// Draws the pictures of `site` and writes them, but for those that an earlier build left and that would
 /// be the same, and tells the site the address and the size of each.
 priv fn put_cards(mut out: Output, mut site: Site, sources: Vec<Source>) needs { std.sys.Fs } fails { Error } {
-    let sheet: Option<bloody.card.Sheet> = .None
-    let lang = ""
-    let look = ""
-    for job in card_jobs(site, sources) {
-        let file = decode_address(job.path)[1..].clone()
-        if site.cards.draw is .Some(draw) {
+    let jobs = card_jobs(site, sources)
+    if site.cards.draw is .Some(draw) {
+        for job in jobs {
             let png = draw(job.text)
             if png.len() == 0 { continue }
-            put_bytes(mut out, file, png)?
+            put_bytes(mut out, card_file(job), png)?
             name_card(mut site, job, content_hash_of(png), png)
-            continue
         }
-        if sheet is .None || lang != job.lang {
-            lang = job.lang.clone()
-            let here = site.in_language(lang)
-            // Why the others cannot be drawn either is in the notes.
-            sheet = .Some(sheet_of(here) ?? return)
-            let l = look_of(here)
-            look = "$CARD_EDITION ${font_mark(here)} ${l.ground} ${l.ink} ${l.muted} ${l.name} ${l.mark} ${l.art}"
-        }
-        let .Some(on) = sheet else { continue }
-        if !on.can_say(job.text.title) { continue }
-        let mark = content_hash("$look\n${job.text.section}\n${job.text.title}")
-        if file_bytes(join_path(out.dir, file)) is .Some(before) {
-            if bloody.card.note_in(before) == mark {
-                out.bytes += before.len()
-                out.written.push(file)
-                name_card(mut site, job, mark, before)
-                continue
+        return
+    }
+    for src in sources {
+        if !jobs.any(|job| job.lang == src.lang) { continue }
+        let here = site.in_language(src.lang)
+        // Why it cannot be drawn on is in the notes.
+        let sheet = sheet_of(here) ?? return
+        let l = look_of(here)
+        let look = content_hash("$CARD_EDITION ${font_mark(here)} ${l.ground} ${l.ink} ${l.muted} ${l.name} ${l.mark} ${l.art}")
+        for job in jobs {
+            if job.lang != src.lang || !sheet.can_say(job.text.title) { continue }
+            let mark = content_hash("$look\n${job.text.section}\n${job.text.title}")
+            let file = card_file(job)
+            if file_bytes(join_path(out.dir, file)) is .Some(before) {
+                if bloody.card.note_in(before) == mark {
+                    out.bytes += before.len()
+                    out.written.push(file)
+                    name_card(mut site, job, mark, before)
+                    continue
+                }
             }
+            let png = bloody.card.noted(sheet.picture(job.text.title, job.text.section), mark)
+            put_bytes(mut out, file, png)?
+            name_card(mut site, job, mark, png)
         }
-        let png = bloody.card.noted(on.picture(job.text.title, job.text.section), mark)
-        put_bytes(mut out, file, png)?
-        name_card(mut site, job, mark, png)
     }
 }
+
+/// The file of a picture in the output folder.
+priv fn card_file(job: CardJob) -> str { decode_address(job.path)[1..].clone() }
 
 /// Tells the site the address and the size of the picture `png`.
 priv fn name_card(mut site: Site, job: CardJob, mark: str, png: [u8]) {
