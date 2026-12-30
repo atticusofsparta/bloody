@@ -69,6 +69,7 @@ at `~/.cache/bloody/<name of this folder>/site/out`.
 | `python3 scripts/serve-test.py PROGRAM site/out` | `serve` over the network: with callers that are slow, broken or up to no good, with few open files, and alone in an empty system. Needs Python 3 |
 | `node scripts/hosting-test.mjs site/out RULES` | What `hosting` writes for Vercel, Cloudflare Pages and Netlify, with stand-ins for the hosts. With the address of a site in place of both, that site |
 | `node scripts/search-test.mjs` | The part of search that runs in the browser |
+| `node --test site/functions/tests/*.test.mjs` | The server function behind the tools under `/tools`: which addresses it may ask, its limits, and what it finds. All of it on your own computer |
 | `node scripts/dev-test.mjs http://localhost:3000/docs [<its file>]` | How a running dev server treats slow and idle connections and, with the file of the page, how it tells an open page of edits |
 
 Only the last three need Node.js. One workflow runs on a server: `.github/workflows/program-mac.yml` builds and tries the program for the
