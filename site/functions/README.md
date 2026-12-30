@@ -20,8 +20,8 @@ To try it, build the site and run `node site/functions/serve.mjs`. It is then at
 
 ## Publishing on Vercel
 
-1. Copy `site/functions/api` into the folder that is published, so that `api/check.mjs` lies beside `index.html`. Leave out
-   `serve.mjs`, `tests` and this file.
+1. `scripts/site-hosting.sh` copies `site/functions/api` into the folder that is published, beside the function that is the
+   MCP server, and leaves out `serve.mjs`, `tests` and this file. `scripts/hosting-test.mjs` asks both.
 2. `vercel.json` needs nothing new, since `api/check.mjs` sets its own time limit of 30 seconds. To end a test as soon as
    the visitor closes the page, add this:
 
