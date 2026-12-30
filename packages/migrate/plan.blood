@@ -170,7 +170,7 @@ priv fn words_in(text: str) -> str {
         out.push_byte(b)
         at += 1
     }
-    bloody.html.squash(out.to_str() ?? "")
+    bloody.html.unescape(bloody.html.squash(out.to_str() ?? ""))
 }
 
 /// A name in the settings that can be text or a component: its words.
@@ -211,7 +211,13 @@ priv fn add_page(mut p: Plan, given: Given, file: str, lang: str, url: str) -> u
         let head = first_heading(without_code(doc.1))
         if head.0 > 0 { page.title = plain_text(heading_title(doc_heading(doc.1))) }
     }
-    if page.title.len() == 0 { page.title = bloody.html.title_case(without_number(leaf_of(without_ending(file)))) }
+    if page.title.len() == 0 {
+        // A page that has no name of its own has the one of its folder.
+        let leaf = leaf_of(without_ending(file))
+        let folder = leaf_of(folder_of(file))
+        if one_of(bloody.html.lower(leaf), "index readme page") && folder.len() > 0 && !folder.starts_with("(") { leaf = folder }
+        page.title = bloody.html.title_case(without_number(leaf))
+    }
     page.description = bloody.html.squash(text_at(p.tree, at, "description"))
     page.icon = text_at(p.tree, at, "icon")
     page.folder = one_of(bloody.html.lower(leaf_of(without_ending(file))), "index readme")
@@ -376,6 +382,18 @@ priv fn by_folders(p: Plan, lang: str, folder: str, mixed: bool) -> Vec<Item> {
     out
 }
 
+/// `items`, or what is in the only folder there when nothing stands beside it: a folder around everything
+/// says nothing.
+priv fn without_shell(items: Vec<Item>) -> Vec<Item> {
+    let all = items.clone()
+    while all.len() == 1 && all[0].sort == .Folder && all[0].items.len() > 0 {
+        let one = all[0].clone()
+        all = if one.page > 0 { [page_item(one.page, "", "")] } else { [] }
+        all.append_cloned(one.items)
+    }
+    all
+}
+
 /// What the page at that place, plus one, is called in a sidebar.
 priv fn named_page(p: Plan, page: u64) -> str {
     let one = p.pages[page - 1]
@@ -412,7 +430,10 @@ priv fn add_link(mut p: Plan, text: str, url: str, icon: str) {
     }
     if repo.len() > 0 && repo == p.github && (bloody.html.lower(text) == "github" || text.len() == 0) { return }
     if url.len() == 0 { return }
-    let name = if text.len() > 0 { text.clone() } else if icon.len() > 0 { bloody.html.title_case(icon) } else { return }
+    let name = if text.len() > 0 { text.clone() } else if icon.len() > 0 { bloody.html.title_case(icon) } else {
+        note(mut p, "The link to `$url` in the header: its text could not be read")
+        return
+    }
     p.links.push(Named { text: name, url: url.clone(), icon: icon.clone() })
 }
 

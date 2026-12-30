@@ -40,7 +40,7 @@ priv fn read_vitepress(given: Given, root: str) -> Plan {
     if kind_of(p.tree, rewrites) == .Unread { not_read(mut p, rewrites, "`rewrites`") }
     for one in items_in(p.tree, rewrites) {
         let key = p.tree.nodes[one].key.clone()
-        if key.contains(":") { not_read(mut p, one, "The rewrite of `$key`") } else { moved.push((key, text_of(p.tree, one))) }
+        moved.push((key, text_of(p.tree, one)))
     }
     let clean = flag_at(p.tree, at, "cleanUrls")
     for name in files_under(given, folder) {
@@ -57,7 +57,12 @@ priv fn read_vitepress(given: Given, root: str) -> Plan {
         }
         let url = path.clone()
         for one in moved {
-            if one.0 == path { url = one.1.clone() }
+            if one.0 == path { url = one.1.clone() } else if one.0.contains(":") {
+                if rewritten(path, one.0, one.1) is .Some(to) {
+                    url = to
+                    break
+                }
+            }
         }
         let (lang, near) = lang_of(p, url)
         let front = add_page(mut p, given, name, lang, "/${url_path(near)}")
@@ -75,6 +80,22 @@ priv fn read_vitepress(given: Given, root: str) -> Plan {
     if !clean { note(mut p, "Its addresses ended in `.html`. Here they do not, and each old one leads to the new one") }
 
     let theme = find(p.tree, at, "themeConfig")
+    // Since version 2 a folder can have settings of its own beside its pages.
+    let added: Vec<(str, u64)> = []
+    for file in given.files {
+        if !file.path.starts_with(if folder.len() > 0 { "$folder/" } else { "" }) || file.path.contains(".vitepress/") || !leaf_of(file.path).starts_with("config.") || !file.text.contains("defineAdditionalConfig") { continue }
+        let dir = folder_of(if folder.len() > 0 { file.path[folder.len() + 1..].clone() } else { file.path.clone() })
+        for one in moved {
+            if one.0.contains(":") && (rewritten("$dir/x", one.0, one.1) is .Some(to)) {
+                dir = folder_of(to)
+                break
+            }
+        }
+        let more = opened(p.tree, read_code(mut p.tree, given, file.path))
+        p.done.push(file.path.clone())
+        if dir.len() == 0 && p.description.len() == 0 { p.description = told(mut p, more, "description") }
+        added.push((dir, more))
+    }
     let langs: Vec<str> = [""]
     for i in 1..p.langs.len() { langs.push(p.langs[i].0.clone()) }
     for i in 1..langs.len() {
@@ -83,9 +104,12 @@ priv fn read_vitepress(given: Given, root: str) -> Plan {
     for lang in langs {
         let own = if lang.len() > 0 { find(p.tree, child(p.tree, locales, lang), "themeConfig") } else { find(p.tree, locales, "root.themeConfig") }
         if lang.len() > 0 && own == 0 { own = find(p.tree, child(p.tree, locales, "/$lang/"), "themeConfig") }
+        for one in added {
+            if one.0 == lang && find(p.tree, one.1, "themeConfig") > 0 { own = find(p.tree, one.1, "themeConfig") }
+        }
         let look = if find(p.tree, own, "sidebar") > 0 || lang.len() > 0 { own } else { theme }
         let items = vitepress_bars(mut p, look, lang, if find(p.tree, own, "nav") > 0 { own } else { theme })
-        if items.len() == 0 && lang.len() == 0 { items = by_folders(p, lang, folder, false) }
+        if items.len() == 0 && lang.len() == 0 { items = without_shell(by_folders(p, lang, folder, false)) }
         if items.len() > 0 { p.navs.push(Nav { lang: lang.clone(), items }) }
         if lang.len() == 0 { vitepress_look(mut p, theme, own) }
     }
@@ -250,4 +274,33 @@ priv fn has_part(p: Plan, name: str) -> bool {
         }
     }
     false
+}
+
+/// `path` moved as the pattern `from` and its target `to` say, such as `en/:rest*` and `:rest*`: `:name`
+/// is a part between slashes, and `:name*` is all that is left.
+priv fn rewritten(path: str, from: str, to: str) -> Option<str> {
+    let parts: Vec<str> = path.split("/")
+    let out = to.clone()
+    let i: u64 = 0
+    for sign in from.split("/") {
+        if sign.starts_with(":") && (sign.ends_with("*") || sign.ends_with("(.*)")) {
+            if i >= parts.len() { return .None }
+            let rest: Vec<str> = []
+            for n in i..parts.len() { rest.push(parts[n].clone()) }
+            let name = sign.replace("(.*)", "").replace("*", "")
+            return .Some(out.replace(sign, joined_with(rest, "/")).replace("$name*", joined_with(rest, "/")).replace(name, joined_with(rest, "/")))
+        }
+        if i >= parts.len() { return .None }
+        if sign.starts_with(":") {
+            // `:slug.md` keeps its ending.
+            let end = bloody.html.find_or_end(sign, ".", 0)
+            let tail = sign[end..].clone()
+            if !parts[i].ends_with(tail) { return .None }
+            out = out.replace(sign[0..end], parts[i][0..parts[i].len() - tail.len()])
+        } else if sign != parts[i] {
+            return .None
+        }
+        i += 1
+    }
+    if i == parts.len() { .Some(out) } else { .None }
 }

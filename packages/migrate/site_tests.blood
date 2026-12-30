@@ -197,6 +197,7 @@ priv fn files_in(text: str) -> Vec<(str, str)> {
             out.push((row[4..].clone(), ""))
             continue
         }
+        if out.len() == 0 { continue }
         let last = out.len() - 1
         out[last].1.push("$row\n")
     }
@@ -205,4 +206,106 @@ priv fn files_in(text: str) -> Vec<(str, str)> {
         if one.1.len() > 1 { one.1.push("\n") }
     }
     out
+}
+
+test "VitePress: patterns that move pages, and settings beside them" {
+    let made = whole(files_in(r##"
+=== docs/.vitepress/config.ts
+import { defineConfig } from 'vitepress'
+export default defineConfig({
+  title: 'Kit',
+  cleanUrls: true,
+  rewrites: { 'en/:rest*': ':rest*', 'packages/:pkg/docs/:page.md': 'lib/:pkg/:page.md' }
+})
+=== docs/en/config.ts
+import { defineAdditionalConfig } from 'vitepress'
+import pkg from '../../package.json'
+export default defineAdditionalConfig({
+  description: 'What it does',
+  themeConfig: {
+    nav: [{ text: pkg.version, items: [{ text: 'Old', link: 'https://a.b/v1' }] }],
+    sidebar: [{ text: 'Guide', items: [{ text: 'Start', link: '/guide/start' }] }]
+  }
+})
+=== docs/en/index.md
+---
+layout: home
+---
+=== docs/en/guide/start.md
+# Start
+
+Hello.
+=== docs/packages/core/docs/use.md
+# Use
+"##))
+    assert made_file(made, "content/guide/start.md").contains("title: Start")
+    assert made_file(made, "content/lib/core/use.md").contains("title: Use")
+    let settings = made_file(made, "bloody.json")
+    assert settings.contains("\"description\": \"What it does\"")
+    assert settings.contains("\"text\": \"More\", \"items\": [{ \"text\": \"Old\"")
+    assert made_file(made, "MIGRATION.md").contains("The name of a menu in the header could not be read")
+    assert sidebar_of(made, "en").contains("Guide")
+}
+
+test "Nextra: one file says the order for all folders, and a folder around everything says nothing" {
+    let files = files_in(r##"
+=== next.config.mjs
+import nextra from 'nextra'
+export default nextra({})({})
+=== app/_meta.global.ts
+const GUIDE = { second: '', first: 'The first' }
+export default { docs: { type: 'page', title: 'Documentation', items: { guide: { items: GUIDE }, about: '' } } }
+=== app/docs/page.mdx
+# Docs
+=== app/docs/about/page.mdx
+Only text.
+=== app/docs/guide/first/page.mdx
+# First
+=== app/docs/guide/second/page.mdx
+# Second
+"##)
+    let made = whole(files)
+    assert sidebar_of(made, "en") == r##"Docs /docs
+Guide/ 
+  Second /docs/guide/second
+  The first /docs/guide/first
+About /docs/about
+"##
+}
+
+test "GitBook: a book in a folder of the repository, and several of them" {
+    let made = whole(files_in(r##"
+=== .gitbook.yaml
+root: ./
+=== book/SUMMARY.md
+# Table of contents
+
+* [Start](README.md)
+* [Second](b.md)
+* [First](a.md)
+=== book/README.md
+# Start
+=== book/a.md
+# First
+=== book/b.md
+# Second
+"##))
+    assert sidebar_of(made, "en") == r##"Start /
+Second /b
+First /a
+"##
+    let two = whole(files_in(r##"
+=== .gitbook.yaml
+root: ./
+=== one/SUMMARY.md
+* [Start](README.md)
+=== one/README.md
+# One
+=== two/SUMMARY.md
+* [Start](README.md)
+=== two/README.md
+# Two
+"##))
+    assert made_file(two, "MIGRATION.md").contains("There are several books here: `one`, `two`.")
+    assert !made_file(two, "content/one/SUMMARY.md").contains("Start")
 }

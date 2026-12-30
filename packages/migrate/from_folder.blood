@@ -18,7 +18,7 @@ priv fn read_folder(given: Given, root: str) -> Plan {
         read_order(mut p, at)
     }
     read_package(mut p, given)
-    p.navs = [Nav { lang: "", items: by_folders(p, "", content, false) }]
+    p.navs = [Nav { lang: "", items: without_shell(by_folders(p, "", content, false)) }]
     p
 }
 
@@ -102,14 +102,28 @@ priv fn read_gitbook(given: Given, root: str) -> Plan {
         let src = toml_text(text, "src")
         content = joined(root, if src.len() > 0 { src } else { "src" })
     }
+    let list = joined(content, summary)
+    // A repository can hold the book in a folder, or several of them.
+    let books: Vec<str> = []
+    if !given.has(list) {
+        for file in given.files {
+            if leaf_of(file.path) == "SUMMARY.md" { books.push(folder_of(file.path)) }
+        }
+    }
+    if books.len() == 1 {
+        content = books[0].clone()
+        list = joined(content, summary)
+    } else if books.len() > 1 {
+        for one in mut books { one = "`$one`" }
+        note(mut p, "There are several books here: ${joined_with(books, ", ")}. They are moved as one site, with the folders for a sidebar. Moved one by one, each keeps the order of its `SUMMARY.md`")
+    }
     p.content = [content.clone()]
     p.places = [""]
-    let list = joined(content, summary)
     p.done = [list.clone(), settings, book]
     let text = given.text(list) ?? ""
     for file in files_under(given, content) {
         let path = if content.len() > 0 { file[content.len() + 1..].clone() } else { file.clone() }
-        if !is_shown(path) || file == list || (content == root && is_project_file(path)) { continue }
+        if !is_shown(path) || leaf_of(file) == "SUMMARY.md" || file == list || (content == root && is_project_file(path)) { continue }
         let _ = add_page(mut p, given, file, "", if path == first { "/" } else { "/${url_path(path)}" })
     }
     if p.title.len() == 0 {
@@ -117,7 +131,7 @@ priv fn read_gitbook(given: Given, root: str) -> Plan {
         if start > 0 { p.title = p.pages[start - 1].title.clone() }
     }
     if text.len() == 0 {
-        p.navs = [Nav { lang: "", items: by_folders(p, "", content, false) }]
+        p.navs = [Nav { lang: "", items: without_shell(by_folders(p, "", content, false)) }]
         return p
     }
     p.navs = [Nav { lang: "", items: summary_items(p, content, text) }]

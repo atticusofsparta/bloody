@@ -82,18 +82,24 @@ priv fn read_nextra(given: Given, root: str) -> Plan {
     }
     for lang in langs {
         let from = if !in_folders { folder.clone() } else if lang.len() == 0 { joined(folder, p.langs[0].0) } else { joined(folder, lang) }
-        let items = nextra_items(mut p, given, from, "$base", lang, 0)
+        // One file in `app` can say it for all folders, one in another, from the top of the site.
+        let all = nextra_meta(mut p, given, joined(root, "app"), lang, "_meta.global")
+        if all == 0 { all = nextra_meta(mut p, given, joined(root, "src/app"), lang, "_meta.global") }
+        for part in base.split("/") {
+            if part.len() > 0 && all > 0 { all = child(p.tree, child(p.tree, all, part), "items") }
+        }
+        let items = without_shell(nextra_items(mut p, given, from, "$base", lang, 0, all))
         if items.len() > 0 { p.navs.push(Nav { lang: lang.clone(), items }) }
     }
     read_nextra_look(mut p, given, root)
     p
 }
 
-/// The `_meta` of the folder `folder`, or 0.
-priv fn nextra_meta(mut p: Plan, given: Given, folder: str, lang: str) -> u64 {
+/// What the file `name`, which is `_meta`, says in the folder `folder`, or 0.
+priv fn nextra_meta(mut p: Plan, given: Given, folder: str, lang: str, name: str) -> u64 {
     let ends: Vec<str> = if lang.len() > 0 { [".$lang", ""] } else if p.langs.len() > 0 { [".${p.langs[0].0}", ""] } else { [""] }
     for end in ends {
-        let file = first_file(given, folder, "_meta$end.js _meta$end.ts _meta$end.tsx _meta$end.jsx _meta$end.json _meta$end.mjs")
+        let file = first_file(given, folder, "$name$end.js $name$end.ts $name$end.tsx $name$end.jsx $name$end.json $name$end.mjs")
         if file.len() == 0 { continue }
         let read = if file.ends_with(".json") { read_json(mut p.tree, file, given.text(file) ?? "{}") } else { read_code(mut p.tree, given, file) }
         let at = opened(p.tree, read)
@@ -103,11 +109,13 @@ priv fn nextra_meta(mut p: Plan, given: Given, folder: str, lang: str) -> u64 {
     0
 }
 
-/// The sidebar of `folder`, whose pages are under `url`.
-priv fn nextra_items(mut p: Plan, given: Given, folder: str, url: str, lang: str, depth: u64) -> Vec<Item> {
+/// The sidebar of `folder`, whose pages are under `url`. `told` is what a file for all folders says about
+/// it, or 0.
+priv fn nextra_items(mut p: Plan, given: Given, folder: str, url: str, lang: str, depth: u64, told: u64) -> Vec<Item> {
     let out: Vec<Item> = []
     if depth > 20 { return out }
-    let meta = nextra_meta(mut p, given, folder, lang)
+    let meta = nextra_meta(mut p, given, folder, lang, "_meta")
+    if meta == 0 { meta = told }
     // What there is, by its name: pages, and folders.
     let names: Vec<str> = []
     let dirs: Vec<str> = []
@@ -176,7 +184,7 @@ priv fn nextra_items(mut p: Plan, given: Given, folder: str, url: str, lang: str
             out.push(page_item(page, title, ""))
             continue
         }
-        let items = nextra_items(mut p, given, "$folder/$name", "$url/$name", lang, depth + 1)
+        let items = nextra_items(mut p, given, "$folder/$name", "$url/$name", lang, depth + 1, if kind == "menu" { 0 } else { child(p.tree, at, "items") })
         if hidden { continue }
         // The page of a folder is its `index`, or the file of its name beside it.
         if items.len() > 0 && items[0].sort == .Page && items[0].page == page {
