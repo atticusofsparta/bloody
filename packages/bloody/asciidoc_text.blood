@@ -284,8 +284,30 @@ priv fn adoc_restore_into(mut a: Adoc, mut out: std.bytes.Bytes, text: str, mark
 
 /// `html` as plain text, for an attribute of an element or a place that shows no formatting.
 priv fn adoc_plain(mut a: Adoc, html: str) -> str {
-    let whole = adoc_restore(mut a, html.clone())
+    let whole = adoc_with_names(mut a, adoc_restore(mut a, html.clone()))
     bloody.html.unescape(adoc_numbers(bloody.html.strip_tags(without_marks(whole).replace("&", "&amp;")), true))
+}
+
+/// `html` with what its references read, as far as the page has been read.
+priv fn adoc_with_names(mut a: Adoc, move html: str) -> str {
+    let mark = adoc_mark_start(ADOC_REF)
+    if !html.contains(mark) { return html }
+    let out = std.bytes.Bytes.with_capacity(html.len() + 64)
+    let i: u64 = 0
+    while i < html.len() {
+        let at = bloody.html.find_or_end(html, mark, i)
+        out.push_str(html[i..at])
+        if at >= html.len() { break }
+        let (n, end) = adoc_mark_at(html, at, ADOC_REF)
+        i = if end == at { at + 3 } else { end }
+        if end == at || n >= a.links.len() { continue }
+        let link = a.links[n].clone()
+        if link.text.len() == 0 && a.refs.lookup(link.id) is .Some(place) {
+            link.text = if place.label.len() > 0 && link.style != "basic" && link.style.len() > 0 { place.label.clone() } else { place.text.clone() }
+        }
+        out.push_str(if link.text.len() > 0 { link.text } else if link.id.len() > 0 { link.id } else { link.path })
+    }
+    out.into_str() ?? ""
 }
 
 /// `text` without the marks of components and references.
@@ -488,7 +510,8 @@ priv fn adoc_can_open(text: str, at: u64, copied: u64, kind: AdocSpan) -> bool {
     if at == copied { return false }
     if b == ';' || b == ':' || b == '}' { return false }
     match kind {
-        .Mono => if b == '"' || b == '\'' || b == '`' { return false }
+        // Nothing is monospace right inside of curved quotes, where the marks are those of the quotes.
+        .Mono => if b == '"' || b == '\'' || b == '`' || (at > 2 && (bloody.html.starts_at(text, at - 3, "\u{201C}") || bloody.html.starts_at(text, at - 3, "\u{2018}"))) { return false }
         .Single => if b == '`' { return false }
         .Mark => if b == '&' { return false }
         _ => ()
@@ -604,16 +627,43 @@ priv fn adoc_small_spans(mut a: Adoc, move text: str, mark: u8, kind: AdocSpan) 
 }
 
 /// The next value of the counter called `name`, which starts at `seed`.
-priv fn adoc_count(mut a: Adoc, name: str, seed: str) -> str {
-    let next = if a.attrs.lookup(name) is .Some(now) && now.len() > 0 {
+priv fn adoc_count(mut attrs: Map<str, str>, name: str, seed: str) -> str {
+    let next = if attrs.lookup(name) is .Some(now) && now.len() > 0 {
         if adoc_whole(now) is .Some(n) { "${n + 1}" } else { adoc_next_letter(now) }
     } else if seed.len() > 0 {
         seed.clone()
     } else {
         "1"
     }
-    a.attrs.insert(name.clone(), next.clone())
+    attrs.insert(name.clone(), next.clone())
     next
+}
+
+/// `text` as `adoc_fill` gives it, with its counters counted.
+priv fn adoc_fill_counting(mut attrs: Map<str, str>, move text: str) -> str {
+    if text.contains("{counter") {
+        let out = std.bytes.Bytes.with_capacity(text.len() + 32)
+        let i: u64 = 0
+        while i < text.len() {
+            let at = bloody.html.find_or_end(text, "{counter", i)
+            let end = bloody.html.find_or_end(text, "}", at)
+            if end >= text.len() { break }
+            out.push_str(text[i..at])
+            i = end + 1
+            let quiet = bloody.html.starts_at(text, at, "{counter2:")
+            if !quiet && !bloody.html.starts_at(text, at, "{counter:") || (at > 0 && text.byte(at - 1) == '\\') {
+                out.push_str(text[at..end + 1])
+                continue
+            }
+            let args = text[at + if quiet { 10 } else { 9 }..end]
+            let colon = bloody.html.find_or_end(args, ":", 0)
+            let next = adoc_count(mut attrs, bloody.html.lower(args[0..colon].trim()), if colon < args.len() { args[colon + 1..].clone() } else { "" })
+            if !quiet { out.push_str(next) }
+        }
+        out.push_str(text[i..])
+        text = out.into_str() ?? ""
+    }
+    adoc_fill(attrs, text)
 }
 
 /// The letter after `text`, which is one letter: `Z` goes on with `AA`.
@@ -698,7 +748,7 @@ priv fn adoc_references(mut a: Adoc, move text: str) -> str {
                         a.attrs.insert(name, value)
                     }
                 } else {
-                    let next = adoc_count(mut a, name, value)
+                    let next = adoc_count(mut a.attrs, name, value)
                     if word == "counter" { out.push_str(next) }
                 }
             }

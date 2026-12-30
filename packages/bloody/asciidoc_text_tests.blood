@@ -32,3 +32,102 @@ test "bold, italic and code stand around whole words, and doubled inside them" {
         ("*two\nlines*", "<strong>two\nlines</strong>"),
     ]) == ""
 }
+
+test "sub- and superscript, highlights and roles" {
+    assert misses([
+        ("\"`Well the H~2~O formula written on their whiteboard could be part of a shopping list, but I don't think the local bodega sells E=mc^2^,`\" Lazarus replied.", "\u{201C}Well the H<sub>2</sub>O formula written on their whiteboard could be part of a shopping list, but I don\u{2019}t think the local bodega sells E=mc<sup>2</sup>,\u{201D} Lazarus replied."),
+        ("a^b c^ and ^", "a^b c^ and ^"),
+        ("Mark my words, #automation is essential#.", "Mark my words, <mark>automation is essential</mark>."),
+        ("##Mark##up refers to text that contains formatting ##mark##s.", "<mark>Mark</mark>up refers to text that contains formatting <mark>mark</mark>s."),
+        ("Where did all the [.underline]#cores# go?", "Where did all the <span class=\"underline\">cores</span> go?"),
+        ("We need [.line-through]#ten# twenty VMs.", "We need <span class=\"line-through\">ten</span> twenty VMs."),
+        ("Type the word [.userinput]#asciidoctor# into the search bar.", "Type the word <span class=\"userinput\">asciidoctor</span> into the search bar."),
+        ("[.a.b]*x* and [#here.c]_y_", "<strong class=\"a b\">x</strong> and <em id=\"here\" class=\"c\">y</em>"),
+        ("[.path]_Gemfile_ [.term]*open*", "<em class=\"path\">Gemfile</em> <strong class=\"term\">open</strong>"),
+        ("[.big]##O##nce", "<span class=\"big\">O</span>nce"),
+    ]) == ""
+}
+
+test "curved quotes and apostrophes" {
+    assert misses([
+        ("Bob told me \"`it's`\" and '`so`'", "Bob told me \u{201C}it\u{2019}s\u{201D} and \u{2018}so\u{2019}"),
+        ("Olaf's desk was a mess", "Olaf\u{2019}s desk was a mess"),
+        ("Olaf\\'s desk", "Olaf's desk"),
+        ("the wolves`' den", "the wolves\u{2019} den"),
+        ("\"straight\" 'straight'", "\"straight\" 'straight'"),
+        ("\"```end points```\"", "\u{201C}<code>end points</code>\u{201D}"),
+        ("\"`end points`\"", "\u{201C}end points\u{201D}"),
+        ("\"``end points``\"", "\u{201C}`end points`\u{201D}"),
+        ("\"[.code]``end points``\"", "\"<code class=\"code\">end points</code>\""),
+    ]) == ""
+}
+
+test "signs written with several characters" {
+    assert misses([
+        ("(C) (R) (TM)", "\u{A9} \u{AE} \u{2122}"),
+        ("one -- two", "one\u{2009}\u{2014}\u{2009}two"),
+        ("one--two", "one\u{2014}two"),
+        ("wait...", "wait\u{2026}"),
+        ("a -> b <- c => d <= e", "a \u{2192} b \u{2190} c \u{21D2} d \u{21D0} e"),
+        ("\\(C) \\-> \\... a\\--b", "(C) -&gt; ... a--b"),
+        ("&copy; &#167; &amp; &nope", "\u{A9} \u{A7} &amp; &amp;nope"),
+        ("a < b & c > d", "a &lt; b &amp; c &gt; d"),
+    ]) == ""
+}
+
+test "what a backslash or a passthrough keeps" {
+    assert misses([
+        ("\\*not bold* and \\_not_", "*not bold* and _not_"),
+        ("The text \\\\__func__ will appear", "The text __func__ will appear"),
+        ("The content +between `s and *s+ stays", "The content between `s and *s stays"),
+        ("`+{name}+` and `+<b>+`", "<code>{name}</code> and <code>&lt;b&gt;</code>"),
+        ("+++<u>underline me</u>+++ is", "<u>underline me</u> is"),
+        ("pass:[<u>underline me</u>] is", "<u>underline me</u> is"),
+        ("pass:q[<u>underline *me*</u>] is", "<u>underline <strong>me</strong></u> is"),
+        ("pass:c,q[<u> _x_ </u>]", "&lt;u&gt; <em>x</em> &lt;/u&gt;"),
+        ("`7.5pass:q[#,#] 1-29`", "<code>7.5<mark>,</mark> 1-29</code>"),
+        ("a ++*b*++c", "a *b*c"),
+        ("$$$$*a*$$$$", "*a*"),
+        ("1 + 2 + 3", "1 + 2 + 3"),
+        ("C++ and C++ again", "C and C again"),
+        ("C{plus}{plus} and C{plus}{plus}", "C++ and C++"),
+    ]) == ""
+}
+
+test "attributes are filled in" {
+    assert misses([
+        (":name: Blood\n\nHello {name}.", "Hello Blood."),
+        (":Name: Blood\n\nHello {NAME}.", "Hello Blood."),
+        (":a: one\n:b: {a} two\n\n{b}", "one two"),
+        (":long: one \\\ntwo \\\nthree\n\n{long}", "one two three"),
+        (":long: one + \\\ntwo\n\n{long}", "one<br>\ntwo"),
+        (":x: *bold*\n\n{x}", "*bold*"),
+        (":x: pass:q[*bold*]\n\n{x}", "<strong>bold</strong>"),
+        (":url: https://example.org\n\n{url}[Docs]", "<a href=\"https://example.org\" target=\"_blank\" rel=\"noreferrer noopener\">Docs</a>"),
+        ("\\{name} stays, {nope} too", "{name} stays, {nope} too"),
+        ("{set:foo:bar}{foo}", "bar"),
+        ("a{nbsp}b{zwsp}c {lt}{gt}{amp} {startsb}x{endsb} {vbar}", "a\u{A0}b\u{200B}c &lt;&gt;&amp; [x] |"),
+        ("{counter:n} {counter:n} {counter2:n}{counter:n}", "1 2 4"),
+        ("{counter:l:a} {counter:l}", "a b"),
+        (":seq: {counter:s}\n\n{seq}\n", "1"),
+    ]) == ""
+    assert adoc_text_html(":attribute-missing: drop\n\na {nope}b") == "a b"
+    assert adoc_text_html(":attribute-missing: drop-line\n\na\nb {nope}\nc") == "a\nc"
+}
+
+test "a missing attribute is said once, with a name that is near" {
+    let page = render(":version: 1\n\n{versoin}\n\n{versoin}\n", Options { file: "a.adoc" })
+    assert page.warnings.len() == 1 && page.warnings[0].line == 3
+    assert page.warnings[0].text.contains("did you mean `version`?")
+    assert render("`{id}` in code\n", Options { file: "a.adoc" }).warnings.len() == 0
+}
+
+test "line breaks" {
+    assert misses([
+        ("Rubies are red, +\nTopazes are blue.", "Rubies are red,<br>\nTopazes are blue."),
+        ("[%hardbreaks]\nRuby is red.\nJava is beige.", "Ruby is red.<br>\nJava is beige."),
+        (":hardbreaks-option:\n\nRuby is red.\nJava is beige.", "Ruby is red.<br>\nJava is beige."),
+        ("C +", "C<br>"),
+        ("a + b", "a + b"),
+    ]) == ""
+}

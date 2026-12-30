@@ -107,7 +107,7 @@ priv fn adoc_meta(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, from: u6
                 m.id = inner[0..comma].trim().clone()
                 if comma < inner.len() { m.reftext = inner[comma + 1..].trim().clone() }
             } else {
-                adoc_read_list(mut m, adoc_fill(a.attrs, line[1..line.len() - 1].clone()), true)
+                adoc_read_list(mut m, adoc_fill_counting(mut a.attrs, line[1..line.len() - 1].clone()), true)
             }
             i += 1
             continue
@@ -451,7 +451,7 @@ priv fn adoc_titled(mut a: Adoc, opts: Options, m: AdocAttrs, kind: str) -> str 
         } else {
             let word = adoc_get(a, "$kind-caption")
             if word.len() > 0 {
-                let n = adoc_count(mut a, "$kind-number", "")
+                let n = adoc_count(mut a.attrs, "$kind-number", "")
                 label = "$word $n"
                 caption = "$label. "
             }
@@ -661,6 +661,13 @@ priv fn adoc_block_subs(mut a: Adoc, m: AdocAttrs, mut subs: AdocSubs) {
     if wrong.len() > 0 { a.st.warnings.push(Remark { line: m.list_line, text: "`subs` knows no step `$wrong`. They are `attributes`, `quotes`, `macros`, `replacements`, `post_replacements`, `specialchars` and `callouts`, and the groups `normal`, `verbatim` and `none`." }) }
 }
 
+/// The text of the block that `m` describes, after the steps that `subs=` asks for.
+priv fn adoc_block_words(mut a: Adoc, opts: Options, m: AdocAttrs, text: str, line: u64) -> str {
+    let subs = adoc_normal()
+    adoc_block_subs(mut a, m, mut subs)
+    adoc_inline(mut a, opts, text, subs, line)
+}
+
 /// Writes what comes before a quotation: its title, and the element around it and who said it.
 priv fn adoc_open_quote(mut a: Adoc, opts: Options, m: AdocAttrs, class: str) {
     let title = adoc_titled(mut a, opts, m, "")
@@ -709,7 +716,7 @@ priv fn adoc_paragraph(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: 
     let line: view str = src[rows[i].start..rows[i].end]
     let style = m.style.clone()
     if adoc_tone(style).len() > 0 {
-        let html = adoc_words_of(mut a, opts, adoc_text(src, rows, i, end, true), rows[i].line)
+        let html = adoc_block_words(mut a, opts, m, adoc_text(src, rows, i, end, true), rows[i].line)
         adoc_admonition_of(mut a, opts, m, "<p>$html</p>\n")
         return end
     }
@@ -720,7 +727,7 @@ priv fn adoc_paragraph(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: 
         }
         "quote" | "example" | "sidebar" | "abstract" | "open" | "partintro" => {
             // What stands in it is text, whatever it looks like.
-            let html = adoc_words_of(mut a, opts, adoc_text(src, rows, i, end, true), rows[i].line)
+            let html = adoc_block_words(mut a, opts, m, adoc_text(src, rows, i, end, true), rows[i].line)
             adoc_around(mut a, opts, style, m, "<p>$html</p>\n")
             return end
         }
@@ -737,7 +744,7 @@ priv fn adoc_paragraph(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: 
     let colon = bloody.html.find_or_end(line, ":", 0)
     if colon + 2 < line.len() && colon < 10 && adoc_blank(line.byte(colon + 1)) && adoc_tone(line[0..colon]).len() > 0 {
         let text = adoc_text(src, rows, i, end, true)
-        let html = adoc_words_of(mut a, opts, text[colon + 1..].trim_start().clone(), rows[i].line)
+        let html = adoc_block_words(mut a, opts, m, text[colon + 1..].trim_start().clone(), rows[i].line)
         m.style = line[0..colon].clone()
         adoc_admonition_of(mut a, opts, m, "<p>$html</p>\n")
         return end
@@ -751,7 +758,7 @@ priv fn adoc_paragraph(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: 
         let before: view str = src[rows[end - 2].start..rows[end - 2].end]
         if last.starts_with("-- ") && before.ends_with("\"") {
             let text = adoc_text(src, rows, i, end - 1, true)
-            let html = adoc_words_of(mut a, opts, text[1..text.len() - 1].clone(), rows[i].line)
+            let html = adoc_block_words(mut a, opts, m, text[1..text.len() - 1].clone(), rows[i].line)
             adoc_credit(mut m, last[3..])
             adoc_around(mut a, opts, "quote", m, "<p>$html</p>\n")
             return end
@@ -763,7 +770,7 @@ priv fn adoc_paragraph(mut a: Adoc, opts: Options, src: str, rows: Vec<Row>, i: 
     adoc_push_title(mut a, title)
     let was = a.hard_breaks
     a.hard_breaks = adoc_option(m, "hardbreaks") || a.attrs.contains("hardbreaks-option") || a.attrs.contains("hardbreaks")
-    let html = adoc_words_of(mut a, opts, text, rows[i].line)
+    let html = adoc_block_words(mut a, opts, m, text, rows[i].line)
     a.hard_breaks = was
     if html.trim().len() == 0 { return end }
     a.st.out.push_str("<p${adoc_classes(m, "")}>")
@@ -858,7 +865,7 @@ priv fn adoc_code(mut a: Adoc, opts: Options, move m: AdocAttrs, move text: str,
         subs.callouts = false
         html = adoc_inline(mut a, opts, text, subs, line)
     }
-    let title = adoc_titled(mut a, opts, m, "listing")
+    let title = adoc_titled(mut a, opts, m, if m.style == "literal" { "" } else { "listing" })
     adoc_push_anchor(mut a, m.id)
     if html.contains("<") {
         // Text with formatting in it is no code that could be read for its colors.
@@ -888,7 +895,14 @@ priv fn adoc_code(mut a: Adoc, opts: Options, move m: AdocAttrs, move text: str,
         fence.code.start = std.num.parse_u64(adoc_named(m, "start")) ?? 1
     }
     let marked = if adoc_has(m, "highlight") { adoc_named(m, "highlight") } else { adoc_named(m, "hl_lines") }
-    if marked.len() > 0 { fence.code.marked = adoc_ranges(marked) }
+    if marked.len() > 0 {
+        // Lines are counted as they are shown, from `start` on.
+        let above = if fence.code.start > 1 { fence.code.start - 1 } else { 0 }
+        let count = count_lines(text) + 1
+        for r in adoc_ranges(marked) {
+            if r.last > above && r.first <= above + count { fence.code.marked.push(bloody.highlight.LineRange { first: if r.first > above { r.first - above } else { 1 }, last: std.num.min(r.last - above, count) }) }
+        }
+    }
     if fence.component < opts.components.len() {
         if fence.code.title.len() > 0 { fence.attrs.push(bloody.Attr { name: "title", value: fence.code.title.clone() }) }
         for one in m.named {
@@ -905,7 +919,7 @@ priv fn adoc_code(mut a: Adoc, opts: Options, move m: AdocAttrs, move text: str,
     a.st.out.push_u64(a.st.fences.len())
     a.st.out.push_str("\">")
     a.st.out.push_str(html)
-    a.st.out.push_str("\n</code></pre>\n")
+    a.st.out.push_str("</code></pre>\n")
     a.st.fences.push(fence)
 }
 
@@ -975,7 +989,8 @@ priv fn adoc_take_callouts(mut a: Adoc, m: AdocAttrs, text: str) -> str {
         } else {
             let code = line[0..end].trim_end().clone()
             for sign in signs {
-                if code.ends_with(sign) {
+                // The line around a block of code, `----`, is no comment.
+                if code.ends_with(sign) && !(sign == "--" && code.ends_with("---")) {
                     code = code[0..code.len() - sign.len()].trim_end().clone()
                     break
                 }
