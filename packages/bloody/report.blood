@@ -2,14 +2,16 @@
 namespace bloody
 
 /// What `check --json` prints: whether nothing is wrong, how many pages there are, and each of
-/// `problems` and `notes` with its path, its line when that is known, and what is wrong. The path is that
-/// of a file, or the name of what is wrong in the site, such as `Site.image`.
-pub fn found_as_json(pages: u64, problems: Vec<Error>, notes: Vec<Error>) -> str {
+/// `problems`, `notes` and `advice` with its path, its line when that is known, and what is wrong. The
+/// path is that of a file, or the name of what is wrong in the site, such as `Site.image`.
+pub fn found_as_json(pages: u64, problems: Vec<Error>, notes: Vec<Error>, advice: Vec<Error> = []) -> str {
     let out = std.bytes.Bytes.new()
     out.push_str("{\n  \"ok\": ${if problems.len() == 0 { "true" } else { "false" }},\n  \"pages\": $pages,\n  \"problems\": ")
     push_found(mut out, problems)
     out.push_str(",\n  \"notes\": ")
     push_found(mut out, notes)
+    out.push_str(",\n  \"advice\": ")
+    push_found(mut out, advice)
     out.push_str("\n}\n")
     out.to_str() ?? ""
 }
@@ -52,7 +54,7 @@ priv fn one_by_one(errors: Vec<Error>) -> Vec<Error> {
 }
 
 test "what is wrong is written for programs" {
-    assert found_as_json(4, [], []) == "{\n  \"ok\": true,\n  \"pages\": 4,\n  \"problems\": [],\n  \"notes\": []\n}\n"
+    assert found_as_json(4, [], []) == "{\n  \"ok\": true,\n  \"pages\": 4,\n  \"problems\": [],\n  \"notes\": [],\n  \"advice\": []\n}\n"
     let wrong = [Error { path: "content/docs/a.md:12", message: "has no \"b\"" }, Error { path: "Site.image", message: "x" }]
     let read = std.json.Doc.parse(found_as_json(1, wrong.to_vec(), [Error { path: "C:/a.md", message: "y" }]))?.root()
     let problems = read.get("problems").get()?

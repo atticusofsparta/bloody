@@ -1,0 +1,57 @@
+/// Tests of the advice that `check` gives.
+namespace bloody
+
+/// What `check` advises for `site`, a line for each.
+priv fn advised(site: Site) -> str needs { std.sys.Fs } {
+    let sources = site.load_all() ?? return "does not load"
+    let known = site.in_language(site.default_lang()).knowing(sources)
+    let rendered = [known.in_language(src.lang).render_all(src) for src in sources]
+    std.text.join(["${one.path}: ${one.message}" for one in known.advice(sources, rendered)], "\n")
+}
+
+test "a site with all that search engines ask for gets no advice" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Start\ndescription: What it does.\n---\n\nSee ![a window](./a.png).\n" },
+            File { path: "guide/one.md", text: "---\ntitle: One\n---\n\nThe first page of the guide, which says how to begin.\n" },
+            File { path: "guide/hidden.md", text: "---\ntitle: One\nnoindex: true\n---\n" },
+        ])?
+        site.origin = "https://tidy.example"
+        assert advised(site) == ""
+    }
+}
+
+test "what is missing, said twice or cut off is advised on" {
+    provide { std.sys.MemFs } {
+        let long = "This title goes on and on about everything there is to know, and then some more"
+        let words = "The first page of the guide, which says how to begin. It goes on for as long as it takes to say all that there is to say about how to begin, and then it says some more of it, since nobody stopped it."
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Start\n---\n\n- A list\n" },
+            File { path: "one.md", text: "---\ntitle: One\n---\n\n# One\n\nThe first page of the guide, which says how to begin.\n\n![](./a.png)\n" },
+            File { path: "two.md", text: "---\ntitle: One\ndescription: The first page of the guide, which says how to begin.\n---\n" },
+            File { path: "three.md", text: "---\ntitle: $long\ndescription: $words\n---\n" },
+            File { path: "part/meta.json", text: "{ \"pages\": [\"shown\"] }" },
+            File { path: "part/shown.md", text: "---\ntitle: Shown\ndescription: Shown.\n---\n" },
+            File { path: "part/lost.md", text: "---\ntitle: Lost\ndescription: Lost.\n---\n" },
+            File { path: "part/found.md", text: "---\ntitle: Found\ndescription: Found. \n---\n" },
+        ])?
+        std.sys.write_text("/work/content/docs/part/shown.md", "---\ntitle: Shown\ndescription: Shown.\n---\n\nSee [the other](./found.md).\n")?
+        site.crawlers.index = true
+        let said = advised(site)
+        assert said.contains("Site.origin: is not set")
+        assert said.contains("index.md: has no `description`, and no paragraph")
+        assert said.contains("one.md: has the same title as") || said.contains("two.md: has the same title as")
+        assert said.contains("has the same description as") && said.contains("one.md: has a second heading of the first level, `One`")
+        assert said.contains("one.md: shows `a.png` without words") && said.contains("three.md: its title has 79 characters") && said.contains("three.md: its description has")
+        assert said.contains("part/lost.md: no page and no sidebar links to it") && !said.contains("found.md: no page") && !said.contains("shown.md: no page")
+        site.crawlers.index = false
+        assert advised(site).contains("Site.crawlers: `index` is off")
+    }
+}
+
+test "what many pages lack is said for some of them" {
+    let all = [Error { path: "docs/$n.md", message: "lacks it" } for n in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]]
+    let out: Vec<Error> = []
+    push_some(mut out, all)
+    assert out.len() == NAMED + 1 && out[NAMED].message.contains("2 more pages, such as `docs/i.md`")
+}

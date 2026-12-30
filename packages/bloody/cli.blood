@@ -17,7 +17,8 @@ commands:
             serve a built site in production, with search and an MCP server
   hosting HOST
             write the rules with which a host sends Markdown to who asks for
-            it: vercel, cloudflare or netlify
+            it, and minds redirects: vercel, cloudflare or netlify
+  dates     write the days that pages changed to a file, for builds without Git
   help      show this text
 
 options:
@@ -27,6 +28,9 @@ options:
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
   --json           with `check`: print what it found as JSON, for programs
+  --strict         with `check` and `build`: advice and notes are errors too
+  --noindex        with `build`: ask search engines to leave the site out, for a
+                   preview of it
 
 An option's value can also follow `=`, as in --port=4000."
 
@@ -41,10 +45,12 @@ priv struct Args {
     /// What `hosting` is asked for.
     target: str = ""
     json: bool = false
+    strict: bool = false
+    noindex: bool = false
     bad: str = ""
 }
 
-priv const COMMANDS: str = "dev build check preview serve hosting help"
+priv const COMMANDS: str = "dev build check preview serve hosting dates help"
 
 priv fn parse_args(args: Vec<str>) -> Args {
     let parsed = Args {}
@@ -106,11 +112,15 @@ priv fn parse_args(args: Vec<str>) -> Args {
             parsed.host = if value.len() == 0 { "0.0.0.0" } else if value == "localhost" { "127.0.0.1" } else { value }
         } else if arg == "--json" {
             parsed.json = true
+        } else if arg == "--strict" {
+            parsed.strict = true
+        } else if arg == "--noindex" {
+            parsed.noindex = true
         } else if arg == "-h" || arg == "--help" {
             parsed.command = "help"
             return parsed
         } else {
-            let meant = nearest(name, ["--port", "--host", "--out", "--json", "--help"])
+            let meant = nearest(name, ["--port", "--host", "--out", "--json", "--strict", "--noindex", "--help"])
             parsed.bad = if meant.len() > 0 { "unknown option `$name`; did you mean `$meant`?" } else { "unknown option `$name`" }
             return parsed
         }
@@ -121,6 +131,10 @@ priv fn parse_args(args: Vec<str>) -> Args {
         parsed.bad = if meant.len() > 0 { "unknown command `$command`; did you mean `$meant`?" } else { "unknown command `$command`" }
     } else if parsed.json && parsed.command != "check" {
         parsed.bad = "`--json` is for `check`"
+    } else if parsed.strict && parsed.command != "check" && parsed.command != "build" {
+        parsed.bad = "`--strict` is for `check` and `build`"
+    } else if parsed.noindex && parsed.command != "build" {
+        parsed.bad = "`--noindex` is for `build`"
     }
     parsed
 }
@@ -165,6 +179,9 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
         return hosting_command(own, args.target, sources)
     }
 
+    if args.command == "dates" { return dates_command(own) }
+
+    if args.noindex { own.crawlers.index = false }
     if args.command == "dev" {
         add_history(mut own)
         try { serve_watched(own, at)? } catch { e => return report([e]) }
@@ -172,7 +189,7 @@ pub fn run(site: Site) -> u8 needs { bloody.System } {
     }
     let whole = Watch.began(args.command)
     add_history(mut own)
-    let status = if args.json { check_as_json(own) } else { check_or_build(own, args.command) }
+    let status = if args.json { check_as_json(own, args.strict) } else { check_or_build(own, args) }
     Watch.ended(whole)
     status
 }
@@ -216,32 +233,42 @@ priv fn serve_command(dir: str, args: Args) -> u8 needs { std.sys.Fs, std.sys.Ne
     0
 }
 
-/// Asks Git for the days the site's pages changed.
-priv fn add_history(mut site: Site) needs { std.sys.Process, std.sys.Stdio, bloody.Watch } {
+/// Asks Git for the days the site's pages changed, and `Site.dates` for those that it does not know.
+priv fn add_history(mut site: Site) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, bloody.Watch } {
     let work = Watch.began("history")
     let past = read_history(site.content)
     Watch.ended(work)
     site.history = past.days
-    if past.shallow { say(.Warning, "", "this is a shallow Git clone, so pages show no \"last updated\" day; fetch the whole history to get them") }
+    if add_noted(mut site) == 0 && past.shallow { say(.Warning, "", "this is a shallow Git clone, so pages show no \"last updated\" day; fetch the whole history to get them, or keep a file with them, which `dates` writes") }
 }
 
 /// Runs `check` or `build`, and answers the exit status.
-priv fn check_or_build(own: Site, command: str) -> u8 needs { bloody.System } {
+priv fn check_or_build(own: Site, args: Args) -> u8 needs { bloody.System } {
     let started = std.sys.Clock.now()
-    if command == "check" {
+    if args.command == "check" || args.strict {
         let server = Server.new(own)
         let _ = refresh_watched(mut server)
         while check_watched(mut server) {}
         let wrong = server.wrong()
         if wrong.len() > 0 { return report(wrong) }
-        let pages: u64 = 0
-        for src in server.sources { pages += src.pages.len() }
-        say_notes(server.notes())
-        let ms = (std.sys.Clock.now() - started) / 1_000_000
-        Watch.counted("pages", pages)
-        Watch.counted("problems", 0)
-        say(.Info, "", "$pages pages, and nothing wrong with them, in $ms ms")
-        return 0
+        let notes = server.notes()
+        let advice = advice_of(mut server)
+        if args.strict && notes.len() + advice.len() > 0 {
+            notes.append_cloned(advice)
+            return report(notes)
+        }
+        if args.command == "check" {
+            let pages: u64 = 0
+            for src in server.sources { pages += src.pages.len() }
+            say_notes(notes)
+            for e in advice { say(.Warning, e.path, e.message) }
+            let ms = (std.sys.Clock.now() - started) / 1_000_000
+            Watch.counted("pages", pages)
+            Watch.counted("problems", 0)
+            let more = if advice.len() > 0 { ", and ${advice.len()} pieces of advice" } else { "" }
+            say(.Info, "", "$pages pages, and nothing wrong with them, in $ms ms$more")
+            return 0
+        }
     }
     let built = try { build_watched(own)? } catch { e => return report([e]) }
     say_notes(built.notes)
@@ -257,7 +284,8 @@ priv fn check_or_build(own: Site, command: str) -> u8 needs { bloody.System } {
 }
 
 /// Runs `check` for a program: what it found is JSON on the standard output, and nothing else is said.
-priv fn check_as_json(own: Site) -> u8 needs { bloody.System } {
+/// With `strict`, notes and advice are errors for the exit status.
+priv fn check_as_json(own: Site, strict: bool) -> u8 needs { bloody.System } {
     let server = Server.new(own)
     let _ = refresh_watched(mut server)
     while check_watched(mut server) {}
@@ -265,11 +293,12 @@ priv fn check_as_json(own: Site) -> u8 needs { bloody.System } {
     let pages: u64 = 0
     for src in server.sources { pages += src.pages.len() }
     let notes = server.notes()
+    let advice = advice_of(mut server)
     for e in wrong { Watch.failed(e.path, e.message) }
     Watch.counted("pages", pages)
     Watch.counted("problems", wrong.len())
-    std.sys.Stdio.write_out(found_as_json(pages, wrong, notes)) ?? ()
-    if wrong.len() == 0 { 0 } else { 1 }
+    std.sys.Stdio.write_out(found_as_json(pages, wrong, notes, advice)) ?? ()
+    if wrong.len() == 0 && !(strict && notes.len() + advice.len() > 0) { 0 } else { 1 }
 }
 
 /// Prints a line about `path`, or about nothing in particular, and tells whoever is watching.
@@ -318,5 +347,7 @@ test "the command line is parsed" {
     assert parse_args(["build", "--help"]).command == "help"
     assert parse_args([]).command == ""
     assert parse_args(["check", "--json"]).json && parse_args(["--json", "check"]).bad == "" && parse_args(["build", "--json"]).bad.contains("`check`")
+    assert parse_args(["check", "--strict"]).strict && parse_args(["dev", "--strict"]).bad.contains("`build`")
+    assert parse_args(["build", "--noindex"]).noindex && parse_args(["check", "--noindex"]).bad.contains("`build`")
     assert parse_args(["hosting", "vercel"]).target == "vercel" && parse_args(["hosting", "a", "b"]).bad.contains("unexpected `b`")
 }
