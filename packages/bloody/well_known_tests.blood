@@ -1,0 +1,92 @@
+/// The files under `/.well-known` of a site that is built, and of one that `serve` answers for.
+namespace bloody
+
+/// A site with a page about an API and its description.
+priv fn known_site() -> Site {
+    let site = tidy("")
+    site.apis = [ApiFile { url: "/docs/pets.json", page: "/docs/pets", title: "Pets \"API\"", server: "https://api.tidy.example", text: "{\"openapi\":\"3.1.0\"}\n" }]
+    site
+}
+
+priv fn parsed(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+test "a site whose server is online says so in its files" {
+    provide { std.sys.MemFs } {
+        let site = known_site()
+        site.serve.online = true
+        let _ = hosted(site)?
+        std.sys.Fs.remove("/w/public/.well-known/mcp.json")?
+        let _ = build(site)?
+        let llms = std.sys.Fs.read_text("/w/out/llms.txt")?
+        assert llms.contains("an MCP server at https://tidy.example/mcp") && llms.contains("`GET https://tidy.example/.well-known/search?q=words`")
+        assert llms.contains("\n## APIs\n\n- [Pets \"API\"](https://tidy.example/docs/pets.json): ")
+        assert std.sys.Fs.read_text("/w/out/docs/guide/install.md")?.contains("\nAll pages: https://tidy.example/llms.txt\nSearch: https://tidy.example/.well-known/search?q=words\n\n> Get the program.")
+        assert std.sys.Fs.read_text("/w/out/skill.md")?.contains("https://tidy.example/mcp")
+        assert std.sys.Fs.read_text("/w/out/.well-known/mcp.json")?.contains("\"url\": \"https://tidy.example/mcp\"")
+        let card = std.json.Doc.parse(std.sys.Fs.read_text("/w/out/.well-known/mcp/server-card.json")?)?.root()
+        assert argument(card, "name") == "example.tidy/tidy-docs" && argument(card, "version") == VERSION && argument(card, "description").len() <= 100
+        let catalog = std.sys.Fs.read_text("/w/out/.well-known/ai-catalog.json")?
+        assert !(parsed(catalog) is std.json.Value.Null) && catalog.contains("\"urn:air:tidy.example:mcp:tidy-docs\"") && catalog.contains("https://tidy.example/docs/pets.json")
+        // The function reads this, and it names no page that is in no list.
+        let data = std.sys.Fs.read_text("/w/out/assets/docs-server.json")?
+        assert data.contains("/assets/search/") && !data.contains("secret")
+        // `serve` finds it all said, and says nothing twice.
+        let h = open_hosted("/w/out")?
+        assert had(mut h, "/llms.txt").2 == llms && had(mut h, "/.well-known/ai-catalog.json").2 == catalog
+    }
+}
+
+test "a site for files alone names its APIs and no server" {
+    provide { std.sys.MemFs } {
+        let site = known_site()
+        let h = hosted(site)?
+        let catalog = std.sys.Fs.read_text("/w/out/.well-known/ai-catalog.json")?
+        assert !catalog.contains("server-card") && !std.sys.Fs.read_text("/w/out/llms.txt")?.contains("MCP")
+        assert !std.sys.Fs.exists("/w/out/.well-known/mcp/server-card.json")? && !std.sys.Fs.exists("/w/out/assets/docs-server.json")?
+        let apis = std.sys.Fs.read_text("/w/out/.well-known/api-catalog")?
+        assert !(parsed(apis) is std.json.Value.Null) && apis.contains("\"anchor\": \"https://api.tidy.example\"") && apis.contains("\"href\": \"https://tidy.example/docs/pets.md\"")
+
+        // While `serve` runs there is one, and the same files name it.
+        let (status, head, text) = had(mut h, "/.well-known/ai-catalog.json")
+        assert status == 200 && head.contains("application/ai-catalog+json") && head.contains("Access-Control-Allow-Origin: *")
+        assert !(parsed(text) is std.json.Value.Null) && text.contains("https://tidy.example/.well-known/mcp/server-card.json")
+        assert had(mut h, "/mcp/server-card").1.contains("application/mcp-server-card+json") && had(mut h, "/mcp/server-card").2 == had(mut h, "/.well-known/mcp/server-card.json").2
+        assert had(mut h, "/.well-known/api-catalog").1.contains("application/linkset+json; profile=")
+        let home = had(mut h, "/docs").1
+        assert !home.contains("api-catalog")
+
+        site.catalogs = false
+        site.serve.mcp = []
+        let _ = build(site)?
+        h = open_hosted("/w/out")?
+        for path in ["/.well-known/ai-catalog.json", "/.well-known/api-catalog", "/.well-known/mcp/server-card.json", "/mcp/server-card"] { assert had(mut h, path).0 == 404 }
+        assert had(mut h, "/docs/pets.json").0 == 200
+    }
+}
+
+test "the home page names the lists in its Link header" {
+    provide { std.sys.MemFs } {
+        let site = known_site()
+        site.routes = [Route { url: "/", title: "Home", render: empty_page }]
+        let h = hosted(site)?
+        assert had(mut h, "/").1.contains("</.well-known/ai-catalog.json>; rel=\"ai-catalog\", </.well-known/api-catalog>; rel=\"api-catalog\"\r\n")
+    }
+}
+
+test "search answers Markdown to who can only fetch" {
+    provide { std.sys.MemFs } {
+        let h = hosted(tidy(""))?
+        let (status, head, text) = had(mut h, "/.well-known/search?q=linux+script&limit=1")
+        assert status == 200 && head.contains("text/markdown")
+        assert text == "# Search results\n\nFor: linux script\n\n## Install > On Linux\n\nSource: https://tidy.example/docs/guide/install#on-linux\nMarkdown: https://tidy.example/docs/guide/install.md\n\nRun the script.\n"
+        assert had(mut h, "/.well-known/search").0 == 400 && had(mut h, "/.well-known/search?q=zebra").2.contains("Nothing was found.")
+        assert had(mut h, "/.well-known/search?q=a&language=xx").0 == 400
+        h.record.search = ""
+        assert had(mut h, "/.well-known/search?q=linux").0 == 404
+    }
+}
+
+test "names and texts of the server card fit its form" {
+    assert host_backwards("https://docs.example.com:8443") == "com.example.docs" && host_backwards("http://localhost") == "localhost"
+    assert at_most("größer", 3) == "grö" && at_most("ab", 3) == "ab"
+}

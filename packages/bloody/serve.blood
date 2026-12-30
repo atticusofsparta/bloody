@@ -242,10 +242,13 @@ priv fn answer_request(mut h: Hosted, request: Request) -> Answer needs { std.sy
     // A page of the docs that has the same address goes before what is said of the server.
     let is_page = h.pages.contains(path) && request.method != "POST" && request.method != "OPTIONS" && !header_of(request, "accept").contains("text/event-stream")
     if h.record.mcp.contains(path) && !is_page { return answer_mcp(h, request) }
+    if path.ends_with(CARD_AFTER) && h.record.mcp.contains(path[0..path.len() - CARD_AFTER.len()]) { path = "${h.record.root}$CARD_FILE" }
     if request.method != "GET" && request.method != "HEAD" && !(h.record.search == path && request.method == "OPTIONS") {
         return Answer { status: 405, head: "Allow: GET, HEAD\r\nContent-Type: text/plain; charset=utf-8\r\n", body: std.bytes.of_str("Only GET is answered here.\n") }
     }
     if path == h.record.search && !is_page && path.len() > 0 { return answer_search(h, request) }
+    if h.record.search.len() > 0 && path == "${h.record.root}$SEARCH_AT" && !h.files.contains(SEARCH_AT) { return answer_search_text(h, request) }
+    if path.ends_with(CARD_FILE) && !request.target.contains(CARD_FILE) { return answer_file(mut h, Request { target: path, ..request.clone() }) }
     answer_file(mut h, request)
 }
 

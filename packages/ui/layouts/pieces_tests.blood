@@ -188,6 +188,29 @@ test "the page's menu opens it in an assistant, by its whole address" {
     }
 }
 
+test "the page's menu adds the site's MCP server to editors, when the site has one" {
+    provide { std.sys.MemFs } {
+        seed_site()?
+        let site = whole_site()
+        assert !shown(site, "/docs").contains("bd-connect")
+        site.serve.online = true
+        let html = shown(site, "/docs")
+        assert in_order(html, [
+            "<details class=\"bd-connect\"><summary class=\"bd-option\">", "<span>Add to your coding agent</span>",
+            // {"url":"https://example.com/mcp"}
+            "href=\"cursor://anysphere.cursor-deeplink/mcp/install?name=test-docs&amp;config=eyJ1cmwiOiJodHRwczovL2V4YW1wbGUuY29tL21jcCJ9\"><span>Cursor</span>",
+            "href=\"vscode:mcp/install?%7B%22name%22%3A%22test-docs%22%2C%22type%22%3A%22http%22%2C%22url%22%3A%22https%3A%2F%2Fexample.com%2Fmcp%22%7D\"><span>VS Code</span>",
+            "data-copy=\"claude mcp add --transport http test-docs https://example.com/mcp\" data-done=\"Copied\"", "<span>Claude Code</span><small aria-live=\"polite\">Copy command</small>",
+            "data-copy=\"codex mcp add test-docs --url https://example.com/mcp\"", "</details>",
+        ])
+        site.theme = with(Options { assistants: false })
+        assert !shown(site, "/docs").contains("bd-connect")
+        site = whole_site()
+        site.serve = bloody.Serve { online: true, mcp: [] }
+        assert !shown(site, "/docs").contains("bd-connect")
+    }
+}
+
 test "the question about a page says where its answer goes" {
     provide { std.sys.MemFs } {
         seed_site()?
