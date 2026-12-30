@@ -132,7 +132,7 @@ Those that belong to no page, and whole folders, go into `redirects`:
 
 A `*` in `to` stands for what comes after `/blog/`. A redirect is for good and answers `308`, or `307` with `"permanent": false`.
 
-The address of a folder without a page of its own, such as `/docs/guides`, leads to the first page in it, with the status `307`.
+The address of a folder without a page of its own, such as `/docs/guides`, leads to the first page in it, as a redirect that is not for good.
 
 Who answers with these depends on where the site is:
 
@@ -161,7 +161,8 @@ bloody: wrote the days of 12 pages to bloody.dates; commit it with them
 ```
 
 A day in it counts only for the text that the page had. When a page changes afterwards, it has no day until you write the file again, and
-`check` says so. No day is better than a wrong one: search engines stop trusting them.
+`check` says so. No day is better than a wrong one, since search engines ignore the days of a site when
+they find them wrong.
 
 ## Crawlers and robots.txt [#crawlers]
 
