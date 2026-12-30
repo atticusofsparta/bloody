@@ -32,17 +32,39 @@ pub struct Look {
     pub art: str = ""
 }
 
-/// A picture with everything on it but the words of one page.
+/// A picture with everything on it but the words of one page. It keeps what many pictures share, so that
+/// only the first one of a site and of a folder is much work.
 pub struct Sheet {
     priv pixels: Vec<u8>
-    /// The same with a table of its colors, when they are few.
-    priv plain: Option<Indexed>
+    /// The same, for the words of one picture after the other.
+    priv canvas: svg.Canvas
+    priv scratch: svg.RasterScratch
+    /// The empty sheet as rows, for each number of bits of a color that do not count. A picture is made of
+    /// the first that has room for the colors of its words.
+    priv plains: Vec<Plain>
     priv font: Font
     priv ink: u32
     priv muted: u32
     /// Where the name of the folder can start.
     priv after: f64
 }
+
+/// The empty sheet as rows, and parts of files from it.
+priv struct Plain {
+    /// Empty when the sheet itself has too many colors.
+    rows: Vec<u8>
+    colors: Colors
+    /// Rows without words, and their places by the first and the last one.
+    bare: Vec<Strip>
+    bare_at: Map<u64, u64>
+    /// The rows at the top with the name of a folder, the colors after them, and their places by the name.
+    tops: Vec<Strip>
+    top_colors: Vec<Colors>
+    top_at: Map<str, u64>
+}
+
+/// How many rows at the top are for the mark, the name and the folder.
+priv const TOP_ROWS: u64 = 138
 
 /// The sheet for pictures that look like `look`, with the letters of `font`.
 pub fn Sheet.new(move font: Font, look: Look) -> Sheet fails { Unreadable } {
@@ -51,16 +73,17 @@ pub fn Sheet.new(move font: Font, look: Look) -> Sheet fails { Unreadable } {
     let canvas = empty_canvas()?
     svg.canvas_clear(mut canvas, ground)
     if look.art.len() > 0 { draw_svg(mut canvas, look.art, look.ink, is_dark(ground), 0.0, 0.0, HIGH) }
+    let scratch = svg.raster_scratch_new(WIDE, HIGH)
     let x = MARGIN
     if look.mark.len() > 0 {
         let wide = draw_svg(mut canvas, look.mark, look.ink, is_dark(ground), x, TOP - MARK / 2.0, MARK.to_u64())
         if wide > 0.0 { x += wide + 18.0 }
     }
     if look.name.len() > 0 && font.covers(look.name) {
-        write(mut canvas, font, look.name, x, TOP + font.capital / font.em * NAME / 2.0, NAME, -0.02, ink)
+        let _ = write(mut canvas, mut scratch, font, look.name, x, TOP + font.capital / font.em * NAME / 2.0, NAME, -0.02, ink)
         x += font.width(look.name, NAME, -0.02) + 22.0
     }
-    Sheet { pixels: canvas.pixels.clone(), plain: indexed(canvas.pixels, 0), font, ink, muted: if look.muted.len() > 0 { color_of(look.muted)? } else { between_colors(ground, ink) }, after: x }
+    Sheet { pixels: canvas.pixels.clone(), canvas, scratch, plains: [], font, ink, muted: if look.muted.len() > 0 { color_of(look.muted)? } else { between_colors(ground, ink) }, after: x }
 }
 
 /// The color that is six tenths of the way from `ground` to `ink`.
@@ -79,26 +102,91 @@ pub fn Sheet.can_say(sheet: Sheet, title: str) -> bool { title.trim().len() > 0 
 
 /// The picture for a page called `title` in the folder `section`, as a PNG. Empty when the typeface lacks
 /// a letter of the title. A `section` that it cannot write, or that has no room, is left out.
-pub fn Sheet.picture(sheet: Sheet, title: str, section: str) -> Vec<u8> {
-    let font = sheet.font
+pub fn Sheet.picture(mut sheet: Sheet, title: str, section: str) -> Vec<u8> {
     if !sheet.can_say(title) { return [] }
-    let canvas = svg.Canvas { width: WIDE, height: HIGH, pixels: sheet.pixels.clone() }
-    if section.len() > 0 && font.covers(section) && sheet.after + font.width(section, NAME, -0.02) <= WIDE.to_f64() - MARGIN {
-        write(mut canvas, font, section, sheet.after, TOP + font.capital / font.em * NAME / 2.0, NAME, -0.02, sheet.muted)
-    }
-    let (size, lines) = set_title(font, title)
+    let named = section.len() > 0 && sheet.font.covers(section) && sheet.after + sheet.font.width(section, NAME, -0.02) <= WIDE.to_f64() - MARGIN
+    let folder = if named { section.clone() } else { "" }
+    let (size, lines) = set_title(sheet.font, title)
     // The last line stands as far from the foot of the picture as the words do from its side.
     let y = HIGH.to_f64() - MARGIN
+    let words: Vec<Area> = []
     for i in 0..lines.len() {
-        write(mut canvas, font, lines[i], MARGIN - size * 0.05, y - (lines.len() - 1 - i).to_f64() * size * LEADING, size, TIGHT, sheet.ink)
+        words.push(write(mut sheet.canvas, mut sheet.scratch, sheet.font, lines[i], MARGIN - size * 0.05, y - (lines.len() - 1 - i).to_f64() * size * LEADING, size, TIGHT, sheet.ink))
     }
-    // Only the rows with words on them are not as they were.
-    if sheet.plain is .Some(plain) {
-        let ix = Indexed { ..plain.clone() }
-        let top = y - (lines.len() - 1).to_f64() * size * LEADING - size * 1.2
-        if index_rows(mut ix, canvas.pixels, (TOP - NAME).to_u64(), (TOP + NAME).to_u64()) && index_rows(mut ix, canvas.pixels, std.num.max(top, 0.0).to_u64(), HIGH) { return file_of(ix.rows, ix.table, 3) }
+    // The rows of a title of this size and length, and more if its letters are higher or lower than most.
+    let from = (y - (lines.len() - 1).to_f64() * size * LEADING - size * 1.2).to_u64()
+    let to = (y + size * 0.3).to_u64()
+    for on in words {
+        if on.bottom == 0 { continue }
+        from = std.num.max(std.num.min(from, on.top), TOP_ROWS)
+        to = std.num.max(to, on.bottom)
     }
-    png(canvas.pixels)
+    let out: Vec<u8> = []
+    for lost in 0..4 {
+        out = sheet.file(lost, folder, words, from, to)
+        if out.len() > 0 { break }
+    }
+    if out.len() == 0 {
+        words.push(sheet.write_folder(folder))
+        out = full_png(sheet.canvas.pixels)
+    }
+    for on in words { sheet.wipe(on) }
+    out
+}
+
+/// The file of a picture whose title is written, in the places `words` on the rows from `from` to `to`.
+/// `lost` low bits of the colors do not count. Empty when there are too many colors.
+priv fn Sheet.file(mut sheet: Sheet, lost: u64, folder: str, words: Vec<Area>, from: u64, to: u64) -> Vec<u8> {
+    if sheet.plains.len() == lost {
+        let colors = no_colors(lost)
+        let rows = rows_of(sheet.pixels, mut colors) ?? []
+        sheet.plains.push(Plain { rows, colors, bare: [], bare_at: Map.new(), tops: [], top_colors: [], top_at: Map.new() })
+    }
+    if sheet.plains[lost].rows.len() == 0 { return [] }
+    if !sheet.plains[lost].top_at.contains(folder) {
+        let on = sheet.write_folder(folder)
+        let colors = sheet.plains[lost].colors.clone()
+        let rows = sheet.plains[lost].rows[0..TOP_ROWS * (WIDE + 1)].to_vec()
+        let fits = change_rows(mut rows, 0, Area { bottom: std.num.min(on.bottom, TOP_ROWS), ..on }, sheet.pixels, sheet.canvas.pixels, mut colors)
+        sheet.wipe(on)
+        if !fits { return [] }
+        sheet.plains[lost].top_at.insert(folder.clone(), sheet.plains[lost].tops.len())
+        sheet.plains[lost].tops.push(packed(rows))
+        sheet.plains[lost].top_colors.push(colors)
+    }
+    let top = sheet.plains[lost].top_at.lookup(folder) ?? 0
+    let colors = sheet.plains[lost].top_colors[top].clone()
+    let rows = sheet.plains[lost].rows[from * (WIDE + 1)..to * (WIDE + 1)].to_vec()
+    for on in words {
+        if !change_rows(mut rows, from, Area { top: std.num.max(on.top, from), ..on }, sheet.pixels, sheet.canvas.pixels, mut colors) { return [] }
+    }
+    let above = sheet.plains[lost].bare_rows(TOP_ROWS, from)
+    let below = sheet.plains[lost].bare_rows(to, HIGH)
+    let file = started(colors.table)
+    add_strip(mut file, sheet.plains[lost].tops[top])
+    add_strip(mut file, sheet.plains[lost].bare[above])
+    add_strip(mut file, packed(rows))
+    add_strip(mut file, sheet.plains[lost].bare[below])
+    finished(move file)
+}
+
+/// The place of the rows from `from` to `to` among those without words.
+priv fn Plain.bare_rows(mut plain: Plain, from: u64, to: u64) -> u64 {
+    let key = from * 1000 + to
+    if plain.bare_at.lookup(key) is .Some(at) { return at }
+    plain.bare_at.insert(key, plain.bare.len())
+    plain.bare.push(packed(plain.rows[from * (WIDE + 1)..to * (WIDE + 1)]))
+    plain.bare.len() - 1
+}
+
+priv fn Sheet.write_folder(mut sheet: Sheet, folder: str) -> Area { write(mut sheet.canvas, mut sheet.scratch, sheet.font, folder, sheet.after, TOP + sheet.font.capital / sheet.font.em * NAME / 2.0, NAME, -0.02, sheet.muted) }
+
+/// Takes the words off `area`.
+priv fn Sheet.wipe(mut sheet: Sheet, area: Area) {
+    for y in area.top..area.bottom {
+        let at = (y * WIDE + area.left) * 4
+        sheet.canvas.pixels.copy_from_slice(at, sheet.pixels, at, (area.right - area.left) * 4)
+    }
 }
 
 priv fn empty_canvas() -> svg.Canvas fails { Unreadable } { svg.canvas_try_new(WIDE, HIGH) ?? fail Unreadable { why: "finds no memory for a picture" } }
@@ -114,12 +202,18 @@ pub fn is_color(text: str) -> bool { !text.contains("(") && svg.parse_color(text
 
 priv fn is_dark(color: u32) -> bool { (color & 255) + ((color >> 8) & 255) + ((color >> 16) & 255) < 384 }
 
-/// Writes `text` with the start of its baseline at `x` and `y`.
-priv fn write(mut canvas: svg.Canvas, font: Font, text: str, x: f64, y: f64, size: f64, tight: f64, color: u32) {
+/// Writes `text` with the start of its baseline at `x` and `y`, and answers where it is.
+priv fn write(mut canvas: svg.Canvas, mut scratch: svg.RasterScratch, font: Font, text: str, x: f64, y: f64, size: f64, tight: f64, color: u32) -> Area {
     let path = svg.path_buf_new(text.len() * 32)
     font.write(mut path, text, x, y, size, tight)
-    let scratch = svg.raster_scratch_new(WIDE, HIGH)
+    scratch.min_y = HIGH
+    scratch.max_y = 0
     svg.raster_fill_solid(mut canvas, path, svg.tf_identity(), .NonZero, color, mut scratch)
+    if scratch.max_y == 0 { return Area { left: 0, top: 0, right: 0, bottom: 0 } }
+    let all = svg.path_bbox(path)
+    let left = std.num.min(std.num.max(all.min_x, 0.0), WIDE.to_f64()).to_u64() / 8 * 8
+    let right = std.num.min(std.num.max(all.max_x, 0.0), WIDE.to_f64()).to_u64() / 8 * 8 + 8
+    Area { left, top: scratch.min_y, right: std.num.min(right, WIDE), bottom: scratch.max_y }
 }
 
 /// Draws the SVG in `source` with its corner at `x` and `y`, `high` pixels high, and answers how wide it

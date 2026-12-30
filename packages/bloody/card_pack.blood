@@ -1,0 +1,259 @@
+/// Packs rows of a picture into parts of a PNG that need nothing from one another: what is the same on
+/// many pictures is packed once, and a file is such parts in a row.
+///
+/// Rows here have a byte for each pixel, after the number of a filter. Next to each other they are runs of
+/// one color, and pieces of the row above. To look for these two alone is quick, and leaves as few bytes as
+/// looking everywhere.
+namespace bloody.card
+
+/// Rows that are packed: a part of the file as it stands in it, with its name and its sum.
+priv struct Strip {
+    part: Vec<u8>
+    /// The Adler sum of the rows, and how many bytes they are.
+    sum: u32
+    size: u64
+}
+
+/// The most bytes that one piece can repeat, and from how many on the row above is worth its longer code.
+priv const LONGEST: u64 = 258
+priv const WORTH: u64 = 12
+/// Among the pieces, the first of those that repeat the row above, and of those that repeat the last byte.
+/// Below that is a byte as it is.
+priv const ABOVE: u32 = 1024
+priv const RUN: u32 = 256
+/// The code that ends a block, how many codes there are for bytes and lengths, and how many for distances.
+priv const END: u64 = 256
+priv const CODES: u64 = 286
+priv const FAR_CODES: u64 = 30
+/// The code for the distance of a row, the bits after it, and what they say: the code starts at 1025.
+priv const ROW_CODE: u64 = 20
+priv const ROW_BITS: u64 = 9
+/// The order in which a block tells how long the codes for lengths are.
+priv const ORDER: [u64; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+/// `rows` packed.
+priv fn packed(rows: [u8]) -> Strip {
+    let many: Vec<u32> = Vec.filled(CODES, 0u32)
+    let pieces = pieces_in(rows, mut many)
+    let bits = Bits { out: std.bytes.Bytes.with_capacity(pieces.len() * 2 + 512) }
+    bits.out.push_u32_be(0)
+    bits.out.push_str("IDAT")
+    push_block(mut bits, pieces, mut many)
+    // An empty block of plain bytes ends on a whole byte.
+    bits.put(0, 3)
+    bits.align()
+    bits.out.push_u32_be(0x0000FFFF)
+    Strip { part: closed(move bits.out), sum: std.compress.deflate.adler32(rows), size: rows.len() }
+}
+
+/// The part `out` of a file with its size, which has room at the start, and its sum.
+priv fn closed(move out: std.bytes.Bytes) -> Vec<u8> {
+    out.put_u32_be(0, (out.len() - 8).to_u32())
+    out.push_u32_be(std.hash.crc32(out.view_range(4, out.len())))
+    out.into_vec()
+}
+
+/// The Adler sum of rows with the sum `sum` and `next` after them.
+priv fn joined(sum: u32, next: Strip) -> u32 {
+    let most: u64 = 65521
+    let a = (sum & 0xFFFF).to_u64()
+    let b = (sum >> 16).to_u64()
+    let more = (next.sum & 0xFFFF).to_u64() + most - 1
+    let last = (next.sum >> 16).to_u64() + next.size % most * (a + most - 1)
+    ((b + last) % most * 65536 + (a + more) % most).to_u32()
+}
+
+/// `rows` in pieces, and in `many` how often each code is needed for them.
+priv fn pieces_in(rows: [u8], mut many: Vec<u32>) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(rows.len() / 32 + 64)
+    let wide = WIDE + 1
+    let i: u64 = 0
+    while i < rows.len() {
+        let most = std.num.min(rows.len() - i, LONGEST)
+        let run = if i > 0 && rows[i] == rows[i - 1] { std.bytes.common_prefix_len(rows[i..i + most], rows[i - 1..i - 1 + most]) } else { 0 }
+        // Most that begin alike differ soon.
+        let alike = run < most && most >= WORTH && i >= wide && std.bytes.load_u64_le(rows, i) == std.bytes.load_u64_le(rows, i - wide)
+        let above = if alike { std.bytes.common_prefix_len(rows[i..i + most], rows[i - wide..i - wide + most]) } else { 0 }
+        if above >= WORTH && above > run {
+            many[length_code(above).0] += 1
+            out.push(ABOVE + above.to_u32())
+            i += above
+        } else if run >= 3 {
+            many[length_code(run).0] += 1
+            out.push(RUN + run.to_u32())
+            i += run
+        } else {
+            many[rows[i].to_u64()] += 1
+            out.push(rows[i].to_u32())
+            i += 1
+        }
+    }
+    out
+}
+
+/// The code for a piece of `long` bytes, how many bits come after it, and what they are.
+@inline
+priv fn length_code(long: u64) -> (u64, u64, u64) {
+    if long == LONGEST { return (285, 0, 0) }
+    let n = long - 3
+    if n < 8 { return (257 + n, 0, 0) }
+    let bits = 61 - n.leading_zeros()
+    (257 + bits * 4 + (n >> bits), bits, n & (1u64 << bits) - 1)
+}
+
+/// Bytes that are written bit by bit, the lowest first.
+priv struct Bits {
+    out: std.bytes.Bytes
+    held: u64 = 0
+    count: u64 = 0
+}
+
+/// Writes the lowest `count` bits of `value`, at most 32.
+@inline
+priv fn Bits.put(mut b: Bits, value: u64, count: u64) {
+    b.held = b.held | value << b.count
+    b.count += count
+    if b.count >= 32 {
+        b.out.push_u32_le((b.held & 0xFFFFFFFF).to_u32())
+        b.held = b.held >> 32
+        b.count -= 32
+    }
+}
+
+/// Goes on at the next whole byte.
+priv fn Bits.align(mut b: Bits) {
+    while b.count > 0 {
+        b.out.push_byte((b.held & 255).to_u8())
+        b.held = b.held >> 8
+        b.count = std.num.max(b.count, 8) - 8
+    }
+}
+
+/// Writes `pieces` as a block with codes made for them. `many` is how often each is needed.
+priv fn push_block(mut bits: Bits, pieces: Vec<u32>, mut many: Vec<u32>) {
+    many[END] = 1
+    let long = code_lengths(many, 15)
+    let codes = codes_of(long)
+    // Both distances have a code of one bit.
+    let all = long.clone()
+    for i in 0..FAR_CODES { all.push(if i == 0 || i == ROW_CODE { 1 } else { 0 }) }
+    bits.put(4, 3)
+    bits.put(CODES - 257, 5)
+    bits.put(FAR_CODES - 1, 5)
+    push_lengths(mut bits, all)
+    let row = 1 | (WIDE + 1 - 1025) << 1
+    for piece in pieces {
+        if piece < RUN {
+            bits.put(codes[piece.to_u64()].to_u64(), long[piece.to_u64()].to_u64())
+            continue
+        }
+        let (code, more, rest) = length_code((if piece < ABOVE { piece - RUN } else { piece - ABOVE }).to_u64())
+        bits.put(codes[code].to_u64() | rest << long[code].to_u64(), long[code].to_u64() + more)
+        if piece < ABOVE { bits.put(0, 1) } else { bits.put(row, 1 + ROW_BITS) }
+    }
+    bits.put(codes[END].to_u64(), long[END].to_u64())
+}
+
+/// Writes how long the codes are, which has codes of its own.
+priv fn push_lengths(mut bits: Bits, long: Vec<u8>) {
+    // Each is a length, or one of three ways to say it again, with a number of bits after it.
+    let said: Vec<(u64, u64, u64)> = []
+    let i: u64 = 0
+    while i < long.len() {
+        let run: u64 = 1
+        while i + run < long.len() && long[i + run] == long[i] { run += 1 }
+        i += run
+        if long[i - 1] == 0 {
+            while run >= 11 {
+                let some = std.num.min(run, 138)
+                said.push((18, some - 11, 7))
+                run -= some
+            }
+            if run >= 3 {
+                said.push((17, run - 3, 3))
+                run = 0
+            }
+        } else {
+            said.push((long[i - 1].to_u64(), 0, 0))
+            run -= 1
+            while run >= 3 {
+                let some = std.num.min(run, 6)
+                said.push((16, some - 3, 2))
+                run -= some
+            }
+        }
+        for _ in 0..run { said.push((long[i - 1].to_u64(), 0, 0)) }
+    }
+    let many: Vec<u32> = Vec.filled(19, 0u32)
+    for one in said { many[one.0] += 1 }
+    let own = code_lengths(many, 7)
+    let codes = codes_of(own)
+    bits.put(15, 4)
+    for n in ORDER { bits.put(own[n].to_u64(), 3) }
+    for one in said {
+        bits.put(codes[one.0].to_u64(), own[one.0].to_u64())
+        bits.put(one.1, one.2)
+    }
+}
+
+/// How long the code of each is that is needed as often as `many` says, 0 for one that is not: Huffman's
+/// way, with no code longer than `most` bits.
+priv fn code_lengths(many: Vec<u32>, most: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.filled(many.len(), 0u8)
+    let less: u32 = 0
+    while true {
+        // The rarest first, and after them the knots that join two, which come up in order too.
+        let knots: Vec<u64> = []
+        for i in 0..many.len() {
+            if many[i] > 0 { knots.push(std.num.max(many[i] >> less, 1).to_u64() << 32 | i) }
+        }
+        knots.sort()
+        let leaves = knots.len()
+        // One code alone still needs a bit.
+        if leaves == 1 { out[knots[0] & 0xFFFFFFFF] = 1 }
+        if leaves < 2 { return out }
+        let above: Vec<u64> = Vec.filled(leaves * 2 - 1, 0u64)
+        let leaf: u64 = 0
+        let knot = leaves
+        while knots.len() < leaves * 2 - 1 {
+            let sum: u64 = 0
+            for _ in 0..2 {
+                let take = if leaf < leaves && (knot >= knots.len() || knots[leaf] >> 32 <= knots[knot] >> 32) { leaf } else { knot }
+                if take == leaf { leaf += 1 } else { knot += 1 }
+                above[take] = knots.len()
+                sum += knots[take] >> 32
+            }
+            knots.push(sum << 32)
+        }
+        // From the top down each is a bit longer than the knot above it.
+        let deep: Vec<u64> = Vec.filled(knots.len(), 0u64)
+        let deepest: u64 = 0
+        for back in 1..knots.len() {
+            let i = knots.len() - 1 - back
+            deep[i] = deep[above[i]] + 1
+            deepest = std.num.max(deepest, deep[i])
+        }
+        if deepest <= most {
+            for i in 0..leaves { out[knots[i] & 0xFFFFFFFF] = deep[i].to_u8() }
+            return out
+        }
+        // With counts that differ less, the tree is flatter.
+        less += 1
+    }
+    out
+}
+
+/// The codes with the lengths `long`, their first bit lowest.
+priv fn codes_of(long: Vec<u8>) -> Vec<u32> {
+    let next: Vec<u32> = Vec.filled(17, 0u32)
+    for one in long { next[one.to_u64() + 1] += 1 }
+    next[1] = 0
+    for i in 1..17 { next[i] = (next[i] + next[i - 1]) << 1 }
+    let out: Vec<u32> = []
+    for one in long {
+        let n = one.to_u64()
+        out.push(if n == 0 { 0 } else { std.compress.deflate.reverse_bits(next[n], n) })
+        if n > 0 { next[n] += 1 }
+    }
+    out
+}
