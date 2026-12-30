@@ -1,6 +1,6 @@
 ---
 title: Bloody
-description: The docs framework built on Blood. Write Markdown, state what your site is in a few settings, and publish a folder of static files.
+description: An open-source documentation framework and static site generator, built on Blood. Write Markdown, and publish a folder of static files.
 ---
 
 Your docs site is a folder of Markdown and a file that says what the site is:
@@ -80,6 +80,8 @@ The core alone, for a UI of your own.
 ::card[Coming from Fumadocs](./coming-from-fumadocs.md){icon=arrow-right}
 What is called what, and what there is not.
 :::
+
+If you are still choosing a tool, see [Bloody next to other docs tools](/alternatives), and when each one is the better choice.
 
 ## What you need
 

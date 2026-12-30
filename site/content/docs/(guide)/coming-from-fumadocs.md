@@ -6,7 +6,8 @@ icon: arrow-right
 
 [Fumadocs](https://fumadocs.dev) is a docs framework for React. Bloody is the same idea built on Blood: a headless core, and a docs UI you
 can take or replace. It follows the conventions of Fumadocs for files, `meta.json` and most of what authors write, so a folder of pages
-moves over with few changes. It shares no code with it, and the two projects are not connected.
+moves over with few changes. It shares no code with it, and the two projects are not connected. [Bloody next to Fumadocs](/alternatives/fumadocs) says when to
+choose which.
 
 The difference is underneath. There is no Node, no React and no bundler. One program reads
 Markdown and writes HTML files, and pages cannot run code.
@@ -111,7 +112,7 @@ Some of these are missing for now. Others do not fit a site that is only files.
 | Pages rendered on a server, or shown only to some readers | No. Every page is a file |
 | Search by Algolia, Orama Cloud and others | No, only the built-in search |
 | Another key for search | No |
-| Ask AI, an MCP server | No. A menu opens the page in Claude or ChatGPT, and [the Markdown](./language-models.md) is there for other programs |
+| Ask AI | No. A menu opens the page in Claude or ChatGPT, and [agents read the docs](./language-models.md) as Markdown or over MCP |
 | Collections with schemas of their own | No. There is one content folder, and [a blog](./writing/feeds.md) is a folder in it. Unknown keys in frontmatter are kept in `page.extra` as text |
 | Sending readers to the language of their browser | No. The site opens in its first language, and a menu changes it |
 | Pages made for each value of a parameter, `[name]` folders | No. `:var` has one value for the whole site |

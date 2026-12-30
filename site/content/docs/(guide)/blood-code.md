@@ -4,8 +4,8 @@ description: Make API pages from the comments and signatures in your code, show 
 icon: hash
 ---
 
-If your project is a Blood library, much of its reference is written already, in the `///` comments. Bloody has four ways to use
-your code in the docs:
+If your project is a Blood library, much of its reference is written already, in the `///` comments.
+[An example](/blood-documentation-generator) shows what becomes of one. Bloody has four ways to use your code in the docs:
 
 | To show | Use |
 |---|---|
