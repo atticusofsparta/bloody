@@ -1,0 +1,156 @@
+/// Reading Starlight: what `astro.config.mjs` gives it, and its sidebar.
+namespace bloody.migrate
+
+priv fn read_starlight(given: Given, root: str) -> Plan {
+    let p = new_plan(.Starlight, root)
+    p.statics = [(joined(root, "public"), "/")]
+    let file = first_file(given, root, "astro.config.mjs astro.config.ts astro.config.js astro.config.mts")
+    p.done.push(file.clone())
+    let read = read_code(mut p.tree, given, file)
+    let astro = opened(p.tree, read)
+    let at: u64 = 0
+    for call in read_calls(mut p.tree, given, file, "starlight") {
+        let one = call_object(p.tree, call)
+        if one > 0 && at == 0 { at = one }
+    }
+    if at == 0 { p.left.push(Left { file: file.clone(), line: 1, what: "The settings of Starlight are worked out by code there, which is not run" }) }
+    p.title = told(mut p, at, "title")
+    p.description = told(mut p, at, "description")
+    let (origin, _) = split_origin(told(mut p, astro, "site"))
+    p.origin = origin
+    let base = told(mut p, astro, "base")
+    if base.len() > 0 { p.under = split_origin(if base.starts_with("/") { base } else { "/$base" }).1 }
+    p.logo = text_of_any(p.tree, at, "logo.light logo.src")
+    two_logos(mut p, at)
+    p.favicon = text_at(p.tree, at, "favicon")
+    if p.favicon.len() == 0 && given.has(joined(root, "public/favicon.svg")) { p.favicon = "/favicon.svg" }
+
+    // `root` is the language without a code; without one, the first keeps its code in addresses.
+    let first = ""
+    let locales = find(p.tree, at, "locales")
+    if child(p.tree, locales, "root") > 0 {
+        let code = text_at(p.tree, locales, "root.lang")
+        add_lang(mut p, if code.len() > 0 { code } else { "en" }, text_at(p.tree, locales, "root.label"))
+    } else {
+        first = text_at(p.tree, at, "defaultLocale")
+        if first.len() == 0 && items_in(p.tree, locales).len() > 0 { first = p.tree.nodes[items_in(p.tree, locales)[0]].key.clone() }
+        if first.len() > 0 { add_lang(mut p, first, text_at(p.tree, child(p.tree, locales, first), "label")) }
+    }
+    for one in items_in(p.tree, locales) {
+        let key = p.tree.nodes[one].key.clone()
+        if key != "root" { add_lang(mut p, key, text_at(p.tree, one, "label")) }
+    }
+    if p.title.len() == 0 { p.title = text_of_any(p.tree, find(p.tree, at, "title"), "${if p.langs.len() > 0 { p.langs[0].0.clone() } else { "en" }} en") }
+
+    let folder = joined(root, "src/content/docs")
+    p.content = [folder.clone()]
+    p.places = [""]
+    for name in files_under(given, folder) {
+        let path = name[folder.len() + 1..].clone()
+        if !is_shown(path) { continue }
+        let (lang, near) = lang_of(p, path)
+        if first.len() > 0 && path.starts_with("$first/") { near = path[first.len() + 1..].clone() }
+        let front = add_page(mut p, given, name, lang, "/")
+        let last = p.pages.len() - 1
+        let slug = text_at(p.tree, front, "slug")
+        if slug.len() > 0 {
+            let (_, own) = lang_of(p, joined("", slug))
+            p.pages[last].url = bare_url("/$own")
+        } else {
+            let parts: Vec<str> = []
+            for part in url_path(near).split("/") { parts.push(github_slug(part.replace(".", ""))) }
+            p.pages[last].url = bare_url("/${joined_with(parts, "/")}")
+        }
+        let order = text_at(p.tree, front, "sidebar.order")
+        if order.len() > 0 { p.pages[last].order = order_of(order) }
+        p.pages[last].short = text_at(p.tree, front, "sidebar.label")
+        if flag_at(p.tree, front, "sidebar.hidden") || flag_at(p.tree, front, "draft") { p.pages[last].hidden = true }
+        let badge = text_of_any(p.tree, front, "sidebar.badge.text sidebar.badge")
+        if badge.len() > 0 { p.pages[last].extra.push(("badge", badge)) }
+    }
+    if first.len() > 0 { add_move(mut p, "/$first/*", "/*", false) }
+
+    let langs: Vec<str> = [""]
+    for i in 1..p.langs.len() { langs.push(p.langs[i].0.clone()) }
+    let source = if first.len() > 0 && count_pages(given, joined(folder, first)) > 0 { joined(folder, first) } else { folder.clone() }
+    for i in 1..langs.len() {
+        if has_lang(p, langs[i]) { stand_ins(mut p, langs[i], source, joined(folder, langs[i]), true) }
+    }
+    let bar = find(p.tree, at, "sidebar")
+    for i in 0..langs.len() {
+        let lang = langs[i].clone()
+        let from = if lang.len() > 0 { joined(folder, lang) } else { source.clone() }
+        let items: Vec<Item> = []
+        if bar == 0 {
+            items = by_folders(p, lang, from, true)
+        } else {
+            for one in told_list(mut p, at, "sidebar") { starlight_item(mut p, one, lang, from, true, mut items) }
+        }
+        if items.len() > 0 { p.navs.push(Nav { lang: lang.clone(), items }) }
+    }
+    if text_of(p.tree, bar).len() == 0 && (given.text(file) ?? "").contains("starlight-sidebar-topics") { note(mut p, "The plugin `starlight-sidebar-topics`: a folder with `\"root\": true` in its `meta.json` has a sidebar of its own here") }
+
+    let social = find(p.tree, at, "social")
+    for one in items_in(p.tree, social) {
+        let icon = if kind_of(p.tree, one) == .Text { p.tree.nodes[one].key.clone() } else { text_at(p.tree, one, "icon") }
+        let url = if kind_of(p.tree, one) == .Text { text_of(p.tree, one) } else { text_at(p.tree, one, "href") }
+        if icon == "github" && p.github.len() == 0 { p.github = repository_of(url) } else { add_link(mut p, if text_at(p.tree, one, "label").len() > 0 { text_at(p.tree, one, "label") } else { bloody.html.title_case(icon) }, url, icon) }
+    }
+    if p.github.len() == 0 { p.github = repository_of(text_at(p.tree, at, "editLink.baseUrl")) }
+    for one in items_in(p.tree, find(p.tree, astro, "redirects")) {
+        let to = if kind_of(p.tree, one) == .Text { text_of(p.tree, one) } else { text_at(p.tree, one, "destination") }
+        let from = p.tree.nodes[one].key.clone()
+        if from.contains("[") { not_read(mut p, one, "The redirect from `$from`") } else { add_move(mut p, from, to, false) }
+    }
+    for name in texts_at(p.tree, at, "customCss") {
+        let path = joined(root, name)
+        let text = given.text(path) ?? ""
+        let dark = css_value(text, "--sl-color-accent:", 0)
+        let light = bloody.html.find_or_end(text, "data-theme='light'", 0)
+        if light >= text.len() { light = bloody.html.find_or_end(text, "data-theme=\"light\"", 0) }
+        if dark.len() == 0 { continue }
+        p.dark = dark
+        p.color = if light < text.len() { css_value(text, "--sl-color-accent:", light) } else { p.dark.clone() }
+        note(mut p, "The styles in `$name`: the color is in `theme.accent`, and the rest was written for Starlight")
+    }
+    if find(p.tree, at, "components") > 0 { note(mut p, "The parts of Starlight that components of your own took the place of are Bloody's here") }
+    if find(p.tree, at, "head") > 0 { note(mut p, "What the settings put into the head of pages: the setting `head` takes it as HTML") }
+    read_package(mut p, given)
+    p
+}
+
+/// Adds what the entry `at` of the sidebar says. `top` says that it is in no other.
+priv fn starlight_item(mut p: Plan, at: u64, lang: str, folder: str, top: bool, mut out: Vec<Item>) {
+    let label = text_at(p.tree, child(p.tree, at, "translations"), if lang.len() > 0 { lang.clone() } else if p.langs.len() > 0 { p.langs[0].0.clone() } else { "en" })
+    if label.len() == 0 { label = told(mut p, at, "label") }
+    let slug = if kind_of(p.tree, at) == .Text { text_of(p.tree, at) } else { text_at(p.tree, at, "slug") }
+    let badge = text_of_any(p.tree, at, "badge.text badge")
+    if kind_of(p.tree, at) == .Text || child(p.tree, at, "slug") > 0 {
+        let page = page_of_url(p, lang, "/${if slug == "index" { "" } else { slug.clone() }}")
+        if page == 0 {
+            if lang.len() == 0 { missing_page(mut p, at, slug) }
+            return
+        }
+        if badge.len() > 0 { p.pages[page - 1].extra.push(("badge", badge)) }
+        out.push(page_item(page, label, ""))
+        return
+    }
+    let link = text_at(p.tree, at, "link")
+    if link.len() > 0 {
+        let item = url_item(p, lang, label, link, "")
+        if item.page > 0 && badge.len() > 0 { p.pages[item.page - 1].extra.push(("badge", badge)) }
+        out.push(item)
+        return
+    }
+    let items: Vec<Item> = []
+    let dir = text_of_any(p.tree, at, "autogenerate.directory")
+    if dir.len() > 0 {
+        items = by_folders(p, lang, joined(folder, dir), true)
+    } else {
+        for one in told_list(mut p, at, "items") { starlight_item(mut p, one, lang, folder, false, mut items) }
+    }
+    if items.len() == 0 { return }
+    // Groups are open there, and at the top they read as headings.
+    let shut = flag_at(p.tree, at, "collapsed")
+    out.push(Item { sort: if top && !shut { .Group } else { .Folder }, text: label, items, open: !shut })
+}
