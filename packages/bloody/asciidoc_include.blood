@@ -1,0 +1,390 @@
+/// `include::` in AsciiDoc: the one part of it that reads files. It runs when the content is loaded, on
+/// the text of the page, as the includes of Markdown do.
+///
+/// A file is found from the folder of the one that includes it, has to be in the site's folder, and is
+/// read from the disk alone: an address of another site is refused.
+namespace bloody.markdown
+
+/// What the includes of a page may read, and what its conditions go by.
+pub struct Including {
+    /// The folder that every file has to be in: the site's, which is where the program runs.
+    pub root: str = "."
+    /// What `Options.vars` will be when the page is rendered.
+    pub vars: Vec<bloody.Attr> = []
+}
+
+/// `text`, the page at `path`, with the files that it includes put in. Those it read, or could not read,
+/// are added to `read`.
+pub fn expand_page(text: str, path: str, given: Including, mut read: Vec<str>) -> str needs { std.sys.Fs } {
+    if !is_asciidoc(path) { return expand_noting(text, path, mut read) }
+    if !text.contains("include::") { return text.clone() }
+    let x = adoc_expand(text, path, given)
+    for file in x.read { if !read.contains(file) { read.push(file.clone()) } }
+    x.out.to_str() ?? ""
+}
+
+/// Where line `line` of `body` was written: `body` is the end of what `text`, the page at `path`, is
+/// with its includes in it.
+pub fn trace_page(text: str, path: str, given: Including, body: str, line: u64) -> Origin needs { std.sys.Fs } {
+    if !is_asciidoc(path) { return trace_line(text, path, body, line) }
+    let x = adoc_expand(text, path, given)
+    let whole = x.out.to_str() ?? ""
+    if line == 0 || !whole.ends_with(body) { return Origin { file: path.clone(), line: 0 } }
+    let wanted = line + count_lines(whole[0..whole.len() - body.len()])
+    let found: u64 = 0
+    for i in 0..x.runs.len() { if x.runs[i].at <= wanted { found = i } }
+    if found >= x.runs.len() { return Origin { file: path.clone(), line: wanted } }
+    let run = x.runs[found]
+    Origin { file: x.files[run.file].clone(), line: if run.one { run.line } else { run.line + wanted - run.at } }
+}
+
+/// Lines of the text that stand one after the other in one file.
+@derive(Copy)
+priv struct AdocRun {
+    /// The first of them in the text, and in the file.
+    at: u64
+    line: u64
+    file: u64
+    /// Whether all of them stand for that one line.
+    one: bool
+}
+
+priv struct AdocExpand {
+    out: std.bytes.Bytes
+    /// The line that is written next.
+    line: u64
+    runs: Vec<AdocRun> = []
+    files: Vec<str>
+    read: Vec<str> = []
+    /// The files being read, the page first.
+    open: Vec<str>
+    gate: AdocGate
+    root: str
+    /// Whether so much has been put in that no more is.
+    full: bool = false
+}
+
+/// How many files can include each other.
+priv const ADOC_NESTED: u64 = 64
+
+/// The most that a page can grow to by its includes, in bytes. Files that each include two others are
+/// soon more than a computer can hold.
+priv const ADOC_LARGEST: u64 = 33554432
+
+priv fn adoc_expand(text: str, path: str, given: Including) -> AdocExpand needs { std.sys.Fs } {
+    let x = AdocExpand {
+        out: std.bytes.Bytes.with_capacity(text.len() + 1024),
+        line: 1,
+        files: [path.clone()],
+        open: [std.path.normalize(path)],
+        gate: new_gate(adoc_built_in(Options { file: path.clone(), vars: given.vars.clone() })),
+        root: std.path.normalize(given.root),
+    }
+    // Front matter is none of the page's lines.
+    let from: u64 = 0
+    if text.starts_with("---\n") || text.starts_with("---\r\n") {
+        let end = bloody.html.find_or_end(text, "\n---", 3)
+        if end < text.len() { from = std.num.min(bloody.html.find_or_end(text, "\n", end + 1) + 1, text.len()) }
+    }
+    if from > 0 {
+        x.runs.push(AdocRun { at: 1, line: 1, file: 0, one: false })
+        x.out.push_str(text[0..from])
+        x.line += count_lines(text[0..from])
+    }
+    adoc_expand_text(mut x, text[from..].clone(), 0, 1 + count_lines(text[0..from]))
+    // The page ends as it did.
+    if !text.ends_with("\n") && x.out.len() > 0 { x.out.truncate(x.out.len() - 1) }
+    x
+}
+
+/// Appends `line`, and its end.
+priv fn adoc_push_line(mut x: AdocExpand, line: str) {
+    x.out.push_str(line)
+    x.out.push_byte('\n')
+    x.line += 1
+}
+
+/// Appends `text`, which starts at line `first` of the file at `file`, with its includes put in.
+priv fn adoc_expand_text(mut x: AdocExpand, text: str, file: u64, first: u64) needs { std.sys.Fs } {
+    x.runs.push(AdocRun { at: x.line, line: first, file, one: false })
+    let at: u64 = 0
+    let number = first
+    while at < text.len() {
+        let nl = bloody.html.find_or_end(text, "\n", at)
+        let line = text[at..nl].trim_end().clone()
+        at = nl + 1
+        if adoc_gate(mut x.gate, line, number) is .Include {
+            x.runs.push(AdocRun { at: x.line, line: number, file, one: true })
+            let said = AdocDirective { name: "", target: x.gate.said.target.clone(), text: x.gate.said.text.clone(), text_at: 0, escaped: false }
+            adoc_include(mut x, said, file)
+            x.runs.push(AdocRun { at: x.line, line: number + 1, file, one: false })
+        } else {
+            adoc_push_line(mut x, line)
+        }
+        number += 1
+    }
+}
+
+/// Leaves a line that the page shows as a problem.
+priv fn adoc_refuse(mut x: AdocExpand, why: str) { adoc_push_line(mut x, "\u{E009}$why") }
+
+/// Puts in what `said`, written in the file at `from`, names.
+priv fn adoc_include(mut x: AdocExpand, said: AdocDirective, from: u64) needs { std.sys.Fs } {
+    let written = said.target.clone()
+    let target = adoc_fill(x.gate.attrs, written.clone())
+    let m = adoc_list(adoc_fill(x.gate.attrs, said.text), false)
+    let optional = adoc_option(m, "optional")
+    let brace = bloody.html.find_or_end(target, "{", 0)
+    if brace < target.len() && target[brace..].contains("}") {
+        if !optional { adoc_refuse(mut x, "`include::$written[]` names an attribute that is not set, so there is no file to read.") }
+        return
+    }
+    if target.contains("://") || target.starts_with("//") {
+        adoc_refuse(mut x, "`include::$written[]` is not read: a page can include files of the site, and nothing from another address.")
+        return
+    }
+    let file = std.path.normalize(if target.starts_with("/") { target } else { std.path.join(folder_of(x.files[from]), target) })
+    if !adoc_is_inside(file, x.root) {
+        adoc_refuse(mut x, "`include::$written[]` is not read: `$file` is outside of the site's folder.")
+        return
+    }
+    if !x.read.contains(file) { x.read.push(file.clone()) }
+    let text = try {
+        bloody.read_text(file)?
+    } catch {
+        bloody.Error { path: _, message } => {
+            if !optional { adoc_refuse(mut x, "`include::$written[]` cannot be read: `$file` $message.") }
+            return
+        }
+    }
+    if text.starts_with("\u{FEFF}") { text = text[3..].clone() }
+    if x.full { return }
+    if x.out.len() + text.len() > ADOC_LARGEST {
+        x.full = true
+        adoc_refuse(mut x, "`include::$written[]` is not read: with it, this page would be larger than ${ADOC_LARGEST / 1048576} MB.")
+        return
+    }
+    let first: u64 = 1
+    let inner = adoc_is_text(file)
+    let code = x.gate.fence != .Nothing
+    if inner && !code {
+        let doc = try { bloody.split_frontmatter(text)? } catch { bloody.BadFrontmatter { line, message } => {
+            adoc_refuse(mut x, "`include::$written[]`: `$file:$line` $message.")
+            return
+        } }
+        first = 1 + count_lines(text[0..text.len() - doc.body.len()])
+        text = doc.body
+    }
+    if file.ends_with(".md") && !code {
+        adoc_refuse(mut x, "`include::$written[]` is not read: a page in AsciiDoc cannot take in Markdown. Between two lines of `----` it is shown as code.")
+        return
+    }
+    let tags = if adoc_has(m, "tags") { adoc_named(m, "tags") } else { adoc_named(m, "tag") }
+    let lines = adoc_named(m, "lines")
+    let chosen = adoc_has(m, "tags") || adoc_has(m, "tag") || lines.len() > 0
+    if inner && !chosen {
+        for i in 0..x.open.len() {
+            if x.open[i] == file {
+                adoc_refuse(mut x, "`$file` includes itself.")
+                return
+            }
+        }
+    }
+    if x.open.len() > ADOC_NESTED {
+        adoc_refuse(mut x, "`include::$written[]` is not read: files include each other more than $ADOC_NESTED deep.")
+        return
+    }
+    let depth = adoc_named(m, "leveloffset").trim().clone()
+    if depth.len() > 0 && !code { adoc_push_line(mut x, "\u{E00A}$depth") }
+    let place = x.files.len()
+    x.files.push(file.clone())
+    x.open.push(file.clone())
+    if lines.len() > 0 {
+        adoc_put_ranges(mut x, text, place, first, lines, inner, m)
+    } else if chosen {
+        let missing = adoc_put_tags(mut x, text, place, first, tags, inner, m)
+        if missing.len() > 0 {
+            x.runs.push(AdocRun { at: x.line, line: 0, file: from, one: true })
+            adoc_refuse(mut x, "`$file` has no tag `$missing`, which `include::$written[]` asks for.")
+        }
+    } else {
+        adoc_put_in(mut x, text, place, first, inner, m)
+    }
+    x.open.truncate(x.open.len() - 1)
+    if depth.len() > 0 && !code { adoc_push_line(mut x, "\u{E00B}") }
+}
+
+/// Whether `file` is in the folder `root`, both without a `..` that could be left out.
+priv fn adoc_is_inside(file: str, root: str) -> bool {
+    if root == "." || root.len() == 0 { return !file.starts_with("/") && file != ".." && !file.starts_with("../") && !(file.len() > 1 && file.byte(1) == ':') }
+    if root == "/" { return file.starts_with("/") }
+    file == root || file.starts_with("$root/")
+}
+
+/// Whether the file at `path` is AsciiDoc, whose own includes and conditions are read.
+priv fn adoc_is_text(path: str) -> bool { is_asciidoc(path) || path.ends_with(".asc") || path.ends_with(".ad") || path.ends_with(".txt") }
+
+/// Appends `text`, a stretch of the file at `place` that starts at its line `first`.
+priv fn adoc_put_in(mut x: AdocExpand, text: str, place: u64, first: u64, inner: bool, m: AdocAttrs) needs { std.sys.Fs } {
+    let whole = if adoc_whole(adoc_named(m, "indent")) is .Some(n) { adoc_indented(text.trim_end(), std.num.min(n, 40)) } else { text.clone() }
+    if inner {
+        adoc_expand_text(mut x, whole, place, first)
+        return
+    }
+    x.runs.push(AdocRun { at: x.line, line: first, file: place, one: false })
+    let at: u64 = 0
+    while at < whole.len() {
+        let nl = bloody.html.find_or_end(whole, "\n", at)
+        let line = whole[at..nl].trim_end().clone()
+        // What looks like a directive in another file is text.
+        if adoc_directive(line) is .Some(_) { adoc_push_line(mut x, "\\$line") } else { adoc_push_line(mut x, line) }
+        at = nl + 1
+    }
+}
+
+/// Appends the lines of `text` that `ranges` lists: `1..5;9;12..-1`.
+priv fn adoc_put_ranges(mut x: AdocExpand, text: str, place: u64, first: u64, ranges: str, inner: bool, m: AdocAttrs) needs { std.sys.Fs } {
+    let lines = text.split("\n")
+    let count = lines.len()
+    if count > 0 && lines[count - 1].len() == 0 { count -= 1 }
+    let wanted: Vec<bool> = []
+    for _ in 0..count { wanted.push(false) }
+    for one in ranges.replace(",", ";").split(";") {
+        let range = one.trim()
+        if range.len() == 0 { continue }
+        let dots = bloody.html.find_or_end(range, "..", 0)
+        let from = std.num.parse_u64(range[0..dots].trim()) ?? 0
+        let to = from
+        if dots < range.len() {
+            let end = range[dots + 2..].trim()
+            to = if end.len() == 0 || end.starts_with("-") { count } else { std.num.parse_u64(end) ?? 0 }
+        }
+        for n in std.num.max(from, 1)..std.num.min(to, count) + 1 { wanted[n - 1] = true }
+    }
+    adoc_put_wanted(mut x, lines, wanted, place, first, inner, m)
+}
+
+/// Appends those of `lines` that are `wanted`, stretch by stretch.
+priv fn adoc_put_wanted(mut x: AdocExpand, lines: Vec<str>, wanted: Vec<bool>, place: u64, first: u64, inner: bool, m: AdocAttrs) needs { std.sys.Fs } {
+    // The indent that goes is the one that all of them share, and not that of each stretch.
+    let shared: u64 = 0
+    let pad = ""
+    if adoc_whole(adoc_named(m, "indent")) is .Some(n) {
+        shared = 1000000
+        for i in 0..wanted.len() {
+            if wanted[i] && lines[i].trim().len() > 0 { shared = std.num.min(shared, lines[i].len() - lines[i].trim_start().len()) }
+        }
+        pad = " ".repeat(std.num.min(n, 40))
+    }
+    let i: u64 = 0
+    while i < wanted.len() {
+        if !wanted[i] {
+            i += 1
+            continue
+        }
+        let from = i
+        let part = std.bytes.Bytes.new()
+        while i < wanted.len() && wanted[i] {
+            if lines[i].trim().len() > 0 {
+                part.push_str(pad)
+                part.push_str(lines[i][shared..])
+            }
+            part.push_byte('\n')
+            i += 1
+        }
+        adoc_put_in(mut x, part.to_str() ?? "", place, first + from, inner, AdocAttrs {})
+    }
+}
+
+/// The tag that `line` opens or closes, `tag::name[]` or `end::name[]`, or empty. `opens` says which.
+priv fn adoc_tag_line(line: str, mut opens: bool) -> str {
+    let colons = bloody.html.find_or_end(line, "::", 0)
+    while colons < line.len() {
+        if colons >= 3 {
+            let word = line[colons - 3..colons]
+            if (word == "tag" || word == "end") && !(colons > 3 && (is_word(line.byte(colons - 4)) || line.byte(colons - 4) == '_')) {
+                let end = colons + 2
+                while end < line.len() && line.byte(end) != '[' && !adoc_blank(line.byte(end)) { end += 1 }
+                if end > colons + 2 && bloody.html.starts_at(line, end, "[]") && (end + 2 == line.len() || adoc_blank(line.byte(end + 2))) {
+                    opens = word == "tag"
+                    return line[colons + 2..end].clone()
+                }
+            }
+        }
+        colons = bloody.html.find_or_end(line, "::", colons + 1)
+    }
+    ""
+}
+
+/// Appends the lines of `text` in the regions that `list` asks for. Answers the first tag of it that is
+/// not there, or empty.
+priv fn adoc_put_tags(mut x: AdocExpand, text: str, place: u64, first: u64, list: str, inner: bool, m: AdocAttrs) -> str needs { std.sys.Fs } {
+    // What is asked for, in its order: a name, and whether it is wanted.
+    let names: Vec<str> = []
+    let wants: Vec<bool> = []
+    let all: Option<bool> = .None
+    let every: Option<bool> = .None
+    let every_first = false
+    for one in list.replace(",", ";").split(";") {
+        let name = one.trim().clone()
+        let want = !name.starts_with("!")
+        if !want { name = name[1..].clone() }
+        if name.len() == 0 { continue }
+        if name == "**" {
+            all = .Some(want)
+        } else if name == "*" {
+            every = .Some(want)
+            every_first = names.len() == 0
+        } else {
+            names.push(name)
+            wants.push(want)
+        }
+    }
+    // The lines outside of all tags are wanted when the list starts by taking something away.
+    let base = all ?? (if every is .Some(want) && every_first { !want } else { wants.len() > 0 && !wants[0] })
+    let lines = text.split("\n")
+    let count = lines.len()
+    if count > 0 && lines[count - 1].len() == 0 { count -= 1 }
+    let wanted: Vec<bool> = []
+    let open: Vec<str> = []
+    let states: Vec<bool> = []
+    let found: Set<str> = Set.new()
+    for i in 0..count {
+        let opens = false
+        let tag = adoc_tag_line(lines[i], mut opens)
+        if tag.len() == 0 {
+            wanted.push(if states.len() > 0 { states[states.len() - 1] } else { base })
+            continue
+        }
+        wanted.push(false)
+        found.insert(tag.clone())
+        if opens {
+            let now = if states.len() > 0 { states[states.len() - 1] } else { base }
+            let state = now
+            if every is .Some(want) { state = want }
+            for k in 0..names.len() { if names[k] == tag { state = wants[k] } }
+            // A region that is left out leaves out what is inside, but for what is named.
+            if !now && open.len() > 0 && every is .Some(true) && !names.contains(tag) { state = false }
+            open.push(tag)
+            states.push(state)
+        } else {
+            let k = open.len()
+            while k > 0 {
+                k -= 1
+                if open[k] == tag {
+                    // Regions can overlap, so it need not be the last one opened.
+                    for later in k + 1..open.len() {
+                        open[later - 1] = open[later].clone()
+                        states[later - 1] = states[later]
+                    }
+                    open.truncate(open.len() - 1)
+                    states.truncate(states.len() - 1)
+                    break
+                }
+            }
+        }
+    }
+    adoc_put_wanted(mut x, lines, wanted, place, first, inner, m)
+    for k in 0..names.len() { if wants[k] && !found.contains(names[k]) { return names[k].clone() } }
+    ""
+}
