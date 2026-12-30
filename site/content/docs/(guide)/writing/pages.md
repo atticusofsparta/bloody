@@ -44,6 +44,7 @@ Download it, then run it.
 | Key | What it does |
 |---|---|
 | `title` | The page's name: its heading, its row in the sidebar, the browser tab |
+| `searchTitle` | Another name for the browser tab, search results and link previews |
 | `description` | One sentence. It is shown [under the title](../../ui/theme/index.md#layout), to search engines and in `llms.txt` |
 | `summary` | The sentence for search engines alone, when `description` does not suit them |
 | `icon` | An [icon](../../ui/components/icon.md) beside the name in the sidebar and in menus |
@@ -53,11 +54,15 @@ Download it, then run it.
 | `tags` | The same, but they count like a heading. The tag `reference` [has a meaning](./search.md#pages-that-are-looked-up) |
 | `updated` | The day it last changed, as `2026-12-28`. [Git knows it](#when-a-page-changed) already |
 | `date` | The day it was published, which puts it in [a feed](./feeds.md) |
-| `image` | The picture shown for [a link to the page](../deploy.md#link-previews) |
+| `image` | The picture shown for [a link to the page](../seo.md#pictures), in place of the one that a build draws. `imageAlt` says what it shows |
+| `redirectFrom` | [Addresses that the page had before](../seo.md#redirects), which lead to it |
 | `toc` | `false` hides the list of headings beside the page |
 | `full` | `true` gives the page the whole width, without that list |
 | `draft` | `true` leaves the page out of the site |
 | `index` | `false` keeps it out of search, the sitemap, feeds, `llms.txt` and search engines. `noindex: true` is the same |
+| `robots` | [Finer rules](../seo.md#noindex) for search engines, such as `nofollow, max-snippet:120` |
+| `canonical` | The address of the page that this one [is a copy of](../seo.md#canonical) |
+| `structuredData` | [JSON-LD](../seo.md#structured-data) of the page's own |
 | `llms` | `false` leaves it out of `llms.txt`, the [list for language models](../language-models.md). `optional` puts it at the end there, with what can be skipped |
 
 The settings are the plain part of YAML: text with or without quotes, `true` and `false`, a list as `[a, b]` or
@@ -94,7 +99,8 @@ What changed in each version.
 
 A page with neither is named after its file: `release-notes.md` is "Release Notes".
 
-To rename a page, change its `title`. That leaves its address as it is, which comes from the name of the file.
+To rename a page, change its `title`. That leaves its address as it is, which comes from the name of the file. When you rename the file too, name
+the old address in [`redirectFrom`](../seo.md#redirects).
 
 The title is the page's only `h1`. Start the text's own headings at `##`.
 
@@ -136,7 +142,8 @@ In a Git repository, each page says when it was last committed, and so does the 
 the frontmatter takes precedence.
 
 A checkout without its history, which is what many build servers make, cannot know. `build` warns, and leaves the
-days out. On GitHub Actions, ask `actions/checkout` for `fetch-depth: 0`. The sitemap then uses the `date` of a page that has one.
+days out. On GitHub Actions, ask `actions/checkout` for `fetch-depth: 0`. Where there is no Git at all, such as in a container, `bloody dates` writes
+[a file with the days](../seo.md#dates) beforehand. The sitemap uses the `date` of a page that has one when nothing else is known.
 
 ## An "Edit this page" link
 

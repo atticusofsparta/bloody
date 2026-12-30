@@ -19,9 +19,10 @@ commands:
   serve       serve a built site in production, with search and an MCP server:
               `bloody serve FOLDER` needs that folder and nothing else
   hosting HOST
-              write the rules with which a host sends Markdown to who asks for it:
-              vercel, cloudflare or netlify. With --mcp, write the function that is
-              the site's MCP server and search there
+              write the rules with which a host sends Markdown to who asks for it,
+              and minds redirects: vercel, cloudflare or netlify. With --mcp,
+              write the function that is the site's MCP server and search there
+  dates       write the days that pages changed to a file, for builds without Git
   eject       turn bloody.json into a program in Blood, for components of your own
   schema      write the JSON Schema of bloody.json, for editors
   help        show this text
@@ -33,6 +34,9 @@ options:
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
   --json           with `check`: print what it found as JSON, for programs
+  --strict         with `check` and `build`: advice and notes are errors too
+  --noindex        with `build`: ask search engines to leave the site out, for a
+                   preview of it
   --mcp            with `hosting`: write the function and not the rules
   --version        show which release this is
 
@@ -42,7 +46,7 @@ Every command but `new` and `serve FOLDER` runs in the folder that holds bloody.
 
 ## In a site written in Blood [#in-blood]
 
-[A site in Blood](../site-in-blood.md) is a program that calls `bloody.run`, and takes `dev`, `build`, `check`, `preview`, `serve` and `hosting` itself. Start
+[A site in Blood](../site-in-blood.md) is a program that calls `bloody.run`, and takes `dev`, `build`, `check`, `preview`, `serve`, `hosting` and `dates` itself. Start
 it in the site's folder, the one that holds `main.blood` and `content`. What follows `--` goes to the program:
 
 ```console
@@ -58,8 +62,9 @@ commands:
             serve a built site in production, with search and an MCP server
   hosting HOST
             write the rules with which a host sends Markdown to who asks for
-            it: vercel, cloudflare or netlify. With --mcp, write the function
-            that is the site's MCP server and search there
+            it, and minds redirects: vercel, cloudflare or netlify. With --mcp,
+            write the function that is the site's MCP server and search there
+  dates     write the days that pages changed to a file, for builds without Git
   help      show this text
 
 options:
@@ -69,6 +74,9 @@ options:
                    without ADDRESS, or with 0.0.0.0, on all of them
   --out FOLDER     where `build` writes and `preview` reads (default: the site's `out`)
   --json           with `check`: print what it found as JSON, for programs
+  --strict         with `check` and `build`: advice and notes are errors too
+  --noindex        with `build`: ask search engines to leave the site out, for a
+                   preview of it
   --mcp            with `hosting`: write the function and not the rules
 
 An option's value can also follow `=`, as in --port=4000.
@@ -125,12 +133,16 @@ $ bloody check --json
 }
 ```
 
-`path` is a file, or a setting such as `Site.image` in a site in Blood. `line` is there when it is known. Notes do not stop a build. The exit
-status is the same as without the option.
+`path` is a file, or a setting such as `Site.image` in a site in Blood. `line` is there when it is known. The exit status is the same as without
+the option.
+
+Notes and [advice for search engines](../seo.md#check) do not stop a build. With `--strict` they do, here and in `build`.
 
 ## build
 
 Makes the same checks, then writes the site. Nothing is written when there is a problem.
+
+`--noindex` is for [a preview or a staging site](../seo.md#noindex): every page asks search engines to leave it out, and there is no sitemap.
 
 ## preview
 
@@ -151,10 +163,16 @@ status 0.
 ## hosting
 
 Prints the rules with which a host sends the Markdown of a page to a program that asks for it: `bloody hosting vercel`, `cloudflare` or
-`netlify`. It writes no file and says where the rules go. [Deploying](../deploy.md#hosting-rules) has the rest.
+`netlify`. It writes no file and says where the rules go. [Deploying](../deploy.md#hosting-rules) has the rest. They hold the site's redirects, but for
+those of Netlify, which has them in a file of their own: `bloody hosting netlify-redirects`.
 
 With `--mcp` it prints the function that is the site's MCP server and its search for programs on that host, where `bloody serve` does not run.
 [Pages for language models](../language-models.md#on-a-host-for-files) says how to publish it.
+
+## dates
+
+Asks Git for the day each page last changed and writes them to `bloody.dates`, for builds where there is no Git history.
+[When to use it](../seo.md#dates).
 
 ## Exit status
 

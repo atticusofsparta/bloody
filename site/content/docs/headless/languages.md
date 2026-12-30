@@ -1,5 +1,6 @@
 ---
 title: Languages
+searchTitle: Translated pages in a headless site - Bloody
 description: Load every language of a site, and find the translations of a page.
 icon: globe
 ---

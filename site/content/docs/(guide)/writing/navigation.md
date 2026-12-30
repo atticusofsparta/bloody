@@ -35,6 +35,7 @@ Put a `meta.json` in the folder. Its `pages` set the order of the sidebar, and t
 | `defaultOpen` | `true` starts it open |
 | `collapsible` | `false` keeps it open |
 | `root` | `true` makes it a [part of the site](#parts-of-a-site) |
+| `robots` | [Rules for search engines](../seo.md#noindex) on its pages that have none of their own |
 
 In a part of the site with more than 40 rows, a page carries the folders that are open and the names of the others. What is in those
 comes from one file, `assets/tree.json`, when a reader reaches for the sidebar, so a page stays small however many there are. For a

@@ -4,10 +4,11 @@ namespace bloody
 
 /// The hosts that `hosting` knows, and where a project keeps the rules for each, and the function that
 /// answers questions there.
-priv const HOSTS: [(str, str, str); 3] = [
+priv const HOSTS: [(str, str, str); 4] = [
     ("vercel", "public/vercel.json", "public/api/mcp.mjs"),
     ("cloudflare", "public/_worker.js", "public/_worker.js"),
     ("netlify", "netlify/edge-functions/markdown.js", "netlify/functions/mcp.mjs"),
+    ("netlify-redirects", "public/_redirects", ""),
 ]
 
 /// The names of the hosts, for a sentence.
@@ -23,12 +24,20 @@ priv fn host_names() -> str {
 /// The rules for the host called `host`, as the text of the file it reads them from, or empty for a host
 /// that is not known: `vercel`, `cloudflare` or `netlify`. With them, a program that asks for
 /// Markdown gets the Markdown of a page at the page's own address, and one that asks for a `.md` that is
-/// not there gets a few lines and not a whole page.
-pub fn Site.hosting(site: Site, host: str) -> str {
+/// not there gets a few lines and not a whole page. `sources` are the pages: what leads elsewhere is
+/// then in the rules too, and for `netlify` in a file of its own, `netlify-redirects`.
+pub fn Site.hosting(site: Site, host: str, sources: Vec<Source> = []) -> str {
+    rules_for(site, host, moves_of(site, sources), quiet_of(site, sources))
+}
+
+/// `Site.hosting` with the redirects at hand, and what search engines are told in a header.
+priv fn rules_for(site: Site, host: str, moves: Vec<Move>, quiet: Vec<Quiet>) -> str {
+    let front = front_of(site, moves)
     match host {
-        "vercel" => vercel_rules(site)
-        "cloudflare" => cloudflare_worker(site)
+        "vercel" => with_moves(site, vercel_rules(site, front), host, moves, quiet)
+        "cloudflare" => with_moves(site, cloudflare_worker(site, front), host, moves, quiet)
         "netlify" => NETLIFY_FUNCTION.clone()
+        "netlify-redirects" => "# Written by `bloody hosting netlify-redirects`. Keep it as public/_redirects.\n${redirects_file(moves, true)}"
         _ => ""
     }
 }
@@ -42,7 +51,7 @@ pub fn Site.hosting_function(site: Site, host: str) -> str {
         "cloudflare" => {
             let own = site.clone()
             own.serve.online = true
-            cloudflare_worker(own)
+            cloudflare_worker(own, "/")
         }
         _ => ""
     }
@@ -88,7 +97,7 @@ priv const NO_FILE: str = "(?:[^/.]|\\.(?=\\d))"
 
 /// `vercel.json`. The rules under `routes` come before the files, where one under `rewrites` would come
 /// too late; those under `rewrites` come after them, for what is no file.
-priv fn vercel_rules(site: Site) -> str {
+priv fn vercel_rules(site: Site, front: str) -> str {
     let asks = "\"has\": [{ \"type\": \"header\", \"key\": \"accept\", \"value\": \"(.*)text/markdown(.*)\" }]"
     // A rule that names a file is the last one that counts for a request, so it has the headers with it.
     let varies = "\"headers\": { \"Content-Type\": \"text/markdown; charset=utf-8\", \"Vary\": \"Accept\" }"
@@ -110,7 +119,7 @@ priv fn vercel_rules(site: Site) -> str {
         "{ \"source\": \"/((?!assets/${if server { "|api/" } else { "" }}|\\\\.well-known/)(?:[^.]|\\\\.(?=\\\\d))*)\", \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text(LISTED_IN)} }] }",
     ]
     let more = home_links("", names_catalog(site), site.catalogs && site.apis.len() > 0)
-    if more.len() > 0 { headers.push("{ \"source\": \"/\", \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text("$LISTED_IN$more")} }] }") }
+    if more.len() > 0 { headers.push("{ \"source\": ${json_text(literally(front))}, \"headers\": [{ \"key\": \"Link\", \"value\": ${json_text("$LISTED_IN$more")} }] }") }
     // A program in a page of another site may read these.
     headers.push("{ \"source\": \"/.well-known/((?!search$$).*)\", \"headers\": [{ \"key\": \"Access-Control-Allow-Origin\", \"value\": \"*\" }] }")
     let typed: Vec<str> = []
@@ -159,10 +168,10 @@ const markdownOf = (pathname) =>
 
 /// A Worker of Cloudflare Pages. It holds the server too, since a project with a Worker of this kind has no
 /// functions besides.
-priv fn cloudflare_worker(site: Site) -> str {
+priv fn cloudflare_worker(site: Site, front: str) -> str {
     let types: Vec<str> = []
     for file in [CARD_FILE, CATALOG_FILE, APIS_FILE] { types.push("  ${json_text(file)}: ${json_text(well_known_type(file))},") }
-    let links = "// What each page says of the site in its headers, and what the home page says besides.\nconst LINKS = ${json_text(LISTED_IN)};\nconst HOME_LINKS = ${json_text(home_links("", names_catalog(site), site.catalogs && site.apis.len() > 0))};\nconst TYPES = {\n${std.text.join(types, "\n")}\n};\n"
+    let links = "// What each page says of the site in its headers, and what the one at HOME says besides.\nconst HOME = ${json_text(front)};\nconst LINKS = ${json_text(LISTED_IN)};\nconst HOME_LINKS = ${json_text(home_links("", names_catalog(site), site.catalogs && site.apis.len() > 0))};\nconst TYPES = {\n${std.text.join(types, "\n")}\n};\n"
     let start = "// Written by `bloody hosting cloudflare`. Keep it as public/_worker.js.\n$ASKS_FOR_MARKDOWN\n$links"
     if !has_server(site) { return "$start${WORKER.replace(WORKER_ASKS, "")}" }
     let card = if site.serve.mcp.len() > 0 { "\n    if (url.pathname === ${json_text("${site.serve.mcp[0]}$CARD_AFTER")}) url.pathname = ${json_text(CARD_FILE)};" } else { "" }
@@ -195,7 +204,7 @@ export default {
       return varying(new Response(lost.body, { status: 404, headers: lost.headers }));
     }
     if (url.pathname.startsWith("/.well-known/")) return told(found, url.pathname);
-    return markdown ? varying(found, url.pathname === "/" ? LINKS + HOME_LINKS : LINKS) : found;
+    return markdown ? varying(found, url.pathname.replace(/(.)\/$/, "$1") === HOME ? LINKS + HOME_LINKS : LINKS) : found;
   },
 };
 

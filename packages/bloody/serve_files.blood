@@ -42,6 +42,10 @@ priv struct Hosted {
     /// The place in `record.pages` of the page at each address.
     pages: Map<str, u64>
     moves: Map<str, str>
+    /// The redirects of the site, without those of folders, which are in `moves`.
+    redirects: Vec<Move>
+    /// What search engines are told in a header.
+    quiet: Vec<Quiet>
     /// The small files that were asked for, how many bytes they are together, and in which order they
     /// came.
     loaded: Map<str, Handy>
@@ -81,10 +85,15 @@ priv fn open_hosted(dir: str) -> Hosted needs { std.sys.Fs } fails { Error } {
         Error { path, message } => fail Error { path, message },
     }
     if record.form != RECORD_FORM { fail Error { path: note, message: "was written by another release: run `build` again with this one" } }
-    let h = Hosted { record, files: Map.new(), pages: Map.new(), moves: Map.new(), loaded: Map.new(), changed: Map.new(), libraries: [] }
+    let h = Hosted { record, files: Map.new(), pages: Map.new(), moves: Map.new(), redirects: [], quiet: [], loaded: Map.new(), changed: Map.new(), libraries: [] }
     shelve(mut h, dir, "", 0)?
     for i in 0..h.record.pages.len() { h.pages.insert(h.record.pages[i].url.clone(), i) }
     for one in h.record.moves { h.moves.insert(one.url.clone(), one.to.clone()) }
+    let addresses = read_addresses(dir)
+    for one in addresses.moves {
+        if !one.folder { h.redirects.push(one.clone()) }
+    }
+    h.quiet = addresses.quiet
     for lang in h.record.languages { h.libraries.push(library_of(h, lang)) }
     tell_of_server(mut h)
     h
@@ -200,6 +209,7 @@ priv fn answer_file(mut h: Hosted, request: Request) -> Answer needs { std.sys.F
         return if path == "/" { sent_on(307, "$root") } else { nothing_at(h, path, markdown) }
     }
     let local = local_to(h, path)
+    if h.redirects.len() > 0 && move_for(h.redirects, path) is .Some(gone) { return sent_on(gone.status, location_of(gone.to, asked)) }
     if h.files.contains(local) { return file_or_page(mut h, request, local, asked) }
 
     let url = if path.len() > root.len() + 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else if path.len() == 0 { "/" } else { path.clone() }
@@ -239,10 +249,11 @@ priv fn file_or_page(mut h: Hosted, request: Request, local: str, asked: str) ->
     // A program in a page of another site may read these too.
     let more = if local.starts_with("/.well-known/") { "Access-Control-Allow-Origin: *\r\n" } else { "" }
     if local == APIS_FILE { more.push("Link: <${h.record.root}$APIS_FILE>; rel=\"api-catalog\"\r\n") }
+    more.push(quiet_line(h.quiet, "${h.record.root}$local"))
     // The Markdown of a page is the page once more.
     if local.ends_with(".md") && h.record.origin.len() > 0 {
         for page in h.record.pages {
-            if "/${page.file}" == local { more = "Link: <${h.record.origin}${encoded(page.url)}>; rel=\"canonical\"\r\n" }
+            if "/${page.file}" == local { more.push("Link: <${h.record.origin}${encoded(page.url)}>; rel=\"canonical\"\r\n") }
         }
     }
     give(mut h, request, local, Manner { kind, keep, more })
@@ -264,11 +275,12 @@ priv fn page_answer(mut h: Hosted, request: Request, twin: str, at: str, markdow
     if h.files.contains("/llms.txt") {
         more.push("Link: <${h.record.root}/llms.txt>; rel=\"describedby\"; type=\"text/markdown\"")
         if twin.len() > 0 { more.push(", <${h.record.root}${encoded(twin)}>; rel=\"alternate\"; type=\"text/markdown\"") }
-        if at.len() == 0 { more.push(home_links(h.record.root, h.files.contains(CATALOG_FILE), h.files.contains(APIS_FILE))) }
+        // A site without a home page leads from its top to a page, which says it instead.
+        if at.len() == 0 || h.moves.lookup(if h.record.root.len() > 0 { h.record.root } else { "/" }) == .Some("${h.record.root}$at") { more.push(home_links(h.record.root, h.files.contains(CATALOG_FILE), h.files.contains(APIS_FILE))) }
         more.push("\r\n")
     }
     if !markdown { return by_kind(give(mut h, request, "$at/index.html", Manner { kind: HTML.clone(), keep: ASK_AGAIN.clone(), more })) }
-    more.push("Content-Location: ${h.record.root}${encoded(twin)}\r\n")
+    more.push("Content-Location: ${h.record.root}${encoded(twin)}\r\n${quiet_line(h.quiet, "${h.record.root}$twin")}")
     by_kind(give(mut h, request, twin, Manner { kind: MARKDOWN.clone(), keep: ASK_AGAIN.clone(), more }))
 }
 

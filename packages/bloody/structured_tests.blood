@@ -35,9 +35,48 @@ test "a page is an article, with the days that are known and who publishes it" {
     assert said[0].contains("\"author\":$who,\"publisher\":$who")
 
     // A page that search engines leave out, a route, and a site that does not know its address.
-    assert said_in(site.head_tags("B", "", "/x/docs/b")).len() == 0 && said_in(site.head_tags("Home", "", "/x/")).len() == 0
+    assert said_in(site.head_tags("B", "", "/x/docs/b")).len() == 0 && said_in(site.head_tags("Map", "", "/x/map")).len() == 0
     site.origin = ""
-    assert said_in(site.head_tags("Rules", "", "/x/docs/a")).len() == 0
+    assert said_in(site.head_tags("Rules", "", "/x/docs/a")).len() == 0 && said_in(site.head_tags("Home", "", "/x/")).len() == 0
+}
+
+test "the home page says which site it is, and whose" {
+    let site = Site { title: "Tidy", description: "Keeps order.", theme: Theme.plain(), origin: "https://tidy.example", root: "/x" }
+    let said = said_in(site.head_tags("Tidy", "", "/x"))
+    assert said.len() == 1 && said[0] == "{\"@context\":\"https://schema.org\",\"@type\":\"WebSite\",\"name\":\"Tidy\",\"url\":\"https://tidy.example/x\",\"description\":\"Keeps order.\",\"inLanguage\":\"en\"}"
+    site.publisher = Publisher { name: "Tidy & Co" }
+    site.structured_data = "{ \"@type\": \"SoftwareApplication\", \"name\": \"Tidy </script>\" }"
+    said = said_in(site.head_tags("Tidy", "", "/x"))
+    assert said.len() == 3 && said[1] == "{\"@context\":\"https://schema.org\",\"@type\":\"Organization\",\"name\":\"Tidy & Co\"}"
+    let own = std.json.Doc.parse(said[2])?.root()
+    assert argument(own, "@context") == "https://schema.org" && argument(own, "@type") == "SoftwareApplication" && argument(own, "name") == "Tidy </script>"
+}
+
+test "JSON-LD of a site's own is checked" {
+    assert data_problem("") == "" && data_problem("{\"@type\": \"Product\"}") == "" && data_problem("[{\"@type\": \"Product\"}]") == ""
+    assert data_problem("{\n\"@type\": Product}").contains("line 2") && data_problem("\"Product\"").contains("should be an object")
+    assert data_problem("[{}]") == UNTYPED && data_problem("{\"name\": \"x\"}") == UNTYPED && data_problem("[]").contains("empty")
+}
+
+test "a page says the way to it, by the steps that lead somewhere" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Start\n---\n\nHi.\n" },
+            File { path: "guide/index.md", text: "---\ntitle: Guide\n---\n\nHi.\n" },
+            File { path: "guide/rules.md", text: "---\ntitle: Rules\nstructuredData: |\n  {\"@type\": \"HowTo\", \"name\": \"Rules\"}\n---\n\nText.\n" },
+        ])?
+        site.origin = "https://tidy.example"
+        let _ = build(site)?
+        let said = said_in(std.sys.Fs.read_text("/work/out/docs/guide/rules/index.html")?)
+        assert said.len() == 3 && said[1] == "{\"@context\":\"https://schema.org\",\"@type\": \"HowTo\", \"name\": \"Rules\"}"
+        let way = std.json.Doc.parse(said[2])?.root()
+        assert argument(way, "@type") == "BreadcrumbList"
+        let steps = way.get("itemListElement").get()?
+        let last = steps.at(steps.len() - 1).get()?
+        assert argument(steps.at(steps.len() - 2).get()?, "item") == "https://tidy.example/docs/guide" && argument(last, "name") == "Rules" && last.get("item") is .None
+        // The first page has nothing above it.
+        assert said_in(std.sys.Fs.read_text("/work/out/docs/index.html")?).len() == 1
+    }
 }
 
 test "an address that leads on has the preview of the page it leads to" {

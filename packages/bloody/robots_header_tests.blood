@@ -1,0 +1,29 @@
+/// Tests of what search engines are told in headers.
+namespace bloody
+
+test "the Markdown of a page says in a header what the page says in a tag" {
+    provide { std.sys.MemFs } {
+        let site = site_with([
+            File { path: "index.md", text: "---\ntitle: Start\n---\n" },
+            File { path: "quiet.md", text: "---\ntitle: Quiet\nrobots: noindex, nofollow\n---\n" },
+        ])?
+        site.origin = "https://tidy.example"
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/_headers")? == "/docs/quiet.md\n  X-Robots-Tag: noindex, nofollow\n"
+        let h = open_hosted("/work/out")?
+        assert had(mut h, "/docs/quiet.md").1.contains("X-Robots-Tag: noindex, nofollow\r\n") && !had(mut h, "/docs.md").1.contains("X-Robots-Tag")
+        assert had(mut h, "/docs/quiet", [("accept", "text/markdown")]).1.contains("X-Robots-Tag: noindex, nofollow\r\n")
+        let rules = std.json.Doc.parse(site.hosting("vercel", site.load_all()?))?.root().get("headers").get()?
+        let last = rules.at(rules.len() - 1).get()?
+        assert argument(last, "source") == "/docs/quiet\\.md" && argument(last.get("headers").get()?.at(0).get()?, "value") == "noindex, nofollow"
+        let twin = rules.at(rules.len() - 2).get()?
+        assert argument(twin.get("headers").get()?.at(0).get()?, "value") == "<https://tidy.example/$$1>; rel=\"canonical\""
+
+        // A whole site that is to be left out says so with every file.
+        site.crawlers.index = false
+        let _ = build(site)?
+        assert std.sys.Fs.read_text("/work/out/_headers")? == "/*\n  X-Robots-Tag: noindex\n"
+        h = open_hosted("/work/out")?
+        assert had(mut h, "/docs.md").1.contains("X-Robots-Tag: noindex\r\n")
+    }
+}

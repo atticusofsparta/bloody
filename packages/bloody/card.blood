@@ -1,0 +1,254 @@
+/// The pictures of link previews: a title in large letters, the site's mark and name above it, and beside
+/// them the folder that the page is in. A build draws one for each page: see `bloody.Cards`.
+namespace bloody.card
+
+/// How large a picture is, in pixels: what networks ask for.
+pub const WIDE: u64 = 1200
+pub const HIGH: u64 = 630
+
+/// How far the words are from the edges.
+priv const MARGIN: f64 = 80.0
+/// How high the mark is, where its middle is, and how large the name beside it.
+priv const MARK: f64 = 44.0
+priv const TOP: f64 = 102.0
+priv const NAME: f64 = 36.0
+/// The sizes that a title can have, the largest that fits first, and in how many lines each may be.
+priv const SIZES: [(f64, u64); 6] = [(88.0, 1), (80.0, 2), (72.0, 2), (64.0, 3), (56.0, 3), (48.0, 4)]
+/// The size of a line of the title, and how much closer than usual its letters stand, in parts of its size.
+priv const LEADING: f64 = 1.1
+priv const TIGHT: f64 = -0.03
+
+/// What all pictures of a site have in common.
+pub struct Look {
+    /// The background, and the color of the title and the name, as CSS has them, such as `#080808`.
+    pub ground: str = "#080808"
+    pub ink: str = "#ededed"
+    /// The color of the folder's name. Empty for one between the two.
+    pub muted: str = "#a3a3a3"
+    /// The site's name, and its mark as SVG. Both can be empty.
+    pub name: str = ""
+    pub mark: str = ""
+    /// An SVG of 1200 by 630 that lies on the background, under the words.
+    pub art: str = ""
+}
+
+/// A picture with everything on it but the words of one page.
+pub struct Sheet {
+    priv pixels: Vec<u8>
+    /// The same with a table of its colors, when they are few.
+    priv plain: Option<Indexed>
+    priv font: Font
+    priv ink: u32
+    priv muted: u32
+    /// Where the name of the folder can start.
+    priv after: f64
+}
+
+/// The sheet for pictures that look like `look`, with the letters of `font`.
+pub fn Sheet.new(move font: Font, look: Look) -> Sheet fails { Unreadable } {
+    let ground = color_of(look.ground)?
+    let ink = color_of(look.ink)?
+    let canvas = empty_canvas()?
+    svg.canvas_clear(mut canvas, ground)
+    if look.art.len() > 0 { draw_svg(mut canvas, look.art, look.ink, is_dark(ground), 0.0, 0.0, HIGH) }
+    let x = MARGIN
+    if look.mark.len() > 0 {
+        let wide = draw_svg(mut canvas, look.mark, look.ink, is_dark(ground), x, TOP - MARK / 2.0, MARK.to_u64())
+        if wide > 0.0 { x += wide + 18.0 }
+    }
+    if look.name.len() > 0 && font.covers(look.name) {
+        write(mut canvas, font, look.name, x, TOP + font.capital / font.em * NAME / 2.0, NAME, -0.02, ink)
+        x += font.width(look.name, NAME, -0.02) + 22.0
+    }
+    Sheet { pixels: canvas.pixels.clone(), plain: indexed(canvas.pixels, 0), font, ink, muted: if look.muted.len() > 0 { color_of(look.muted)? } else { between_colors(ground, ink) }, after: x }
+}
+
+/// The color that is six tenths of the way from `ground` to `ink`.
+priv fn between_colors(ground: u32, ink: u32) -> u32 {
+    let out: u32 = 255u32 << 24
+    for shift in [0u32, 8, 16] {
+        let a = ground >> shift & 255
+        let b = ink >> shift & 255
+        out = out | (a * 4 + b * 6) / 10 << shift
+    }
+    out
+}
+
+/// Whether the typeface has all letters of `title`.
+pub fn Sheet.can_say(sheet: Sheet, title: str) -> bool { title.trim().len() > 0 && sheet.font.covers(title) }
+
+/// The picture for a page called `title` in the folder `section`, as a PNG. Empty when the typeface lacks
+/// a letter of the title. A `section` that it cannot write, or that has no room, is left out.
+pub fn Sheet.picture(sheet: Sheet, title: str, section: str) -> Vec<u8> {
+    let font = sheet.font
+    if !sheet.can_say(title) { return [] }
+    let canvas = svg.Canvas { width: WIDE, height: HIGH, pixels: sheet.pixels.clone() }
+    if section.len() > 0 && font.covers(section) && sheet.after + font.width(section, NAME, -0.02) <= WIDE.to_f64() - MARGIN {
+        write(mut canvas, font, section, sheet.after, TOP + font.capital / font.em * NAME / 2.0, NAME, -0.02, sheet.muted)
+    }
+    let (size, lines) = set_title(font, title)
+    // The last line stands as far from the foot of the picture as the words do from its side.
+    let y = HIGH.to_f64() - MARGIN
+    for i in 0..lines.len() {
+        write(mut canvas, font, lines[i], MARGIN - size * 0.05, y - (lines.len() - 1 - i).to_f64() * size * LEADING, size, TIGHT, sheet.ink)
+    }
+    // Only the rows with words on them are not as they were.
+    if sheet.plain is .Some(plain) {
+        let ix = Indexed { ..plain.clone() }
+        let top = y - (lines.len() - 1).to_f64() * size * LEADING - size * 1.2
+        if index_rows(mut ix, canvas.pixels, (TOP - NAME).to_u64(), (TOP + NAME).to_u64()) && index_rows(mut ix, canvas.pixels, std.num.max(top, 0.0).to_u64(), HIGH) { return file_of(ix.rows, ix.table, 3) }
+    }
+    png(canvas.pixels)
+}
+
+priv fn empty_canvas() -> svg.Canvas fails { Unreadable } { svg.canvas_try_new(WIDE, HIGH) ?? fail Unreadable { why: "finds no memory for a picture" } }
+
+/// The color `text` as the pictures hold it.
+priv fn color_of(text: str) -> u32 fails { Unreadable } {
+    let .Some(color) = svg.parse_color(text, svg.Span { start: 0, end: text.len() }) else { fail Unreadable { why: "goes with the color `$text`, which is not one such as #080808" } }
+    svg.pack_premul_rgba(svg.rgba(color.r, color.g, color.b, 255))
+}
+
+/// Whether `text` is a color that pictures can have.
+pub fn is_color(text: str) -> bool { !text.contains("(") && svg.parse_color(text, svg.Span { start: 0, end: text.len() }) is .Some(_) }
+
+priv fn is_dark(color: u32) -> bool { (color & 255) + ((color >> 8) & 255) + ((color >> 16) & 255) < 384 }
+
+/// Writes `text` with the start of its baseline at `x` and `y`.
+priv fn write(mut canvas: svg.Canvas, font: Font, text: str, x: f64, y: f64, size: f64, tight: f64, color: u32) {
+    let path = svg.path_buf_new(text.len() * 32)
+    font.write(mut path, text, x, y, size, tight)
+    let scratch = svg.raster_scratch_new(WIDE, HIGH)
+    svg.raster_fill_solid(mut canvas, path, svg.tf_identity(), .NonZero, color, mut scratch)
+}
+
+/// Draws the SVG in `source` with its corner at `x` and `y`, `high` pixels high, and answers how wide it
+/// is: 0 when it cannot be drawn. Of `light-dark()` it has the side of the background.
+priv fn draw_svg(mut canvas: svg.Canvas, source: str, ink: str, dark: bool, x: f64, y: f64, high: u64) -> f64 {
+    let text = one_side(source.replace("currentColor", ink), dark)
+    if text.contains("var(--") { return 0.0 }
+    let vp = svg.probe_svg_viewport(text, 0, high) ?? return 0.0
+    vp.root_tf = svg.tf_mul(svg.tf_translate(x, y), vp.root_tf)
+    let context = svg.svg_context_new()
+    let wide = vp.width.to_f64()
+    vp.width = WIDE
+    vp.height = HIGH
+    svg.render_svg_into(text, vp, 0, false, mut canvas, mut context)
+    wide
+}
+
+/// `text` with the dark or the light side of each `light-dark()` in its place.
+pub fn one_side(text: str, dark: bool) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let from = bloody.html.find_or_end(text, "light-dark(", at)
+        out.push(text[at..from])
+        if from == text.len() { break }
+        let depth: u64 = 1
+        let comma: u64 = 0
+        let end = from + 11
+        while end < text.len() && depth > 0 {
+            let c = text.byte(end)
+            if c == '(' { depth += 1 } else if c == ')' { depth -= 1 } else if c == ',' && depth == 1 { comma = end }
+            end += 1
+        }
+        if depth > 0 || comma == 0 { break }
+        out.push(one_side(if dark { text[comma + 1..end - 1].trim() } else { text[from + 11..comma].trim() }, dark))
+        at = end
+    }
+    out
+}
+
+/// A part of a title after which a line can end, and how wide it is for a size of 1: with the space after
+/// it and without.
+priv struct Piece {
+    text: str
+    whole: f64
+    bare: f64
+}
+
+/// The size of a title and its lines.
+priv fn set_title(font: Font, title: str) -> (f64, Vec<str>) {
+    let most = WIDE.to_f64() - 2.0 * MARGIN
+    let pieces: Vec<Piece> = []
+    for text in pieces_of(title) {
+        let bare = font.width(text.trim(), 1.0, TIGHT)
+        pieces.push(Piece { text: text.clone(), whole: font.width(text, 1.0, TIGHT) + TIGHT, bare })
+    }
+    for one in SIZES {
+        let (lines, wide) = lines_of(pieces, one.0, most)
+        if lines.len() > one.1 || wide > most { continue }
+        // As even as it can be: the narrowest column that takes no more lines.
+        let best = lines.clone()
+        let narrow = most - 20.0
+        while lines.len() > 1 && narrow > most / 2.0 {
+            let (more, wider) = lines_of(pieces, one.0, narrow)
+            if more.len() > lines.len() || wider > narrow { break }
+            best = more
+            narrow -= 20.0
+        }
+        return (one.0, best)
+    }
+    let (size, count) = SIZES[SIZES.len() - 1]
+    let (lines, _) = lines_of(pieces, size, most)
+    let out: Vec<str> = []
+    for i in 0..std.num.min(lines.len(), count) {
+        let long = font.width(lines[i], size, TIGHT) > most || (i + 1 == count && lines.len() > count)
+        out.push(if long { shortened(font, "${lines[i]}…", size, most) } else { lines[i].clone() })
+    }
+    (size, out)
+}
+
+/// `line`, which ends with `…`, without as many letters before that as it takes to fit in `most`.
+priv fn shortened(font: Font, line: str, size: f64, most: f64) -> str {
+    let end = line.len() - 3
+    let mark = if font.covers("…") { "…" } else { "" }
+    while end > 0 {
+        let out = "${line[0..end].trim()}$mark"
+        if font.width(out, size, TIGHT) <= most { return out }
+        end -= 1
+        while end > 0 && line.byte(end) & 0xC0 == 0x80 { end -= 1 }
+    }
+    ""
+}
+
+/// The title in `pieces` in lines that are not wider than `most`, but for one that is a single word, and
+/// how wide the widest is.
+priv fn lines_of(pieces: Vec<Piece>, size: f64, most: f64) -> (Vec<str>, f64) {
+    let out: Vec<str> = []
+    let line = ""
+    let wide: f64 = 0.0
+    let widest: f64 = 0.0
+    for piece in pieces {
+        if line.len() > 0 && (wide + piece.bare) * size > most {
+            out.push(line.trim().clone())
+            line = ""
+            wide = 0.0
+        }
+        line.push(piece.text)
+        widest = std.num.max(widest, (wide + piece.bare) * size)
+        wide += piece.whole
+    }
+    if line.trim().len() > 0 { out.push(line.trim().clone()) }
+    (out, widest)
+}
+
+/// The parts of `title` between which a line can end: after each space, and beside each letter of
+/// Chinese and Japanese.
+priv fn pieces_of(title: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let piece = ""
+    let i: u64 = 0
+    while i < title.len() {
+        let next = i + 1
+        while next < title.len() && title.byte(next) & 0xC0 == 0x80 { next += 1 }
+        let alone = title.byte(i) >= 0xE3 && title.byte(i) < 0xEA
+        if alone && piece.len() > 0 { out.push(std.mem.take(mut piece)) }
+        piece.push(title[i..next])
+        if alone || title.byte(i) == ' ' { out.push(std.mem.take(mut piece)) }
+        i = next
+    }
+    if piece.len() > 0 { out.push(piece) }
+    out
+}

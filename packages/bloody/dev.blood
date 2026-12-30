@@ -232,7 +232,7 @@ priv fn take_in(mut s: Server, found: Vec<Change>) needs { std.sys.Fs, bloody.Wa
             return
         }
     }
-    s.known = s.site.in_language(s.site.default_lang()).knowing(sources)
+    s.known = with_all_cards(s.site.in_language(s.site.default_lang()).knowing(sources), sources)
     s.known.files.clear()
     // The pages may include other files than they did.
     s.included = sources[0].included.clone()
@@ -353,6 +353,14 @@ pub fn Server.wrong(s: Server) -> Vec<Error> {
 /// What the last check found that is worth saying and is not wrong: see `Site.notes`.
 pub fn Server.notes(s: Server) -> Vec<Error> { s.noted.clone() }
 
+/// What would help the site in search, after a check: see `Site.advice`.
+priv fn advice_of(mut s: Server) -> Vec<Error> needs { std.sys.Fs, bloody.Watch } {
+    if s.errors.len() > 0 { return [] }
+    let bodies: Vec<Vec<bloody.markdown.Rendered>> = []
+    for which in 0..s.sources.len() { bodies.push(all_bodies(mut s, which)) }
+    s.known.advice(s.sources, bodies)
+}
+
 /// What is shown while the content has never loaded: nothing but the error, which the script of
 /// the dev server draws over it.
 priv fn error_page(errors: Vec<Error>) -> str {
@@ -397,6 +405,11 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
     }
     if s.sources.len() == 0 { return document(mut s, 500, error_page(s.errors)) }
 
+    if path.starts_with(s.known.asset_url("cards/")) {
+        if card_at(s.known, s.sources, path) is .Some(bytes) { return Reply { status: 200, kind: "image/png", body: bytes } }
+        if s.known.image.len() > 0 { return sent_to(s.known.in_root(s.known.image)) }
+    }
+
     let which: u64 = 0
     let lang = s.known.lang_of(path)
     for i in 0..s.sources.len() {
@@ -417,6 +430,7 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
     }
 
     let url = if path.len() > 1 && path.ends_with("/") { path[0..path.len() - 1].clone() } else { path.clone() }
+    if move_for(moves_of(s.known, s.sources), url) is .Some(gone) && !gone.folder { return moved_to(gone, target[query..].clone()) }
     if s.sources[which].find(url) is .Some(index) {
         let body = page_body(mut s, which, index)
         body.html = live_part(body.html, true)
@@ -459,7 +473,11 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
         }
     }
     if path == "$base/robots.txt" { return text_reply(200, "text/plain; charset=utf-8", here.robots()) }
-    if path == "$base/sitemap.xml" && here.origin.len() > 0 { return text_reply(200, "application/xml", here.sitemap(s.sources)) }
+    if path.starts_with("$base/sitemap") && path.ends_with(".xml") {
+        for file in s.known.sitemaps(s.sources) {
+            if path == "$base/${file.path}" { return text_reply(200, "application/xml", file.text) }
+        }
+    }
     if s.sources[which].folders.lookup(url) is .Some(first) { return sent_to(first) }
     if url.ends_with(".md") { return text_reply(404, "text/markdown; charset=utf-8", missing_markdown(here)) }
     let missing = here.theme.not_found
@@ -471,6 +489,15 @@ priv fn respond_watched(mut s: Server, target: str) -> Reply needs { std.sys.Fs,
 priv fn sent_to(url: str) -> Reply {
     let reply = text_reply(302, HTML, redirect(url))
     reply.location = url.clone()
+    reply
+}
+
+/// The answer for an address that leads elsewhere by `gone`. No browser is to remember it: the next
+/// edit may take it back.
+priv fn moved_to(gone: Move, query: str) -> Reply {
+    let to = location_of(gone.to, query)
+    let reply = text_reply(gone.status, HTML, redirect(to))
+    reply.location = to
     reply
 }
 

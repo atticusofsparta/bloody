@@ -164,6 +164,8 @@ for site in one two; do
     fi
     mkdir -p "$public/fonts"
     for file in icon.svg apple-icon.png card.png fonts/Geist.woff2 fonts/Other.woff2; do echo "$file" > "$public/$file"; done
+    # The pictures for link previews are drawn with it.
+    cp "$root/site/public/fonts/Geist.woff2" "$public/fonts/"
     "$bloody" check
     "$bloody" build --out by-settings
     "$bloody" eject --from "$root"
@@ -171,6 +173,11 @@ for site in one two; do
     blood check
     blood run -- build --out by-program
     diff -r by-settings by-program || fail "site $site is not the same as a program"
+    if [[ "$site" == one ]]; then
+        [[ -s by-settings/assets/cards/guide/writing.png ]] || fail "site one has no pictures for its pages"
+    elif [[ -e by-settings/assets/cards ]]; then
+        fail "site two drew pictures"
+    fi
     [[ "$(find by-program -type f | wc -l)" -gt 30 ]] || fail "site $site has hardly any files"
 done
 echo "settings-test: bloody.json does what main.blood does"

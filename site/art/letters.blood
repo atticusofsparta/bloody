@@ -1,0 +1,280 @@
+/// The typeface that pictures for link previews are written in when a site names none: Geist at the weight
+/// 500, with the letters that most titles in Latin and Cyrillic script need. It goes to
+/// `packages/bloody/card_letters.blood`, packed.
+namespace art.letters
+
+/// The file that the letters are taken from, and the one that they go to.
+const FACE: str = "public/fonts/Geist.woff2"
+const LETTERS: str = "../packages/bloody/card_letters.blood"
+
+/// The characters, as the first and the last of each run.
+const RUNS: [(u64, u64); 13] = [
+    (0x20, 0x7E), (0xA1, 0x17F), (0x401, 0x401), (0x404, 0x404), (0x406, 0x407), (0x410, 0x44F), (0x451, 0x451), (0x454, 0x454),
+    (0x456, 0x457), (0x2010, 0x2026), (0x2039, 0x203A), (0x2190, 0x2193), (0x2212, 0x2212),
+]
+
+priv struct Letter {
+    code: u64
+    text: str
+    wide: i64
+    rings: Vec<Vec<(i64, i64, bool)>>
+}
+
+/// Writes the letters.
+priv fn write_letters() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, bloody.card.Unreadable } {
+    let font = bloody.card.Font.read(std.sys.Fs.read(FACE)?, 500.0)?
+    let all: Vec<Letter> = []
+    for run in RUNS {
+        for code in run.0..run.1 + 1 {
+            let text = letter_of(code)
+            if !font.covers(text) { continue }
+            let path = svg.path_buf_new(64)
+            font.write(mut path, text, 0.0, 0.0, font.em)
+            all.push(Letter { code, text, wide: near(font.width(text, font.em)), rings: rings_of(path) })
+        }
+    }
+    let file = packed(font, all)
+    let coded = std.enc.base64_str(file, .Standard)
+    let out = "/// Geist at the weight 500, with ${all.len()} letters, for pictures on sites that name no typeface. It is made from\n/// `site/public/fonts/Geist.woff2` by `blood run art.letters.main`, under the SIL Open Font License:\n/// see `THIRD-PARTY-NOTICES.md`.\nnamespace bloody.card\n\npriv const LETTERS: str = r#\"\n"
+    let at: u64 = 0
+    while at < coded.len() {
+        let end = std.num.min(at + 160, coded.len())
+        out.push(coded[at..end])
+        out.push("\n")
+        at = end
+    }
+    out.push("\"#\n\n/// The typeface of the pictures on a site that names none.\npub fn letters() -> Font fails { Unreadable } {\n    let file = std.enc.base64_decode_vec(LETTERS.replace(\"\\n\", \"\"), .Standard) ?? fail Unreadable { why: \"is damaged\" }\n    Font.read(file, 500.0)?\n}\n")
+    std.sys.Fs.write_atomic(LETTERS, out)?
+    std.sys.Stdio.eprintln("$LETTERS: ${all.len()} letters, ${file.len()} bytes")
+}
+
+priv fn letter_of(code: u64) -> str {
+    let out = ""
+    std.text.push_scalar(mut out, code.to_u32())
+    out
+}
+
+priv fn near(n: f64) -> i64 { std.f64.round(n).to_i64() }
+
+/// The rings of `path`, whose points are whole numbers with the height going up.
+priv fn rings_of(path: svg.PathBuf) -> Vec<Vec<(i64, i64, bool)>> {
+    let out: Vec<Vec<(i64, i64, bool)>> = []
+    let ring: Vec<(i64, i64, bool)> = []
+    for one in path.cmds {
+        match one {
+            .Move { x, y } => {
+                ring = []
+                ring.push((near(x), 0 - near(y), true))
+            }
+            .Line { x, y } => ring.push((near(x), 0 - near(y), true))
+            .Quad { cx, cy, x, y } => {
+                ring.push((near(cx), 0 - near(cy), false))
+                ring.push((near(x), 0 - near(y), true))
+            }
+            .Close => {
+                if ring.len() > 1 && ring[ring.len() - 1] == ring[0] { let _ = ring.pop() ?? ring[0] }
+                out.push(fewer(ring))
+                ring = []
+            }
+            _ => ()
+        }
+    }
+    out
+}
+
+/// `ring` without the points in the middle between two beside the line, which go without saying.
+priv fn fewer(ring: Vec<(i64, i64, bool)>) -> Vec<(i64, i64, bool)> {
+    let out: Vec<(i64, i64, bool)> = []
+    let n = ring.len()
+    for i in 0..n {
+        let a = ring[(i + n - 1) % n]
+        let b = ring[(i + 1) % n]
+        let p = ring[i]
+        let off_x = a.0 + b.0 - 2 * p.0
+        let off_y = a.1 + b.1 - 2 * p.1
+        if i > 0 && p.2 && !a.2 && !b.2 && off_x >= -2 && off_x <= 2 && off_y >= -2 && off_y <= 2 { continue }
+        out.push(p)
+    }
+    out
+}
+
+priv fn put16(mut out: Vec<u8>, n: i64) {
+    let whole = ((n % 65536 + 65536) % 65536).to_u64()
+    out.push((whole / 256).to_u8())
+    out.push((whole % 256).to_u8())
+}
+
+priv fn put32(mut out: Vec<u8>, n: u64) {
+    put16(mut out, (n / 65536).to_i64())
+    put16(mut out, (n % 65536).to_i64())
+}
+
+priv fn put_all(mut out: Vec<u8>, more: Vec<u8>) { out.append_copy(more) }
+
+/// A WOFF file with the tables that `bloody.card.Font` reads.
+priv fn packed(font: bloody.card.Font, all: Vec<Letter>) -> Vec<u8> {
+    let count = (all.len() + 1).to_i64()
+    let head: Vec<u8> = Vec.filled(54, 0u8)
+    let em = near(font.em).to_u64()
+    head[18] = (em / 256).to_u8()
+    head[19] = (em % 256).to_u8()
+    head[51] = 1
+    let hhea: Vec<u8> = Vec.filled(34, 0u8)
+    put16(mut hhea, count)
+    let maxp: Vec<u8> = []
+    put32(mut maxp, 0x5000)
+    put16(mut maxp, count)
+    let os2: Vec<u8> = Vec.filled(88, 0u8)
+    os2[1] = 4
+    put16(mut os2, near(font.capital))
+    let hmtx: Vec<u8> = []
+    put32(mut hmtx, 0)
+    let glyf: Vec<u8> = []
+    let loca: Vec<u8> = []
+    put32(mut loca, 0)
+    put32(mut loca, 0)
+    for one in all {
+        put16(mut hmtx, one.wide)
+        put16(mut hmtx, 0)
+        if one.rings.len() > 0 { put_outline(mut glyf, one.rings) }
+        put32(mut loca, glyf.len())
+    }
+    let tables: Vec<(str, Vec<u8>)> = [("head", head), ("hhea", hhea), ("maxp", maxp), ("OS/2", os2), ("hmtx", hmtx), ("cmap", cmap_of(all)), ("glyf", glyf), ("loca", loca), ("GPOS", gpos_of(font, all))]
+    let out: Vec<u8> = []
+    put32(mut out, 0x774F4646)
+    put32(mut out, 0x00010000)
+    put32(mut out, 0)
+    put16(mut out, tables.len().to_i64())
+    for _ in 0..15 { put16(mut out, 0) }
+    let data: Vec<u8> = []
+    for one in tables {
+        let small = std.compress.deflate.deflate_zlib_level(one.1, 9)
+        let held = if small.len() < one.1.len() { small } else { one.1.clone() }
+        let tag: [u8] = one.0
+        for i in 0..4 { out.push(tag[i]) }
+        put32(mut out, 44 + tables.len() * 20 + data.len())
+        put32(mut out, held.len())
+        put32(mut out, one.1.len())
+        put32(mut out, 0)
+        put_all(mut data, held)
+    }
+    put_all(mut out, data)
+    out
+}
+
+priv fn put_outline(mut out: Vec<u8>, rings: Vec<Vec<(i64, i64, bool)>>) {
+    put16(mut out, rings.len().to_i64())
+    for _ in 0..4 { put16(mut out, 0) }
+    let last: i64 = -1
+    for ring in rings {
+        last += ring.len().to_i64()
+        put16(mut out, last)
+    }
+    put16(mut out, 0)
+    let xs: Vec<u8> = []
+    let ys: Vec<u8> = []
+    let x: i64 = 0
+    let y: i64 = 0
+    for ring in rings {
+        for p in ring {
+            let flag: u8 = if p.2 { 1 } else { 0 }
+            flag = flag | put_step(mut xs, p.0 - x, 2, 16) | put_step(mut ys, p.1 - y, 4, 32)
+            out.push(flag)
+            x = p.0
+            y = p.1
+        }
+    }
+    put_all(mut out, xs)
+    put_all(mut out, ys)
+}
+
+/// Appends a step from one point to the next, and answers the flags that say how it is written.
+priv fn put_step(mut out: Vec<u8>, n: i64, small: u8, same: u8) -> u8 {
+    if n == 0 { return same }
+    if n > -256 && n < 256 {
+        out.push((if n < 0 { 0 - n } else { n }).to_u8())
+        return if n > 0 { small | same } else { small }
+    }
+    put16(mut out, n)
+    0
+}
+
+priv fn cmap_of(all: Vec<Letter>) -> Vec<u8> {
+    let runs: Vec<(u64, u64, u64)> = []
+    for i in 0..all.len() {
+        let code = all[i].code
+        if runs.len() > 0 && runs[runs.len() - 1].1 + 1 == code { runs[runs.len() - 1].1 = code } else { runs.push((code, code, i + 1)) }
+    }
+    let out: Vec<u8> = []
+    for n in [0i64, 1, 3, 10] { put16(mut out, n) }
+    put32(mut out, 12)
+    put16(mut out, 12)
+    put16(mut out, 0)
+    put32(mut out, 16 + runs.len() * 12)
+    put32(mut out, 0)
+    put32(mut out, runs.len())
+    for run in runs {
+        put32(mut out, run.0)
+        put32(mut out, run.1)
+        put32(mut out, run.2)
+    }
+    out
+}
+
+/// How much closer the letters of ASCII stand in pairs.
+priv fn gpos_of(font: bloody.card.Font, all: Vec<Letter>) -> Vec<u8> {
+    let sets: Vec<(u64, Vec<(u64, i64)>)> = []
+    for i in 0..all.len() {
+        if all[i].code > 126 { break }
+        let own: Vec<(u64, i64)> = []
+        for k in 0..all.len() {
+            if all[k].code > 126 { break }
+            let by = near(font.width("${all[i].text}${all[k].text}", font.em)) - all[i].wide - all[k].wide
+            if by < -3 || by > 3 { own.push((k + 1, by)) }
+        }
+        if own.len() > 0 { sets.push((i + 1, own)) }
+    }
+    let out: Vec<u8> = []
+    put32(mut out, 0x00010000)
+    // The scripts are not read. The features start at 10, the lookups at 24, the pairs at 36.
+    for n in [0i64, 10, 24] { put16(mut out, n) }
+    put16(mut out, 1)
+    let kern: [u8] = "kern"
+    for i in 0..4 { out.push(kern[i]) }
+    for n in [8i64, 0, 1, 0] { put16(mut out, n) }
+    for n in [1i64, 4, 2, 0, 1, 8] { put16(mut out, n) }
+    let size = 10 + sets.len() * 2
+    let bodies: Vec<u8> = []
+    for n in [1i64] { put16(mut out, n) }
+    let pairs: Vec<u8> = []
+    for one in sets {
+        put16(mut pairs, (size + bodies.len()).to_i64())
+        put16(mut bodies, one.1.len().to_i64())
+        for pair in one.1 {
+            put16(mut bodies, pair.0.to_i64())
+            put16(mut bodies, pair.1)
+        }
+    }
+    put16(mut out, (size + bodies.len()).to_i64())
+    for n in [4i64, 0, sets.len().to_i64()] { put16(mut out, n) }
+    put_all(mut out, pairs)
+    put_all(mut out, bodies)
+    put16(mut out, 1)
+    put16(mut out, sets.len().to_i64())
+    for one in sets { put16(mut out, one.0.to_i64()) }
+    out
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try { write_letters()? } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("letters: could not read or write $path")
+            return 1
+        }
+        bloody.card.Unreadable { why } => {
+            std.sys.Stdio.eprintln("letters: $FACE $why")
+            return 1
+        }
+    }
+    0
+}

@@ -5,6 +5,7 @@
 //   cd site && bloody build
 //   mkdir rules && for host in vercel cloudflare netlify; do
 //     bloody hosting $host > rules/$host; bloody hosting $host --mcp > rules/$host-mcp; done
+//   bloody hosting netlify-redirects > rules/netlify-redirects
 //   node ../scripts/hosting-test.mjs out rules
 //
 // With the address of a `bloody serve` of the same folder after it, every function is asked some hundred
@@ -29,7 +30,7 @@ const TYPES = { html: 'text/html; charset=utf-8', md: 'application/octet-stream'
 
 /** The file of the built site at `pathname`, or nothing. */
 function fileAt(pathname) {
-  const at = path.join(out, decodeURIComponent(pathname))
+  const at = path.join(out, pathname.includes('%') && !/%[0-9A-F]{2}/i.test(pathname) ? 'none' : decodeURIComponent(pathname))
   return fs.existsSync(at) && fs.statSync(at).isFile() ? at : undefined
 }
 const typeOf = (file) => TYPES[path.extname(file).slice(1)] ?? 'application/octet-stream'
@@ -59,6 +60,10 @@ async function vercel() {
       assert(!route.handle && !route.continue, 'this test does not know such a route')
       const found = new RegExp(route.src, 'i').exec(at)
       if (!found || !holds(route, request, url)) continue
+      if (route.status) {
+        const to = new URL(route.headers.Location.replace(/\$(\d)/g, (_, n) => found[n] ?? ''), url)
+        return new Response(null, { status: route.status, headers: { Location: to.href } })
+      }
       for (const [name, value] of Object.entries(route.headers ?? {})) headers.set(name, value)
       at = route.dest.replace(/\$(\d)/g, (_, n) => found[n] ?? '')
       ended = true
@@ -66,8 +71,9 @@ async function vercel() {
     }
     if (!ended) {
       for (const rule of settings.headers ?? []) {
-        if (!pattern(rule.source).test(at) || !holds(rule, request, url)) continue
-        for (const { key, value } of rule.headers) headers.set(key, value)
+        const found = pattern(rule.source).exec(at)
+        if (!found || !holds(rule, request, url)) continue
+        for (const { key, value } of rule.headers) headers.set(key, value.replace(/\$(\d)/g, (_, n) => found[n] ?? ''))
       }
     }
     let status = 200
@@ -114,9 +120,22 @@ async function cloudflare() {
 
 async function netlify() {
   const { default: run, config } = await loaded('netlify')
+  const lines = fs.readFileSync(path.join(rules, 'netlify-redirects'), 'utf8').split('\n').filter((line) => line.startsWith('/'))
+  const moves = lines.map((line) => {
+    const [from, to, status] = line.split(' ')
+    assert(to && /^30[12]!$/.test(status), `netlify: ${line}`)
+    return { from: from.replace(/(.)\/$/, '$1'), to, status: parseInt(status) }
+  })
   const server = await loaded('netlify-mcp')
   const plain = (request) => {
     const { pathname } = new URL(request.url)
+    const asked = pathname.replace(/(.)\/$/, '$1')
+    for (const { from, to, status } of moves) {
+      const under = from.endsWith('/*') && asked.startsWith(from.slice(0, -1))
+      if (asked !== from && !under) continue
+      const target = to.replace(':splat', asked.slice(from.length - 1))
+      return new Response(null, { status, headers: { Location: new URL(target, request.url).href } })
+    }
     const file = fileAt(pathname) ?? fileAt(`${pathname}/index.html`)
     return new Response(fs.readFileSync(file ?? fileAt('/404.html')), { status: file ? 200 : 404, headers: { 'Content-Type': typeOf(file ?? 'x.html') } })
   }
@@ -148,7 +167,7 @@ async function tryHost(name, answer, origin, pages) {
     const text = await isMarkdown(markdown, at)
     if (!live) assert.equal(text, fs.readFileSync(fileAt(at === '/' ? '/index.md' : `${at}.md`), 'utf8'), `${name}: ${at}`)
     const html = await ask(at, BROWSER)
-    if (html.status !== 308) {
+    if (![302, 307, 308].includes(html.status)) {
       assert.equal(html.status, 200, `${name}: ${at} for a browser`)
       assert.match(html.headers.get('content-type'), /^text\/html/, `${name}: ${at} for a browser`)
     }
@@ -167,6 +186,29 @@ async function tryHost(name, answer, origin, pages) {
   console.log(`hosting-test: ${name}: ${pages.length} pages as Markdown and as HTML, and what is not there`)
 }
 
+/** Asks for the addresses that lead elsewhere, which the build noted, and for the files that say something to search engines. */
+async function tryMoves(name, answer, origin) {
+  const { moves, quiet } = JSON.parse(fs.readFileSync(path.join(out, '.bloody-addresses.json'), 'utf8'))
+  const ask = (at) => answer(new Request(new URL(at, origin), { headers: { accept: BROWSER } }))
+  for (const { from, under, to, status } of moves) {
+    for (const [asked, target] of under ? [[from, to.replace('*', '').replace(/(.)\/$/, '$1')], [`${from}/some/where`, to.replace('*', 'some/where')]] : [[from, to], [`${from}/`.replace('//', '/'), to]]) {
+      let got = await ask(asked)
+      // Vercel takes the slash at the end away first.
+      if (got.headers.get('location') === from) got = await ask(from)
+      const good = name === 'netlify' ? { 308: 301, 307: 302 }[status] : status
+      assert.equal(got.status, good, `${name}: ${asked}`)
+      assert.equal(new URL(got.headers.get('location')).href, new URL(target, origin).href, `${name}: ${asked}`)
+    }
+  }
+  if (name !== 'netlify') assert.equal((await ask('/docs/%')).status, 404, `${name}: an address that is no text`)
+  if (name === 'vercel') {
+    for (const { path: at, rules: said } of quiet) {
+      if (at) assert.equal((await ask(at)).headers.get('x-robots-tag'), said, `${name}: ${at}`)
+    }
+  }
+  console.log(`hosting-test: ${name}: ${moves.length} addresses that lead elsewhere`)
+}
+
 const HELLO = { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'hosting-test', version: '1' } }
 
 /** Sends a message to the MCP server at `at`. */
@@ -178,10 +220,10 @@ const send = (answer, at, message, headers = {}) =>
  * `root` is what its addresses start with and the files in the built folder do not.
  */
 async function tryAgents(name, host, origin, root = '') {
-  /** What `host` answers, after the way to the slash that some put at the end. */
+  /** What `host` answers in the end: some add a slash, and the top of a site may lead to a page. */
   const answer = async (request) => {
     const response = await host(request)
-    return response.status === 308 ? host(copied(request, new URL(response.headers.get('location'), request.url))) : response
+    return [301, 302, 307, 308].includes(response.status) ? answer(copied(request, new URL(response.headers.get('location'), request.url))) : response
   }
   const get = async (at, headers = {}) => answer(new Request(origin + at, { headers }))
   /** The same place on this copy of the site, for an address that names the published one. */
@@ -398,6 +440,7 @@ if (live) {
   for (const [name, make] of Object.entries({ vercel, cloudflare, netlify })) {
     const answer = await make()
     await tryHost(name, answer, 'https://docs.test', pages)
+    await tryMoves(name, answer, 'https://docs.test')
     console.log(`hosting-test: ${name}: has ${(await tryAgents(name, answer, 'https://docs.test', record?.root)).join(', ')}`)
     if (serve) await compare(name, answer, serve, record)
   }

@@ -1,0 +1,252 @@
+namespace bloody.card
+
+/// A typeface with the letters A, a square, and B, the same square 50 to the right, in tables.
+priv fn small_face() -> Vec<Table> {
+    let head: Vec<u8> = Vec.filled(54, 0u8)
+    head[18] = 3
+    head[19] = 232
+    head[51] = 1
+    let hhea: Vec<u8> = Vec.filled(34, 0u8)
+    push_u16(mut hhea, 3)
+    let square = numbers([1, 0, 0, 0, 0, 3, 0])
+    for flag in [1u8, 1, 1, 1] { square.push(flag) }
+    square.append_copy(numbers([100, 400, 0, 65136, 0, 0, 400, 0]))
+    let glyf = square.clone()
+    glyf.append_copy(numbers([65535, 0, 0, 0, 0, 3, 1, 50, 0]))
+    let loca: Vec<u8> = []
+    for at in [0u64, 0, square.len(), glyf.len()] { push_u32(mut loca, at) }
+    [
+        Table { tag: "cmap", data: numbers([0, 1, 3, 1, 0, 12, 4, 32, 0, 4, 0, 0, 0, 66, 65535, 0, 65, 65535, 65472, 1, 0, 0]) },
+        Table { tag: "head", data: head },
+        Table { tag: "hhea", data: hhea },
+        Table { tag: "hmtx", data: numbers([500, 0, 600, 0, 700, 0]) },
+        Table { tag: "maxp", data: numbers([1, 0, 3]) },
+        Table { tag: "glyf", data: glyf },
+        Table { tag: "loca", data: loca },
+    ]
+}
+
+/// The numbers `all`, two bytes each.
+priv fn numbers(all: Vec<u64>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for n in all { push_u16(mut out, n) }
+    out
+}
+
+/// The plain font file with `tables`.
+priv fn file_with(tables: Vec<Table>, sign: u64 = 0x00010000) -> Vec<u8> {
+    let out: Vec<u8> = []
+    push_u32(mut out, sign)
+    push_u16(mut out, tables.len())
+    for _ in 0..3 { push_u16(mut out, 0) }
+    let at = 12 + tables.len() * 16
+    for one in tables {
+        let tag: [u8] = one.tag
+        for i in 0..4 { out.push(tag[i]) }
+        push_u32(mut out, 0)
+        push_u32(mut out, at)
+        push_u32(mut out, one.data.len())
+        at += one.data.len()
+    }
+    for one in tables { out.append_copy(one.data) }
+    out
+}
+
+/// The same font as WOFF2, with its outlines written in the way of that format.
+priv fn small_woff2() -> Vec<u8> {
+    let rings = numbers([0, 1, 65535])
+    let points: Vec<u8> = [4]
+    // On the line each, with two bytes for a step: right and up, right, up, left.
+    let flags: Vec<u8> = [127, 127, 127, 126]
+    let steps = numbers([100, 0, 400, 0, 0, 400, 400, 0])
+    // No instructions.
+    steps.push(0)
+    let parts = numbers([3, 1, 50, 0])
+    let glyf = numbers([0, 0, 3, 1])
+    for one in [rings.len(), points.len(), flags.len(), steps.len(), parts.len(), 0, 0] { push_u32(mut glyf, one) }
+    for one in [rings, points, flags, steps, parts] { glyf.append_copy(one) }
+    let list: Vec<u8> = []
+    let data: Vec<u8> = []
+    for one in small_face() {
+        let known: u8 = match one.tag { "cmap" => 0, "head" => 1, "hhea" => 2, "hmtx" => 3, "maxp" => 4, "glyf" => 10, _ => 11 }
+        list.push(known)
+        push_long(mut list, one.data.len())
+        if one.tag == "glyf" {
+            push_long(mut list, glyf.len())
+            data.append_copy(glyf)
+        } else if one.tag == "loca" { list.push(0) } else { data.append_copy(one.data) }
+    }
+    // Brotli that compresses nothing: one part with the bytes as they are, then an empty last one.
+    let head = (data.len() - 1) * 16 + 1048576
+    let packed: Vec<u8> = [(head % 256).to_u8(), (head / 256 % 256).to_u8(), (head / 65536).to_u8()]
+    packed.append_copy(data)
+    packed.push(3)
+    let out: Vec<u8> = []
+    push_u32(mut out, 0x774F4632)
+    push_u32(mut out, 0x00010000)
+    push_u32(mut out, 0)
+    push_u16(mut out, 7)
+    push_u16(mut out, 0)
+    push_u32(mut out, 0)
+    push_u32(mut out, packed.len())
+    for _ in 0..12 { push_u16(mut out, 0) }
+    out.append_copy(list)
+    out.append_copy(packed)
+    out
+}
+
+/// Appends `n` with 7 bits in each byte.
+priv fn push_long(mut out: Vec<u8>, n: u64) {
+    if n >= 128 { out.push((128 + n / 128).to_u8()) }
+    out.push((n % 128).to_u8())
+}
+
+/// The box around `text` at a size where a unit is a pixel: left, foot, right and top, with up as less.
+priv fn box_of(font: Font, text: str) -> (f64, f64, f64, f64) {
+    let path = svg.path_buf_new(64)
+    font.write(mut path, text, 0.0, 0.0, 1000.0)
+    let b = svg.path_bbox(path)
+    (b.min_x, b.max_y, b.max_x, b.min_y)
+}
+
+test "a TrueType font has its letters, their widths and their outlines" {
+    let font = Font.read(file_with(small_face()), 500.0)?
+    assert font.covers("AB A") && !font.covers("ABC") && !font.covers("é")
+    assert font.width("AB", 1000.0) == 1300.0
+    assert font.width("AB", 100.0, 0.05) == 135.0
+    assert box_of(font, "A") == (100.0, 0.0, 500.0, -400.0)
+    assert box_of(font, "B") == (150.0, 0.0, 550.0, -400.0)
+    assert box_of(font, "AB") == (100.0, 0.0, 1150.0, -400.0)
+}
+
+test "a WOFF2 font is the same as the one it was made of, with its outlines turned back" {
+    let font = Font.read(small_woff2(), 500.0)?
+    assert font.covers("AB") && !font.covers("C")
+    assert font.width("AB", 1000.0) == 1300.0
+    assert box_of(font, "A") == (100.0, 0.0, 500.0, -400.0)
+    assert box_of(font, "B") == (150.0, 0.0, 550.0, -400.0)
+}
+
+test "a variable font is taken at the weight asked for" {
+    let tables = small_face()
+    let fvar = numbers([1, 0, 16, 2, 1, 20, 0, 0])
+    for c in [119u8, 103, 104, 116] { fvar.push(c) }
+    fvar.append_copy(numbers([100, 0, 400, 0, 900, 0, 0, 0]))
+    tables.push(Table { tag: "fvar", data: fvar })
+    let gvar = numbers([1, 0, 1, 0, 0, 36, 3, 1, 0, 36])
+    for at in [0u64, 0, 22, 22] { push_u32(mut gvar, at) }
+    // The right side goes 100 to the right at the heaviest, and so does the end of the letter.
+    gvar.append_copy(numbers([1, 10, 11, 0xA000, 0x4000]))
+    for n in [0u8, 7, 0, 100, 100, 0, 0, 100, 0, 0, 0x87, 0] { gvar.push(n) }
+    tables.push(Table { tag: "gvar", data: gvar })
+    let file = file_with(tables)
+    assert box_of(Font.read(file, 400.0)?, "A") == (100.0, 0.0, 500.0, -400.0)
+    let some = Font.read(file, 500.0)?
+    assert std.f64.abs(box_of(some, "A").2 - 520.0) < 0.1 && std.f64.abs(some.width("A", 1000.0) - 620.0) < 0.1
+    let most = Font.read(file, 2000.0)?
+    assert box_of(most, "A").2 == 600.0 && most.width("A", 1000.0) == 700.0
+}
+
+test "an OpenType font with cubic curves is read" {
+    let tables: Vec<Table> = []
+    for one in small_face() {
+        if one.tag != "glyf" && one.tag != "loca" { tables.push(Table { tag: one.tag.clone(), data: one.data.clone() }) }
+    }
+    // Three letters: an empty one, a square with a width before it, and one with a curve.
+    let square: Vec<u8> = [139, 239, 139, 21, 247, 236, 6, 247, 236, 7, 251, 236, 6, 14]
+    let curve: Vec<u8> = [239, 22, 139, 247, 236, 139, 247, 236, 139, 139, 8, 14]
+    let cff: Vec<u8> = [1, 0, 4, 1, 0, 1, 1, 1, 2, 'S', 0, 1, 1, 1, 5, 28, 0, 28, 17, 0, 0, 0, 0]
+    while cff.len() < 28 { cff.push(0) }
+    cff.append_copy(numbers([3]))
+    cff.push(1)
+    for at in [1u64, 2, 2 + square.len(), 2 + square.len() + curve.len()] { cff.push(at.to_u8()) }
+    cff.push(14)
+    cff.append_copy(square)
+    cff.append_copy(curve)
+    tables.push(Table { tag: "CFF ", data: cff })
+    let font = Font.read(file_with(tables, 0x4F54544F), 500.0)?
+    assert font.width("AB", 1000.0) == 1300.0
+    assert box_of(font, "A") == (100.0, 0.0, 444.0, -344.0)
+    let b = box_of(font, "B")
+    assert b.0 == 100.0 && b.3 < 0.0
+}
+
+test "a broken font is refused or drawn as it is, and nothing stops" {
+    for file in [file_with(small_face()), small_woff2()] {
+        for end in 0..file.len() {
+            tried(file[0..end])
+        }
+        for at in 0..file.len() {
+            for n in [0u8, 1, 127, 255] {
+                let other = file.clone()
+                other[at] = n
+                tried(other)
+            }
+        }
+    }
+    for junk in ["", "wOF2", "GIF89a", "<svg/>"] { assert why_not(junk) == "is no font in TrueType, OpenType, WOFF or WOFF2" || junk == "wOF2" }
+}
+
+/// Reads a font that may be broken, and draws with it when it can.
+priv fn tried(bytes: [u8]) {
+    try {
+        let font = Font.read(bytes, 500.0)?
+        let _ = box_of(font, "AB")
+    } catch {
+        Unreadable { why } => assert why.len() > 0,
+    }
+}
+
+priv fn why_not(bytes: [u8]) -> str {
+    try {
+        let _ = Font.read(bytes, 500.0)?
+        ""
+    } catch {
+        Unreadable { why } => why,
+    }
+}
+
+test "the letters that come along write most titles in Latin and Cyrillic script" {
+    let font = letters()?
+    for title in ["Front matter and folders", "Überblick & Größe", "Références – “l’été”", "Zażółć gęślą jaźń", "Быстрый старт", "bloody.markdown.Rendered -> str?"] { assert font.covers(title) }
+    for title in ["快速入门", "البدء", "Γειά", "ship it 🚀"] { assert !font.covers(title) }
+    assert font.width("AV", 100.0) < font.width("A", 100.0) + font.width("V", 100.0)
+}
+
+test "a title is as large as it fits, and a very long one ends early" {
+    let font = letters()?
+    let (size, lines) = set_title(font, "Install")
+    assert size == 88.0 && lines == ["Install"]
+    let (some, two) = set_title(font, "How a page finds its place in the sidebar")
+    assert some == 80.0 && two.len() == 2
+    let (least, many) = set_title(font, "word ".repeat(60))
+    assert least == 48.0 && many.len() == 4 && many[3].ends_with("word…")
+    for line in many { assert font.width(line, least, TIGHT) <= 1040.0 }
+    let (_, long) = set_title(font, "a".repeat(200))
+    assert long.len() == 1 && long[0].ends_with("a…") && font.width(long[0], 48.0, TIGHT) <= 1040.0
+}
+
+test "a picture is a PNG of 1200 by 630 with a table of its colors" {
+    let sheet = Sheet.new(letters()?, Look { ground: "#102030", ink: "#fff", muted: "", name: "Acme", mark: "<svg viewBox=\"0 0 10 10\"><path fill=\"light-dark(#0f0, #f00)\" d=\"M0 0h10v10H0z\"/></svg>" })?
+    let png = sheet.picture("Install", "Guides")
+    assert png[0..8].to_vec() == [0x89, 'P', 'N', 'G', 13, 10, 26, 10]
+    assert u32_at(png, 16) == 1200 && u32_at(png, 20) == 630 && png[25] == 3
+    // The sum of an empty last part is always the same.
+    assert png[png.len() - 4..].to_vec() == [0xAE, 0x42, 0x60, 0x82]
+    // The first color is the background, and the mark has the side of `light-dark()` for it.
+    let table = u32_at(png, 33)
+    assert png[41..44].to_vec() == [0x10, 0x20, 0x30]
+    let red = false
+    for i in 0..table / 3 { red = red || png[41 + i * 3..44 + i * 3].to_vec() == [255, 0, 0] }
+    assert red
+    assert sheet.picture("快速入门", "").len() == 0 && sheet.picture(" ", "").len() == 0
+    assert note_in(png) == "" && note_in(noted(png, "abc")) == "abc"
+    assert noted(png, "abc").len() == png.len() + 23
+}
+
+test "one side of a color for two schemes" {
+    assert one_side("a light-dark(#fff, #000) b light-dark(rgb(1, 2, 3), light-dark(red, blue))", true) == "a #000 b blue"
+    assert one_side("light-dark(rgb(1, 2, 3), #000)", false) == "rgb(1, 2, 3)"
+    assert one_side("light-dark(", true) == ""
+    assert is_color("#080808") && is_color("white") && !is_color("var(--x)") && !is_color("")
+}

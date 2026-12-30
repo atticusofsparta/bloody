@@ -1,0 +1,139 @@
+/// What a page says first, as plain text: its description for search engines and link previews when it
+/// states none.
+namespace bloody.markdown
+
+/// How much of a description search engines and link previews show, in characters. None says so: it
+/// goes by the width of the letters, and this fits most of the time.
+pub const SHOWN: u64 = 155
+
+/// The first paragraph of the page as plain text, cut at a word when it is longer than `most`
+/// characters. A paragraph of a few words, such as the one before a list, gives way to a longer one
+/// after it. Empty for a page without paragraphs; those in boxes, lists and tables do not count.
+pub fn Rendered.opening(body: Rendered, most: u64 = SHOWN) -> str {
+    let html = body.html
+    let short = ""
+    let depth: u64 = 0
+    let i: u64 = 0
+    while i < html.len() {
+        i = bloody.html.find_or_end(html, "<", i)
+        if i + 1 >= html.len() { break }
+        if bloody.html.starts_at(html, i, "<!--") {
+            i = bloody.html.find_or_end(html, "-->", i)
+            continue
+        }
+        let end = tag_end(html, i)
+        if html.byte(i + 1) == '/' {
+            if depth > 0 { depth -= 1 }
+            i = end
+            continue
+        }
+        let name = bloody.html.lower(tag_name(html, i))
+        if name == "script" || name == "style" {
+            i = bloody.html.find_or_end(html, "</$name", end)
+            depth += 1
+            continue
+        }
+        if name == "p" && depth == 0 {
+            let to = bloody.html.find_or_end(html, "</p>", end)
+            let text = words_of(html[end..to].clone())
+            if characters(text) >= 40 { return cut_text(text, most) }
+            if short.len() == 0 { short = text }
+            i = to + 4
+            continue
+        }
+        if !VOID.split(" ").contains(name) && html.byte(end - 2) != '/' { depth += 1 }
+        i = end
+    }
+    cut_text(short, most)
+}
+
+/// The elements that hold nothing and are not closed.
+priv const VOID: str = "area base br col embed hr img input link meta source track wbr"
+
+/// The byte after the `>` that ends the tag at `at`. One inside an attribute's value does not end it.
+priv fn tag_end(html: str, at: u64) -> u64 {
+    let bytes: [u8] = html
+    let quote: u8 = 0
+    let i = at + 1
+    while i < bytes.len() {
+        let c = bytes[i]
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '>' {
+            return i + 1
+        }
+        i += 1
+    }
+    bytes.len()
+}
+
+/// What a reader reads of `html`: without pictures, formulas and the numbers of footnotes.
+priv fn words_of(html: str) -> str {
+    let left = html.clone()
+    for name in ["svg", "math", "sup", "button", "script", "style"] {
+        let from = bloody.html.find_or_end(left, "<$name", 0)
+        while from < left.len() {
+            let close = "</$name>"
+            let to = std.num.min(bloody.html.find_or_end(left, close, from) + close.len(), left.len())
+            left = "${left[0..from]}${left[to..]}"
+            from = bloody.html.find_or_end(left, "<$name", from)
+        }
+    }
+    bloody.html.squash(bloody.html.strip_tags(left))
+}
+
+/// How many characters `text` has.
+pub fn characters(text: str) -> u64 {
+    let n: u64 = 0
+    let bytes: [u8] = text
+    for i in 0..bytes.len() {
+        if bytes[i] < 0x80 || bytes[i] >= 0xC0 { n += 1 }
+    }
+    n
+}
+
+/// `text`, or its start when it has more than `most` characters: up to the end of a sentence if one ends
+/// in the second half, and otherwise up to the end of a word, with an ellipsis.
+pub fn cut_text(text: str, most: u64) -> str {
+    if characters(text) <= most || most < 2 { return text.clone() }
+    let bytes: [u8] = text
+    let seen: u64 = 0
+    let sentence: u64 = 0
+    let word: u64 = 0
+    // Where the character is that does not fit beside the ellipsis any more.
+    let last: u64 = 0
+    for i in 0..bytes.len() {
+        if bytes[i] >= 0x80 && bytes[i] < 0xC0 { continue }
+        last = i
+        if bytes[i] == ' ' {
+            word = i
+            if i > 0 && (bytes[i - 1] == '.' || bytes[i - 1] == '!' || bytes[i - 1] == '?') && seen * 2 > most { sentence = i }
+        }
+        if seen + 1 >= most { break }
+        seen += 1
+    }
+    if sentence > 0 { return text[0..sentence].clone() }
+    // Languages without spaces between words are cut at a character.
+    let end = if word * 2 > last { word } else { last }
+    let kept = text[0..end].trim_end().clone()
+    while kept.ends_with(",") || kept.ends_with(";") || kept.ends_with(":") || kept.ends_with("-") { kept = kept[0..kept.len() - 1].trim_end().clone() }
+    "$kept…"
+}
+
+test "the first paragraph is the opening of a page" {
+    let page = render("## Start\n\n> In a quote, which is an aside and no opening of the page.\n\n- A list\n\nRun [the program](/x) with `--port`, and *then* open the page it names.\n\nMore.", Options {})
+    assert page.opening() == "Run the program with --port, and then open the page it names."
+    assert render("Install it:\n\n```sh\nmake\n```\n\nThe program is one file, and needs nothing beside it to run.", Options {}).opening() == "The program is one file, and needs nothing beside it to run."
+    assert render("Two words.\n\n- One\n- Two", Options {}).opening() == "Two words."
+    assert render("## Only a heading\n\n- One", Options {}).opening() == ""
+}
+
+test "a long text is cut at a sentence or a word" {
+    assert cut_text("Short.", 20) == "Short."
+    assert cut_text("One sentence here. And another that is far too long.", 30) == "One sentence here."
+    assert cut_text("Words that go on, and on, without an end in sight", 26) == "Words that go on, and on…"
+    assert cut_text("文档框架文档框架文档框架", 6) == "文档框架文…"
+    assert characters("größe") == 5
+}

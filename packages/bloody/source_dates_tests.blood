@@ -1,0 +1,36 @@
+/// Days for builds without Git.
+namespace bloody
+
+test "a day counts for the text that it was written down with" {
+    provide { std.sys.MemFs } {
+        let site = site_with([File { path: "index.md", text: "Hi.\n" }, File { path: "guide/new page.md", text: "One.\r\nTwo.\r\n" }, File { path: "own.md", text: "---\nupdated: 2026-01-01\n---\n" }, File { path: "lost.md", text: "Never committed.\n" }])?
+        site.dates = "/work/bloody.dates"
+        let days: Map<str, str> = Map.new()
+        days.insert("index.md", "2026-02-02")
+        days.insert("guide/new page.md", "2026-02-02")
+        days.insert("gone.md", "2026-02-02")
+        let (text, n) = dates_text(site, site.load_all()?, days, ["guide/new page.md"], "2026-03-03")
+        assert n == 2 && text.contains("\n2026-03-03 ") && text.contains(" guide/new page.md\n2026-02-02 ") && !text.contains("gone")
+        std.sys.write_text(site.dates, text)?
+        assert add_noted(mut site) == 2
+        let src = site.load()?
+        assert src.pages[src.find("/docs").get()?].updated == "2026-02-02" && src.pages[src.find("/docs/guide/new%20page").get()?].updated == "2026-03-03"
+        assert src.pages[src.find("/docs/own").get()?].updated == "2026-01-01" && src.pages[src.find("/docs/lost").get()?].updated == ""
+        // The end of a line is no change, and another word is one.
+        std.sys.write_text("/work/content/docs/guide/new page.md", "One.\nTwo.\n")?
+        std.sys.write_text("/work/content/docs/index.md", "Hello.\n")?
+        src = site.load()?
+        assert src.pages[src.find("/docs/guide/new%20page").get()?].updated == "2026-03-03" && src.pages[src.find("/docs").get()?].updated == ""
+        let said = stale_dates(site, [src])
+        assert said.len() == 1 && said[0].message.contains("2 more pages have changed")
+        // What Git says comes first.
+        site.history.insert("index.md", "2026-04-04")
+        assert day_changed(site, "index.md", "Hello.\n") == "2026-04-04"
+    }
+}
+
+test "lines that say no day are left out" {
+    assert noted_in("# A remark that is long enough to be one of the lines") is .None && noted_in("") is .None
+    assert noted_in("2026-13-28 0123456789abcdef a.md") is .None
+    assert noted_in("2026-12-28 0123456789abcdef a b.md") is .Some(one) && one.file == "a b.md"
+}
